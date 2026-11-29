@@ -925,6 +925,10 @@ PinVi 예약 Telegram 알림은 code-server의 매분 schedule이 PinVi API의 �
   API는 그 경로를 404로 닫고, schedule 점검은 run을 띄우지 않고, asset은 `configured: False` no-op이다. 빈 값이 기동을
   막지 않는다. 키 이름은 가림 규칙(`secret_scrub.SENSITIVE_KEY_PARTS`의 `PLANNER_KEY`)에 걸려 inspect env·실패 출력에서
   가려진다.
+- **운영 알림 chat** `PINVI_TELEGRAM_ADMIN_CHAT_ID`(2026-11-29) — planner와 별개인 PinVi 운영(Admin/CPO) 알림
+  (`deliver_admin_notification`, 보안 incident 등)의 받는 chat. compose가 `${…:-}`로 `pinvi-api`**에만** 넘긴다. 시스템 봇 token
+  `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`과 둘 다 있어야 보내고, 비면 PinVi가 `skipped`로 끝낸다(배선 전과 같은 꺼짐, 기동은 그대로).
+  비밀이 아니다. 수집 경보 `KTDM_ALERT_TELEGRAM_CHAT_ID`와 같은 값을 써도 된다. 적용은 pinned 재구축으로 pinvi-api 재생성(아래 ⚠️와 같다).
 - **URL** `PINVI_NOTIFICATION_PLANNER_API_URL` — code-server만 읽는다(API는 읽지 않는다). 같은 target·같은 호스트·host
   network라 compose가 `http://127.0.0.1:${PINVI_API_PORT:-12801}`로 파생한다(pinvi-api `--port`와 같은 변수). root
   `.env`로 재정의하지 않는다 — PinVi `.env.example`의 `http://app-api:8000`은 PinVi 자체 compose의 bridge 서비스명이라

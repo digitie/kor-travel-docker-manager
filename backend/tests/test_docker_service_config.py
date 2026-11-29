@@ -1109,6 +1109,28 @@ def test_manual_feature_create_credential_is_split_between_map_api_and_ui() -> N
     } == {_PINVI_API_SERVICE}
 
 
+def test_pinvi_api_receives_the_telegram_admin_chat_id() -> None:
+    """PinVi 운영(Admin/CPO) 알림 chat id는 pinvi-api만 받고, 빈 값이 기본이다.
+
+    PinVi `deliver_admin_notification`은 시스템 봇 token이나 이 chat id가 비면 `skipped`로 끝낸다 — 빈 기본값(`:-`)은
+    배선 전(이름 없음 → 앱 기본 "")과 같은 꺼짐이고 기동을 막지 않는다. 값은 root `.env`가 정본이다.
+    """
+
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    name = "PINVI_TELEGRAM_ADMIN_CHAT_ID"
+    assert services[_PINVI_API_SERVICE]["environment"][name] == "${" + name + ":-}"
+    assert services[_PINVI_API_SERVICE]["environment"]["PINVI_TELEGRAM_BOT_TOKEN_DEFAULT"] == (
+        "${PINVI_TELEGRAM_BOT_TOKEN_DEFAULT:-}"
+    )
+    assert {
+        service_name
+        for service_name, service in services.items()
+        if name in (service.get("environment") or {})
+    } == {_PINVI_API_SERVICE}
+    env_example_lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert [line for line in env_example_lines if line.startswith(f"{name}=")] == [f"{name}="]
+
+
 def test_pinvi_api_reuses_the_map_service_token_for_transport() -> None:
     """PinVi ADR-076 / Map ADR-114 — pinvi-api는 Map API와 **같은** service token 변수를 필수로 받는다.
 
