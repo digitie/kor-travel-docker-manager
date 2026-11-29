@@ -1,3 +1,12 @@
+## 2026-11-29 — Map TourAPI 부가 서비스 스위치 배선(관광사진·고캠핑·두루누비, Map ADR-129)
+
+- 출처: Map ADR-129(관광사진 장소 이미지·고캠핑 캠핑장 place·두루누비 코스 route). Map code-server는 env_file 없이 environment
+  키만 받아 배선이 없으면 운영에서 서비스별로 끌 수 없었다(코드 기본값 — 켜짐·하루 900 — 으로만 돈다).
+- 변경: Map code-server(run worker)에 `KOR_TRAVEL_MAP_TOURAPI_{PHOTO_GALLERY,GOCAMPING,DURUNUBI}_ENABLED`(`:-true`, 빈 값은 bool
+  검증 실패)와 `…_DAILY_BUDGET`(`:-`, Map 기본 900) 6개. `.env.example` 6줄, 시험
+  `test_map_tourapi_extra_service_switches_reach_only_the_run_worker`, docker-management 7.4.
+- 적용: Manager 설치 → pinned 재구축으로 code-server 재생성. Map 쪽 PR이 배포되기 전에는 이 env를 읽는 코드가 없어 무해하다.
+
 ## 2026-11-29 — 이미지 라이선스 스위치 배선(공공누리 제2·4유형·미확인 국가유산 이미지)
 
 - 출처: PinVi #818(ADR-080, `PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED` — 제2·4유형 표시, 비상업 동안 true·상용화 시 false)과

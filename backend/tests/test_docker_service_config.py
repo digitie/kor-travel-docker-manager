@@ -784,6 +784,32 @@ def test_unverified_heritage_image_switches_default_on_and_reach_only_their_read
         assert [line for line in env_example_lines if line.startswith(f"{name}=")] == [f"{name}=true"], name
 
 
+def test_map_tourapi_extra_service_switches_reach_only_the_run_worker() -> None:
+    """TourAPI 부가 서비스 kill switch·하루 상한(Map ADR-129 — 관광사진·고캠핑·두루누비).
+
+    적재 asset만 읽으므로 run worker를 낳는 code-server에만 간다(Map API·UI·legacy webserver·daemon은 받지 않는다).
+    스위치는 Map 설정 기본값과 같은 ``true``가 compose 기본이다 — 빈 문자열은 pydantic bool 검증을 깨므로 ``:-true``여야
+    한다. 상한은 빈 기본(``:-``)이 Map 코드 기본값(900)이다.
+    """
+
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    env_example_lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    for service in ("PHOTO_GALLERY", "GOCAMPING", "DURUNUBI"):
+        for name, default, example in (
+            (f"KOR_TRAVEL_MAP_TOURAPI_{service}_ENABLED", "true", "true"),
+            (f"KOR_TRAVEL_MAP_TOURAPI_{service}_DAILY_BUDGET", "", ""),
+        ):
+            holders = {
+                service_name
+                for service_name, definition in services.items()
+                if name in (definition.get("environment") or {})
+            }
+            assert holders == set(_MAP_RUN_WORKER_SERVICES), name
+            for service_name in _MAP_RUN_WORKER_SERVICES:
+                assert services[service_name]["environment"][name] == "${" + name + ":-" + default + "}", name
+            assert [line for line in env_example_lines if line.startswith(f"{name}=")] == [f"{name}={example}"], name
+
+
 def test_map_weather_export_token_is_the_weather_admin_token_by_reference() -> None:
     """Map weather 상태 적재(Map ADR-114 2단계)의 token은 weather 자신의 `KOR_TRAVEL_WEATHER_ADMIN_TOKEN`을
     **참조로만** 받는다(새 비밀·리터럴 없음). run worker를 낳는 code-server에만 있고 Map API·UI·webserver·daemon에는
