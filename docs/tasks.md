@@ -1,3 +1,8 @@
+## 2026-11-29 — PinVi 운영 알림 chat id 배선
+
+- [x] compose pinvi-api `PINVI_TELEGRAM_ADMIN_CHAT_ID`(빈 기본), `.env.example`, 시험·문서.
+- [ ] **n150 적용(소유자)**: Manager 설치 → pinned 재구축으로 pinvi-api 재생성 → pinvi-api env에 이름이 있고 운영 알림 1건이 chat에 도착하는지 확인.
+
 ## 2026-11-29 — Common py 0.1.0.dev3 채택(공용 Dagster host 이미지)
 
 - [x] vendor wheel·잠금 해시·Dockerfile·provenance(`vendor/README.md`·`common-source.json`)·시험·host 이미지 tag `059c2c24e91e78ce`.

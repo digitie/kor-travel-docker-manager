@@ -2302,6 +2302,9 @@ services:
       PINVI_OAUTH_CALLBACK_BASE_URL: ${PINVI_OAUTH_CALLBACK_BASE_URL:-${PINVI_PUBLIC_API_URL:-http://127.0.0.1:12801}}
       # PinVi 시스템 Telegram 봇 token(apps/api telegram_notify). 비우면 시스템 봇 알림은 skip.
       PINVI_TELEGRAM_BOT_TOKEN_DEFAULT: ${PINVI_TELEGRAM_BOT_TOKEN_DEFAULT:-}
+      # PinVi 운영(Admin/CPO) 알림 chat id(apps/api `deliver_admin_notification` — 보안 incident 등). 위 시스템 봇 token과
+      # 둘 다 있어야 보낸다. 비우면 PinVi가 `skipped`로 끝내 알림이 꺼진다(이 배선 전과 같다). 비밀은 아니다. pinvi-api만 읽는다.
+      PINVI_TELEGRAM_ADMIN_CHAT_ID: ${PINVI_TELEGRAM_ADMIN_CHAT_ID:-}
       # 예약 알림 planner의 내부 경계(`/internal/telegram/plan`·`/plan/pending`, `X-Pinvi-Notification-Planner-Key`)를
       # 여는 공유 키 — `pinvi-dagster-code-server`가 같은 root `.env` 값을 받는다. 비우면 API는 그 경로를 404로 닫고
       # (PinVi `app/api/v1/telegram_planner.py`) 기동은 그대로다. 비밀이다 — 가림 규칙 `secret_scrub`의 `PLANNER_KEY`.

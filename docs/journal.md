@@ -1,3 +1,12 @@
+## 2026-11-29 — PinVi 운영 알림 chat id 배선(`PINVI_TELEGRAM_ADMIN_CHAT_ID`)
+
+- 출처: pinvi-api에 시스템 봇 token·planner 키만 있고 운영(Admin/CPO) 알림 chat id가 없어 PinVi `deliver_admin_notification`
+  (`apps/api/app/services/telegram_notify.py`, 설정 `pinvi_telegram_admin_chat_id` 기본 "")이 늘 `skipped`였다 — 운영 알림이 꺼져 있었다.
+- 변경: pinvi-api environment에 `PINVI_TELEGRAM_ADMIN_CHAT_ID: ${PINVI_TELEGRAM_ADMIN_CHAT_ID:-}`, `.env.example` 빈 자리,
+  `test_pinvi_api_receives_the_telegram_admin_chat_id`(pinvi-api만·빈 기본·예시 줄), docker-management 7.5a.
+- 빈 값: 앱 기본과 같은 ""라 `skipped`(배선 전과 같다), 기동을 막지 않는다. PinVi에서 이 이름을 읽는 곳은 apps/api뿐이다.
+- 적용: Manager 설치 → pinned 재구축으로 pinvi-api 재생성(apply-core-candidate는 실행 중 env를 보존해 새 이름이 안 들어간다, 7.5c와 같다).
+
 ## 2026-11-29 — Common py 0.1.0.dev3 채택(공용 Dagster host 이미지)
 
 - vendor wheel dev2(`f1faf56`) → dev3(`aefdc86`, prerelease `py-v0.1.0.dev3`, SHA256 `4b282edf…eb80`, SHA256SUMS·asset digest 일치).
