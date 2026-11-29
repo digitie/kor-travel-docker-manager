@@ -1,3 +1,10 @@
+## 2026-11-29 — 이미지 라이선스 스위치 배선
+
+- [x] compose pinvi-api `PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED`·`PINVI_UNVERIFIED_HERITAGE_IMAGES_ENABLED`, Map API·code-server
+  `KOR_TRAVEL_MAP_ALLOW_UNVERIFIED_HERITAGE_IMAGES`(모두 기본 true), `.env.example`, 시험·문서.
+- [ ] **정식 공개 전(소유자)**: 국가유산청 회신 전이면 root `.env`에 미확인 국가유산 이미지 스위치 둘(PinVi·Map)을 false → pinned 재구축.
+- [ ] **상용화 시(소유자)**: `PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED=false` → pinned 재구축.
+
 ## 2026-11-29 — PinVi 운영 알림 chat id 배선
 
 - [x] compose pinvi-api `PINVI_TELEGRAM_ADMIN_CHAT_ID`(빈 기본), `.env.example`, 시험·문서.

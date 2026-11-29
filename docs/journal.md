@@ -1,3 +1,15 @@
+## 2026-11-29 — 이미지 라이선스 스위치 배선(공공누리 제2·4유형·미확인 국가유산 이미지)
+
+- 출처: PinVi #818(ADR-080, `PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED` — 제2·4유형 표시, 비상업 동안 true·상용화 시 false)과
+  PinVi #822(ADR-081, `PINVI_UNVERIFIED_HERITAGE_IMAGES_ENABLED`)·Map `feat/heritage-images-unverified`(ADR-126 개정,
+  `KOR_TRAVEL_MAP_ALLOW_UNVERIFIED_HERITAGE_IMAGES`) — 미확인 국가유산 이미지, 내부 테스트 단계 한정(소유자 결정 2026-11-29).
+  pinvi-api·Map 서비스는 env_file 없이 environment 키만 받아 배선이 없으면 운영에서 끌 수 없었다.
+- 변경: pinvi-api에 PinVi 두 이름, Map API·code-server(run worker)에 Map 한 이름(같은 원천 변수) — 모두 `${…:-true}`(앱 기본값과
+  같다). `.env.example` 세 줄, 시험 `test_unverified_heritage_image_switches_default_on_and_reach_only_their_readers`와 pinvi 표면
+  시험의 제2·4유형 단언, docker-management 7.4.
+- 끄기: 상용화 시 `PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED=false`; 정식 공개 전(국가유산청 회신 전) PinVi·Map 미확인 이미지
+  스위치 둘을 함께 false. 적용은 pinned 재구축으로 해당 컨테이너 재생성(7.5c와 같다).
+
 ## 2026-11-29 — PinVi 운영 알림 chat id 배선(`PINVI_TELEGRAM_ADMIN_CHAT_ID`)
 
 - 출처: pinvi-api에 시스템 봇 token·planner 키만 있고 운영(Admin/CPO) 알림 chat id가 없어 PinVi `deliver_admin_notification`

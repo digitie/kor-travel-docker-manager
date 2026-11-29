@@ -868,6 +868,13 @@ API 외 service에 전달하지 않는다. service token은 Map API와, 같은 �
 `PINVI_KOR_TRAVEL_MAP_WEATHER_ENABLED`(PinVi #600)는 기본 `false`다 — Map weather 상태 적재(7.3d)가 채워진 뒤 켠다(같은 service token; true인데 token이 비면 PinVi가 기동을 거부한다).
 장소 상세 카드의 국립공원·보호지역 플래그 `PINVI_MAP_CONTAINING_AREAS_ENABLED`(Map `GET /v1/features/{id}/containing-areas`)는
 PinVi 앱 기본값이 `false`지만 compose 기본 `true`다(Map 국립공원 경계 운영 적재 뒤 소유자 결정, 2026-11-28; root `.env`의 `false`가 kill switch).
+이미지 라이선스 스위치 둘도 pinvi-api**에만** 간다(2026-11-29, 둘 다 compose 기본 `true` = PinVi 앱 기본값):
+`PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED`(PinVi ADR-080 — 공공누리 제2·4유형 표시, 비상업 서비스인 동안 켠다; **상용화 시
+`false`**)와 `PINVI_UNVERIFIED_HERITAGE_IMAGES_ENABLED`(PinVi ADR-081 — 공공누리 유형 미확인 국가유산 이미지, 내부 테스트 단계
+한정; **정식 공개 전(국가유산청 회신 전) `false`**). 뒤의 것은 Map 쪽 짝 `KOR_TRAVEL_MAP_ALLOW_UNVERIFIED_HERITAGE_IMAGES`
+(Map ADR-126 개정, compose 기본 `true`)와 함께 내린다 — 그 Map 스위치는 Map API(공개 상세에서 즉시 비움)와 code-server(run
+worker 적재)가 **같은 원천 변수**로 받는다(legacy-dagster의 옛 webserver·daemon은 받지 않는다). 적용은 pinned 재구축으로
+해당 컨테이너 재생성(7.5c와 같다).
 선택 재정의 `PINVI_KOR_TRAVEL_MAP_WEATHER_TIMEOUT_SECONDS`·`..._CONNECT_TIMEOUT_SECONDS`·`..._REQUEST_BUDGET_SECONDS`는
 compose 기본값 3·1·5초(PinVi 앱 기본값과 같음)로 늘 값이 들어간다. Map transport·weather 동시 호출 상한 `PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY`·`..._WEATHER_MAX_CONCURRENCY`는
 compose 기본값 16으로 늘 값이 들어간다 — PinVi 앱 기본값 2는 한 요청의 팬아웃(교통 12·날씨 8)보다 작다(Map 읽기 성능 계획
