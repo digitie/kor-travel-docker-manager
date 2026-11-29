@@ -51,7 +51,7 @@ def _arch(value: str) -> str:
     return _ARCH_ALIASES.get(value, value)
 
 
-#: 이 이미지의 Common(py 0.1.0.dev2) wrapper가 읽는 env와 허용값. 밖이면 wrapper가 종료 코드 2로 멈춰 컨테이너가
+#: 이 이미지의 Common(py 0.1.0.dev3, env 계약은 dev2와 같다) wrapper가 읽는 env와 허용값. 밖이면 wrapper가 종료 코드 2로 멈춰 컨테이너가
 #: 재시작만 반복한다 — plane을 다시 만들기 **전에** 같은 규칙으로 거부한다(적대 리뷰 B-2). 값은 비밀이 아니다.
 _COMMON_INT_ENV: Final = {
     "KOR_TRAVEL_DAGSTER_DAEMON_POOL_SIZE": (1, 10),

@@ -1,12 +1,15 @@
 {
-  "common": "f1faf56365854cefcc9e1f02f51c5b9c7e6a13ae",
-  "product": "f1faf56365854cefcc9e1f02f51c5b9c7e6a13ae",
-  "release": "py-v0.1.0.dev2",
+  "common": "aefdc8695aecc09fd73c97c083b00e6379681c07",
+  "product": "aefdc8695aecc09fd73c97c083b00e6379681c07",
+  "release": "py-v0.1.0.dev3",
+  "package_tree": "10aec3730cf1ac19af132424ab7da4d548d09dff",
+  "dagster_ops_product": "aefdc8695aecc09fd73c97c083b00e6379681c07",
   "pool_wait_outside_lock_product": "f1faf56365854cefcc9e1f02f51c5b9c7e6a13ae",
   "daemon_pool_product": "92d5cf16ad85c2b6cdd0140226066374ae345917",
   "native_submit_product": "89291f36d731ab906161b96757522e1cd833b4ef",
-  "wheel_sha256": "aa65a95efcd6e541903f3094947fe38f0fe1f1d521c6fdfde275809f8ca3b5c0",
-  "wheel_bytes": 83112,
+  "wheel_sha256": "4b282edf503bdb6aee128dde792cb841b3e88f78bbeb8310e4c7cf9aa287eb80",
+  "wheel_bytes": 86933,
+  "sdist_sha256": "fc39353ed301348f9aa77baf526e6f5d5ce50ce77d2c5e3337fa7aa519655618",
   "package_files": {
     "kortravelcommon/__init__.py": "5f044636451a4cad9874bc2563c0fc86d7509ef863adf2e41833ee6b8b134476",
     "kortravelcommon/_daemon_pool_plugin.py": "9db612e4dbc24c7bbf1cc91f7a5bb45299135391f41a06374f310fdcf826fba0",
@@ -18,6 +21,7 @@
     "kortravelcommon/daemon_pool.py": "475498d713414d0527f909d763126dd0fcf752ddddd58769284fadf3075ee8e0",
     "kortravelcommon/dagster.py": "6752aaf5a12391ccf78d0608722939b8abca37ecb54c25df4552807b702289d2",
     "kortravelcommon/dagster_health.py": "a0edc3dca6c78d2dce8a4bb22094aab6e9d5234384631b72b2902d574b253f1e",
+    "kortravelcommon/dagster_ops.py": "470300e75cc06e49fbf9a29101ad1463179d6d5ec6ae6024bfb94f7c78c14e04",
     "kortravelcommon/dagster_recovery.py": "c9b06b628c1dd9d428049cc56e6ff468c6ff2638c25f076bf0586ccc0dbc8844",
     "kortravelcommon/dagster_webserver.py": "26e06a56bcaaac12970ef26f69b03d078ba53d125113e673e786aa6059bf36d7",
     "kortravelcommon/deadline.py": "a89de9eb7f1a663f8fe59f2b8356fd5871a3aee1dcd1dd88ceb3791d613b7c9d",
@@ -30,9 +34,9 @@
     "kortravelcommon/scheduling.py": "ce492bfa4d474842fed451e2c3f647615e5d87f397a62a00f39df967b5b95ec0",
     "kortravelcommon/stall.py": "8895bc562853570fdd2f75e34580fb657043597fde4715cc860a5c244a4d0f51"
   },
-  "record_rows_checked": 26,
+  "record_rows_checked": 27,
   "rebuild_exit": 0,
-  "rebuild_sha256": "aa65a95efcd6e541903f3094947fe38f0fe1f1d521c6fdfde275809f8ca3b5c0",
-  "reproduction": "f1faf56 Git archive(packages/py/kor-travel-common)를 python:3.12-slim의 uv 0.11.21로 SOURCE_DATE_EPOCH=1795475640으로 재빌드한 wholewheel이 py-v0.1.0.dev2 prerelease 자산·SHA256SUMS와 byte 동일. package 21개 Git bytes 일치",
+  "rebuild_sha256": "4b282edf503bdb6aee128dde792cb841b3e88f78bbeb8310e4c7cf9aa287eb80",
+  "reproduction": "py-v0.1.0.dev3 prerelease sdist(내용 51개 파일이 aefdc86 Git archive packages/py/kor-travel-common과 byte 동일, PKG-INFO 제외)를 python:3.12-slim·python:3.13-slim의 uv 0.11.21(hatchling 1.33.0)로 `uv build --wheel`한 wholewheel이 release wheel 자산·SHA256SUMS와 byte 동일. Git archive에서 직접(또는 자체 sdist 경유) 빌드한 wheel(2738bbae…ea6f)은 package 22개 entry의 zip 파일 mode(0664 대 0644)만 다르고 이름·순서·시각·내용은 같다. package 22개 Git bytes 일치",
   "workspace_refresh_product": "29d6e7dacc49b9578822fe88d18205bafa238867"
 }
