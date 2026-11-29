@@ -2231,3 +2231,17 @@ sweep, 일별 보존)에 잡히거나 전역 5가 차면 슬롯이 빌 때까지
 
 슬롯을 늘려도 처리량이 늘지 않고 공용 PostgreSQL·CPU 경합만 커져, 목표였던 사전 구성 run이 오히려 모두 실패했다. 소유자 지시로
 `hosts.odroid`를 전역 5·weather 3으로 되돌린다. 사전 구성 대기는 슬롯이 아니라 weather 쪽(비용·실행 시각)에서 다시 다룬다.
+
+되돌림 적용(2026-11-28 16:34 KST, 소유자 `dagster-plane converge --confirm`) 뒤 11-30 08:16까지 읽기 전용으로 쟀다.
+daemon·webserver `dagster.yaml`은 max 5·weather 3, daemon 로그는 "Maximum is 5"다.
+
+| 항목 | 상향 중(12:34~16:34) | 되돌림 뒤(11-28 16:34~11-30 08:16) |
+| --- | --- | --- |
+| weather run 생성→시작 p50 / p75 | 282초 / 1,192초 | 140초 / 361초 |
+| transport run 생성→시작 p50 / p75 | 182초 / 345초 | 91초 / 165초 |
+| `weather_export_prebuild_job` | — | 76번 중 75번 성공(11-29 13:23 한 번 `statement_timeout`) |
+| `weather_export_maintenance_job` | — | 34번 중 28번 성공. 실패 6번은 모두 `retire:statement_timeout`(GC 단계는 매번 정상 삭제) |
+
+transport 대기는 상향 전(95초/175초) 수준으로 돌아왔고, weather p75는 상향 전 239초보다 아직 높다.
+정리 run의 `retire:statement_timeout`은 상향 전(11-28 09:55)에도 있었으므로 슬롯 수와 별개인 weather 쪽 과제다.
+되돌림 뒤 run 집계는 GraphQL 한 번 조회 상한 1,000건(약 1.6일분)이다.
