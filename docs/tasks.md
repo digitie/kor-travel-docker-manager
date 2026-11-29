@@ -24,10 +24,11 @@
 ## 2026-11-28 — odroid 공용 Dagster 용량 되돌림 6→5·weather 4→3(ADR-69 되돌림)
 
 - [x] `hosts.odroid` 값·주석과 공정성 시험 기대값을 5·3으로 되돌림(f60f594 revert), ADR-69 "되돌림" 실측 기록.
-- [ ] **odroid 적용(소유자)**: 이 PR이 든 Manager 설치 → `sudo -n ktdctl dagster-instance-config show --json`이 `max_concurrent_runs: 5` →
+- [x] **odroid 적용(소유자, 2026-11-28 16:34 KST)**: 이 PR이 든 Manager 설치 → `sudo -n ktdctl dagster-instance-config show --json`이 `max_concurrent_runs: 5` →
   `ktdctl dagster-plane converge --dry-run`(`would_recreate`, `images` 전부 `ready`) → `--confirm` → daemon의
   `/opt/dagster/dagster_home/dagster.yaml`이 max 5·weather 3, daemon 로그 "Maximum is 5".
-- [ ] 되돌린 뒤 weather 사전 구성·정리 run의 `statement_timeout`이 멈추는지, weather·transport 대기가 적용 전 수준으로 돌아오는지.
+- [x] 되돌린 뒤 관측(11-30 08:16까지): 사전 구성 76번 중 75번 성공, weather 대기 p50/p75 140초/361초·transport 91초/165초로
+  transport는 상향 전(95초/175초) 수준, weather p75는 상향 전 239초보다 아직 높다. 정리 run은 34번 중 6번 `retire:statement_timeout` — 상향 전에도 있던 weather 쪽 과제(ADR-69 "되돌림").
 
 ## 2026-11-28 — odroid 공용 Dagster 용량 전역 5→6·weather 3→4(ADR-69)
 
