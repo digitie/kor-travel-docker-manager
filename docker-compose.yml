@@ -1825,6 +1825,10 @@ services:
       KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}
       KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}
       KOR_TRAVEL_MAP_TRANSPORT_PRICE_HISTORY_ENABLED: ${KOR_TRAVEL_MAP_TRANSPORT_PRICE_HISTORY_ENABLED:-false}
+      # 공공누리 유형 미확인 국가유산 이미지(Map ADR-126 개정 2026-11-29 — 내부 테스트 단계 한정). API는 끄면 공개 상세에서
+      # 그 목록을 즉시 비운다. **정식 공개 전 false — 국가유산청 회신 전 미확인 이미지**다. code-server(적재)와 같은 값이어야
+      # 한다 — 둘 다 같은 원천 변수다. 기본값은 Map 설정 기본값(true)과 같다.
+      KOR_TRAVEL_MAP_ALLOW_UNVERIFIED_HERITAGE_IMAGES: ${KOR_TRAVEL_MAP_ALLOW_UNVERIFIED_HERITAGE_IMAGES:-true}
       KOR_TRAVEL_MAP_RUNTIME_DB_PREFLIGHT_REQUIRED: 'true'
       KOR_TRAVEL_MAP_OBJECT_STORE_ENDPOINT_URL: http://127.0.0.1:${RUSTFS_API_CONTAINER_PORT:-12101}
       KOR_TRAVEL_MAP_OBJECT_STORE_BUCKET: ${KRTOUR_MAP_RUSTFS_BUCKET:-krtour-map}
@@ -2003,6 +2007,10 @@ services:
       KOR_TRAVEL_MAP_VISITKOREA_DETAIL_IMAGE_DAILY_BUDGET: ${KOR_TRAVEL_MAP_VISITKOREA_DETAIL_IMAGE_DAILY_BUDGET:-}
       KOR_TRAVEL_MAP_VISITKOREA_DETAIL_PET_DAILY_BUDGET: ${KOR_TRAVEL_MAP_VISITKOREA_DETAIL_PET_DAILY_BUDGET:-}
       KOR_TRAVEL_MAP_VISITKOREA_DETAIL_ACCESSIBILITY_DAILY_BUDGET: ${KOR_TRAVEL_MAP_VISITKOREA_DETAIL_ACCESSIBILITY_DAILY_BUDGET:-}
+      # 공공누리 유형 미확인 국가유산 이미지(Map ADR-126 개정 — 내부 테스트 단계 한정). run worker(이 컨테이너의 자식)가
+      # 켜면 장소마다 이미지 목록을 1콜 더 받아 담고, 끄면 다음 적재가 저장값에서 지운다. **정식 공개 전 false — 국가유산청
+      # 회신 전 미확인 이미지**다. Map API와 같은 원천 변수·기본값(true, Map 설정 기본값).
+      KOR_TRAVEL_MAP_ALLOW_UNVERIFIED_HERITAGE_IMAGES: ${KOR_TRAVEL_MAP_ALLOW_UNVERIFIED_HERITAGE_IMAGES:-true}
       KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_BASE_URL: ${KOR_TRAVEL_MAP_DOCKER_GEO_BASE_URL:-http://192.168.1.13:12501}
       KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_BASE_URL:-http://127.0.0.1:12601}
       KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY: ${KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY:-}
@@ -2354,6 +2362,14 @@ services:
       # (kill switch) root `.env`에 `PINVI_MAP_CONTAINING_AREAS_ENABLED=false`. 위 Map service token을 그대로 쓰고 새 비밀은
       # 없다. pinvi-api만 읽는다(PinVi web·ETL은 이 이름을 모른다).
       PINVI_MAP_CONTAINING_AREAS_ENABLED: ${PINVI_MAP_CONTAINING_AREAS_ENABLED:-true}
+      # 공공누리 제2·4유형(상업적 이용금지) 이미지 표시(PinVi ADR-080, #818). PinVi가 비상업 서비스인 동안 켠다(소유자
+      # 결정 2026-11-29). **상용화 시 false** — root `.env`에 `PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED=false`면 그 유형
+      # 이미지만 숨는다. pinvi-api만 읽는다.
+      PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED: ${PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED:-true}
+      # 공공누리 유형 미확인 국가유산 이미지 표시(PinVi ADR-081, #822 — 내부 테스트 단계 한정, 소유자 결정 2026-11-29).
+      # **정식 공개 전 false — 국가유산청 회신 전 미확인 이미지**다. Map 쪽 짝 `KOR_TRAVEL_MAP_ALLOW_UNVERIFIED_HERITAGE_IMAGES`
+      # (Map API·code-server)와 함께 내린다. pinvi-api만 읽는다.
+      PINVI_UNVERIFIED_HERITAGE_IMAGES_ENABLED: ${PINVI_UNVERIFIED_HERITAGE_IMAGES_ENABLED:-true}
       # 공용 Dagster webserver(ADR-54, loopback 전용). admin_etl은 `repositoryOrError`·`runsOrError`를
       # `pinvi_dagster_location_name`(= `pinvi.etl.definitions`)으로 좁혀 부른다.
       PINVI_DAGSTER_BASE_URL: http://127.0.0.1:${KOR_TRAVEL_DAGSTER_WEBSERVER_PORT:-11002}

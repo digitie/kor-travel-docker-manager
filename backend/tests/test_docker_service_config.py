@@ -759,6 +759,31 @@ def test_transport_price_history_flag_is_map_api_only_and_off_by_default() -> No
     ]
 
 
+def test_unverified_heritage_image_switches_default_on_and_reach_only_their_readers() -> None:
+    """공공누리 유형 미확인 국가유산 이미지 스위치(Map ADR-126 개정·PinVi ADR-081, 내부 테스트 단계 한정).
+
+    Map 쪽은 API(공개 상세에서 즉시 비움)와 code-server(run worker 적재)가 **같은 원천 변수**를 읽어야 한다 — 갈라지면
+    적재와 표시가 어긋난다. legacy-dagster profile의 옛 webserver·daemon은 fetcher를 돌리지 않으므로 받지 않는다.
+    PinVi 쪽은 pinvi-api만 받는다. 셋 다 기본 true(앱 기본값과 같다)이고 root `.env`의 false가 정식 공개 전 off다.
+    """
+
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    env_example_lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    for name, readers in (
+        ("KOR_TRAVEL_MAP_ALLOW_UNVERIFIED_HERITAGE_IMAGES", {_MAP_API_SERVICE, *_MAP_RUN_WORKER_SERVICES}),
+        ("PINVI_UNVERIFIED_HERITAGE_IMAGES_ENABLED", {_PINVI_API_SERVICE}),
+    ):
+        holders = {
+            service_name
+            for service_name, service in services.items()
+            if name in (service.get("environment") or {})
+        }
+        assert holders == readers, name
+        for service_name in readers:
+            assert services[service_name]["environment"][name] == "${" + name + ":-true}", (name, service_name)
+        assert [line for line in env_example_lines if line.startswith(f"{name}=")] == [f"{name}=true"], name
+
+
 def test_map_weather_export_token_is_the_weather_admin_token_by_reference() -> None:
     """Map weather 상태 적재(Map ADR-114 2단계)의 token은 weather 자신의 `KOR_TRAVEL_WEATHER_ADMIN_TOKEN`을
     **참조로만** 받는다(새 비밀·리터럴 없음). run worker를 낳는 code-server에만 있고 Map API·UI·webserver·daemon에는
@@ -1165,6 +1190,16 @@ def test_pinvi_api_reuses_the_map_service_token_for_transport() -> None:
         for service_name, service in services.items()
         if "PINVI_MAP_CONTAINING_AREAS_ENABLED" in (service.get("environment") or {})
     } == {_PINVI_API_SERVICE}
+    # 공공누리 제2·4유형 이미지 표시(PinVi ADR-080, #818). 비상업 서비스인 동안 켠다(소유자 2026-11-29) — 앱 기본값과
+    # 같은 true이고 상용화 시 root `.env`의 false로 숨긴다. pinvi-api만 받는다.
+    assert pinvi_environment["PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED"] == (
+        "${PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED:-true}"
+    )
+    assert {
+        service_name
+        for service_name, service in services.items()
+        if "PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED" in (service.get("environment") or {})
+    } == {_PINVI_API_SERVICE}
     # 선택 재정의 timeout 셋 — 기본값은 PinVi 앱 기본값(3·1·5초)과 같고 빈 값이 되지 않는다(`:-`).
     for name, default in (
         ("PINVI_KOR_TRAVEL_MAP_WEATHER_TIMEOUT_SECONDS", "3"),
@@ -1187,6 +1222,9 @@ def test_pinvi_api_reuses_the_map_service_token_for_transport() -> None:
     assert "PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED=true" in env_example_lines
     assert [line for line in env_example_lines if line.startswith("PINVI_MAP_CONTAINING_AREAS_ENABLED=")] == [
         "PINVI_MAP_CONTAINING_AREAS_ENABLED=true"
+    ]
+    assert [line for line in env_example_lines if line.startswith("PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED=")] == [
+        "PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED=true"
     ]
     assert [line for line in env_example_lines if line.startswith("PINVI_KOR_TRAVEL_MAP_WEATHER_ENABLED=")] == [
         "PINVI_KOR_TRAVEL_MAP_WEATHER_ENABLED=false"
