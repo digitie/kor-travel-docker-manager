@@ -1,3 +1,13 @@
+## 2026-11-29 — Common py 0.1.0.dev3 채택(공용 Dagster host 이미지)
+
+- vendor wheel dev2(`f1faf56`) → dev3(`aefdc86`, prerelease `py-v0.1.0.dev3`, SHA256 `4b282edf…eb80`, SHA256SUMS·asset digest 일치).
+  변화는 새 모듈 `kortravelcommon.dagster_ops` 하나(기존 21개 package 파일·entrypoint·plugin·의존성 불변) — Map·PinVi code-server가
+  이미 잠근 Common과 host 이미지를 맞춘다.
+- 독립 재빌드: release sdist(내용이 Git archive와 byte 동일) → uv 0.11.21 wheel이 byte 동일. Git archive 직접 빌드는 zip 파일
+  mode(0664/0644)만 다르다. RECORD 27행·package 22개 Git bytes 대조.
+- 잠금 Common 한 줄, host 이미지 tag `fc52552976c61b10` → `059c2c24e91e78ce`. WSL amd64 빌드·설치본 버전·`dagster_ops` import·
+  `pip check` 확인. 적용(운반·converge)은 [daemon-pool-adoption.md](daemon-pool-adoption.md) "Common py 0.1.0.dev3 채택".
+
 ## 2026-11-28 — Dagster 서비스 상세 제어
 
 등록된 Dagster 코드 서버와 공용 데몬 상세 화면에 Common UI를 사용해 로그, 강제 종료, 재시작을 제공한다. 새 조작은 로컬 등록 서비스에만 허용하며 Manager의 운영 변경 잠금을 사용한다.

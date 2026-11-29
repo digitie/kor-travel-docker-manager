@@ -21,7 +21,7 @@ import yaml
 _ROOT = Path(__file__).resolve().parents[2]
 _IMAGE = _ROOT / "docker/dagster-host"
 _VENDOR = _IMAGE / "vendor"
-_WHEEL = _VENDOR / "kor_travel_common-0.1.0.dev2-py3-none-any.whl"
+_WHEEL = _VENDOR / "kor_travel_common-0.1.0.dev3-py3-none-any.whl"
 # PR511 d021의71개 runtime 버전·전체 해시 집합. 주석/행 순서는 설치 의미가 아니다.
 _PRIOR_RUNTIME_MAP_SHA = "1bce71dd6639cca0be56d6d6f22a0503d5c12e01201afd946bab10c26d855ce8"
 
@@ -30,9 +30,13 @@ def test_vendor_whole_record_source_and_official_metadata() -> None:
     proof = json.loads((_VENDOR / "common-source.json").read_text())
     assert hashlib.sha256(_WHEEL.read_bytes()).hexdigest() == proof["wheel_sha256"]
     assert _WHEEL.stat().st_size == proof["wheel_bytes"]
-    assert proof["common"] == "f1faf56365854cefcc9e1f02f51c5b9c7e6a13ae"
-    assert proof["release"] == "py-v0.1.0.dev2"
+    assert proof["common"] == "aefdc8695aecc09fd73c97c083b00e6379681c07"
+    assert proof["release"] == "py-v0.1.0.dev3"
     assert proof["product"] == proof["common"]
+    # dev3는 dev2(f1faf56)에 `kortravelcommon.dagster_ops` 하나만 더한다 — 기존 21개 package 파일은 byte 그대로다.
+    assert proof["dagster_ops_product"] == proof["common"]
+    assert "kortravelcommon/dagster_ops.py" in proof["package_files"]
+    assert len(proof["package_files"]) == 22
     with zipfile.ZipFile(_WHEEL) as wheel:
         names = wheel.namelist()
         assert len(names) == len(set(names))
@@ -41,7 +45,7 @@ def test_vendor_whole_record_source_and_official_metadata() -> None:
         assert package == set(proof["package_files"])
         for name, digest in proof["package_files"].items():
             assert hashlib.sha256(wheel.read(name)).hexdigest() == digest
-        info = "kor_travel_common-0.1.0.dev2.dist-info/"
+        info = "kor_travel_common-0.1.0.dev3.dist-info/"
         rows = list(csv.reader(io.StringIO(wheel.read(info + "RECORD").decode())))
         checked = 0
         for name, digest, size in rows:
@@ -54,7 +58,7 @@ def test_vendor_whole_record_source_and_official_metadata() -> None:
                 checked += 1
             else:
                 assert name == info + "RECORD" and size == ""
-        assert checked == proof["record_rows_checked"] == 26
+        assert checked == proof["record_rows_checked"] == 27
         parser = configparser.ConfigParser()
         parser.read_string(wheel.read(info + "entry_points.txt").decode())
         assert parser["console_scripts"]["kor-travel-dagster-daemon"] == (
@@ -81,8 +85,9 @@ sys.path.insert(0, sys.argv[1])
 import kortravelcommon
 import kortravelcommon.daemon_pool
 import kortravelcommon.dagster_webserver
+import kortravelcommon.dagster_ops  # dev3 실행 상태·제어 계약 — stdlib만 쓴다
 distribution = importlib.metadata.distribution("kor-travel-common")
-assert distribution.version == "0.1.0.dev2"
+assert distribution.version == "0.1.0.dev3"
 assert len([e for e in distribution.entry_points if e.name == "kor-travel-dagster-daemon"]) == 1
 assert len([e for e in distribution.entry_points if e.name == "kor-travel-dagster-webserver"]) == 1
 assert not any(n == "dagster" or n.startswith("dagster.") for n in sys.modules)
@@ -121,7 +126,7 @@ def test_only_common_is_added_to_the_prior_runtime_lock() -> None:
     requirements = _requirements((_IMAGE / "requirements.txt").read_text())
     common = requirements.pop("kor-travel-common")
     proof = json.loads((_VENDOR / "common-source.json").read_text())
-    assert common == {"version": "0.1.0.dev2", "hashes": [proof["wheel_sha256"]]}
+    assert common == {"version": "0.1.0.dev3", "hashes": [proof["wheel_sha256"]]}
     assert len(requirements) == 71
     encoded = json.dumps(requirements, sort_keys=True, separators=(",", ":")).encode()
     assert hashlib.sha256(encoded).hexdigest() == _PRIOR_RUNTIME_MAP_SHA

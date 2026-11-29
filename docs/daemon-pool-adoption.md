@@ -10,7 +10,7 @@ PR511 병합 뒤 이 PR의 base를 main으로 정산했다. 구현 검증과 운
 
 ## 정식 wheel과 고정 설치
 
-(2026-11-24 이후 현재 source는 아래 "Common py 0.1.0.dev2 채택" 절이다. 이 절은 그 전 이력이다.)
+(2026-11-29 이후 현재 source는 맨 아래 "Common py 0.1.0.dev3 채택" 절이다. 그 앞 "Common py 0.1.0.dev2 채택" 절과 이 절은 이력이다.)
 당시 source는 Common ff849ea8447c6d2cca1ffa653cfcbe2b2ffa6b32의 정식 wholewheel63,151B,
 SHA256 1abf0547a7b7fbe76284b69c375e83d953788b83a05fbd6720957a869f865b53이다.
 독립 archive 재빌드가 byte동일하며 package17개(Python16/py.typed1), RECORD nonself22행을 확인했다.
@@ -295,3 +295,27 @@ closed the connection unexpectedly`로 실패하고 두 번째부터 성공했�
 운영 접속 수·tick 지연·수집 신선도는 배포 뒤 관측이다.
 
 **빌드 위치.** 이 이미지는 운영 박스에서 빌드하지 않는다(ADR-67) — WSL에서 `scripts/dagster_host_image.py build`로 만들어 옮긴다.
+
+## Common py 0.1.0.dev3 채택(2026-11-29)
+
+vendor wheel을 Common `aefdc86`(py 0.1.0.dev3, GitHub prerelease `py-v0.1.0.dev3`, packageTree `10aec37`) 정식 wholewheel(86,933B,
+SHA256 `4b282edf…eb80`, release 자산 digest·SHA256SUMS와 같다)로 바꿨다. dev2(`f1faf56`) 대비 변화는 새 모듈
+`kortravelcommon.dagster_ops`(Common #95 — 실행 상태 조회·소유 확인 강제 취소·실패 실행 재실행·데몬 하트비트 파싱, stdlib만 import)
+하나다. 기존 package 21개 파일·console entrypoint 둘·SQLAlchemy plugin 둘·의존성 선언은 byte/선언 모두 그대로라 daemon·webserver
+wrapper와 pool env·pre-ping 동작, 접속 예산(위 절)은 바뀌지 않는다. 이 이미지의 서비스는 `dagster_ops`를 쓰지 않는다 — 같은 버전을
+code-server와 맞춰 두려는 채택이다(Map·PinVi main은 이미 `aefdc86`을 잠갔다).
+
+- 대조: RECORD nonself 27행 hash/size, package 22개가 `aefdc86` Git bytes와 같다. release sdist 내용 51개 파일(PKG-INFO 제외)도 Git
+  archive와 byte 동일하다.
+- 독립 재빌드: release sdist를 python:3.12-slim·3.13-slim의 uv 0.11.21(hatchling 1.33.0)로 `uv build --wheel`하면 byte 동일하다.
+  Git archive에서 직접(또는 자체 sdist 경유) 빌드하면 `2738bbae…ea6f`로, package 22개 entry의 zip 파일 mode(release 0664, 재빌드
+  0644)만 다르고 이름·순서·시각·내용·RECORD는 같다. 설치된 파일의 mode는 pip가 정한다.
+- 잠금: 기존 71개 runtime 잠금(버전·해시)은 그대로, Common 한 줄(버전·해시)과 Dockerfile의 wheel 이름만 바뀌었다. 5입력 내용 태그는
+  `fc52552976c61b10` → `059c2c24e91e78ce`.
+- WSL 빌드(amd64, `scripts/dagster_host_image.py build`): 내용 label `059c2c24e91e78ce`, 설치본 `kor-travel-common 0.1.0.dev3`·
+  `dagster 1.13.24`·`dagster-webserver 1.13.24`, `import kortravelcommon.dagster_ops` 성공, `pip check` 통과, entrypoint 둘·plugin 둘,
+  uid 10001. arm64(odroid)는 같은 명령 `--platform linux/arm64`로 따로 만든다.
+
+**적용 순서.** 이 PR이 든 Manager 설치 → WSL에서 host 이미지 빌드(n150 amd64·odroid arm64) → `load --ssh`로 각 호스트에 운반 →
+`ktdctl dagster-plane converge --dry-run`(`images` 전부 `ready`) → `--confirm`(n150은 pinned 재구축이 plane을 함께 수렴할 수도 있다).
+운반 전에 Manager만 설치하면 converge·재구축은 이미지가 없다며 바꾸기 전에 거부한다(ADR-67).
