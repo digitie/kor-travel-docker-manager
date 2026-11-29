@@ -875,6 +875,10 @@ PinVi 앱 기본값이 `false`지만 compose 기본 `true`다(Map 국립공원 �
 (Map ADR-126 개정, compose 기본 `true`)와 함께 내린다 — 그 Map 스위치는 Map API(공개 상세에서 즉시 비움)와 code-server(run
 worker 적재)가 **같은 원천 변수**로 받는다(legacy-dagster의 옛 webserver·daemon은 받지 않는다). 적용은 pinned 재구축으로
 해당 컨테이너 재생성(7.5c와 같다).
+Map TourAPI 부가 서비스(Map ADR-129 — 관광사진 장소 이미지·고캠핑 캠핑장·두루누비 코스)의 서비스별 kill switch
+`KOR_TRAVEL_MAP_TOURAPI_{PHOTO_GALLERY,GOCAMPING,DURUNUBI}_ENABLED`(compose 기본 `true` = Map 설정 기본값 — 빈 값은 bool 검증을
+깨므로 `:-true`)와 하루 호출 상한 `…_DAILY_BUDGET`(빈 기본 = Map 코드 기본 900)은 Map code-server(run worker)**에만** 간다.
+끄면 그 asset이 원천을 부르지 않고 실패로 멈춘다(저장값 그대로). 적용은 pinned 재구축으로 code-server 재생성(7.5c와 같다).
 선택 재정의 `PINVI_KOR_TRAVEL_MAP_WEATHER_TIMEOUT_SECONDS`·`..._CONNECT_TIMEOUT_SECONDS`·`..._REQUEST_BUDGET_SECONDS`는
 compose 기본값 3·1·5초(PinVi 앱 기본값과 같음)로 늘 값이 들어간다. Map transport·weather 동시 호출 상한 `PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY`·`..._WEATHER_MAX_CONCURRENCY`는
 compose 기본값 16으로 늘 값이 들어간다 — PinVi 앱 기본값 2는 한 요청의 팬아웃(교통 12·날씨 8)보다 작다(Map 읽기 성능 계획
