@@ -884,7 +884,7 @@ worker 적재)가 **같은 원천 변수**로 받는다(legacy-dagster의 옛 we
 영수증 확인·승인 → 승인 24시간 뒤부터 실제 파기(PinVi runbook `retention-execution.md` §4.1). **멈출 때는 두 값 모두 `false`** →
 재구축(기동 때 꺼져 있으면 살아 있는 승인이 무효가 된다). **백업 복원·DB 복제 전에는 `PINVI_RETENTION_EXECUTE_ENABLED=false`로
 내리고 재구축한다** — 복원한 DB의 승인 행으로 예약 파기가 다시 무장되지 않게.
-Map TourAPI 부가 서비스(Map ADR-129 — 관광사진 장소 이미지·고캠핑 캠핑장·두루누비 코스)의 서비스별 kill switch
+Map TourAPI 부가 서비스(Map ADR-130 — 관광사진 장소 이미지·고캠핑 캠핑장·두루누비 코스)의 서비스별 kill switch
 `KOR_TRAVEL_MAP_TOURAPI_{PHOTO_GALLERY,GOCAMPING,DURUNUBI}_ENABLED`(compose 기본 `true` = Map 설정 기본값 — 빈 값은 bool 검증을
 깨므로 `:-true`)와 하루 호출 상한 `…_DAILY_BUDGET`(빈 기본 = Map 코드 기본 900)은 Map code-server(run worker)**에만** 간다.
 끄면 그 asset이 원천을 부르지 않고 실패로 멈춘다(저장값 그대로). 적용은 pinned 재구축으로 code-server 재생성(7.5c와 같다).
@@ -917,6 +917,50 @@ trusted CIDR는 `127.0.0.1/32`·`::1/128` exact JSON으로 명시한다. 실제 
 - read token은 GET에만 사용한다. cancel token은 exact import-job cancel endpoint에만
   사용하며 schedule command, refresh policy, update request mutation은 같은 token으로도 403이어야
   한다.
+
+### 7.4a 2차 배포 운영 스위치 (Map ADR-130·131·132, PinVi ADR-082 — 2026-12-01)
+
+Map·PinVi 서비스는 env_file 없이 compose `environment` 키만 받는다. 그래서 아래 이름은 배선이 없으면 root `.env`로 끄거나
+바꿀 수 없다(코드 기본값으로만 돈다). 모두 비밀이 아니다 — 가림 규칙(`secret_scrub.SENSITIVE_KEY_PARTS`)에 걸리지 않으므로
+값을 출력해 확인해도 된다. Map·PinVi 설정은 모르는 env를 무시하므로(Map `extra="ignore"`) 그 기능이 든 이미지가 배포되기
+전에는 이 배선이 무해하다.
+
+| env | 받는 서비스 | compose 기본 | 끄면·바꾸면 | 정본 |
+|---|---|---|---|---|
+| `KOR_TRAVEL_MAP_WIKIPEDIA_ENABLED` | `kor-travel-map-api`·`kor-travel-map-dagster-code-server`(같은 원천 변수) | `true` | API: 공개 상세가 판정 표를 읽지 않고 즉시 `visitor_info_supplements=[]`. job `place_wikipedia_supplements`: 외부 호출 없이 판정 행을 전부 지운다(관리자 차단 목록은 남는다 — 다시 켜면 처음부터 판정) | Map ADR-131 §7 |
+| `KOR_TRAVEL_MAP_WIKIPEDIA_RUN_PLACE_BUDGET` | code-server | 빈 값 = Map 기본 1,000 | run 한 번이 새로 판정하는 장소 수 상한(1~100,000). 내부 테스트 단계 첫 run은 100~300 | Map runbook `wikipedia-supplements.md` §1 |
+| `PINVI_WIKIPEDIA_ENABLED` | `pinvi-api` | `true` | PinVi 상세 카드의 `introduction_supplements=[]` — PinVi에서만 숨긴다(Map을 끄면 PinVi에도 오지 않는다) | PinVi ADR-082 |
+| `KOR_TRAVEL_MAP_TOURAPI_PHOTO_GALLERY_PUBLIC_ENABLED` | `kor-travel-map-api` | `true` | 공개 상세에서 관광사진 갤러리 이미지를 즉시 뺀다(저장 표·관리자 화면은 그대로). 적재는 `…_PHOTO_GALLERY_ENABLED`(code-server)가 따로 끈다 | Map ADR-130 결정 8 |
+| `KOR_TRAVEL_MAP_STANDARD_CITY_PARKS_ENABLED` ⚠️ | code-server | `true` | `feature_place_standard_city_parks`가 원천을 받기 전에 재시도 없이 실패로 멈춘다(기존 Feature는 은퇴하지 않고 남는다) | Map ADR-132 결정 10 |
+| `KOR_TRAVEL_MAP_STANDARD_RURAL_EXPERIENCE_VILLAGES_ENABLED` ⚠️ | code-server | `true` | `feature_place_standard_rural_experience_villages` — 위와 같다 | Map ADR-132 결정 10 |
+| `KOR_TRAVEL_MAP_STANDARD_RETIRE_MAX_ABSENT_RATIO` ⚠️ | code-server | 빈 값 = Map 기본 0.10 | 두 표준데이터 적재의 은퇴 가드 상한(0~1, 1.0이면 가드를 끈다). 원천이 정말 줄었음을 확인한 run 한 번만 올리고 되돌린다 | Map ADR-132 |
+
+⚠️ 표준데이터 세 이름은 Map `feat/standard-data-files`(#1588)가 머지되기 전의 이름이다. 머지 때 바뀌면 compose·`.env.example`·
+이 표·시험을 함께 고친다.
+
+- **기본값 형식.** 스위치는 앱 기본값과 같은 `${…:-true}`다(빈 값은 bool 검증을 깬다). 숫자는 빈 기본 `${…:-}`다 — Map 설정이
+  `env_ignore_empty`라 비면 Map 코드 기본값을 쓴다. 숫자를 compose에 적으면 Map 기본값과 두 정본이 된다(7.3d weather timeout과 같은 규칙).
+- **배선하지 않은 위키백과 조정값.** `KOR_TRAVEL_MAP_WIKIPEDIA_{UNMATCHED_RECHECK_DAYS,REQUEST_INTERVAL_SECONDS,REVISION_SETTLE_HOURS,USER_AGENT}`는
+  Map 코드 기본값(180일·0.5초·48시간·`kor-travel-map/<판> (+공개 저장소 URL)`)이 운영값이다. 호출 간격은 Map이 Wikimedia Robot
+  policy를 스스로 지키고(직렬·하한 0.2초·느린 응답 뒤 5초·`Retry-After`가 15분을 넘으면 run 정지), 재판정 주기·안정 시간은 정책값이라
+  schedule을 켤 때 Map ADR-131을 개정하며 정한다. User-Agent에는 이메일을 넣을 수 없다(Map 검증이 거부). Map ADR-131 §7도 "ENABLED
+  밖은 기본값이면 배선하지 않아도 된다"고 적는다. 바꿀 일이 생기면 그때 배선한다. 결박: `test_unwired_wikipedia_knobs_and_the_retired_pet_budget_reach_no_service`.
+- **반려동물 예산 제거.** Map이 `detailPetTour2`를 쓰지 않게 되어(Map ADR-126 개정 2026-11-30)
+  `KOR_TRAVEL_MAP_VISITKOREA_DETAIL_PET_DAILY_BUDGET`을 compose·`.env.example`에서 지웠다. root `.env`에 남은 줄은 어느 컨테이너로도
+  가지 않으니 지워도 된다.
+
+**켜고 끄는 절차**(바꾸는 것도 같다):
+
+1. root `.env`에서 값을 고친다. Map 위키백과 kill switch는 Map API·code-server가 같은 변수 한 줄을 읽으므로 둘이 갈라질 수 없다.
+2. 이 배선이 든 Manager가 설치돼 있는지 본다(`pin verify`).
+3. **`run-pinned-rebuild-once`로 재구축한다**(7.7) — compose에서 컨테이너를 다시 만드는 경로라 root `.env` 값이 들어간다. 같은
+   pair면 빌드·migration 없이 수렴만 하며 env가 바뀐 컨테이너만 다시 만든다.
+   ⚠️ **`service-release apply-core-candidate map|pinvi`는 쓰지 않는다** — 실행 중 컨테이너의 env를 보존하고 revision만 바꾸므로
+   root `.env`의 새 값이 들어가지 않는다(7.5a와 같은 이유).
+4. 확인: 해당 컨테이너에서 `printenv <이름>`(비밀 아님). 위키백과를 껐으면 Map 공개 상세의 `visitor_info_supplements`가 빈 목록인지
+   보고, Dagster에서 `place_wikipedia_supplements`를 한 번 돌려 판정 행을 지운다(`purged` — Map runbook `wikipedia-supplements.md` §4).
+   표준데이터를 껐으면 다음 적재 run이 "적재가 꺼져 있다" 실패로 멈추는 것이 정상이다 — 그 schedule·sensor를 함께 멈출지는
+   Map 운영 판단이다. 은퇴 가드 상한을 올린 run이 끝나면 값을 비우고 다시 재구축한다.
 
 ### 7.5 T-VN-40 PinVi canonical snapshot principal
 
