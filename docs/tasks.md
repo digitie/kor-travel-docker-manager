@@ -1,3 +1,11 @@
+## 2026-11-30 — PinVi 개인정보 보존기한 파기 스위치 배선(PinVi ADR-083)
+
+- [x] compose pinvi-api `PINVI_RETENTION_EXECUTE_ENABLED`·`PINVI_RETENTION_AUTO_EXECUTE_ENABLED`, pinvi-dagster-code-server
+  `PINVI_RETENTION_AUTO_EXECUTE_ENABLED`(모두 기본 false), `.env.example`, 시험·문서.
+- [ ] **켤 때(소유자)**: root `.env`에 둘 다 true → pinned 재구축 → 다음 날 PinVi `/admin/retention` 예약 dry-run 승인.
+- [ ] 후속: off-box 백업 rsync에 삭제가 없어 원격 PinVi 사본이 누적된다 — 30일 정리(PinVi ADR-083 백업 30일).
+- [ ] 후속: n150 crontab의 `run-standalone-backup.sh pinvi 7` 실측 확인(문서 값과 같은지).
+
 ## 2026-11-29 — 이미지 라이선스 스위치 배선
 
 - [x] compose pinvi-api `PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED`·`PINVI_UNVERIFIED_HERITAGE_IMAGES_ENABLED`, Map API·code-server
