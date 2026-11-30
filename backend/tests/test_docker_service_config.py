@@ -45,6 +45,7 @@ from kor_travel_docker_manager.services.registry import (
     MANAGED_CONTAINERS,
     external_project_for_container,
 )
+from kor_travel_docker_manager.services.secret_scrub import is_sensitive_key
 from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -785,7 +786,7 @@ def test_unverified_heritage_image_switches_default_on_and_reach_only_their_read
 
 
 def test_map_tourapi_extra_service_switches_reach_only_the_run_worker() -> None:
-    """TourAPI 부가 서비스 kill switch·하루 상한(Map ADR-129 — 관광사진·고캠핑·두루누비).
+    """TourAPI 부가 서비스 kill switch·하루 상한(Map ADR-130 — 관광사진·고캠핑·두루누비).
 
     적재 asset만 읽으므로 run worker를 낳는 code-server에만 간다(Map API·UI·legacy webserver·daemon은 받지 않는다).
     스위치는 Map 설정 기본값과 같은 ``true``가 compose 기본이다 — 빈 문자열은 pydantic bool 검증을 깨므로 ``:-true``여야
@@ -808,6 +809,71 @@ def test_map_tourapi_extra_service_switches_reach_only_the_run_worker() -> None:
             for service_name in _MAP_RUN_WORKER_SERVICES:
                 assert services[service_name]["environment"][name] == "${" + name + ":-" + default + "}", name
             assert [line for line in env_example_lines if line.startswith(f"{name}=")] == [f"{name}={example}"], name
+
+
+def test_phase2_content_switches_reach_only_their_readers() -> None:
+    """2차 배포 운영 스위치(Map ADR-130·131·132, PinVi ADR-082)는 읽는 서비스에만 간다.
+
+    - 위키백과 kill switch는 Map API(공개 상세 즉시 비움)와 code-server(run worker — job이 판정 행을 지운다)가 **같은 원천
+      변수**로 받는다. 갈라지면 적재와 표시가 어긋난다. run 예산은 job만 읽는다.
+    - 관광사진 공개 노출 kill switch는 읽기 경로라 Map API에만, 표준데이터 kill switch·은퇴 가드 상한은 적재 asset이라
+      code-server에만 간다. PinVi 쪽 위키백과 스위치는 pinvi-api만 받는다.
+    - 스위치는 앱 기본값과 같은 ``:-true``(빈 값은 bool 검증을 깬다), 숫자는 빈 기본 ``:-``다 — Map 설정이
+      ``env_ignore_empty``라 비면 Map 코드 기본값을 쓴다(숫자를 여기 적으면 Map 기본값과 두 정본이 된다).
+    - legacy-dagster의 옛 webserver·daemon과 UI는 어느 것도 받지 않는다. 어느 이름도 비밀 가림 규칙에 걸리지 않는다.
+    """
+
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    env_example_lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    map_api_and_worker = {_MAP_API_SERVICE, *_MAP_RUN_WORKER_SERVICES}
+    worker_only = set(_MAP_RUN_WORKER_SERVICES)
+    for name, readers, default in (
+        ("KOR_TRAVEL_MAP_WIKIPEDIA_ENABLED", map_api_and_worker, "true"),
+        ("KOR_TRAVEL_MAP_WIKIPEDIA_RUN_PLACE_BUDGET", worker_only, ""),
+        ("KOR_TRAVEL_MAP_TOURAPI_PHOTO_GALLERY_PUBLIC_ENABLED", {_MAP_API_SERVICE}, "true"),
+        ("KOR_TRAVEL_MAP_STANDARD_CITY_PARKS_ENABLED", worker_only, "true"),
+        ("KOR_TRAVEL_MAP_STANDARD_RURAL_EXPERIENCE_VILLAGES_ENABLED", worker_only, "true"),
+        ("KOR_TRAVEL_MAP_STANDARD_RETIRE_MAX_ABSENT_RATIO", worker_only, ""),
+        ("PINVI_WIKIPEDIA_ENABLED", {_PINVI_API_SERVICE}, "true"),
+    ):
+        holders = {
+            service_name
+            for service_name, service in services.items()
+            if name in (service.get("environment") or {})
+        }
+        assert holders == readers, name
+        for service_name in readers:
+            assert services[service_name]["environment"][name] == "${" + name + ":-" + default + "}", (
+                name,
+                service_name,
+            )
+        assert [line for line in env_example_lines if line.startswith(f"{name}=")] == [f"{name}={default}"], name
+        assert not is_sensitive_key(name), name
+
+
+def test_unwired_wikipedia_knobs_and_the_retired_pet_budget_reach_no_service() -> None:
+    """Map 코드 기본값이 운영값인 위키백과 조정값 넷과, Map이 쓰지 않는 반려동물 예산은 어느 서비스에도 가지 않는다.
+
+    호출 간격(Wikimedia Robot policy 하한 0.2초, Map이 느린 응답 뒤 5초·Retry-After를 스스로 지킨다)·미매칭 재판정 주기·개정판
+    안정 시간(정책값)·User-Agent(판·공개 저장소 URL, 이메일 금지)는 운영에서 바꿀 이유가 없다 — 바꿀 때는 Map ADR-131을 먼저
+    개정한다. 반려동물(`detailPetTour2`)은 Map ADR-126 개정(2026-11-30)으로 서비스째 빠졌다.
+    """
+
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    env_example = (_ROOT / ".env.example").read_text(encoding="utf-8")
+    for name in (
+        "KOR_TRAVEL_MAP_WIKIPEDIA_UNMATCHED_RECHECK_DAYS",
+        "KOR_TRAVEL_MAP_WIKIPEDIA_REQUEST_INTERVAL_SECONDS",
+        "KOR_TRAVEL_MAP_WIKIPEDIA_REVISION_SETTLE_HOURS",
+        "KOR_TRAVEL_MAP_WIKIPEDIA_USER_AGENT",
+        "KOR_TRAVEL_MAP_VISITKOREA_DETAIL_PET_DAILY_BUDGET",
+    ):
+        assert not [
+            service_name
+            for service_name, service in services.items()
+            if name in (service.get("environment") or {})
+        ], name
+        assert f"{name}=" not in env_example, name
 
 
 def test_pinvi_retention_switches_default_off_and_reach_only_their_readers() -> None:

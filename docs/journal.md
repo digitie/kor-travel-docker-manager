@@ -1,3 +1,22 @@
+## 2026-12-01 — 2차 배포 운영 스위치 배선(위키백과·관광사진 공개 노출·표준데이터, Map ADR-130·131·132·PinVi ADR-082)
+
+- 출처: Map #1587(위키백과 보조 안내, ADR-131, 머지됨)·#1584(`feat/tourapi-extra-services`, 관광사진 읽기 kill switch, ADR-130
+  결정 8)·#1588(`feat/standard-data-files`, 도시공원·체험마을, ADR-132)과 PinVi #823(ADR-082, 머지됨). 서비스는 env_file 없이
+  environment 키만 받아 배선이 없으면 운영에서 끌 수 없었다.
+- 변경: Map API·code-server `KOR_TRAVEL_MAP_WIKIPEDIA_ENABLED`(같은 원천 변수, `:-true`), code-server
+  `KOR_TRAVEL_MAP_WIKIPEDIA_RUN_PLACE_BUDGET`(`:-` = Map 기본 1,000; 첫 run은 root `.env`에서 100~300), Map API
+  `KOR_TRAVEL_MAP_TOURAPI_PHOTO_GALLERY_PUBLIC_ENABLED`(`:-true`), code-server `KOR_TRAVEL_MAP_STANDARD_{CITY_PARKS,RURAL_EXPERIENCE_VILLAGES}_ENABLED`
+  (`:-true`)·`KOR_TRAVEL_MAP_STANDARD_RETIRE_MAX_ABSENT_RATIO`(`:-` = Map 기본 0.10), pinvi-api `PINVI_WIKIPEDIA_ENABLED`(`:-true`).
+  위키백과 조정값 넷(재판정 주기·호출 간격·안정 시간·User-Agent)은 Map 기본값이 운영값이라 배선하지 않았다(근거는
+  docker-management 7.4a). Map이 쓰지 않게 된 `KOR_TRAVEL_MAP_VISITKOREA_DETAIL_PET_DAILY_BUDGET` 삭제, TourAPI 부가 서비스 주석의
+  "Map ADR-129"를 "Map ADR-130"으로 정정. 시험 `test_phase2_content_switches_reach_only_their_readers`(받는 서비스·기본값·
+  `.env.example`·가림 규칙 비해당)와 `test_unwired_wikipedia_knobs_and_the_retired_pet_budget_reach_no_service`, docker-management 7.4a(표·절차).
+- 숫자 기본값: 빈 기본 `:-`로 두었다(Map `env_ignore_empty` — 숫자를 compose에 적으면 Map 기본값과 두 정본, 7.3d와 같은 규칙).
+- 표준데이터 세 이름·기본값은 Map #1588 head `ffa7cf3c`에서 확정됐다. Dagster 적재 asset만 읽고 Map API는 읽지 않아
+  code-server에만 배선했다.
+- 적용: 해당 Map·PinVi 이미지와 함께 `run-pinned-rebuild-once`(apply-core-candidate는 실행 중 env를 보존해 새 값이 안 들어간다).
+  모르는 env는 Map·PinVi가 무시하므로 기능이 든 이미지보다 먼저 배포돼도 무해하다.
+
 ## 2026-11-30 — PinVi 개인정보 보존기한 파기 스위치 배선(PinVi ADR-083, #826)
 
 - 출처: PinVi #826(적대 리뷰 — 되돌릴 수 없는 삭제의 kill switch가 운영 compose에 배선되지 않으면 env로 끌 수 없다).
