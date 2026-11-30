@@ -876,11 +876,14 @@ PinVi 앱 기본값이 `false`지만 compose 기본 `true`다(Map 국립공원 �
 worker 적재)가 **같은 원천 변수**로 받는다(legacy-dagster의 옛 webserver·daemon은 받지 않는다). 적용은 pinned 재구축으로
 해당 컨테이너 재생성(7.5c와 같다).
 개인정보 보존기한 파기 스위치 둘(PinVi ADR-083, #826)은 **compose 기본 `false`**다(= PinVi 앱 기본값 — 되돌릴 수 없는 삭제라
-배포로 켜지 않는다). `PINVI_RETENTION_EXECUTE_ENABLED`(관리자·예약 실행 공통 kill switch)는 pinvi-api에만,
-`PINVI_RETENTION_AUTO_EXECUTE_ENABLED`(매일 KST 04:45 예약 실행)는 pinvi-api와 pinvi-dagster-code-server(KST 05:30
-`pinvi_pii_retention`이 예약 영수증 2일 멈춤을 알린다)가 같은 원천 변수로 받는다. 켜는 순서: root `.env`에 둘 다 `true` →
-pinned 재구축 → 다음 날 PinVi `/admin/retention`의 예약 dry-run 영수증 확인·승인 → 승인 24시간 뒤부터 실제 파기(PinVi runbook
-`retention-execution.md` §4.1). 멈출 때는 `PINVI_RETENTION_EXECUTE_ENABLED=false` → 재구축.
+배포로 켜지 않는다). `PINVI_RETENTION_EXECUTE_ENABLED`(관리자·예약 실행 공통 kill switch)와
+`PINVI_RETENTION_AUTO_EXECUTE_ENABLED`(매일 KST 04:45 예약 실행)는 둘 다 pinvi-api와 pinvi-dagster-code-server(KST 05:30
+`pinvi_pii_retention`이 두 값이 모두 켜지고 승인이 유효할 때만 예약 영수증 실패·2일 멈춤을 알린다)가 같은 원천 변수로 받는다.
+켜는 순서: root `.env`에 둘 다 `true` → **`run-pinned-rebuild-once`로** 재구축(`apply-core-candidate pinvi`는 후보 env를 새로
+만들어 root `.env` 값을 보존하지 않는다) → 04:45 뒤면 약 10분 뒤, 아니면 그날 04:45 뒤 PinVi `/admin/retention`의 예약 dry-run
+영수증 확인·승인 → 승인 24시간 뒤부터 실제 파기(PinVi runbook `retention-execution.md` §4.1). **멈출 때는 두 값 모두 `false`** →
+재구축(기동 때 꺼져 있으면 살아 있는 승인이 무효가 된다). **백업 복원·DB 복제 전에는 `PINVI_RETENTION_EXECUTE_ENABLED=false`로
+내리고 재구축한다** — 복원한 DB의 승인 행으로 예약 파기가 다시 무장되지 않게.
 Map TourAPI 부가 서비스(Map ADR-129 — 관광사진 장소 이미지·고캠핑 캠핑장·두루누비 코스)의 서비스별 kill switch
 `KOR_TRAVEL_MAP_TOURAPI_{PHOTO_GALLERY,GOCAMPING,DURUNUBI}_ENABLED`(compose 기본 `true` = Map 설정 기본값 — 빈 값은 bool 검증을
 깨므로 `:-true`)와 하루 호출 상한 `…_DAILY_BUDGET`(빈 기본 = Map 코드 기본 900)은 Map code-server(run worker)**에만** 간다.

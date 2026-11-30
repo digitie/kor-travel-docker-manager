@@ -813,14 +813,14 @@ def test_map_tourapi_extra_service_switches_reach_only_the_run_worker() -> None:
 def test_pinvi_retention_switches_default_off_and_reach_only_their_readers() -> None:
     """개인정보 보존기한 파기 스위치(PinVi ADR-083, #826). 되돌릴 수 없는 삭제라 둘 다 기본 false(앱 기본값과 같다).
 
-    kill switch(`PINVI_RETENTION_EXECUTE_ENABLED`)는 pinvi-api만, 예약 실행(`PINVI_RETENTION_AUTO_EXECUTE_ENABLED`)은
-    pinvi-api(worker)와 pinvi-dagster-code-server(예약 영수증 멈춤 감시 — run worker가 그 자식)가 같은 원천 변수로 받는다.
+    두 값 모두 pinvi-api(worker)와 pinvi-dagster-code-server(예약 영수증 실패·멈춤 판정 — 두 값이 모두 켜지고 승인이 유효할
+    때만 판정한다, run worker가 그 자식)가 같은 원천 변수로 받는다.
     """
 
     services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
     env_example_lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
     for name, readers in (
-        ("PINVI_RETENTION_EXECUTE_ENABLED", {_PINVI_API_SERVICE}),
+        ("PINVI_RETENTION_EXECUTE_ENABLED", {_PINVI_API_SERVICE, "pinvi-dagster-code-server"}),
         ("PINVI_RETENTION_AUTO_EXECUTE_ENABLED", {_PINVI_API_SERVICE, "pinvi-dagster-code-server"}),
     ):
         holders = {
