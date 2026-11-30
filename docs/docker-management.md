@@ -931,12 +931,12 @@ Map·PinVi 서비스는 env_file 없이 compose `environment` 키만 받는다. 
 | `KOR_TRAVEL_MAP_WIKIPEDIA_RUN_PLACE_BUDGET` | code-server | 빈 값 = Map 기본 1,000 | run 한 번이 새로 판정하는 장소 수 상한(1~100,000). 내부 테스트 단계 첫 run은 100~300 | Map runbook `wikipedia-supplements.md` §1 |
 | `PINVI_WIKIPEDIA_ENABLED` | `pinvi-api` | `true` | PinVi 상세 카드의 `introduction_supplements=[]` — PinVi에서만 숨긴다(Map을 끄면 PinVi에도 오지 않는다) | PinVi ADR-082 |
 | `KOR_TRAVEL_MAP_TOURAPI_PHOTO_GALLERY_PUBLIC_ENABLED` | `kor-travel-map-api` | `true` | 공개 상세에서 관광사진 갤러리 이미지를 즉시 뺀다(저장 표·관리자 화면은 그대로). 적재는 `…_PHOTO_GALLERY_ENABLED`(code-server)가 따로 끈다 | Map ADR-130 결정 8 |
-| `KOR_TRAVEL_MAP_STANDARD_CITY_PARKS_ENABLED` ⚠️ | code-server | `true` | `feature_place_standard_city_parks`가 원천을 받기 전에 재시도 없이 실패로 멈춘다(기존 Feature는 은퇴하지 않고 남는다) | Map ADR-132 결정 10 |
-| `KOR_TRAVEL_MAP_STANDARD_RURAL_EXPERIENCE_VILLAGES_ENABLED` ⚠️ | code-server | `true` | `feature_place_standard_rural_experience_villages` — 위와 같다 | Map ADR-132 결정 10 |
-| `KOR_TRAVEL_MAP_STANDARD_RETIRE_MAX_ABSENT_RATIO` ⚠️ | code-server | 빈 값 = Map 기본 0.10 | 두 표준데이터 적재의 은퇴 가드 상한(0~1, 1.0이면 가드를 끈다). 원천이 정말 줄었음을 확인한 run 한 번만 올리고 되돌린다 | Map ADR-132 |
+| `KOR_TRAVEL_MAP_STANDARD_CITY_PARKS_ENABLED` | code-server | `true` | `feature_place_standard_city_parks`가 원천을 받기 전에 재시도 없이 실패로 멈춘다(기존 Feature는 은퇴하지 않고 남는다) | Map ADR-132 결정 10 |
+| `KOR_TRAVEL_MAP_STANDARD_RURAL_EXPERIENCE_VILLAGES_ENABLED` | code-server | `true` | `feature_place_standard_rural_experience_villages` — 위와 같다 | Map ADR-132 결정 10 |
+| `KOR_TRAVEL_MAP_STANDARD_RETIRE_MAX_ABSENT_RATIO` | code-server | 빈 값 = Map 기본 0.10 | 두 표준데이터 적재의 은퇴 가드 상한(0~1, 1.0이면 가드를 끈다). 원천이 정말 줄었음을 확인한 run 한 번만 올리고 되돌린다 | Map ADR-132 |
 
-⚠️ 표준데이터 세 이름은 Map `feat/standard-data-files`(#1588)가 머지되기 전의 이름이다. 머지 때 바뀌면 compose·`.env.example`·
-이 표·시험을 함께 고친다.
+표준데이터 세 이름과 기본값은 Map #1588(`feat/standard-data-files`, head `ffa7cf3c`)에서 확정됐다. 셋 다 Dagster 적재
+asset(`kortravelmap.dagster.assets`)만 읽고 Map API는 읽지 않으므로 code-server에만 간다.
 
 - **기본값 형식.** 스위치는 앱 기본값과 같은 `${…:-true}`다(빈 값은 bool 검증을 깬다). 숫자는 빈 기본 `${…:-}`다 — Map 설정이
   `env_ignore_empty`라 비면 Map 코드 기본값을 쓴다. 숫자를 compose에 적으면 Map 기본값과 두 정본이 된다(7.3d weather timeout과 같은 규칙).

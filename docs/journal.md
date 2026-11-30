@@ -12,7 +12,8 @@
   "Map ADR-129"를 "Map ADR-130"으로 정정. 시험 `test_phase2_content_switches_reach_only_their_readers`(받는 서비스·기본값·
   `.env.example`·가림 규칙 비해당)와 `test_unwired_wikipedia_knobs_and_the_retired_pet_budget_reach_no_service`, docker-management 7.4a(표·절차).
 - 숫자 기본값: 빈 기본 `:-`로 두었다(Map `env_ignore_empty` — 숫자를 compose에 적으면 Map 기본값과 두 정본, 7.3d와 같은 규칙).
-- 확정 필요: 표준데이터 세 이름은 Map #1588 머지 전 이름이다 — 바뀌면 함께 고친다.
+- 표준데이터 세 이름·기본값은 Map #1588 head `ffa7cf3c`에서 확정됐다. Dagster 적재 asset만 읽고 Map API는 읽지 않아
+  code-server에만 배선했다.
 - 적용: 해당 Map·PinVi 이미지와 함께 `run-pinned-rebuild-once`(apply-core-candidate는 실행 중 env를 보존해 새 값이 안 들어간다).
   모르는 env는 Map·PinVi가 무시하므로 기능이 든 이미지보다 먼저 배포돼도 무해하다.
 

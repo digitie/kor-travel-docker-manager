@@ -3,8 +3,7 @@
 - [x] compose Map API·code-server `KOR_TRAVEL_MAP_WIKIPEDIA_ENABLED`, code-server `…_WIKIPEDIA_RUN_PLACE_BUDGET`·표준데이터
   kill switch 둘·은퇴 가드 상한, Map API `KOR_TRAVEL_MAP_TOURAPI_PHOTO_GALLERY_PUBLIC_ENABLED`, pinvi-api `PINVI_WIKIPEDIA_ENABLED`,
   반려동물 예산 삭제·ADR-130 주석 정정, `.env.example`, 시험·docker-management 7.4a.
-- [ ] **확정 필요**: Map #1588(`feat/standard-data-files`) 머지 때 표준데이터 env 세 이름이 바뀌었는지 대조하고, 바뀌었으면
-  compose·`.env.example`·7.4a·시험을 고친다.
+- [x] 표준데이터 env 세 이름·기본값을 Map #1588 head `ffa7cf3c`와 대조(Dagster asset만 읽음 — Map API 비수신).
 - [ ] **위키백과 첫 run(소유자)**: root `.env`에 `KOR_TRAVEL_MAP_WIKIPEDIA_RUN_PLACE_BUDGET=100`~`300` → `run-pinned-rebuild-once` →
   Dagster에서 `place_wikipedia_supplements` 수동 실행(schedule은 STOPPED 유지, Map runbook §1) → 표본 감사 뒤 값을 비우고 재구축.
 - [ ] **n150 적용 확인**: 재구축 뒤 Map API·code-server·pinvi-api env에 새 이름이 있는지(`printenv`, 비밀 아님), root `.env`의
