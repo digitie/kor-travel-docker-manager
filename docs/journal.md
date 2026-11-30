@@ -1,3 +1,13 @@
+## 2026-11-30 — PinVi 개인정보 보존기한 파기 스위치 배선(PinVi ADR-083, #826)
+
+- 출처: PinVi #826(적대 리뷰 — 되돌릴 수 없는 삭제의 kill switch가 운영 compose에 배선되지 않으면 env로 끌 수 없다).
+- 변경: pinvi-api·pinvi-dagster-code-server에 `PINVI_RETENTION_EXECUTE_ENABLED`·`PINVI_RETENTION_AUTO_EXECUTE_ENABLED`(모두
+  `:-false` = 앱 기본값 — code-server는 두 값이 모두 켜지고 승인이 유효할 때만 예약 영수증을 판정한다). 운영 렌즈 재리뷰 반영:
+  code-server에도 kill switch, 멈춤 절차는 두 값 모두 false, 복원 전 kill switch 끄기, 켤 때 `run-pinned-rebuild-once`. `.env.example` 2줄, 시험
+  `test_pinvi_retention_switches_default_off_and_reach_only_their_readers`, docker-management 7.4.
+- 적용: PinVi #826 이미지와 함께 pinned 재구축. 기본 false라 이 배선만으로는 아무것도 지우지 않는다. 켜는 순서는
+  docker-management 7.4(승인 24시간 뒤부터 파기).
+
 ## 2026-11-29 — Map TourAPI 부가 서비스 스위치 배선(관광사진·고캠핑·두루누비, Map ADR-129)
 
 - 출처: Map ADR-129(관광사진 장소 이미지·고캠핑 캠핑장 place·두루누비 코스 route). Map code-server는 env_file 없이 environment

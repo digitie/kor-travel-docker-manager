@@ -810,6 +810,33 @@ def test_map_tourapi_extra_service_switches_reach_only_the_run_worker() -> None:
             assert [line for line in env_example_lines if line.startswith(f"{name}=")] == [f"{name}={example}"], name
 
 
+def test_pinvi_retention_switches_default_off_and_reach_only_their_readers() -> None:
+    """개인정보 보존기한 파기 스위치(PinVi ADR-083, #826). 되돌릴 수 없는 삭제라 둘 다 기본 false(앱 기본값과 같다).
+
+    두 값 모두 pinvi-api(worker)와 pinvi-dagster-code-server(예약 영수증 실패·멈춤 판정 — 두 값이 모두 켜지고 승인이 유효할
+    때만 판정한다, run worker가 그 자식)가 같은 원천 변수로 받는다.
+    """
+
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    env_example_lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    for name, readers in (
+        ("PINVI_RETENTION_EXECUTE_ENABLED", {_PINVI_API_SERVICE, "pinvi-dagster-code-server"}),
+        ("PINVI_RETENTION_AUTO_EXECUTE_ENABLED", {_PINVI_API_SERVICE, "pinvi-dagster-code-server"}),
+    ):
+        holders = {
+            service_name
+            for service_name, service in services.items()
+            if name in (service.get("environment") or {})
+        }
+        assert holders == readers, name
+        for service_name in readers:
+            assert services[service_name]["environment"][name] == "${" + name + ":-false}", (
+                name,
+                service_name,
+            )
+        assert [line for line in env_example_lines if line.startswith(f"{name}=")] == [f"{name}=false"], name
+
+
 def test_map_weather_export_token_is_the_weather_admin_token_by_reference() -> None:
     """Map weather 상태 적재(Map ADR-114 2단계)의 token은 weather 자신의 `KOR_TRAVEL_WEATHER_ADMIN_TOKEN`을
     **참조로만** 받는다(새 비밀·리터럴 없음). run worker를 낳는 code-server에만 있고 Map API·UI·webserver·daemon에는
