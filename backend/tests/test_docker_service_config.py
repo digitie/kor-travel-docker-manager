@@ -741,6 +741,33 @@ def test_map_services_share_single_transport_service_token_source() -> None:
     assert token_lines == ["KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN="]
 
 
+def test_pinvi_api_reads_transport_exports_from_the_map_sources() -> None:
+    """주유소 상세 transport 직결(2026-12-02) — pinvi-api는 Map과 **같은 원천 변수·기본값**을 자기 이름으로 받는다(새 비밀
+    없음, 빈 token 허용 = PinVi 기능 꺼짐). 원천 token 값은 Map transport 소비자와 pinvi-api 밖으로 가지 않는다."""
+
+    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    services = compose["services"]
+    environment = services[_PINVI_API_SERVICE]["environment"]
+    assert environment["PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL"] == _TRANSPORT_BASE_URL_ENV
+    assert environment["PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN"] == _TRANSPORT_SERVICE_TOKEN_ENV
+    for name in ("PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL", "PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN"):
+        assert {
+            service_name
+            for service_name, service in services.items()
+            if name in (service.get("environment") or {})
+        } == {_PINVI_API_SERVICE}, name
+    assert {
+        service_name
+        for service_name, service in services.items()
+        if any(
+            "KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN" in str(value)
+            for value in (service.get("environment") or {}).values()
+        )
+    } == {*_MAP_TRANSPORT_CONSUMER_SERVICES, _PINVI_API_SERVICE}
+    env_example = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert [line for line in env_example if line.startswith("PINVI_KOR_TRAVEL_TRANSPORT_")] == []
+
+
 def test_transport_price_history_flag_is_map_api_only_and_off_by_default() -> None:
     """가격 추이 플래그(Map ADR-114 결정 4)는 Map API만 읽는다. 기본 false — transport T4가 배포된 뒤 켠다."""
 

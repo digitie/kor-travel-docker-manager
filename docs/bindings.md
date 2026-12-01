@@ -104,7 +104,7 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
 
 ### B-6. 내부 consumer가 부르는 형제 서비스의 origin(2026-10-14 잠정 시행 → 2026-10-16 T-MGR-01c 구현)
 
-- **사실**: Map(api·dagster code-server·legacy webserver/daemon)→geo·Map→transport(API gateway)·PinVi ETL·pinvi-api→weather의 origin
+- **사실**: Map(api·dagster code-server·legacy webserver/daemon)→geo·Map·pinvi-api→transport(API gateway)·PinVi ETL·pinvi-api→weather의 origin
 - **정본**: registry — 형제 target의 `consumer_origin`(`http://{host}:<port>`; 포트는 2026-10-14 소유자가 odroid에서 통일한 값,
   geo `12501`·transport `12301`·weather `12201`)을 R1으로 렌더한다(`registry.consumer_origin`): 소비자 서비스가 도는 호스트에서 보아
   형제와 같은 호스트면 `127.0.0.1`, 아니면 형제 호스트의 `addr`. 소비자 호스트는 그 서비스를 **실행**하는 target의 호스트, 없으면

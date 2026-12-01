@@ -1,3 +1,10 @@
+## 2026-12-02 — PinVi 주유소 상세 transport 직결 env 배선
+
+- [x] compose pinvi-api `PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL`(Map과 같은 원천 `KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL`·registry
+  파생 기본값)·`PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN`(원천 `KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN`, 빈 값 허용),
+  `.env.example` 주석, 시험(소비자 origin 하한·받는 서비스·가림 규칙)·docker-management 7.3·bindings B-6.
+- [ ] **n150 적용(소유자)**: pinned 재구축으로 pinvi-api 재생성 → env 이름 존재 확인(`printenv`, 값은 출력하지 않음).
+
 ## 2026-12-01 — 2차 배포 운영 스위치 배선(Map ADR-130·131·132, PinVi ADR-082)
 
 - [x] compose Map API·code-server `KOR_TRAVEL_MAP_WIKIPEDIA_ENABLED`, code-server `…_WIKIPEDIA_RUN_PLACE_BUDGET`·표준데이터

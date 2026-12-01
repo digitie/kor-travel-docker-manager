@@ -690,10 +690,14 @@ transport export는 concierge read key(7.2)와 같은 모양으로 배선한다.
   요청 시점에 transport T4에서 읽는 Map API(`kor-travel-map-api`, 7.3d)에 보간한다. 공용 plane의 webserver·daemon,
   `legacy-dagster` profile의 옛 webserver·daemon, Map UI에는 넣지 않는다(transport를 부르지 않는 곳에 비밀을 두지
   않는다). Map은 이 값을 header `X-Kor-Travel-Transport-Service-Token`으로 보낸다.
+  pinvi-api도 같은 원천을 `PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN`으로 받는다(주유소 상세의 가격 분포·등급·30일 추이를
+  Opinet uni_id로 transport export에서 직접 읽는다, 2026-12-02 소유자 결정 — 새 비밀 없음). 비면 PinVi는 그 기능을 끄고
+  등급 없이 상세를 그린다. pinvi-admin-bootstrap·web·PinVi Dagster code-server에는 넣지 않는다.
 - `KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL`: 기본 `http://192.168.1.13:12301`(odroid transport API gateway —
   2026-10-14 잠정 시행으로 대체, 옛 기본 `http://127.0.0.1:14001`은 n150 backend loopback이었다). gateway가
   `/v1/service/exports/*`를 n150 `192.168.1.14`에만 연다(그 저장소 소유). root `.env`에 값을 두지 않는다 — compose
-  기본값이 정본이다(ADR-58 R2).
+  기본값이 정본이다(ADR-58 R2). pinvi-api의 `PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL`도 같은 원천 변수·기본값이다
+  (`backend/tests/test_consumer_origin_defaults.py`가 대조).
 - 비어 있으면 `${X:-}`가 빈 문자열을 넘긴다. Map은 빈 값을 미설정으로 보고 그 수집만 실패시킨다
   (조용히 빈 token을 보내지 않는다).
 
