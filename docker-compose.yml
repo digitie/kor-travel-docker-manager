@@ -2429,6 +2429,14 @@ services:
       # 않는다 — 비면 geo 호출은 503 degrade, VWorld 키와 같으면 기동 거부). 키는 비밀이라 기본값이 없다.
       PINVI_KOR_TRAVEL_GEO_BASE_URL: ${PINVI_KOR_TRAVEL_GEO_BASE_URL:-http://192.168.1.13:12501}
       PINVI_KOR_TRAVEL_GEO_API_KEY: ${PINVI_KOR_TRAVEL_GEO_API_KEY:-}
+      # 주유소 상세(가격 분포·등급, 30일 가격 추이)는 pinvi-api가 transport의 token 보호 내부 export
+      # (`/v1/service/exports/*`, Opinet uni_id 키)를 직접 읽는다(소유자 결정 2026-12-02). 새 비밀을 만들지 않고 Map
+      # code-server·API와 **같은 원천 변수**를 넘긴다 — 주소는 registry 파생 기본값(odroid transport API gateway, ADR-58 R2,
+      # `backend/tests/test_consumer_origin_defaults.py`; root `.env` 재정의는 `targets validate`가 거부)이고 token은
+      # transport `TRANSPORT_SERVICE_EXPORT_TOKEN`과 같은 값이다(docs/docker-management.md 7.3). token이 비면 PinVi는
+      # 기능 꺼짐으로 보고 등급 없이 상세를 그린다. pinvi-api만 받는다(admin-bootstrap·web·ETL은 transport를 부르지 않는다).
+      PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}
+      PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}
     ports:
     - ${PINVI_API_PORT:-12801}:${PINVI_API_PORT:-12801}
     healthcheck:

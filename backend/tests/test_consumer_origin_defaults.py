@@ -37,6 +37,7 @@ _KNOWN_CONSUMERS: frozenset[tuple[str, str]] = frozenset(
         ("pinvi-dagster-code-server", "PINVI_KOR_TRAVEL_WEATHER_BASE_URL"),
         ("pinvi-api", "PINVI_KOR_TRAVEL_WEATHER_BASE_URL"),
         ("pinvi-api", "PINVI_KOR_TRAVEL_GEO_BASE_URL"),
+        ("pinvi-api", "PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL"),  # 주유소 상세 transport 직결(2026-12-02)
     }
 )
 

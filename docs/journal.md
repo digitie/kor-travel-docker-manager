@@ -1,3 +1,16 @@
+## 2026-12-02 — PinVi 주유소 상세 transport 직결 env 배선
+
+- 출처: 소유자 결정 — pinvi-api가 주유소 상세(가격 분포·등급, 30일 가격 추이)를 Opinet uni_id로 transport의 token 보호
+  내부 export에서 직접 읽는다. 지금까지 transport 주소·token은 Map API·Map code-server만 받았다.
+- 변경: pinvi-api에 `PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL:-<registry 파생 기본값>}`과
+  `PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}` — Map과 같은 원천 변수라
+  새 비밀·두 번째 사본이 없다(AGENTS DO NOT 15 "유도"). 주소는 ADR-58 R2 스캔이 자동으로 대조하고(`_KNOWN_CONSUMERS` 하한에 추가)
+  root `.env` 재정의는 `targets validate`가 거부한다. 빈 token은 PinVi가 기능 꺼짐으로 본다. 같은 PinVi API 이미지의 두 번째
+  정의 `pinvi-admin-bootstrap`(bootstrap profile one-shot migration)과 PinVi Dagster code-server는 transport를 부르지 않아 넣지 않았다.
+- 시험: `test_pinvi_api_reads_transport_exports_from_the_map_sources`(값·받는 서비스·원천 token의 도달 범위·`.env.example`),
+  가림 규칙 매개변수에 PinVi token 이름 추가.
+- 적용: pinned 재구축으로 pinvi-api 재생성. 이 이름을 읽는 PinVi 이미지보다 먼저 배포돼도 무해하다(모르는 env는 무시).
+
 ## 2026-12-01 — 2차 배포 운영 스위치 배선(위키백과·관광사진 공개 노출·표준데이터, Map ADR-130·131·132·PinVi ADR-082)
 
 - 출처: Map #1587(위키백과 보조 안내, ADR-131, 머지됨)·#1584(`feat/tourapi-extra-services`, 관광사진 읽기 kill switch, ADR-130
