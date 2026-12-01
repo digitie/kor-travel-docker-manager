@@ -33,8 +33,11 @@
 ## 2026-11-29 — Common py 0.1.0.dev3 채택(공용 Dagster host 이미지)
 
 - [x] vendor wheel·잠금 해시·Dockerfile·provenance(`vendor/README.md`·`common-source.json`)·시험·host 이미지 tag `059c2c24e91e78ce`.
-- [ ] **적용(소유자)**: Manager 설치 → WSL에서 host 이미지 빌드(n150 amd64·odroid arm64) → `load --ssh` 운반 →
+- [x] **적용(소유자)**: Manager 설치 → WSL에서 host 이미지 빌드(n150 amd64·odroid arm64) → `load --ssh` 운반 →
   `ktdctl dagster-plane converge --dry-run`(`images` 전부 `ready`) → `--confirm`. 운반 전 converge·재구축은 거부된다(ADR-67).
+  확인(2026-12-01, n150 Prometheus cAdvisor 관측): odroid `kor-travel-dagster-daemon`·`kor-travel-dagster-webserver`가
+  `kor-travel-dagster-host:059c2c24e91e78ce`로 2026-12-01 12:51 KST 재생성·가동, geo·transport·weather code-server도 가동.
+  n150도 같은 tag.
 
 ## 2026-11-28 — PinVi containing-areas 플래그 기본 켜짐
 
