@@ -2437,6 +2437,14 @@ services:
       # 기능 꺼짐으로 보고 등급 없이 상세를 그린다. pinvi-api만 받는다(admin-bootstrap·web·ETL은 transport를 부르지 않는다).
       PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}
       PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}
+      # 장소 상세 날씨(예보 팝업·"+N" 펼침·지난 날의 아침/점심/저녁·관리 weather-values)는 pinvi-api가 weather의 token 보호
+      # 상세 표면(`/v1/service/weather/*`, weather ADR-107)을 직접 읽는다(Map ADR-135·PinVi ADR-086). 주소는 위
+      # `PINVI_KOR_TRAVEL_WEATHER_BASE_URL`을 그대로 쓰고, token은 odroid weather API의 `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`과
+      # **같은 값**을 root `.env`의 같은 이름에 둔다(관리자 token과 다른 읽기 전용 값 — admin token은 이 표면에서 401). 비면
+      # PinVi는 기능 꺼짐으로 보고 상세 날씨를 지금처럼 Map 경로로 읽는다. pinvi-api만 받는다(admin-bootstrap·web·ETL은 이
+      # 표면을 부르지 않는다). 되돌릴 때는 PinVi 쪽 token을 먼저 비운다 — weather 쪽 token을 먼저 지우면 production에서 그
+      # 표면이 404가 되어 상세 날씨가 깨진다(weather `docs/runbooks/detail-state-valkey.md` 6).
+      PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN: ${KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN:-}
     ports:
     - ${PINVI_API_PORT:-12801}:${PINVI_API_PORT:-12801}
     healthcheck:

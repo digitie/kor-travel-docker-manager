@@ -1,3 +1,14 @@
+## 2026-12-02 — PinVi 장소 상세 날씨 weather 직결 token 배선
+
+- 출처: Map ADR-135·PinVi ADR-086 — 장소 상세 날씨(예보 팝업·"+N"·지난 날의 아침/점심/저녁·관리 weather-values)는 pinvi-api가
+  weather 상세 표면(`/v1/service/weather/*`, weather ADR-107, weather #324 배포 2026-12-02)에서 직접 읽는다.
+- 변경: root `.env`의 새 원천 `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`(odroid weather API와 같은 값, 관리자 token과 다름)을
+  pinvi-api에만 `PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN: ${KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN:-}`으로 넘긴다. 주소는 기존
+  `PINVI_KOR_TRAVEL_WEATHER_BASE_URL`. 빈 값은 PinVi가 Map 경로로 읽는다.
+- 시험: `test_pinvi_api_alone_reads_the_weather_detail_read_token`(값·받는 서비스·`.env.example`), 가림 규칙 매개변수에 두 이름 추가.
+- 적용: n150 root `.env`에 값을 넣고(odroid에서 옮김, 화면 출력 없이) pinned 재구축으로 pinvi-api 재생성. 이 이름을 읽는 PinVi
+  이미지보다 먼저 배포돼도 무해하다.
+
 ## 2026-12-02 — PinVi 주유소 상세 transport 직결 env 배선
 
 - 출처: 소유자 결정 — pinvi-api가 주유소 상세(가격 분포·등급, 30일 가격 추이)를 Opinet uni_id로 transport의 token 보호

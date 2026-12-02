@@ -700,6 +700,11 @@ transport export는 concierge read key(7.2)와 같은 모양으로 배선한다.
   (`backend/tests/test_consumer_origin_defaults.py`가 대조).
 - 비어 있으면 `${X:-}`가 빈 문자열을 넘긴다. Map은 빈 값을 미설정으로 보고 그 수집만 실패시킨다
   (조용히 빈 token을 보내지 않는다).
+- `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`(2026-12-02, Map ADR-135·PinVi ADR-086·weather ADR-107): weather 상세 표면
+  `/v1/service/weather/*`의 **읽기 전용** token. odroid weather API의 같은 이름 값과 같아야 하고 관리자 token과 다른 값이다.
+  compose가 pinvi-api에만 `PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN`으로 넘긴다(주소는 기존 `PINVI_KOR_TRAVEL_WEATHER_BASE_URL`).
+  비면 PinVi는 장소 상세 날씨를 Map 경로로 읽는다. 끌 때는 이 값을 먼저 비우고 pinvi-api를 재생성한 뒤에야 weather 쪽 token을
+  지운다(반대 순서면 production에서 그 표면이 404가 되어 상세 날씨가 깨진다).
 
 **transport 쪽 짝은 Manager가 띄우지 않는다.** transport는 외부 target이다
 (`config/docker-targets.yml`의 `transport`, 정본 compose는 transport 저장소의

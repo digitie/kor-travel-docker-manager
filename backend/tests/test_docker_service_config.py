@@ -768,6 +768,29 @@ def test_pinvi_api_reads_transport_exports_from_the_map_sources() -> None:
     assert [line for line in env_example if line.startswith("PINVI_KOR_TRAVEL_TRANSPORT_")] == []
 
 
+def test_pinvi_api_alone_reads_the_weather_detail_read_token() -> None:
+    """장소 상세 날씨 직결(Map ADR-135·PinVi ADR-086, weather ADR-107) — 읽기 전용 token 원천
+    `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`은 pinvi-api 하나에만, 빈 값 허용(= PinVi가 Map 경로로 읽음)으로 간다.
+    관리자 token과 섞지 않는다(weather는 admin token을 이 표면에서 401로 거부한다)."""
+
+    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    services = compose["services"]
+    environment = services[_PINVI_API_SERVICE]["environment"]
+    assert environment["PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN"] == "${KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN:-}"
+    assert {
+        service_name
+        for service_name, service in services.items()
+        if any(
+            "KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN" in str(value)
+            for value in (service.get("environment") or {}).values()
+        )
+        or "PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN" in (service.get("environment") or {})
+    } == {_PINVI_API_SERVICE}
+    env_example = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert "KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN=" in env_example
+    assert [line for line in env_example if line.startswith("PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN")] == []
+
+
 def test_transport_price_history_flag_is_map_api_only_and_off_by_default() -> None:
     """가격 추이 플래그(Map ADR-114 결정 4)는 Map API만 읽는다. 기본 false — transport T4가 배포된 뒤 켠다."""
 
