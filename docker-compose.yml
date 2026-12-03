@@ -3418,12 +3418,10 @@ services:
     tmpfs:
     - /var/run/kor-travel-weather-metrics
     # batch code-server다 — run worker(2시간짜리 `kma_short_forecast_job` 등)가 이 컨테이너 안에서 돈다. 옛
-    # `cpu_shares: 4096`(n150 시절 "이 컨테이너를 지킨다")은 공용 plane 합류 뒤 거꾸로 됐다: odroid 포화
-    # (2026-12-03, 4코어 96.5%) 때 schedule을 tick하는 공용 daemon(옛 기본 1024)보다 4배 비중이라 5분 주기
-    # 특보 tick이 밀렸다. 기본 비중(1024, 생략)으로 두고 `cpus: 2`(CFS quota)로 4코어 중 2코어를 넘지
-    # 못하게 해 daemon·webserver(2048)·API가 늘 나머지를 쓰게 한다. batch가 조금 길어지는 것은 받아들인다.
-    # 기준은 `docs/cpu-weights.md`.
-    cpus: 2
+    # `cpu_shares: 4096`(n150 시절 "이 컨테이너를 지킨다")은 공용 plane 합류 뒤 이유가 뒤집혀 기본 비중(1024,
+    # 생략)으로 둔다 — 지켜야 할 것은 schedule을 tick하는 공용 daemon(2048)이다. CPU 상한(`cpus:`)은 두지 않는다:
+    # weather batch는 I/O·DB 대기 위주(단기예보 평균 약 0.34코어)라 상한이 CPU를 아끼지 못하고, run이 슬롯을 더
+    # 오래 쥐고 run worker 기동(25~30초)만 늦춰 5분 특보의 큐 대기를 키운다(2026-12-03 odroid 실측, `docs/cpu-weights.md`).
     mem_reservation: 2g
     # 호스트별 상한(ADR-58 결정 8 ⅱ, T-MGR-03): 기본값은 오늘 값(4g), odroid `.env`가 줄인다. swap으로 새지 않게
     # `memswap_limit`는 같은 값.

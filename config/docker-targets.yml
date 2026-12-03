@@ -36,6 +36,14 @@ hosts:
       - key: kortravelweather/run_group
         value: external_weather_slow
         limit: 1
+      # 5분 특보 슬롯 예약(2026-12-03, weather `capacity.py`): 특보·export 사전 구성 밖 weather job은 모두
+      # `kortravelweather/capacity=batch`다. batch를 weather location 상한(3)보다 하나 작게 두어 슬롯 하나는 늘 특보 몫이다.
+      # 실측(24시간): 특보 생성→시작 p50 145초·p90 422초, 218회 중 106회는 batch가 location 3을 다 쥔 때(p50 204초).
+      # 용량 주의: 같은 날 weather 비예약 run 평균 동시 실행 약 2.24 — 2는 평균 수요보다 작다(신선도 저하 가능).
+      # 대안은 location 4·batch 3. `docs/cpu-weights.md` §5.
+      - key: kortravelweather/capacity
+        value: batch
+        limit: 2
     # 로그 수준은 기본(INFO, #550)을 따른다 — 옛 WARNING 보존(2026-10-26)은 odroid location의 `context.log.info` 진행을
     # 버려 실패 원인을 run 로그에서 못 보게 했다(2026-11-23 수집 실패 감사 §2.6 7). 필드는 남아 있다(호스트별 손잡이).
 

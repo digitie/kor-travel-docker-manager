@@ -1,8 +1,7 @@
 """CPU 비중·상한 정책(`docs/cpu-weights.md`) — 공용 plane이 batch code-server에 밀리지 않는다.
 
-2026-12-03 odroid(4코어) 96.5% 포화 때 weather code-server(`cpu_shares: 4096`)가 schedule을 tick하는 공용 daemon(기본
-1024)보다 4배 비중이라 5분 주기 tick이 늦었다. 규칙: plane(daemon·webserver)은 2048, batch code-server는 기본 비중(1024)
-이하이고 compose가 CPU 상한을 둔 code-server는 그 상한이 호스트 코어 수(4)보다 작다.
+2026-12-03 odroid(4코어) 96.5% 포화. 규칙: plane(daemon·webserver)은 2048, batch code-server는 기본 비중(1024) 이하이고
+compose가 CPU 상한을 둔 code-server는 그 상한이 호스트 코어 수(4)보다 작다. weather code-server에는 상한을 두지 않는다.
 """
 
 from __future__ import annotations
@@ -54,10 +53,12 @@ def test_no_code_server_outweighs_the_default():
         assert int(services[name].get("cpu_shares", _DEFAULT_SHARES)) <= _DEFAULT_SHARES, name
 
 
-def test_weather_code_server_is_capped_below_the_host():
+def test_weather_code_server_has_default_weight_and_no_cap():
+    # 상한을 두지 않는다 — weather batch는 I/O·DB 대기 위주라 상한은 CPU를 아끼지 못하고 run이 슬롯을 더 오래
+    # 쥐어 5분 특보의 큐 대기만 키운다(2026-12-03 odroid 실측, docs/cpu-weights.md).
     service = _compose()["services"]["kor-travel-weather-dagster-code-server"]
     assert "cpu_shares" not in service
-    assert float(service["cpus"]) == 2
+    assert "cpus" not in service
 
 
 def test_code_server_caps_leave_headroom():

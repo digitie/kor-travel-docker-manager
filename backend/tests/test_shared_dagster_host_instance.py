@@ -456,7 +456,12 @@ def test_host_rendering_keeps_run_retries_and_untouched_tag_limits(host, tunings
 def test_committed_odroid_tunings_are_explicit_and_n150_inherits(host):
     _, _, targets, selected, _ = host
     committed = yaml.safe_load((ROOT / "config/docker-targets.yml").read_bytes())["hosts"]
-    assert committed["odroid"]["dagster_tag_concurrency_limits"] == _PRESERVED_TAG_LIMITS
+    # 보존 튜닝 + 5분 특보 슬롯 예약(weather `kortravelweather/capacity=batch`, 2026-12-03).
+    assert committed["odroid"]["dagster_tag_concurrency_limits"] == [
+        *_PRESERVED_TAG_LIMITS, {"key": "kortravelweather/capacity", "value": "batch", "limit": 2}]
+    limits = {x["value"]: x["limit"] for x in committed["odroid"]["dagster_tag_concurrency_limits"]}
+    # batch는 weather location 상한보다 작아야 슬롯 하나가 특보 몫으로 남는다.
+    assert 0 < limits["batch"] < limits["kortravelweather_dagster.definitions"]
     # 로그 수준은 두 호스트 모두 기본(INFO, #550)을 따른다 — odroid의 옛 WARNING은 진행 로그를 버렸다(감사 §2.6 7).
     assert "dagster_python_log_level" not in committed["odroid"]
     assert "dagster_tag_concurrency_limits" not in committed["n150"]

@@ -1,10 +1,13 @@
-## 2026-12-03 — CPU 비중: 공용 daemon·webserver 2048, weather code-server 기본 비중 + `cpus: 2`
+## 2026-12-03 — CPU 비중: 공용 daemon·webserver 2048, weather code-server 기본 비중, 5분 특보 슬롯 예약
 
-- 실측(읽기 전용, odroid): CPU 96.5%·load 15. weather code-server·API가 `cpu_shares: 4096`, 공용 daemon·webserver는 기본 1024라
-  포화 때 schedule tick이 batch run(2시간 `kma_short_forecast_job` 등)에 1:4로 밀렸다.
-- `kor-travel-dagster-daemon`·`-webserver`에 `cpu_shares: 2048`. `kor-travel-weather-dagster-code-server`의 4096을 지우고 `cpus: 2`.
-  규칙·근거·odroid 호스트 compose 적용은 새 `docs/cpu-weights.md`, 결박은 `backend/tests/test_cpu_weights.py`.
-- odroid는 이 compose를 쓰지 않는다 — `/opt/kor-travel-odroid/compose.yml`(weather)과 transport 저장소 compose는 배포 담당이 옮긴다.
+- 실측(읽기 전용, odroid): CPU 96.5%·load 15. 5분 특보 지연은 daemon tick이 아니라 큐 대기였다(tick 약 1초, 생성→시작
+  p50 145초·p90 422초, 218회 중 106회는 weather location 상한 3을 batch가 다 쥔 때).
+- `kor-travel-dagster-daemon`·`-webserver` `cpu_shares: 2048`(cgroup v2에서 기본 대비 약 1.74배). weather code-server의 4096을
+  지우고(기본) **상한은 두지 않는다** — I/O 위주 batch라 상한은 슬롯 점유·worker 기동만 늘린다(운영 리뷰). weather API 4096 유지.
+- `hosts.odroid`에 `kortravelweather/capacity=batch` 2 — weather 슬롯 하나를 특보·export 사전 구성에 예약(weather PR이 tag를 단다).
+  평균 batch 수요 약 2.24라 신선도 저하를 본다, 대안 location 4·batch 3.
+- 정본 `docs/cpu-weights.md`. odroid는 이 compose를 쓰지 않는다 — daemon·webserver도 `/opt/kor-travel-odroid/compose.yml`이라
+  호스트 단계(§4)가 필요하다.
 
 ## 2026-12-03 — ADR-70 후속: 경보 옮기기 정확성 셋 + weather 자체 Prometheus 잔재 정리(T-MGR-06p)
 
