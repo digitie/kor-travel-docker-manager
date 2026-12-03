@@ -354,7 +354,8 @@ class PsqlSession:
         self._lines: queue.Queue[str | None] = queue.Queue()
         self._stderr: deque[str] = deque(maxlen=20)
         threading.Thread(target=self._pump_stdout, name="watchdog-psql-out", daemon=True).start()
-        threading.Thread(target=self._pump_stderr, name="watchdog-psql-err", daemon=True).start()
+        self._stderr_thread = threading.Thread(target=self._pump_stderr, name="watchdog-psql-err", daemon=True)
+        self._stderr_thread.start()
 
     def _pump_stdout(self) -> None:
         try:
@@ -391,6 +392,8 @@ class PsqlSession:
                 raise ProbeError("storage 질의가 시간 안에 끝나지 않았습니다.") from None
             if line is None:
                 code = self._wait_exit()
+                # 마지막 ERROR 줄까지 pump가 다 읽게 잠깐 기다린다(프로세스가 끝났으면 stderr도 곧 EOF다).
+                self._stderr_thread.join(timeout=1)
                 tail = [item.strip() for item in self._stderr if item.strip()][-1:] or ["(stderr 없음)"]
                 self.close()
                 # psql은 연결 유실(PG 재시작·idle 절단)에 2, SQL 오류(ON_ERROR_STOP)에 3으로 끝난다.
@@ -492,17 +495,21 @@ class StorageClient:
         return session
 
     def close(self) -> None:
-        with self._session_lock:
-            if self._session is not None:
-                self._session.close()
-                self._session = None
+        """세션을 닫는다. 잠금을 기다리지 않는다 — 질의가 도는 중이면 그 질의는 EOF로 측정 실패가 되고 끝난다
+        (종료가 statement timeout만큼 붙잡히지 않게)."""
+
+        session, self._session = self._session, None
+        if session is not None:
+            session.close()
 
     def query_json(self, sql: str, variables: Mapping[str, str] | None = None) -> Any:
-        settings = ""
+        settings = unset = ""
         for name, value in (variables or {}).items():
             if not re.fullmatch(r"[a-z_]+", name):
                 raise ProbeError("invalid query variable name")
             settings += f"\\set {name} {_psql_literal(str(value))}\n"
+            # 세션이 이어지므로 변수를 남기지 않는다 — 다음 질의가 이전 값을 몰래 읽지 못하게(marker 앞에서 지운다).
+            unset += f"\\unset {name}\n"
         script = (
             settings
             + "BEGIN READ ONLY;\n"
@@ -510,10 +517,12 @@ class StorageClient:
             "SET LOCAL lock_timeout = '2s';\n"
             f"{sql.strip()}\n"
             "COMMIT;\n"
+            + unset
         )
         argv = self._argv()
         with self._session_lock:
-            reused = self._session is not None
+            # 살아 있는 세션을 다시 쓸 때만 "쉬던 세션 끊김" 재시도가 의미 있다 — 이미 죽은 세션은 어차피 새로 띄운다.
+            reused = self._session is not None and self._session.alive()
             for attempt in (1, 2):
                 session = self._live_session(argv)
                 try:

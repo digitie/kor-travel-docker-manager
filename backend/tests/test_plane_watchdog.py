@@ -1307,3 +1307,16 @@ def test_role_connection_query_is_read_only_and_derives_the_role_from_the_storag
         client.role_connections()
     with pytest.raises(pr.ProbeError, match="객체가 아닙니다"):
         client.role_connections()
+
+
+def test_stop_closes_the_storage_session(config):
+    # 감시를 멈추면 오래 사는 storage psql 세션(`docker exec` 하나)도 닫는다. close가 없는 probes도 받는다.
+    class ClosingProbes(FakeProbes):
+        closed = 0
+
+        def close(self) -> None:
+            ClosingProbes.closed += 1
+
+    _watchdog(config, ClosingProbes()).stop()
+    assert ClosingProbes.closed == 1
+    _watchdog(config, FakeProbes()).stop()

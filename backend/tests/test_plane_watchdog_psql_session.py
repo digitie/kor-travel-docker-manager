@@ -160,3 +160,53 @@ def test_storage_client_replaces_the_session_when_the_target_changes(monkeypatch
 def test_default_factory_is_the_real_session():
     client = pr.StorageClient(statement_timeout_seconds=7)
     assert client._session_factory is pr.PsqlSession
+
+
+def test_variables_are_unset_before_the_marker(monkeypatch):
+    # 세션이 이어지므로 `\set`한 변수는 같은 스크립트 안(marker 앞)에서 지운다 — 다음 질의가 이전 값을 읽지 못하게.
+    _discover(monkeypatch)
+    seen: list[str] = []
+
+    def runner(argv, **kw):
+        seen.append(kw["input"])
+        return subprocess.CompletedProcess(argv, 0, '{"running": 0}\n', "")
+
+    client = runner_client(pr, runner)
+    client.running_runs("loc")
+    script = seen[-1]
+    assert script.startswith("\\set location 'loc'\n")
+    assert script.endswith("COMMIT;\n\\unset location\n")
+
+
+def test_a_dead_session_is_not_counted_as_reused(monkeypatch):
+    # 죽은 세션을 새로 띄운 뒤의 끊김은 진짜 실패다 — 한 번 더 띄우지 않는다.
+    _discover(monkeypatch)
+    sessions: list = []
+    codes = iter([0, 2, 2])
+
+    def runner(argv, **kw):
+        return subprocess.CompletedProcess(argv, next(codes), '{"running": 0}\n', "could not connect")
+
+    client = runner_client(pr, runner, sessions=sessions)
+    client.running_runs("loc")
+    sessions[0].closed = True  # 쉬는 동안 docker exec가 끝났다(컨테이너 재생성)
+    with pytest.raises(pr.SessionLost):
+        client.running_runs("loc")
+    assert len(sessions) == 2
+
+
+def test_last_stderr_line_is_reported(fake_psql):
+    session = pr.PsqlSession(fake_psql)
+    with pytest.raises(pr.ProbeError, match="statement timeout"):
+        session.run("FAIL3\n", timeout=10)
+
+
+def test_close_does_not_wait_for_the_query_lock(monkeypatch):
+    _discover(monkeypatch)
+    sessions: list = []
+    client = runner_client(pr, lambda argv, **kw: subprocess.CompletedProcess(argv, 0, '{"running": 0}\n', ""),
+                           sessions=sessions)
+    client.running_runs("loc")
+    with client._session_lock:  # 질의가 도는 중
+        client.close()
+    assert sessions[0].closed and client._session is None
