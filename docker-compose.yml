@@ -1447,10 +1447,12 @@ services:
       - -c
       - import urllib.request; urllib.request.urlopen('http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}/health',
         timeout=2).read()
-      interval: 10s
+      # 30초(2026-12-03, 호스트 fork 감축 — `docs/health-cadence.md`). 장애 판정 창(간격 × retries)은 종전 120초 그대로.
+      interval: 30s
       timeout: 3s
-      retries: 12
+      retries: 4
       start_period: 15s
+      start_interval: 5s
   kor-travel-concierge-mcp:
     image: ${KOR_TRAVEL_CONCIERGE_MCP_IMAGE:-kor-travel-concierge-mcp:latest-main}
     build:
@@ -1664,9 +1666,10 @@ services:
       - -p
       - '12704'
       - ping
-      interval: 10s
+      # 30초(2026-12-03, 호스트 fork 감축 — `docs/health-cadence.md`). 장애 판정 창 종전 60초 → 90초.
+      interval: 30s
       timeout: 5s
-      retries: 6
+      retries: 3
       # RDB 적재(LOADING)가 끝나야 healthy다. 1 GB 상한의 적재도 n150에서 1분 안이다.
       start_period: 120s
       start_interval: 2s
@@ -1869,9 +1872,10 @@ services:
       - CMD-SHELL
       - >-
         python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('KOR_TRAVEL_MAP_API_PORT', '12701'), timeout=2).read()"
-      interval: 10s
+      # 30초(2026-12-03, 호스트 fork 감축 — `docs/health-cadence.md`). 장애 판정 창 종전 200초 → 210초.
+      interval: 30s
       timeout: 5s
-      retries: 20
+      retries: 7
       # 300초: 재구축은 이 서비스를 `up --wait`한다. 2026-10-04 n150 재구축에서 같은 부하 속 냉기동이
       # code-server·pinvi-api의 창을 넘겼다. start_interval이 빨리 뜬 기동을 바로 healthy로 만든다 —
       # `backend/tests/test_rebuild_start_budget.py`.
@@ -1922,9 +1926,10 @@ services:
       - CMD-SHELL
       - >-
         node -e "fetch('http://127.0.0.1:' + (process.env.PORT || '12705')).then((response) => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"
-      interval: 10s
+      # 30초(2026-12-03, 호스트 fork 감축 — `docs/health-cadence.md`). 장애 판정 창 종전 200초 → 210초.
+      interval: 30s
       timeout: 5s
-      retries: 20
+      retries: 7
       # 300초: 재구축은 이 서비스를 `up --wait`한다. 2026-10-04 n150 재구축에서 같은 부하 속 냉기동이
       # code-server·pinvi-api의 창을 넘겼다. start_interval이 빨리 뜬 기동을 바로 healthy로 만든다 —
       # `backend/tests/test_rebuild_start_budget.py`.
@@ -2868,10 +2873,12 @@ services:
       test:
       - CMD-SHELL
       - wget -qO- http://127.0.0.1:${CADVISOR_PORT:-12103}/healthz >/dev/null || exit 1
-      interval: 10s
+      # 30초(2026-12-03, 호스트 fork 감축 — `docs/health-cadence.md`). 장애 판정 창(간격 × retries)은 종전 120초 그대로.
+      interval: 30s
       timeout: 5s
-      retries: 12
+      retries: 4
       start_period: 10s
+      start_interval: 5s
     ports:
     - ${CADVISOR_PORT:-12103}:${CADVISOR_PORT:-12103}
     volumes:

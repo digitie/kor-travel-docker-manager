@@ -1,8 +1,9 @@
 """수집 감시의 측정(probe) — 판정하지 않는다.
 
-- Dagster storage(공용 PostgreSQL의 `dagster_shared`)를 `docker exec … psql`로 **읽기 전용
-  트랜잭션**(`BEGIN READ ONLY`, statement·lock timeout)에서 질의한다. 비밀번호·DSN을 읽지 않는다 —
-  컨테이너 안 local socket과 `POSTGRES_USER`만 쓴다(백업 primitive와 같은 경로).
+- Dagster storage(공용 PostgreSQL의 `dagster_shared`)를 오래 사는 `docker exec -i … psql` 세션 하나로
+  **읽기 전용 트랜잭션**(`BEGIN READ ONLY`, statement·lock timeout)에서 질의한다(질의마다 exec하지 않는다 —
+  `PsqlSession`). 비밀번호·DSN을 읽지 않는다 — 컨테이너 안 local socket과 `POSTGRES_USER`만 쓴다(백업
+  primitive와 같은 경로).
 - 호스트의 디스크(statvfs), IO 압력(PSI), Dagster 컨테이너 프로세스의 열린 fd 수와 nofile 한도
   (`/proc`, Manager는 root로 돈다)를 읽는다.
 
@@ -18,10 +19,12 @@ import datetime as _dt
 import json
 import math
 import os
+import queue
 import re
 import subprocess
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +41,10 @@ _DOCKER_TIMEOUT_SECONDS = 20
 
 class ProbeError(Exception):
     """측정 실패. 메시지는 화면·로그로 가므로 비밀을 담지 않는다."""
+
+
+class SessionLost(ProbeError):
+    """psql 세션이 질의 전에 이미 끊겨 있었다(쓰기 실패, 또는 연결 유실로 psql 종료 코드 2). 새 세션으로 한 번 더 해 볼 수 있다."""
 
 
 @dataclass(frozen=True)
@@ -326,12 +333,124 @@ def storage_target() -> StorageTarget:
     return StorageTarget(container=container, database=database)
 
 
-class StorageClient:
-    """storage 질의 하나 = `docker exec -i … psql` 한 번. 읽기 전용 트랜잭션 안에서만 돈다."""
+class PsqlSession:
+    """`docker exec -i … psql` **하나**를 띄워 두고 질의를 차례로 보낸다 — PostgreSQL 연결 하나를 재사용한다.
 
-    def __init__(self, *, statement_timeout_seconds: int, runner: Runner = subprocess.run) -> None:
+    질의마다 `docker exec`를 새로 띄우면 docker CLI·runc exec·shim·psql·backend fork·인증이 매번 든다. 감시는
+    n150 Manager backend에서 n150 plane만 보므로 줄어드는 것은 n150 호스트의 fork다(odroid 포화와는 무관하다).
+    세션은 그 비용을 한 번만 낸다. 비밀번호·DSN은 여전히 읽지 않는다 —
+    같은 컨테이너 안 local socket과 `POSTGRES_USER`다.
+
+    framing: 스크립트 뒤에 `SELECT '<marker>';`를 붙이고 그 줄이 나올 때까지 stdout을 읽는다(질의 결과는 psql이
+    곧바로 내보낸다 — `\\echo`는 다음 질의까지 버퍼에 남으므로 쓰지 않는다). `ON_ERROR_STOP=1`이라 SQL 오류는
+    psql을 종료 코드 3으로 끝낸다 — 그 세션은 버리고 다음 질의가 새로 띄운다(열린 트랜잭션이 남지 않는다).
+    """
+
+    def __init__(self, argv: Sequence[str], *, popen: Callable[..., Any] = subprocess.Popen) -> None:
+        self.argv = tuple(argv)
+        self._process = popen(
+            list(self.argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace", cwd="/",
+        )
+        self._lines: queue.Queue[str | None] = queue.Queue()
+        self._stderr: deque[str] = deque(maxlen=20)
+        threading.Thread(target=self._pump_stdout, name="watchdog-psql-out", daemon=True).start()
+        self._stderr_thread = threading.Thread(target=self._pump_stderr, name="watchdog-psql-err", daemon=True)
+        self._stderr_thread.start()
+
+    def _pump_stdout(self) -> None:
+        try:
+            for line in self._process.stdout:
+                self._lines.put(line)
+        finally:
+            self._lines.put(None)
+
+    def _pump_stderr(self) -> None:
+        for line in self._process.stderr:
+            self._stderr.append(line)
+
+    def alive(self) -> bool:
+        return self._process.poll() is None
+
+    def run(self, script: str, *, timeout: float) -> str:
+        """스크립트를 보내고 marker 앞까지의 stdout을 돌려준다. 실패하면 세션을 닫고 ProbeError."""
+
+        marker = f"__ktdm_end_{os.urandom(8).hex()}__"
+        try:
+            self._process.stdin.write(f"{script}SELECT '{marker}';\n")
+            self._process.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError) as exc:
+            self.close()
+            raise SessionLost("storage 세션이 닫혀 있습니다.") from exc
+        deadline = time.monotonic() + timeout
+        out: list[str] = []
+        while True:
+            remaining = deadline - time.monotonic()
+            try:
+                line = self._lines.get(timeout=max(remaining, 0.0)) if remaining > 0 else self._lines.get_nowait()
+            except queue.Empty:
+                self.close()
+                raise ProbeError("storage 질의가 시간 안에 끝나지 않았습니다.") from None
+            if line is None:
+                code = self._wait_exit()
+                # 마지막 ERROR 줄까지 pump가 다 읽게 잠깐 기다린다(프로세스가 끝났으면 stderr도 곧 EOF다).
+                self._stderr_thread.join(timeout=1)
+                tail = [item.strip() for item in self._stderr if item.strip()][-1:] or ["(stderr 없음)"]
+                self.close()
+                # psql은 연결 유실(PG 재시작·idle 절단)에 2, SQL 오류(ON_ERROR_STOP)에 3으로 끝난다.
+                error = SessionLost if code == 2 else ProbeError
+                raise error(f"storage 질의 실패(exit {code}): {tail[0][:300]}")
+            if line.rstrip("\r\n") == marker:
+                return "".join(out)
+            out.append(line)
+
+    def _wait_exit(self) -> int | None:
+        try:
+            return self._process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def close(self) -> None:
+        """stdin을 닫으면 psql이 끝나고 `docker exec`도 끝난다. 끝나지 않으면 죽인다."""
+
+        try:
+            if self._process.stdin and not self._process.stdin.closed:
+                self._process.stdin.close()
+        except OSError:
+            pass
+        if self._process.poll() is None:
+            try:
+                self._process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait(timeout=5)
+
+
+def _psql_literal(value: str) -> str:
+    """psql 메타 명령(`\\set`) 인자용 따옴표. 작은따옴표 안에서 psql은 `\\`·`\\'`를 escape로 읽는다."""
+
+    if "\n" in value or "\r" in value:
+        raise ProbeError("query variable must be a single line")
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+SessionFactory = Callable[[Sequence[str]], PsqlSession]
+
+
+class StorageClient:
+    """storage 질의는 오래 사는 psql 세션 하나(`PsqlSession`)로 보낸다. 읽기 전용 트랜잭션 안에서만 돈다.
+
+    세션은 (컨테이너·role·port·DB)가 바뀌거나 psql이 끝나면(SQL 오류·PG 재시작·컨테이너 재생성) 다음 질의에서 새로
+    띄운다. 감시 루프와 재시작 스레드가 같은 클라이언트를 쓰므로 질의는 잠금으로 한 번에 하나다.
+    """
+
+    def __init__(
+        self, *, statement_timeout_seconds: int, session_factory: SessionFactory = PsqlSession
+    ) -> None:
         self._timeout = int(statement_timeout_seconds)
-        self._runner = runner
+        self._session_factory = session_factory
+        self._session: PsqlSession | None = None
+        self._session_lock = threading.Lock()
         self._discovered: tuple[float, str, int] | None = None
         self._lock = threading.Lock()
 
@@ -349,17 +468,10 @@ class StorageClient:
             self._discovered = (now, admin, port)
             return admin, port
 
-    def query_json(self, sql: str, variables: Mapping[str, str] | None = None) -> Any:
+    def _argv(self) -> list[str]:
         target = storage_target()
         admin, port = self._discover(target.container)
-        script = (
-            "BEGIN READ ONLY;\n"
-            f"SET LOCAL statement_timeout = '{self._timeout}s';\n"
-            "SET LOCAL lock_timeout = '2s';\n"
-            f"{sql.strip()}\n"
-            "COMMIT;\n"
-        )
-        argv = [
+        return [
             "docker", "exec", "-i", "--user", "postgres",
             "--env", f"PGAPPNAME={_APPLICATION_NAME}",
             target.container,
@@ -367,24 +479,66 @@ class StorageClient:
             "--no-psqlrc", "--quiet", "--tuples-only", "--no-align",
             "--set", "ON_ERROR_STOP=1",
         ]
+
+    def _live_session(self, argv: list[str]) -> PsqlSession:
+        """호출자가 `_session_lock`을 쥔다. 대상이 바뀌었거나 끝난 세션은 버리고 새로 띄운다."""
+
+        session = self._session
+        if session is not None and (session.argv != tuple(argv) or not session.alive()):
+            session.close()
+            session = None
+        if session is None:
+            try:
+                session = self._session_factory(argv)
+            except OSError as exc:
+                raise ProbeError(f"docker를 실행할 수 없습니다: {exc.strerror or exc}") from exc
+            self._session = session
+        return session
+
+    def close(self) -> None:
+        """세션을 닫는다. 잠금을 기다리지 않는다 — 질의가 도는 중이면 그 질의는 EOF로 측정 실패가 되고 끝난다
+        (종료가 statement timeout만큼 붙잡히지 않게)."""
+
+        session, self._session = self._session, None
+        if session is not None:
+            session.close()
+
+    def query_json(self, sql: str, variables: Mapping[str, str] | None = None) -> Any:
+        settings = unset = ""
         for name, value in (variables or {}).items():
             if not re.fullmatch(r"[a-z_]+", name):
                 raise ProbeError("invalid query variable name")
-            argv.extend(["--set", f"{name}={value}"])
-        try:
-            completed = self._runner(
-                argv, input=script, capture_output=True, text=True, check=False,
-                timeout=self._timeout + 15, cwd="/",
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise ProbeError("storage 질의가 시간 안에 끝나지 않았습니다.") from exc
-        except OSError as exc:
-            raise ProbeError(f"docker를 실행할 수 없습니다: {exc.strerror or exc}") from exc
-        if completed.returncode != 0:
-            tail = (completed.stderr or "").strip().splitlines()[-1:] or ["(stderr 없음)"]
-            raise ProbeError(f"storage 질의 실패(exit {completed.returncode}): {tail[0][:300]}")
+            settings += f"\\set {name} {_psql_literal(str(value))}\n"
+            # 세션이 이어지므로 변수를 남기지 않는다 — 다음 질의가 이전 값을 몰래 읽지 못하게(marker 앞에서 지운다).
+            unset += f"\\unset {name}\n"
+        script = (
+            settings
+            + "BEGIN READ ONLY;\n"
+            f"SET LOCAL statement_timeout = '{self._timeout}s';\n"
+            "SET LOCAL lock_timeout = '2s';\n"
+            f"{sql.strip()}\n"
+            "COMMIT;\n"
+            + unset
+        )
+        argv = self._argv()
+        with self._session_lock:
+            # 살아 있는 세션을 다시 쓸 때만 "쉬던 세션 끊김" 재시도가 의미 있다 — 이미 죽은 세션은 어차피 새로 띄운다.
+            reused = self._session is not None and self._session.alive()
+            for attempt in (1, 2):
+                session = self._live_session(argv)
+                try:
+                    output = session.run(script, timeout=self._timeout + 15)
+                    break
+                except SessionLost:
+                    self._session = None
+                    # 쉬던 세션이 PG 재시작 등으로 끊긴 것은 측정 실패가 아니다 — 새 세션으로 한 번만 다시 한다.
+                    if attempt == 2 or not reused:
+                        raise
+                except ProbeError:
+                    self._session = None
+                    raise
         # `--quiet`라 BEGIN·SET·COMMIT 태그는 나오지 않는다. 결과는 jsonb 한 값(한 줄)이다.
-        text = (completed.stdout or "").strip()
+        text = output.strip()
         if not text:
             raise ProbeError("storage 질의가 결과를 돌려주지 않았습니다.")
         try:
@@ -802,7 +956,9 @@ __all__ = [
     "Instigator",
     "ProbeError",
     "PrometheusAlerts",
+    "PsqlSession",
     "RunRecord",
+    "SessionLost",
     "StorageClient",
     "TaggedRun",
     "container_processes",

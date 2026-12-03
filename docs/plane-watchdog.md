@@ -154,6 +154,24 @@ Alertmanager 없이 Prometheus 경보 규칙(지금은 weather 규칙 — [weath
 primitive와 같은 경로, 비밀번호·DSN을 읽지 않는다). 모든 질의는 `BEGIN READ ONLY`·`statement_timeout`·`lock_timeout 2s` 안에서
 돈다. 결과는 `jsonb_agg` 한 값이다.
 
+**세션 하나를 재사용한다(2026-12-03, `PsqlSession`).** 전에는 질의마다 `docker exec`를 새로 띄웠다 — 평가 한 번에 질의 4~6개,
+각각 docker CLI·runc exec·shim·psql·PG backend fork·인증이다. 감시는 n150 Manager backend(`ktdm-backend`)에서 n150 plane만
+보므로 이 변경이 줄이는 것은 n150 호스트의 fork다 — odroid 포화(2026-12-03 fork 41/s)를 줄이지 않는다. 이제 psql 프로세스
+하나(PG 연결 하나)를 띄워 두고 질의를 stdin으로 차례로 보낸다. 변수는 argv `--set`이 아니라 `\set name '<값>'`(psql 메타 명령
+따옴표 안에서 역슬래시·작은따옴표를 `\\`·`\'`로 escape)이다. framing은 스크립트 뒤 `SELECT '<marker>';` 한 줄이다(psql은 질의 결과를 곧바로 내보내고,
+`\echo`는 다음 질의까지 버퍼에 남는다 — 2026-12-03 postgres:18 실측). TCP 연결(asyncpg·`pg_isready`)은 쓰지 않는다 — Manager
+backend에 PG 드라이버가 없고, 비밀번호를 읽지 않는다는 이 감시의 원칙을 깨야 한다.
+
+- `ON_ERROR_STOP=1`이라 SQL 오류(statement timeout 포함)는 psql을 종료 코드 3으로 끝낸다 → 측정 실패, 세션은 버린다(열린
+  트랜잭션이 남지 않는다). 다음 질의가 새로 띄운다. 재시도하지 않는다(부하 두 배 방지).
+- 쉬던 세션이 끊긴 경우(PG 재시작·컨테이너 재생성 — 쓰기 실패 또는 종료 코드 2)는 측정 실패로 세지 않고 새 세션으로 **한 번만**
+  다시 한다. 새로 띄운 세션의 실패는 그대로 실패다.
+- 대상(컨테이너·admin role·port·DB, 발견 TTL 600초)이 바뀌면 세션을 바꾼다. 시간 초과(`statement_timeout + 15초`)는 세션을 닫는다.
+- 변수는 같은 스크립트 끝(marker 앞)에서 `\unset`한다 — 세션이 이어져도 다음 질의가 이전 값을 읽지 않는다. 감시를 멈추면
+  (`stop()`) 세션을 닫는다(질의 잠금을 기다리지 않는다).
+- 감시 루프와 재시작 스레드가 같은 클라이언트를 쓰므로 질의는 잠금으로 한 번에 하나다. PG에는 `ktdm-plane-watchdog` 유휴 연결이
+  하나 상주한다(admin role, Dagster role 한도와 무관).
+
 | 질의 | 주기 | 인덱스 | 실측(2026-11-24, 순수 실행) |
 |---|---|---|---|
 | instigator + 최근 tick 5개 | 매 평가 | `idx_tick_selector_timestamp` 역방향 | n150 7.7 ms(82 instigator) |
