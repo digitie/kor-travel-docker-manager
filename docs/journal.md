@@ -1,3 +1,11 @@
+## 2026-12-03 — CPU 비중: 공용 daemon·webserver 2048, weather code-server 기본 비중 + `cpus: 2`
+
+- 실측(읽기 전용, odroid): CPU 96.5%·load 15. weather code-server·API가 `cpu_shares: 4096`, 공용 daemon·webserver는 기본 1024라
+  포화 때 schedule tick이 batch run(2시간 `kma_short_forecast_job` 등)에 1:4로 밀렸다.
+- `kor-travel-dagster-daemon`·`-webserver`에 `cpu_shares: 2048`. `kor-travel-weather-dagster-code-server`의 4096을 지우고 `cpus: 2`.
+  규칙·근거·odroid 호스트 compose 적용은 새 `docs/cpu-weights.md`, 결박은 `backend/tests/test_cpu_weights.py`.
+- odroid는 이 compose를 쓰지 않는다 — `/opt/kor-travel-odroid/compose.yml`(weather)과 transport 저장소 compose는 배포 담당이 옮긴다.
+
 ## 2026-12-03 — ADR-70 후속: 경보 옮기기 정확성 셋 + weather 자체 Prometheus 잔재 정리(T-MGR-06p)
 
 - for-grace-period를 Prometheus `model.Duration`으로 읽는다(`d`·`w`·`y`, `1d2h` 같은 조합). 전에는 h·m·s·ms만 읽어 운영자가
