@@ -1025,6 +1025,8 @@ class AlertBook:
 #: 재기동을 넘겨 지키는 규칙 — 판정 근거(Prometheus의 `for` 상태)가 Manager 밖에 있고, 그쪽도 재시작하면 잠시 되돌아간다.
 _HELD_ACROSS_RESTART_RULES = ("prometheus_alerts",)
 _HELD_STATE_VERSION = 1
+#: (key, severity, since, last_seen) — 바뀌었을 때만 상태 파일을 다시 쓴다.
+_HeldSignature = tuple[tuple[str, str, float, float], ...]
 
 
 def load_held_alerts(path: Path | None) -> list[Alert]:
@@ -1374,9 +1376,10 @@ class PlaneWatchdog:
         if held_alerts_path is None and probes is None:
             held_alerts_path = _state_root() / "held-alerts.json"
         self._held_path = held_alerts_path
-        self._held_signature: tuple[tuple[str, str, float], ...] | None = None
+        # 서명 None = 아직 파일과 맞춰 보지 않았다 — 첫 평가가 한 번 쓴다. 규칙이 꺼져 있으면 옛 경보를 되살리지 않고(관측하지
+        # 않으므로 영영 풀리지 않는다) 첫 평가가 빈 목록을 한 번 써서, 나중에 다시 켤 때 그 옛 경보가 되살아나지 않게 한다.
+        self._held_signature: _HeldSignature | None = None
         if config is not None and config.enabled("prometheus_alerts"):
-            # 꺼진 규칙의 옛 경보는 되살리지 않는다 — 관측하지 않으므로 영영 풀리지 않는다.
             for alert in load_held_alerts(held_alerts_path):
                 self._book.active[alert.finding.key] = alert
             self._held_signature = self._held_snapshot()[0]
@@ -1414,16 +1417,17 @@ class PlaneWatchdog:
 
     # -- 재기동을 넘기는 경보 --------------------------------------------------
 
-    def _held_snapshot(self) -> tuple[tuple[tuple[str, str, float], ...], list[Alert]]:
+    def _held_snapshot(self) -> tuple[_HeldSignature, list[Alert]]:
         """(바뀜 판단용 서명, 넘길 경보). 호출자가 ``self._lock``을 쥐었거나 아직 루프가 돌지 않는다."""
 
         alerts = sorted((alert for alert in self._book.active.values()
                          if alert.finding.rule in _HELD_ACROSS_RESTART_RULES), key=lambda alert: alert.finding.key)
-        signature = tuple((alert.finding.key, alert.finding.severity, alert.since) for alert in alerts)
+        # last_seen도 서명에 넣는다 — 파일의 마지막 관측 시각이 낡지 않게(경보가 울리는 동안 평가마다 한 번 쓴다, 작은 파일).
+        signature = tuple((alert.finding.key, alert.finding.severity, alert.since, alert.last_seen) for alert in alerts)
         return signature, [Alert(alert.finding, alert.since, alert.last_seen) for alert in alerts]
 
-    def _persist_held(self, signature: tuple[tuple[str, str, float], ...], alerts: Sequence[Alert]) -> None:
-        if self._held_path is None or self.config is None or not self.config.enabled("prometheus_alerts"):
+    def _persist_held(self, signature: _HeldSignature, alerts: Sequence[Alert]) -> None:
+        if self._held_path is None or self.config is None:
             return
         if signature == self._held_signature:
             return

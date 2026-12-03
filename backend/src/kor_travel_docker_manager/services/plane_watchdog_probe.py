@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import math
 import os
 import re
 import subprocess
@@ -588,12 +589,10 @@ class PrometheusAlerts:
     for_grace_seconds: float
 
 
-#: Prometheus `model.Duration`(flag 값의 출력 형식)은 Go `time.Duration`의 h·m·s·ms에 더해 d·w·y를 쓴다 — `1d`, `1w`,
-#: `1d2h`처럼(y = 365일, w = 7일). `ms`는 `m`보다 먼저 맞춰야 한다.
-_GO_DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|y|w|d|h|m|s)")
-_GO_DURATION_SECONDS = {
-    "y": 365 * 86400.0, "w": 7 * 86400.0, "d": 86400.0, "h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001,
-}
+#: Prometheus `model.Duration`(flag 값의 출력 형식, `model.ParseDuration`과 같은 문법): 정수 단위가 y·w·d·h·m·s·ms **순서대로**
+#: 각각 많아야 한 번 — `10m`, `1h0m0s`, `1d`, `1w`, `1d2h`(y = 365일, w = 7일). 순서가 어긋나거나 소수·빈 값은 거부한다.
+_GO_DURATION = re.compile(r"^(?:(\d+)y)?(?:(\d+)w)?(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?:(\d+)ms)?$")
+_GO_DURATION_SECONDS = (365 * 86400.0, 7 * 86400.0, 86400.0, 3600.0, 60.0, 1.0, 0.001)
 _FRACTION = re.compile(r"(\.\d{6})\d+")
 
 
@@ -602,12 +601,17 @@ def parse_go_duration(text: str) -> float:
 
     `--rules.alert.for-grace-period`의 기본은 `10m`이지만 운영자가 `1d`로 두면 Prometheus는 `/api/v1/status/flags`에 그대로
     `1d`로 낸다. 그것을 못 읽으면 평가마다 ProbeError가 되어 `prometheus_unreachable`이 거짓으로 울리고 경보 옮기기가 멈춘다.
+    값이 유한하지 않으면(자릿수가 터무니없이 긴 값) 거부한다 — 유예 창이 무한이 되어 해소를 영영 판정하지 않게 되지 않도록.
     """
 
-    parts = _GO_DURATION_PART.findall(text)
-    if not parts or "".join(number + unit for number, unit in parts) != text:
+    match = _GO_DURATION.fullmatch(text) if text else None
+    if match is None:
         raise ValueError(text)
-    return sum(float(number) * _GO_DURATION_SECONDS[unit] for number, unit in parts)
+    seconds = sum(float(number) * unit for number, unit in zip(match.groups(), _GO_DURATION_SECONDS, strict=True)
+                  if number is not None)
+    if not math.isfinite(seconds):
+        raise ValueError(text)
+    return seconds
 
 
 def _prometheus_data(client: Any, base_url: str, path: str) -> Any:
@@ -644,7 +648,7 @@ def read_prometheus_alerts(base_url: str, timeout_seconds: float, transport: Any
         runtime = _prometheus_data(client, base_url, "/api/v1/status/runtimeinfo")
         flags = _prometheus_data(client, base_url, "/api/v1/status/flags")
     try:
-        started = _FRACTION.sub(r"", str(runtime["startTime"])).replace("Z", "+00:00")
+        started = _FRACTION.sub(r"\1", str(runtime["startTime"])).replace("Z", "+00:00")
         started_at = _dt.datetime.fromisoformat(started).timestamp()
         grace = parse_go_duration(str(flags["rules.alert.for-grace-period"]))
     except (KeyError, TypeError, ValueError) as exc:

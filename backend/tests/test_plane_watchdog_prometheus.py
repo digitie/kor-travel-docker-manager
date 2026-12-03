@@ -286,11 +286,31 @@ def test_broken_held_alert_files_start_empty(config, tmp_path, content):
 
 
 def test_held_alerts_are_not_revived_when_the_rule_is_disabled(config, tmp_path):
+    """꺼진 동안 되살리지 않고, 빈 목록을 한 번 써서 나중에 다시 켜도 옛 경보가 되살아나지 않는다."""
+
     probes = FakeProbes()
     probes.prometheus_value = _snapshot([_alert("Old", severity="critical")])
     _held_watchdog(config, probes, tmp_path, []).evaluate_once()
-    disabled = wd.parse_config(_with_rule(config, enabled=False))
-    assert _active(_held_watchdog(disabled, probes, tmp_path, [])) == []
+    disabled_config = wd.parse_config(_with_rule(config, enabled=False))
+    disabled = _held_watchdog(disabled_config, probes, tmp_path, [])
+    assert _active(disabled) == []
+    disabled.evaluate_once()
+    assert json.loads((tmp_path / "held-alerts.json").read_text(encoding="utf-8")) == {"version": 1, "alerts": []}
+    assert _active(_held_watchdog(config, probes, tmp_path, [])) == []
+
+
+def test_held_alert_file_tracks_last_seen(config, tmp_path):
+    probes = FakeProbes()
+    probes.now = 1_000_000.0
+    probes.prometheus_value = _snapshot([_alert("Live", severity="critical")])
+    watchdog = _held_watchdog(config, probes, tmp_path, [])
+    watchdog.evaluate_once()
+    probes.now += 120
+    watchdog.evaluate_once()
+    [entry] = json.loads((tmp_path / "held-alerts.json").read_text(encoding="utf-8"))["alerts"]
+    assert (entry["since"], entry["last_seen"]) == (1_000_000.0, 1_000_120.0)
+    [alert] = wd.load_held_alerts(tmp_path / "held-alerts.json")
+    assert (alert.since, alert.last_seen) == (1_000_000.0, 1_000_120.0)
 
 
 def test_restart_grace_is_shown_as_its_own_state(config):
@@ -504,7 +524,7 @@ def _healthy(**override: tuple[int, Any]) -> dict[str, tuple[int, Any]]:
 def test_probe_reads_alerts_start_time_and_grace():
     result = pr.read_prometheus_alerts("http://127.0.0.1:12102", 5, transport=_api(_healthy()))
     assert [item["labels"]["alertname"] for item in result.alerts] == ["A"]
-    assert result.started_at == pytest.approx(1796259723.123456)
+    assert result.started_at == pytest.approx(1796259723.123456, abs=1e-6)
     assert result.for_grace_seconds == 600.0
 
 
@@ -517,6 +537,22 @@ def test_go_durations(text, seconds):
     assert pr.parse_go_duration(text) == pytest.approx(seconds)
 
 
+def test_an_absurdly_long_duration_is_rejected_not_infinite():
+    """자릿수가 터무니없이 긴 값은 float로 inf가 된다 — 유예 창이 무한이면 해소를 영영 판정하지 않으므로 거부한다."""
+
+    with pytest.raises(ValueError):
+        pr.parse_go_duration("9" * 400 + "y")
+
+
+def test_probe_keeps_microseconds_of_a_nanosecond_start_time():
+    """Prometheus startTime은 9자리 소수(나노초)다 — 6자리(마이크로초)로 잘라 읽는다(소수부를 버리거나 깨뜨리지 않는다)."""
+
+    runtime = (200, {"status": "success", "data": {"startTime": "2026-12-03T01:02:03.987654321Z"}})
+    result = pr.read_prometheus_alerts("http://127.0.0.1:12102", 5,
+                                       transport=_api(_healthy(**{"/api/v1/status/runtimeinfo": runtime})))
+    assert result.started_at == pytest.approx(1796259723.987654, abs=1e-6)
+
+
 def test_probe_reads_a_day_long_grace_period():
     """`--rules.alert.for-grace-period=1d`는 flags API에 `1d`로 나온다 — 측정 실패(거짓 `prometheus_unreachable`)가 아니다."""
 
@@ -526,7 +562,9 @@ def test_probe_reads_a_day_long_grace_period():
     assert result.for_grace_seconds == 86_400.0
 
 
-@pytest.mark.parametrize("text", ["", "10", "ten", "10m junk", "1x", "d", "1d junk", "-1d"])
+@pytest.mark.parametrize("text", ["", "10", "ten", "10m junk", "1x", "d", "1d junk", "-1d",
+                                  # model.ParseDuration 문법: 정수만, y·w·d·h·m·s·ms 순서로 각각 한 번
+                                  "1.5m", "1h1d", "1m1m", "1s1m", "ms", " 1m", "1m "])
 def test_bad_go_durations(text):
     with pytest.raises(ValueError):
         pr.parse_go_duration(text)
