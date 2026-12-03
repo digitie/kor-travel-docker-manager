@@ -14,6 +14,7 @@ schedule tag 역조회는 `idx_run_tags(key, value)`.
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import os
 import re
@@ -573,31 +574,74 @@ def read_io_pressure(path: str = "/proc/pressure/io") -> dict[str, dict[str, flo
         return None
 
 
-def read_prometheus_alerts(url: str, timeout_seconds: float,
-                           transport: Any = None) -> list[dict[str, Any]]:
-    """중앙 Prometheus `GET /api/v1/alerts`의 경보 목록(ADR-70). pending도 들어 있다 — 고르는 것은 판정 쪽이다.
+@dataclass(frozen=True)
+class PrometheusAlerts:
+    """중앙 Prometheus의 경보 목록과 재시작 판단 자료(ADR-70).
+
+    Prometheus는 `for`가 `--rules.alert.for-grace-period` 이하인 규칙의 `for` 상태를 재시작 때 되살리지 않는다 — 재시작 직후
+    그 경보는 pending(또는 첫 평가 전이면 없음)으로 보인다. 판정 쪽은 ``started_at``부터 ``for_grace_seconds``(+여유) 동안
+    "없음"을 해소로 읽지 않는다.
+    """
+
+    alerts: list[dict[str, Any]]
+    started_at: float
+    for_grace_seconds: float
+
+
+_GO_DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
+_GO_DURATION_SECONDS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
+_FRACTION = re.compile(r"(\.\d{6})\d+")
+
+
+def parse_go_duration(text: str) -> float:
+    """Prometheus flag 값(`10m`, `1h0m0s`, `90s`)을 초로. 모양이 다르면 ``ValueError``."""
+
+    parts = _GO_DURATION_PART.findall(text)
+    if not parts or "".join(number + unit for number, unit in parts) != text:
+        raise ValueError(text)
+    return sum(float(number) * _GO_DURATION_SECONDS[unit] for number, unit in parts)
+
+
+def _prometheus_data(client: Any, base_url: str, path: str) -> Any:
+    import httpx
+
+    try:
+        response = client.get(base_url + path)
+    except httpx.HTTPError as exc:
+        raise ProbeError(f"Prometheus에 닿지 못했습니다: {type(exc).__name__}") from exc
+    if response.status_code != 200:
+        raise ProbeError(f"Prometheus {path}가 HTTP {response.status_code}을 돌려주었습니다")
+    try:
+        document = response.json()
+    except ValueError as exc:
+        raise ProbeError(f"Prometheus {path} 응답이 JSON이 아닙니다") from exc
+    if not isinstance(document, dict) or document.get("status") != "success":
+        raise ProbeError(f"Prometheus {path} 응답 모양이 다릅니다")
+    return document.get("data")
+
+
+def read_prometheus_alerts(base_url: str, timeout_seconds: float, transport: Any = None) -> PrometheusAlerts:
+    """중앙 Prometheus의 `/api/v1/alerts`(pending 포함)·기동 시각·for-grace-period.
 
     닿지 못하거나 응답 모양이 다르면 ``ProbeError``(메시지에 응답 본문을 싣지 않는다 — 경보 문구는 외부 소유다).
     """
 
     import httpx
 
+    with httpx.Client(timeout=timeout_seconds, transport=transport) as client:
+        data = _prometheus_data(client, base_url, "/api/v1/alerts")
+        alerts = data.get("alerts") if isinstance(data, dict) else None
+        if not isinstance(alerts, list):
+            raise ProbeError("Prometheus /api/v1/alerts 응답 모양이 다릅니다")
+        runtime = _prometheus_data(client, base_url, "/api/v1/status/runtimeinfo")
+        flags = _prometheus_data(client, base_url, "/api/v1/status/flags")
     try:
-        with httpx.Client(timeout=timeout_seconds, transport=transport) as client:
-            response = client.get(url)
-    except httpx.HTTPError as exc:
-        raise ProbeError(f"Prometheus에 닿지 못했습니다: {type(exc).__name__}") from exc
-    if response.status_code != 200:
-        raise ProbeError(f"Prometheus 경보 API가 HTTP {response.status_code}을 돌려주었습니다")
-    try:
-        document = response.json()
-    except ValueError as exc:
-        raise ProbeError("Prometheus 경보 API 응답이 JSON이 아닙니다") from exc
-    data = document.get("data") if isinstance(document, dict) else None
-    alerts = data.get("alerts") if isinstance(data, dict) else None
-    if not isinstance(document, dict) or document.get("status") != "success" or not isinstance(alerts, list):
-        raise ProbeError("Prometheus 경보 API 응답 모양이 다릅니다")
-    return [item for item in alerts if isinstance(item, dict)]
+        started = _FRACTION.sub(r"", str(runtime["startTime"])).replace("Z", "+00:00")
+        started_at = _dt.datetime.fromisoformat(started).timestamp()
+        grace = parse_go_duration(str(flags["rules.alert.for-grace-period"]))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ProbeError("Prometheus 기동 시각·for-grace-period를 읽지 못했습니다") from exc
+    return PrometheusAlerts([item for item in alerts if isinstance(item, dict)], started_at, grace)
 
 
 @dataclass(frozen=True)
@@ -745,6 +789,7 @@ __all__ = [
     "DiskObservation",
     "Instigator",
     "ProbeError",
+    "PrometheusAlerts",
     "RunRecord",
     "StorageClient",
     "TaggedRun",
@@ -758,6 +803,7 @@ __all__ = [
     "read_dagster_fds",
     "read_disks",
     "read_io_pressure",
+    "parse_go_duration",
     "read_prometheus_alerts",
     "run_from_row",
     "storage_target",

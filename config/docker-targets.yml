@@ -322,6 +322,8 @@ containers:
     # job 이름은 컨테이너 id 그대로 — weather 규칙이 `job="kor-travel-weather-api"`를 고른다.
     metrics_path: /metrics
     metrics_bearer_secret: kor-travel-weather-metrics-token
+    # `/metrics`가 수집마다 DB(catalog·sync 상태)를 읽는다 — weather 자신의 Prometheus 주기 30초를 따른다(전역 15초면 그 읽기가 두 배).
+    metrics_interval: 30s
     expected_ports:
       - "12201:12201"
     prod_url_env: KTDM_PROD_URL_WEATHER_API

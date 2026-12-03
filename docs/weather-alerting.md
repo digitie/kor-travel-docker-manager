@@ -26,7 +26,14 @@
   `prometheus` 서비스가 그 이름의 compose secret을 받는다(원천은 root `.env` `KOR_TRAVEL_WEATHER_METRICS_TOKEN`).
 - `kor-travel-weather-dagster`: code-server의 `metrics_port`(12203)와 `metrics_job`(weather 규칙이 고르는 이름).
 
-규칙이 고르는 job이 파생 job인지, secret 배선, 규칙 디렉터리 bind는 `backend/tests/test_prometheus_rules.py`가 본다.
+- weather API 수집 주기는 `metrics_interval: 30s`(weather 자신의 Prometheus와 같다) — 그 `/metrics`는 수집마다 DB를 읽어서 전역 15초면
+  odroid 부하가 두 배다. code-server는 전역 15초.
+
+규칙이 고르는 job이 파생 job인지, secret 배선, 규칙 디렉터리 bind, 수집 주기는 `backend/tests/test_prometheus_rules.py`가 본다.
+
+**job 이름 변경(series 끊김)**: code-server job은 `kor-travel-weather-dagster-code-server` → `kor-travel-weather-dagster`로 바뀐다.
+옛 job label의 series는 거기서 끊기고 새 이름으로 새 series가 시작된다. 저장소의 Grafana에는 datasource만 있어(대시보드 없음) 깨질
+것이 없지만, 손으로 만든 대시보드·쿼리가 `job="kor-travel-weather-dagster-code-server"`를 쓰면 새 이름으로 고친다.
 
 ## 3. 규칙 사본
 
@@ -51,32 +58,52 @@
 
 3. 검사: `docker run --rm --entrypoint promtool -v "$PWD/config/prometheus/rules:/r:ro" prom/prometheus:v2.53.1 check rules /r/kor-travel-weather.yml`,
    backend `pytest backend/tests/test_prometheus_rules.py`. 규칙이 새 job 이름을 고르면 registry(`metrics_job`)부터 맞춘다.
-4. Manager PR → 머지 → §5의 n150 적용(2·4·5단계만).
+4. Manager PR → 머지 → §5의 n150 적용(0·2·4·5단계). 규칙 사본만 바뀐 release여도 **`--force-recreate`가 필요하다**(§5-4).
 
 ## 5. 적용 체크리스트(n150 — odroid는 바꾸지 않는다)
 
 odroid 쪽 변경은 없다. weather API(12201)·code-server(12203)는 이미 n150에서 닿는다(2026-12-03 n150에서 `/metrics` 401 실측 —
-닿고, 인증을 요구한다). 아래는 운영 배포 담당(Codex)이 한다. 값은 어디에도 출력하지 않는다.
+닿고, 인증을 요구한다). 아래는 운영 배포 담당(Codex)이 n150에서 한다. **token 값은 어디에도 출력하지 않는다**(명령줄 인자에도
+싣지 않게 `-H @<(…)`로 넘긴다). `<odroid addr>`는 registry `hosts.odroid.addr`다.
 
-0. **순서 게이트 — weather 먼저.** 규칙 사본의 source commit(지금 `c4af8706`, weather #328 머지본)이 **odroid에서 이미 돌고 있어야**
-   Manager를 적용한다. 그 전이면 weather API가 `ktw_sync_state_pairs`·`ktw_sync_failing`을 내지 않아
-   `KorTravelWeatherSyncStateUnknown`(`absent()`, `for: 30m`)이 30분 뒤 거짓으로 울리고 `KorTravelWeatherSyncFailed`는 평가되지 않는다.
-   확인: odroid weather API 이미지가 그 commit인지 배포 기록으로 보거나, 1단계 뒤 n150에서 token을 붙인 `/metrics`에
-   `ktw_sync_state_pairs`가 있는지 본다(값·token은 출력하지 않는다 — `grep -c '^ktw_sync_state_pairs'`).
-1. **token 일치 확인(읽기 전용).** odroid weather API 컨테이너의 `KOR_TRAVEL_WEATHER_METRICS_TOKEN`과 n150 root `.env`의 같은 이름이
-   같은 값인지 **해시로만** 비교한다(예: 각 호스트에서 값을 `sha256sum`에 흘려 앞 12자만 본다). 다르면 n150 root `.env`(root 0600)를
-   odroid 값으로 바꾼다 — weather API 쪽을 바꾸지 않는다(PinVi·Map이 쓰는 weather token과는 다른 값이다).
+```bash
+# n150, 0·1단계 공용 — token을 화면·ps에 내지 않고 odroid weather API /metrics를 읽는다.
+probe() {
+  sudo sh -c 'printf "Authorization: Bearer %s\n" "$(grep -m1 "^KOR_TRAVEL_WEATHER_METRICS_TOKEN=" /opt/kor-travel-docker-manager/.env | cut -d= -f2-)"' \
+    | curl -s -H @- "$@" "http://<odroid addr>:12201/metrics"
+}
+probe -o /dev/null -w '%{http_code}\n'        # 1단계: 200이어야 한다
+probe | grep -c '^ktw_sync_state_pairs'        # 0단계: 1 이상이어야 한다
+```
+
+0. **순서 게이트 — 하드 스톱.** 규칙 사본의 source commit(지금 `c4af8706`, weather #328 머지본)이 odroid에서 **이미 돌고 있어야** 한다.
+   위 `probe | grep -c '^ktw_sync_state_pairs'`가 **1 이상**이 아니면 여기서 멈춘다(2026-12-03 실측 0 — 그때 odroid는 아직 그 이전
+   weather였다). 무시하고 진행하면 `KorTravelWeatherSyncStateUnknown`(`absent()`, `for: 30m`)이 30분 뒤 거짓으로 울리고(이 경보는
+   `critical_alertnames`라 바로 Telegram으로 간다) `KorTravelWeatherSyncFailed`는 평가되지 않는다.
+1. **token 일치 확인.** `probe -o /dev/null -w '%{http_code}'`가 **200**이어야 한다. **401**이면 n150 root `.env`(root 0600)의
+   `KOR_TRAVEL_WEATHER_METRICS_TOKEN`을 odroid weather API가 쓰는 값으로 맞춘다 — odroid 쪽을 바꾸지 않는다(PinVi·Map이 쓰는 weather
+   token과는 다른 값이다). 값을 옮길 때도 출력하지 않는다. 맞춘 뒤 다시 200을 확인한다.
 2. **Manager 설치.** 이 PR을 담은 trusted release를 n150에 설치한다(`docs/prod-deployment.md`의 설치 절차). backend가 다시 시작하며
    수집 경보 규칙 `prometheus_alerts`가 켜진다.
 3. **`.env` 검사.** `ktdctl targets validate`(root `.env` 재정의 거부 등) 통과.
-4. **`prometheus` 재생성.** 설정·규칙은 Manager release 트리의 bind라 새 release를 보려면 컨테이너를 다시 만들어야 한다(SIGHUP이나
-   `/-/reload`는 옛 release 경로를 다시 읽는다). 설치 root에서 `docker compose -f docker-compose.yml up -d --no-deps prometheus`
-   (또는 대시보드의 재생성). 데이터 디렉터리는 유지된다.
+4. **`prometheus` 강제 재생성.**
+
+   ```bash
+   sudo docker compose --project-directory /opt/kor-travel-docker-manager up -d --no-deps --force-recreate prometheus
+   ```
+
+   `/opt/kor-travel-docker-manager`는 release 디렉터리를 가리키는 symlink이고 컨테이너는 bind를 만들 때의 release 경로에 묶인다.
+   `--force-recreate` 없이 `up -d`를 하면 compose 설정 해시가 같을 때(규칙 사본만 바뀐 release, token만 바뀐 `.env`) **아무것도 하지
+   않아** 옛 release의 설정·규칙을 계속 읽는다. SIGHUP·`/-/reload`도 옛 경로를 다시 읽을 뿐이다. 데이터 디렉터리는 유지된다.
+   **token을 바꿨을 때(1단계)·규칙 사본을 갱신했을 때(§4)도 이 명령 그대로다.**
 5. **확인.**
    - `curl -s http://127.0.0.1:12102/api/v1/targets` — `kor-travel-weather-api`·`kor-travel-weather-dagster` 둘 다 `health: up`
      (api가 down이고 `lastError`가 401이면 1단계 token 불일치).
-   - `curl -s http://127.0.0.1:12102/api/v1/rules` — 그룹 `kor-travel-weather`, 규칙 수가 사본과 같고 `health: ok`.
-   - `curl -s http://127.0.0.1:12102/api/v1/alerts` — firing 목록(있으면 수집 경보 패널에 같은 수가 보인다).
+   - `curl -s http://127.0.0.1:12102/api/v1/rules` — 그룹 `kor-travel-weather`의 규칙 **13개**(지금 사본 기준 — promtool `13 rules found`),
+     모두 `health: ok`.
+   - `curl -s http://127.0.0.1:12102/api/v1/alerts` — 재생성 뒤 **약 10분은 비거나 pending만 보일 수 있다**(Prometheus는 `for` ≤
+     for-grace-period 10분인 규칙의 `for`를 처음부터 다시 센다). 수집 경보는 그 동안(기동 시각 + grace + 1분) 해소를 판정하지 않으므로
+     이미 알린 경보가 거짓으로 풀리지 않는다 — 패널에 "Prometheus 재시작 직후 — …뒤부터 해소를 판정합니다"로 보인다.
    - 대시보드 `서비스 관리 › 수집 경보`의 점검 항목 "중앙 Prometheus 경보 읽기"가 정상, "Prometheus 경보 규칙(weather 등)"이 정상 또는 발화.
    - **적용 직후 예상되는 발화**: `KorTravelWeatherSyncFailed`는 provider/dataset마다 "가장 최근에 끝난 run이 failed·partial"인
      동안 켜지는 상태 경보다. 적용 직후에는 최근 48시간 안 마지막 run이 실패한 쌍이 `cause="unclassified"`(원인 서명이 붙기 전에 실패한
@@ -85,11 +112,16 @@ odroid 쪽 변경은 없다. weather API(12201)·code-server(12203)는 이미 n1
 6. **Telegram.** `KTDM_ALERT_TELEGRAM_CHAT_ID`가 소유자 chat id로 들어가 있어야 밖으로 나간다(§6). 없으면 화면에 "chat이 비어 있어
    보내지 않습니다"로 보이고 경보는 패널·로그에만 남는다.
 
-되돌리기: 이전 Manager release로 재설치 → `prometheus` 재생성. weather 쪽은 바뀐 것이 없다. 수집 경보만 끄려면
+**즉시 발송(위험)**: 사본의 weather 규칙은 모두 `severity: warning`이다. 사본을 고치지 않고 Manager 쪽에서 올릴 경보는
+`config/plane-watchdog.yml` `prometheus_alerts.critical_alertnames`다 — 지금 `KorTravelWeatherScrapeDown`(odroid 다운·token 401)과
+`KorTravelWeatherSyncStateUnknown`(sync 상태 조회 실패). 둘 다 다른 weather 경보를 모두 침묵시키는 단절이라 09시 요약을 기다리지 않는다.
+
+되돌리기: 이전 Manager release로 재설치 → 4단계와 같은 `--force-recreate` 명령. weather 쪽은 바뀐 것이 없다. 수집 경보만 끄려면
 `config/plane-watchdog.yml`의 `prometheus_alerts.enabled: false`(release 변경)다.
 
 ## 6. 소유자가 넣을 것
 
 - `KTDM_ALERT_TELEGRAM_CHAT_ID`(n150 root `.env`): 경보를 받을 **사람이나 그룹의 chat id**. 봇 자신의 id(토큰 앞 숫자)를 넣으면
   Telegram이 403을 돌려주고 한 통도 가지 않는다. 봇에게 먼저 말을 건 계정·그룹의 id여야 한다.
-- 즉시 깨울 weather 경보가 있으면 weather 규칙의 `severity`를 `critical`로 — weather 저장소에서 정하고 §4로 사본을 맞춘다.
+- 즉시 깨울 weather 경보를 더 정하려면 둘 중 하나: weather 규칙의 `severity`를 `critical`로(weather 저장소에서, §4로 사본 갱신) 또는
+  Manager `critical_alertnames`에 이름 추가(release 변경).

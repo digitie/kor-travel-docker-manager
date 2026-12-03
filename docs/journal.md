@@ -13,6 +13,12 @@
 - weather 쪽 변경은 없다(`/metrics` 인증·포트 그대로). 사본은 weather #328 머지본 `c4af8706`(`ktw_sync_failing` 상태 기반
   SyncFailed·`keep_firing_for: 15m`, SchemaDrift 둘째 갈래, SyncStateUnknown `absent()`)이고 promtool v2.53.1로 13 rules 통과. 그래서
   **Manager 적용은 weather `c4af8706`이 odroid에서 돈 뒤**다 — 먼저면 `KorTravelWeatherSyncStateUnknown`이 30분 뒤 거짓으로 울린다.
+- 리뷰 반영(정확성·운영): Prometheus 재시작 직후 pending·빈 목록을 해소로 읽던 것(위험 경보면 거짓 "[해소]" + 6시간 억제) —
+  이미 울리는 경보의 pending은 유지, 기동 시각 + for-grace-period + 1분 동안 해소 판정 보류. Manager 재시작 직후 한도 밑 실패가
+  `prometheus_unreachable`을 거짓 해소하던 것, 같은 대상 심각도 둘이면 높은 쪽, 모양 어긋난 항목·예상 밖 예외를 이 규칙에 가둠,
+  HostProbes 시험. weather API 수집 30초(`metrics_interval`). `critical_alertnames`(ScrapeDown·SyncStateUnknown 즉시). 문서: symlink
+  release라 `--force-recreate` 필수, 0단계 하드 스톱(`ktw_sync_state_pairs` ≥ 1 — 2026-12-03 실측 0), token은 HTTP 200, 규칙 13개,
+  code-server job 이름 변경의 series 끊김.
 - 남은 것: n150 적용(Codex), `KTDM_ALERT_TELEGRAM_CHAT_ID`(소유자), T-MGR-06p(weather Prometheus 잔재 정리).
 
 ## 2026-12-02 — PinVi 장소 상세 날씨 weather 직결 token 배선

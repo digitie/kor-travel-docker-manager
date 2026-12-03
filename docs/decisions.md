@@ -2306,11 +2306,14 @@ ADR-58 결정 11은 odroid로 옮긴 뒤 그 Prometheus를 n150이 `/federate`�
 
 - 규칙 사본은 weather 배포와 손으로 맞춘다(weather 규칙을 바꾸는 weather PR이 배포되면 Manager PR 하나가 따라온다). 어긋나면 규칙이
   조용히 아무것도 고르지 않거나 `absent()` 규칙이 거짓으로 울린다.
-- weather 규칙은 지금 전부 `severity: warning`이라 Telegram에는 매일 요약으로만 간다(`KorTravelWeatherScrapeDown`도 그렇다).
-  바로 깨울 경보는 weather가 `severity: critical`로 올린다.
+- weather 규칙은 지금 전부 `severity: warning`이라 Telegram에는 매일 요약으로 간다. 예외는 Manager 쪽 `critical_alertnames`
+  (수집 단절 `KorTravelWeatherScrapeDown`·`KorTravelWeatherSyncStateUnknown` — 다른 경보를 모두 침묵시키므로 바로 보낸다). 그 밖에 바로
+  깨울 경보는 weather가 `severity: critical`로 올리거나 이 목록에 더한다.
+- Prometheus 재시작 직후(for-grace-period 10분 + 1분)는 해소를 판정하지 않는다 — 그 사이 실제로 풀린 경보의 해소 통지가 그만큼 늦다.
+- code-server job 이름이 바뀌어(`kor-travel-weather-dagster-code-server` → `kor-travel-weather-dagster`) 그 series가 끊긴다.
 - 경보 평가·발송이 n150 하나에 기댄다 — n150 Prometheus·Manager가 멈추면 weather 경보도 멈춘다(`prometheus_unreachable`은 Manager가 살아
   있을 때만 운다).
-- odroid weather API `/metrics`는 수집마다 DB catalog를 읽는다 — 중앙 수집 주기 15초(weather 자체 Prometheus는 30초)라 그 읽기가 두 배다.
+- odroid weather API `/metrics`는 수집마다 DB를 읽는다 — 그래서 그 job만 `metrics_interval: 30s`(weather 자체 Prometheus와 같은 주기)다.
 - Telegram chat id(`KTDM_ALERT_TELEGRAM_CHAT_ID`)가 비거나 틀리면 화면에만 남는다 — 소유자가 넣을 값이다.
 
 ### 후속

@@ -145,7 +145,7 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
   `connection`(`scheme://{host}:<port>`)의 포트 — metrics가 다른 포트에서 나오면 컨테이너의 `metrics_port`(2026-10-17
   T-MGR-04r, weather code-server), `labels: {host: <이름>}`(`services/prometheus_targets.py`). 2026-12-03 ADR-70: 외부 소유 규칙
   (`config/prometheus/rules/`)이 다른 job 이름을 고르면 `metrics_job`(weather code-server → `kor-travel-weather-dagster`), `/metrics`가
-  bearer를 요구하면 `metrics_bearer_secret`(compose secret 이름 → `authorization.credentials_file: /run/secrets/<이름>`) — 규칙이 고르는
+  bearer를 요구하면 `metrics_bearer_secret`(compose secret 이름 → `authorization.credentials_file: /run/secrets/<이름>`), 전역과 다른 수집 주기는 `metrics_interval`(weather API 30초) — 규칙이 고르는
   job·secret 배선은 `backend/tests/test_prometheus_rules.py`가 본다
   Manager backend job(`kor-travel-docker-manager`, systemd)도 같은 파일 안에서 파생한다(2026-10-17 NH-6): 선언된 모든 호스트마다
   static_config 하나(R1 주소·`host` label), 포트는 `deploy/systemd/ktdm-backend.service`의 `ExecStart … --port`, 경로는 backend `/metrics` route

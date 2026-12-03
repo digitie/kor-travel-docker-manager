@@ -142,6 +142,9 @@ rules:
     timeout_seconds: 5
     unreachable_after_failures: 3
     critical_severities: [critical]
+    # 규칙 사본(weather 소유, 손으로 고치지 않는다)의 severity와 무관하게 위험으로 올릴 경보 이름. 수집 자체가 끊긴 것
+    # (odroid 다운·token 불일치 401·sync 상태 조회 실패)은 다른 weather 경보를 모두 침묵시키므로 09시 요약을 기다리지 않는다.
+    critical_alertnames: [KorTravelWeatherScrapeDown, KorTravelWeatherSyncStateUnknown]
 
 # location 정지를 감지하면 daemon과 그 location code-server의 스레드 상태를 파일로 남긴다.
 # py-spy가 있으면 Python 스택을, 없으면 /proc의 스레드 상태·커널 대기 지점과 docker 로그 꼬리만 남긴다.

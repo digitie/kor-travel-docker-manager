@@ -145,3 +145,19 @@ def test_ci_checks_with_the_production_prometheus_image() -> None:
     workflow = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     used = re.findall(r"(prom/prometheus:\S+) check config", workflow)
     assert used == [default.group(1)], used
+
+
+def test_the_weather_api_is_scraped_at_its_own_interval() -> None:
+    """weather API `/metrics`는 수집마다 DB를 읽는다 — weather 자신의 주기(30초)로, 전역(15초)으로 두 배 읽지 않는다."""
+
+    jobs = {job["job_name"]: job for job in prometheus_targets.derived_scrape_configs(_registry())}
+    assert jobs["kor-travel-weather-api"]["scrape_interval"] == "30s"
+    assert "scrape_interval" not in jobs["kor-travel-weather-dagster"]
+
+
+@pytest.mark.parametrize("value", ["5s", "30", "1h", 30, "0m", "30 s"])
+def test_registry_rejects_a_bad_metrics_interval(value: Any) -> None:
+    config = _registry()
+    config["containers"]["kor-travel-weather-api"]["metrics_interval"] = value
+    with pytest.raises(registry.TargetsConfigError, match="metrics_interval"):
+        registry._validate_targets_config(config, label="test")

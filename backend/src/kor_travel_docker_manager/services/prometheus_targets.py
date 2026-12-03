@@ -5,7 +5,7 @@
 - registry 컨테이너 중 `metrics_path`가 있는 것마다 job 하나(`job_name` = 컨테이너 id). 포트는 connection의 포트,
   metrics가 다른 포트에서 나오면 컨테이너의 `metrics_port`. 외부 소유 rule 파일(`config/prometheus/rules/`)이 다른 job
   이름을 고르면 `metrics_job`, `/metrics`가 bearer 토큰을 요구하면 `metrics_bearer_secret`(compose secret 이름 →
-  `authorization.credentials_file`; 값은 파일에도 저장소에도 없다).
+  `authorization.credentials_file`; 값은 파일에도 저장소에도 없다), 전역과 다른 수집 주기는 `metrics_interval`.
 - 그 컨테이너가 존재하는 호스트(`registry.container_hosts`)마다 static_config 하나 — 주소는 R1: Prometheus가 도는
   호스트면 `127.0.0.1`, 아니면 그 호스트의 `addr`; 포트는 `connection`(`scheme://{host}:<port>`)의 포트;
   `labels: {host: <호스트 이름>}`. 호스트를 하나 더하면 코드 수정 없이 static_config만 늘어난다.
@@ -132,6 +132,8 @@ def derived_scrape_configs(config: Mapping[str, Any], *, manager_port: int | Non
         ]
         if static_configs:
             job: dict[str, Any] = {"job_name": job_name(name, spec), "metrics_path": path}
+            if spec.get("metrics_interval"):
+                job["scrape_interval"] = spec["metrics_interval"]
             secret = spec.get("metrics_bearer_secret")
             if secret:
                 # 토큰은 compose secret 파일로만 들어온다(`prometheus` 서비스의 `secrets:` — 시험이 대조한다).

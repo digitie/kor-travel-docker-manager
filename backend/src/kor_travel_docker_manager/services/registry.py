@@ -27,6 +27,8 @@ HOST_ENV: Final = "KTDM_HOST"
 HOST_URL: Final = re.compile(r"https?://\{host\}:([0-9]{1,5})")
 #: `metrics_job`(Prometheus job 이름)·`metrics_bearer_secret`(compose secret 이름)의 형태.
 _METRICS_NAME: Final = re.compile(r"[a-z0-9][a-z0-9-]*")
+#: `metrics_interval`(Prometheus `scrape_interval`) — 초·분 하나. scrape_timeout(10초)보다 짧게는 받지 않는다.
+_METRICS_INTERVAL: Final = re.compile(r"(?:[1-9][0-9]{1,3}s|[1-9][0-9]?m)")
 
 #: targets 문서의 상한. 이 파일은 손으로 편집하는 수백 줄짜리 선언이고, 그보다
 #: 크다면 다른 것을 읽고 있다는 뜻이다 — 읽기 전에 멈춘다.
@@ -871,6 +873,14 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
                 raise TargetsConfigError(
                     f"{label} containers.{container_id}.{extra}: must be a lowercase name next to metrics_path"
                 )
+        # 수집 주기(전역 15초와 다를 때만). 수집마다 DB를 읽는 `/metrics`(weather API)는 그 서비스 자신의 주기를 따른다.
+        interval = spec.get("metrics_interval")
+        if interval is not None and (
+            not isinstance(interval, str) or _METRICS_INTERVAL.fullmatch(interval) is None or metrics_path is None
+        ):
+            raise TargetsConfigError(
+                f"{label} containers.{container_id}.metrics_interval: must be like 30s or 1m next to metrics_path"
+            )
 
     seen_aliases: dict[str, str] = {}
     for target_id, spec in targets.items():
@@ -1140,6 +1150,7 @@ _ALLOWED_CONTAINER_FIELDS: Final = frozenset(
         "metrics_port",
         "metrics_job",
         "metrics_bearer_secret",
+        "metrics_interval",
     }
 )
 
