@@ -58,6 +58,11 @@
 odroid 쪽 변경은 없다. weather API(12201)·code-server(12203)는 이미 n150에서 닿는다(2026-12-03 n150에서 `/metrics` 401 실측 —
 닿고, 인증을 요구한다). 아래는 운영 배포 담당(Codex)이 한다. 값은 어디에도 출력하지 않는다.
 
+0. **순서 게이트 — weather 먼저.** 규칙 사본의 source commit(지금 `c4af8706`, weather #328 머지본)이 **odroid에서 이미 돌고 있어야**
+   Manager를 적용한다. 그 전이면 weather API가 `ktw_sync_state_pairs`·`ktw_sync_failing`을 내지 않아
+   `KorTravelWeatherSyncStateUnknown`(`absent()`, `for: 30m`)이 30분 뒤 거짓으로 울리고 `KorTravelWeatherSyncFailed`는 평가되지 않는다.
+   확인: odroid weather API 이미지가 그 commit인지 배포 기록으로 보거나, 1단계 뒤 n150에서 token을 붙인 `/metrics`에
+   `ktw_sync_state_pairs`가 있는지 본다(값·token은 출력하지 않는다 — `grep -c '^ktw_sync_state_pairs'`).
 1. **token 일치 확인(읽기 전용).** odroid weather API 컨테이너의 `KOR_TRAVEL_WEATHER_METRICS_TOKEN`과 n150 root `.env`의 같은 이름이
    같은 값인지 **해시로만** 비교한다(예: 각 호스트에서 값을 `sha256sum`에 흘려 앞 12자만 본다). 다르면 n150 root `.env`(root 0600)를
    odroid 값으로 바꾼다 — weather API 쪽을 바꾸지 않는다(PinVi·Map이 쓰는 weather token과는 다른 값이다).
@@ -73,6 +78,10 @@ odroid 쪽 변경은 없다. weather API(12201)·code-server(12203)는 이미 n1
    - `curl -s http://127.0.0.1:12102/api/v1/rules` — 그룹 `kor-travel-weather`, 규칙 수가 사본과 같고 `health: ok`.
    - `curl -s http://127.0.0.1:12102/api/v1/alerts` — firing 목록(있으면 수집 경보 패널에 같은 수가 보인다).
    - 대시보드 `서비스 관리 › 수집 경보`의 점검 항목 "중앙 Prometheus 경보 읽기"가 정상, "Prometheus 경보 규칙(weather 등)"이 정상 또는 발화.
+   - **적용 직후 예상되는 발화**: `KorTravelWeatherSyncFailed`는 provider/dataset마다 "가장 최근에 끝난 run이 failed·partial"인
+     동안 켜지는 상태 경보다. 적용 직후에는 최근 48시간 안 마지막 run이 실패한 쌍이 `cause="unclassified"`(원인 서명이 붙기 전에 실패한
+     run)로 한꺼번에 울린다 — 정상이다. `severity: warning`이라 Telegram에는 바로 가지 않고 다음 매일 요약에 묶여 오며, 그 쌍의 다음
+     run이 성공하면 풀린다(`keep_firing_for: 15m`만큼 늦게).
 6. **Telegram.** `KTDM_ALERT_TELEGRAM_CHAT_ID`가 소유자 chat id로 들어가 있어야 밖으로 나간다(§6). 없으면 화면에 "chat이 비어 있어
    보내지 않습니다"로 보이고 경보는 패널·로그에만 남는다.
 

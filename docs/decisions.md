@@ -2315,7 +2315,7 @@ ADR-58 결정 11은 odroid로 옮긴 뒤 그 Prometheus를 n150이 `/federate`�
 
 ### 후속
 
-- (open) n150 적용: `KOR_TRAVEL_WEATHER_METRICS_TOKEN` 값 일치 확인 → Manager 설치 → `prom` 재생성 → targets·rules 확인
+- (open) n150 적용 — **weather `c4af8706`(규칙 사본의 source, #328)이 odroid에서 돈 뒤에만**: `KOR_TRAVEL_WEATHER_METRICS_TOKEN` 값 일치 확인 → Manager 설치 → `prom` 재생성 → targets·rules 확인
   ([weather-alerting.md](weather-alerting.md) §5).
 - (open) 소유자: `KTDM_ALERT_TELEGRAM_CHAT_ID`(n150 root `.env`).
 - (open) T-MGR-06p: registry weather target의 `kor-travel-weather-prometheus`·reload init step·compose 서비스 정리.

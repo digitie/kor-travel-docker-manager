@@ -8,8 +8,9 @@
 - [ ] **n150 적용(Codex)**: `docs/weather-alerting.md` §5 — token 해시 일치 확인 → Manager 설치 → `targets validate` → `prometheus`
   재생성 → targets·rules·alerts·패널 확인.
 - [ ] **소유자**: n150 root `.env` `KTDM_ALERT_TELEGRAM_CHAT_ID`(사람·그룹 chat id — 봇 자신의 id면 403).
-- [ ] **규칙 사본 동기화**: weather #328(sync 실패 상태 경보)이 odroid에 배포되면 그 commit으로 사본 갱신(§4). 그 전에 바꾸지 않는다
-  (`absent()` 규칙이 아직 없는 metric을 보고 거짓으로 울린다).
+- [x] **규칙 사본**: weather #328 머지본 `c4af8706`으로 맞췄다(상태 기반 SyncFailed·SchemaDrift·SyncStateUnknown).
+- [ ] **적용 순서 게이트**: weather `c4af8706`이 odroid에서 돌고 있음을 확인한 **뒤에만** n150 적용(`docs/weather-alerting.md` §5 0단계) —
+  먼저면 `KorTravelWeatherSyncStateUnknown`(`absent(ktw_sync_state_pairs)`)이 거짓으로 울린다.
 - [ ] **T-MGR-06p — weather 자체 Prometheus 잔재 정리**: registry weather target의 `kor-travel-weather-prometheus`(services·runtime_services·
   containers), init step `weather-prometheus-rules-reload`, compose 서비스·`config/kor-travel-weather/prometheus.yml`·C6c 이미지 핀과
   시험. odroid는 Manager compose를 쓰지 않아 지금은 무해하다(원격 상태 화면에 offline으로 보이는 것뿐). 규모 S.

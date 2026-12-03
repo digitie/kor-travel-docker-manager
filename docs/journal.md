@@ -7,10 +7,12 @@
   중앙 Prometheus가 weather API를 bearer secret으로 직접 수집·weather 규칙 사본을 평가한다. 발송은 Alertmanager 대신 수집 경보 규칙
   `prometheus_alerts`(같은 Telegram 경로·요약·억제·해소). ADR-58 결정 11의 weather-federate 계획을 대체한다.
 - 변경: registry `metrics_job`(weather 규칙의 `kor-travel-weather-dagster`)·`metrics_bearer_secret` → 파생 job·`authorization.credentials_file`;
-  `prometheus` 서비스에 compose secret·`config/prometheus/rules` 디렉터리 bind, `rule_files`; weather 규칙 사본(weather `17783b48`);
+  `prometheus` 서비스에 compose secret·`config/prometheus/rules` 디렉터리 bind, `rule_files`; weather 규칙 사본(weather `c4af8706` — #328 상태 기반 sync 실패 경보 포함);
   수집 경보 규칙 둘(`prometheus_alerts`·`prometheus_unreachable`); CI에 promtool 검사; `.env.example`에 `KOR_TRAVEL_WEATHER_METRICS_TOKEN`
   (compose가 이미 `:?`로 요구하던 값); `docs/weather-alerting.md`(구성·사본 갱신·n150 적용 체크리스트).
-- weather 쪽 변경은 없다(`/metrics` 인증·포트 그대로). weather #328(sync 실패 상태 경보, 리뷰 중)은 배포된 뒤 사본을 맞춘다.
+- weather 쪽 변경은 없다(`/metrics` 인증·포트 그대로). 사본은 weather #328 머지본 `c4af8706`(`ktw_sync_failing` 상태 기반
+  SyncFailed·`keep_firing_for: 15m`, SchemaDrift 둘째 갈래, SyncStateUnknown `absent()`)이고 promtool v2.53.1로 13 rules 통과. 그래서
+  **Manager 적용은 weather `c4af8706`이 odroid에서 돈 뒤**다 — 먼저면 `KorTravelWeatherSyncStateUnknown`이 30분 뒤 거짓으로 울린다.
 - 남은 것: n150 적용(Codex), `KTDM_ALERT_TELEGRAM_CHAT_ID`(소유자), T-MGR-06p(weather Prometheus 잔재 정리).
 
 ## 2026-12-02 — PinVi 장소 상세 날씨 weather 직결 token 배선
