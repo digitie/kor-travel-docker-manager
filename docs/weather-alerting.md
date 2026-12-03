@@ -76,10 +76,10 @@ probe -o /dev/null -w '%{http_code}\n'        # 1단계: 200이어야 한다
 probe | grep -c '^ktw_sync_state_pairs'        # 0단계: 1 이상이어야 한다
 ```
 
-0. **순서 게이트 — 하드 스톱.** 규칙 사본의 source commit(지금 `ab032547`, weather #329 머지본 — 수집 정지 경보)이 odroid에서 **이미 돌고 있어야** 한다.
+0. **순서 게이트 — 하드 스톱.** 규칙 사본의 source commit(지금 `a114e057`, weather #329·#330 머지본 — 수집 정지·credential 없음 경보)이 odroid에서 **이미 돌고 있어야** 한다.
    추가 게이트(#329): `probe | grep -c '^ktw_sync_last_success_age_seconds{'`가 켜진 정규 수집 pair 수와 같고, 각 값이 같은 label의
    `ktw_sync_stall_threshold_seconds`보다 작아야 한다 — 이미 멈춰 있는 수집이 있으면 사본을 올리는 순간 `CollectionStalled`가 울린다
-   (오경보가 아니라 그동안 못 보던 정지다). `CollectionStalled`는 `critical_alertnames`에 넣지 않는다(09시 요약).
+   (오경보가 아니라 그동안 못 보던 정지다). `CollectionStalled`·`CredentialMissing`은 `critical_alertnames`에 넣지 않는다(09시 요약). 적용 전 `probe | grep '^ktw_sync_skipped{' | grep 'reason="credential_missing"'`가 1인 pair가 있으면 24시간 뒤 `CredentialMissing`이 울린다 — key를 복구하거나 그 provider를 끌지 먼저 정한다.
    위 `probe | grep -c '^ktw_sync_state_pairs'`가 **1 이상**이 아니면 여기서 멈춘다(2026-12-03 실측 0 — 그때 odroid는 아직 그 이전
    weather였다). 무시하고 진행하면 `KorTravelWeatherSyncStateUnknown`(`absent()`, `for: 30m`)이 30분 뒤 거짓으로 울리고(이 경보는
    `critical_alertnames`라 바로 Telegram으로 간다) `KorTravelWeatherSyncFailed`는 평가되지 않는다.
@@ -102,7 +102,7 @@ probe | grep -c '^ktw_sync_state_pairs'        # 0단계: 1 이상이어야 한�
 5. **확인.**
    - `curl -s http://127.0.0.1:12102/api/v1/targets` — `kor-travel-weather-api`·`kor-travel-weather-dagster` 둘 다 `health: up`
      (api가 down이고 `lastError`가 401이면 1단계 token 불일치).
-   - `curl -s http://127.0.0.1:12102/api/v1/rules` — 그룹 `kor-travel-weather`의 규칙 **14개**(지금 사본 기준 — promtool `14 rules found`),
+   - `curl -s http://127.0.0.1:12102/api/v1/rules` — 그룹 `kor-travel-weather`의 규칙 **15개**(지금 사본 기준 — promtool `15 rules found`),
      모두 `health: ok`.
    - `curl -s http://127.0.0.1:12102/api/v1/alerts` — 재생성 뒤 **약 10분은 비거나 pending만 보일 수 있다**(Prometheus는 `for` ≤
      for-grace-period 10분인 규칙의 `for`를 처음부터 다시 센다). 수집 경보는 그 동안(기동 시각 + grace + 1분) 해소를 판정하지 않으므로
