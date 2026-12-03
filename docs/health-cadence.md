@@ -37,7 +37,8 @@ compose_service._compose_wait_timeout_seconds는 frozen transaction의 서비스
 
 ## 2026-12-03 — n150 상주 probe 30초(호스트 fork 감축)
 
-odroid 포화 조사(호스트 fork 41/s)의 후속으로 Manager compose에 남은 10초 상주 probe를 30초로 올렸다. 판정 창(간격 × retries)은
+odroid 포화 조사(호스트 fork 41/s)를 계기로 Manager compose(n150)에 남은 10초 상주 probe를 30초로 올렸다 — 줄어드는 것은
+n150의 fork다. odroid 몫은 아래 호스트 compose 단계다. 판정 창(간격 × retries)은
 거의 그대로 두고, 기동은 `start_interval`이 빠르게 덮는다.
 
 | 서비스 | 간격 | retries | 판정 창 |

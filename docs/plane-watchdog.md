@@ -155,7 +155,8 @@ primitive와 같은 경로, 비밀번호·DSN을 읽지 않는다). 모든 질�
 돈다. 결과는 `jsonb_agg` 한 값이다.
 
 **세션 하나를 재사용한다(2026-12-03, `PsqlSession`).** 전에는 질의마다 `docker exec`를 새로 띄웠다 — 평가 한 번에 질의 4~6개,
-각각 docker CLI·runc exec·shim·psql·PG backend fork·인증이다(odroid 포화 때 호스트 fork 41/s의 한 원인). 이제 psql 프로세스
+각각 docker CLI·runc exec·shim·psql·PG backend fork·인증이다. 감시는 n150 Manager backend(`ktdm-backend`)에서 n150 plane만
+보므로 이 변경이 줄이는 것은 n150 호스트의 fork다 — odroid 포화(2026-12-03 fork 41/s)를 줄이지 않는다. 이제 psql 프로세스
 하나(PG 연결 하나)를 띄워 두고 질의를 stdin으로 차례로 보낸다. 변수는 argv `--set`이 아니라 `\set name '<값>'`(psql 메타 명령
 따옴표 안에서 역슬래시·작은따옴표를 `\\`·`\'`로 escape)이다. framing은 스크립트 뒤 `SELECT '<marker>';` 한 줄이다(psql은 질의 결과를 곧바로 내보내고,
 `\echo`는 다음 질의까지 버퍼에 남는다 — 2026-12-03 postgres:18 실측). TCP 연결(asyncpg·`pg_isready`)은 쓰지 않는다 — Manager

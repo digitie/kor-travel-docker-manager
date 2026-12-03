@@ -336,8 +336,9 @@ def storage_target() -> StorageTarget:
 class PsqlSession:
     """`docker exec -i … psql` **하나**를 띄워 두고 질의를 차례로 보낸다 — PostgreSQL 연결 하나를 재사용한다.
 
-    질의마다 `docker exec`를 새로 띄우면 docker CLI·runc exec·shim·psql·backend fork·인증이 매번 든다(2026-12-03
-    odroid 포화 때 호스트 fork 41/s 중 하나). 세션은 그 비용을 한 번만 낸다. 비밀번호·DSN은 여전히 읽지 않는다 —
+    질의마다 `docker exec`를 새로 띄우면 docker CLI·runc exec·shim·psql·backend fork·인증이 매번 든다. 감시는
+    n150 Manager backend에서 n150 plane만 보므로 줄어드는 것은 n150 호스트의 fork다(odroid 포화와는 무관하다).
+    세션은 그 비용을 한 번만 낸다. 비밀번호·DSN은 여전히 읽지 않는다 —
     같은 컨테이너 안 local socket과 `POSTGRES_USER`다.
 
     framing: 스크립트 뒤에 `SELECT '<marker>';`를 붙이고 그 줄이 나올 때까지 stdout을 읽는다(질의 결과는 psql이
