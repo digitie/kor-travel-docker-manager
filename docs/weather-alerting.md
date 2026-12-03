@@ -11,7 +11,7 @@
 | weather code-server metrics | odroid `12203` | 인증 없음(odroid 방화벽 exporter 집합) |
 | 수집·규칙 평가 | n150 중앙 Prometheus `kor-travel-prometheus`(`12102`) | job `kor-travel-weather-api`·`kor-travel-weather-dagster`, 규칙 `config/prometheus/rules/*.yml` |
 | 발송 | n150 Manager backend 수집 경보 규칙 `prometheus_alerts` | `/api/v1/alerts`의 firing → 대시보드·로그·Telegram |
-| weather 자체 Prometheus(`14104`) | 없음 | odroid에 두지 않는다(ADR-70). registry 잔재 정리는 T-MGR-06p |
+| weather 자체 Prometheus(`14104`) | 없음 | odroid에 두지 않는다(ADR-70). registry·compose 잔재도 지웠다(T-MGR-06p) |
 | Alertmanager | 없음 | ADR-58 결정 11 그대로 |
 
 흐름: weather API·code-server → (n150 Prometheus 수집, 15초) → 규칙 평가(`for:`는 Prometheus가 센다) → firing →
@@ -106,7 +106,9 @@ probe | grep -c '^ktw_sync_state_pairs'        # 0단계: 1 이상이어야 한�
      모두 `health: ok`.
    - `curl -s http://127.0.0.1:12102/api/v1/alerts` — 재생성 뒤 **약 10분은 비거나 pending만 보일 수 있다**(Prometheus는 `for` ≤
      for-grace-period 10분인 규칙의 `for`를 처음부터 다시 센다). 수집 경보는 그 동안(기동 시각 + grace + 1분) 해소를 판정하지 않으므로
-     이미 알린 경보가 거짓으로 풀리지 않는다 — 패널에 "Prometheus 재시작 직후 — …뒤부터 해소를 판정합니다"로 보인다.
+     이미 알린 경보가 거짓으로 풀리지 않는다 — 패널 점검 항목이 **"유예 중"**("Prometheus 재시작 직후 유예 중 — …뒤부터 해소를
+     판정합니다 · 발화 N · 유지 M")으로 보인다. Manager도 함께 재시작했으면 울리던 경보는 `plane-watchdog/held-alerts.json`에서
+     되살아나므로 `for`가 긴 규칙이 유예 뒤에도 pending이어도 풀리지 않는다(plane-watchdog §3.4).
    - 대시보드 `서비스 관리 › 수집 경보`의 점검 항목 "중앙 Prometheus 경보 읽기"가 정상, "Prometheus 경보 규칙(weather 등)"이 정상 또는 발화.
    - **적용 직후 예상되는 발화**: `KorTravelWeatherSyncFailed`는 provider/dataset마다 "가장 최근에 끝난 run이 failed·partial"인
      동안 켜지는 상태 경보다. 적용 직후에는 최근 48시간 안 마지막 run이 실패한 쌍이 `cause="unclassified"`(원인 서명이 붙기 전에 실패한

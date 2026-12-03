@@ -216,7 +216,7 @@ def test_weather_is_one_group_with_both_compose_files(
         "kor-travel-weather-web",
         "kor-travel-weather-dagster-code-server",
         # 옛 webserver·daemon·gateway는 공용 plane 전환(ADR-54)으로 `legacy-dagster` profile에 있어 빠졌다.
-        "kor-travel-weather-prometheus",
+        # 자체 Prometheus도 없다(ADR-70 — n150 중앙 Prometheus가 수집·평가한다, T-MGR-06p).
     ]
 
 

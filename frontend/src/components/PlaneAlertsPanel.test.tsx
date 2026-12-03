@@ -90,6 +90,18 @@ describe('PlaneAlertsPanel', () => {
       .toHaveTextContent('공항 통계 사전집계 갱신 · 해당 없음');
   });
 
+  it('Prometheus 재시작 유예 창은 "정상"이 아니라 "유예 중"으로 보인다', async () => {
+    mockedApiJson.mockResolvedValue({
+      ...BASE,
+      checks: [{ rule: 'prometheus_alerts', label: 'Prometheus 경보 규칙(weather 등)', state: 'grace',
+        detail: 'Prometheus 재시작 직후 유예 중 — 9분 뒤부터 해소를 판정합니다 · 발화 0 · 유지 1' }],
+    } satisfies PlaneAlertsResponse);
+    renderWithQueryClient(<PlaneAlertsPanel />);
+    const list = await screen.findByRole('list', { name: '수집 감시 점검 항목', hidden: true });
+    expect(list).toHaveTextContent('Prometheus 경보 규칙(weather 등) · 유예 중 — Prometheus 재시작 직후 유예 중');
+    expect(list).not.toHaveTextContent('정상');
+  });
+
   it('Telegram 발송 규칙과 chat 미설정을 보인다', async () => {
     const telegram = {
       name: 'telegram', enabled: true, configured: true,

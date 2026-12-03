@@ -7,7 +7,7 @@ import { expect, login, logout, noHorizontalOverflow, test } from './live-fixtur
 // 낸 값을 그대로 보이는지 대조한다 — 고정 fixture가 아니라 그 순간의 운영 응답이 기대값이다.
 
 const CHECK_STATE_TEXT: Record<PlaneAlertCheck['state'], string> = {
-  ok: '정상', firing: '경보', unavailable: '확인 불가', disabled: '꺼짐', not_applicable: '해당 없음',
+  ok: '정상', firing: '경보', grace: '유예 중', unavailable: '확인 불가', disabled: '꺼짐', not_applicable: '해당 없음',
 };
 const EXPECT_HOST = process.env.KTDM_LIVE_EXPECT_HOST || 'n150';
 // 배포 직후 수집 감시의 첫 평가(12시간 run 조회 포함)가 끝날 때까지 기다리는 상한.

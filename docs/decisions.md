@@ -2321,4 +2321,8 @@ ADR-58 결정 11은 odroid로 옮긴 뒤 그 Prometheus를 n150이 `/federate`�
 - (open) n150 적용 — **weather `c4af8706`(규칙 사본의 source, #328)이 odroid에서 돈 뒤에만**: `KOR_TRAVEL_WEATHER_METRICS_TOKEN` 값 일치 확인 → Manager 설치 → `prom` 재생성 → targets·rules 확인
   ([weather-alerting.md](weather-alerting.md) §5).
 - (open) 소유자: `KTDM_ALERT_TELEGRAM_CHAT_ID`(n150 root `.env`).
-- (open) T-MGR-06p: registry weather target의 `kor-travel-weather-prometheus`·reload init step·compose 서비스 정리.
+- (done 2026-12-03) T-MGR-06p: registry weather target의 `kor-travel-weather-prometheus`·reload init step·compose 서비스·
+  `config/kor-travel-weather/prometheus.yml`(멈춘 n150 `127.0.0.1:14101`을 긁던 사본)·C6c 특권 예외를 지웠다.
+- (done 2026-12-03) #673 리뷰 후속: for-grace-period의 `d`·`w`·`y`(Prometheus `model.Duration`) 읽기, Manager·Prometheus 동시 재시작에서
+  `for`가 긴 규칙의 pending을 해소로 읽던 것 — 울리는 경보를 `plane-watchdog/held-alerts.json`으로 넘겨 장부를 다시 채운다, 유예 창의
+  점검 상태 "유예 중"(`grace`). 자세히는 [plane-watchdog.md](plane-watchdog.md) §3.4.

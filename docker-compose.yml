@@ -3703,54 +3703,6 @@ services:
     ports:
     - ${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}:${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}
 
-  kor-travel-weather-prometheus:
-    image: prom/prometheus:v3.5.0
-    container_name: ${KOR_TRAVEL_WEATHER_PROMETHEUS_CONTAINER:-kor-travel-weather-prometheus}
-    restart: unless-stopped
-    logging: *default-logging
-    network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
-    user: ${KOR_TRAVEL_WEATHER_PROMETHEUS_RUN_AS_USER:-0}
-    depends_on:
-      kor-travel-weather-api:
-        condition: service_healthy
-      kor-travel-weather-dagster-code-server:
-        condition: service_started
-    secrets:
-    - source: kor-travel-weather-metrics-token
-      target: metrics.token
-    # ⚠️ weather 자신의 command는 --web.listen-address를 생략하고 bridge 모드의
-    # `127.0.0.1:14104:9090` publish 재매핑에 의존했다(컨테이너는 이미지 기본
-    # 9090을 듣고, host 쪽만 NAT으로 14104로 바뀐다). network_mode: host는
-    # 재매핑이 없다 — 프로세스 자신이 14104를 들어야 한다. Manager 자신의
-    # `prometheus:` 서비스도 같은 이유로 이렇게 한다.
-    command:
-    - --config.file=/etc/prometheus/prometheus.yml
-    - --storage.tsdb.path=/prometheus
-    - --web.console.libraries=/usr/share/prometheus/console_libraries
-    - --web.console.templates=/usr/share/prometheus/consoles
-    - --web.listen-address=:${KOR_TRAVEL_WEATHER_PROMETHEUS_PORT:-14104}
-    volumes:
-    # weather 자신의 deploy/prometheus/prometheus.yml은 `api:14101` /
-    # `dagster-code-server:14103`(서비스명 DNS)를 스크랩한다 — Manager 소유의
-    # 127.0.0.1 재작성 사본으로 교체(support file #3). alerts.yml은 DNS 참조가
-    # 없어 weather 자신의 체크아웃에서 가져온다.
-    #
-    # **파일이 아니라 디렉터리를 붙인다.** 단일 파일 bind는 컨테이너를 만들 때의 inode에 묶인다 — git은 파일을
-    # 새 inode로 바꿔 쓰므로 weather를 갱신해도 컨테이너는 옛 alerts.yml을 계속 읽었다(2026-09-25에 만든 컨테이너가
-    # 09-04 내용으로 남았다). 디렉터리 bind는 디렉터리를 따라가므로 새 파일이 보인다. Prometheus가 그것을 다시 읽는
-    # 것은 weather target의 init step(`kill --signal=SIGHUP`)이다. 그 디렉터리에는 alerts.yml과 weather 자신의
-    # prometheus.yml(스크랩 설정, 비밀 없음 — 쓰지 않는다)만 있다(2026-10-02 n150 확인).
-    - ./config/kor-travel-weather/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-    - ${KOR_TRAVEL_WEATHER_REPO_DIR:-../kor-travel-weather}/deploy/prometheus:/etc/prometheus/weather-rules:ro
-    - ${KOR_TRAVEL_WEATHER_PROMETHEUS_DATA_DIR:-/home/digitie/kor-travel-weather-data/prometheus}:/prometheus
-    ports:
-    - ${KOR_TRAVEL_WEATHER_PROMETHEUS_PORT:-14104}:${KOR_TRAVEL_WEATHER_PROMETHEUS_PORT:-14104}
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:14104/-/ready"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-
 # internal named volume — 이름은 compose project에서 파생된다(`<project>_kor-travel-map-mois-source`). 그래서
 # 격리 스택(M05 등)은 자기 volume을 따로 갖는다. `name:`/`external`은 두지 않는다(docs/docker-management.md).
 volumes:

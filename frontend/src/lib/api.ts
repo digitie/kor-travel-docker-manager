@@ -393,7 +393,7 @@ export type PlaneAlert = {
 export type PlaneAlertCheck = {
   rule: string;
   label: string;
-  state: 'ok' | 'firing' | 'unavailable' | 'disabled' | 'not_applicable';
+  state: 'ok' | 'firing' | 'grace' | 'unavailable' | 'disabled' | 'not_applicable';
   detail: string;
 };
 

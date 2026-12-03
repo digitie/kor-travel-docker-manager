@@ -19,6 +19,7 @@ const SEVERITY_TEXT: Record<PlaneAlert['severity'], string> = { critical: '심�
 const CHECK_STATE_TEXT: Record<PlaneAlertCheck['state'], string> = {
   ok: '정상',
   firing: '경보',
+  grace: '유예 중',
   unavailable: '확인 불가',
   disabled: '꺼짐',
   not_applicable: '해당 없음',

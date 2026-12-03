@@ -402,8 +402,8 @@ def test_container_declaring_an_undeclared_project_is_rejected() -> None:
     """
 
     config = _real_config()
-    config["containers"]["kor-travel-weather-prometheus"] = {
-        **config["containers"]["kor-travel-weather-prometheus"],
+    config["containers"]["kor-travel-weather-api"] = {
+        **config["containers"]["kor-travel-weather-api"],
         "external_project": "kor-travel-wether",
     }
     with pytest.raises(TargetsConfigError, match="no target declares project"):

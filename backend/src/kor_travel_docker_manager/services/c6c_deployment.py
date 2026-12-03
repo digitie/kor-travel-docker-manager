@@ -2026,10 +2026,8 @@ _ALLOWED_PRIVILEGE_KEY_PAIRS: Final = frozenset(
         ("cadvisor", "devices"),
         ("prometheus", "user"),
         ("grafana", "user"),
-        # weather의 자체 Prometheus(ADR-47)도 host-mode 포트 바인딩·데이터 디렉터리
-        # 소유권 때문에 정본 prometheus와 같은 이유로 root user가 필요하다 — 이름이
-        # 다를 뿐 `prom/prometheus` 신원은 같다(아래 접두 표).
-        ("kor-travel-weather-prometheus", "user"),
+        # weather 자체 Prometheus(`kor-travel-weather-prometheus`)의 예외는 그 서비스와 함께 지웠다 — ADR-70으로
+        # n150 중앙 Prometheus가 weather를 수집·평가한다(T-MGR-06p).
     }
 )
 
@@ -2045,7 +2043,6 @@ _PRIVILEGE_EXCEPTION_IMAGE_PREFIXES: Final = MappingProxyType(
         "cadvisor": "gcr.io/cadvisor/cadvisor:",
         "prometheus": "prom/prometheus:",
         "grafana": "grafana/grafana:",
-        "kor-travel-weather-prometheus": "prom/prometheus:",
     }
 )
 

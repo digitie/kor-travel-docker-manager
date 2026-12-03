@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as _dt
+import json
 import logging
 import os
 import threading
@@ -1021,6 +1022,64 @@ class AlertBook:
         return transitions
 
 
+#: 재기동을 넘겨 지키는 규칙 — 판정 근거(Prometheus의 `for` 상태)가 Manager 밖에 있고, 그쪽도 재시작하면 잠시 되돌아간다.
+_HELD_ACROSS_RESTART_RULES = ("prometheus_alerts",)
+_HELD_STATE_VERSION = 1
+#: (key, severity, since, last_seen) — 바뀌었을 때만 상태 파일을 다시 쓴다.
+_HeldSignature = tuple[tuple[str, str, float, float], ...]
+
+
+def load_held_alerts(path: Path | None) -> list[Alert]:
+    """직전 기동이 울리던 `prometheus_alerts` 경보(ADR-70 후속). 파일이 없거나 깨졌으면 빈 목록이다.
+
+    Manager와 Prometheus가 함께 재시작하면 메모리의 경보 장부는 비고, `for`가 긴(30분·1시간) 규칙은 유예 창이 끝난 뒤에도
+    pending일 수 있다. 장부가 비어 있으면 그 pending을 "이미 울리던 경보"로 알아보지 못해 해소로 읽고 Telegram이 거짓
+    "[해소]"와 6시간 억제를 보낸다. 그래서 울리던 경보를 상태 파일로 넘겨 장부를 다시 채운다 — 다음 관측이 firing·pending이면
+    그대로, 정말 사라졌으면 그때 해소된다.
+    """
+
+    if path is None:
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    items = data.get("alerts") if isinstance(data, dict) and data.get("version") == _HELD_STATE_VERSION else None
+    if not isinstance(items, list):
+        return []
+    held: list[Alert] = []
+    for item in items:
+        try:
+            rule, subject, severity = str(item["rule"]), str(item["subject"]), str(item["severity"])
+            if rule not in _HELD_ACROSS_RESTART_RULES or severity not in _SEVERITIES or not subject:
+                continue
+            evidence = item.get("evidence") or {}
+            finding = Finding(rule=rule, subject=subject, severity=severity, title=str(item.get("title") or subject),
+                              detail=str(item.get("detail") or ""),
+                              evidence=dict(evidence) if isinstance(evidence, Mapping) else {})
+            since, last_seen = float(item["since"]), float(item["last_seen"])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        held.append(Alert(finding=finding, since=since, last_seen=last_seen))
+    return held
+
+
+def save_held_alerts(path: Path, alerts: Sequence[Alert]) -> None:
+    payload = {"version": _HELD_STATE_VERSION, "alerts": [
+        {"rule": alert.finding.rule, "subject": alert.finding.subject, "severity": alert.finding.severity,
+         "title": alert.finding.title, "detail": alert.finding.detail, "evidence": dict(alert.finding.evidence),
+         "since": alert.since, "last_seen": alert.last_seen}
+        for alert in alerts]}
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, default=str), encoding="utf-8")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    except OSError as exc:
+        logger.warning("plane watchdog held alerts not saved: %s", exc.strerror or type(exc).__name__)
+
+
 # ---------------------------------------------------------------------------
 # 발송
 # ---------------------------------------------------------------------------
@@ -1256,7 +1315,7 @@ def diagnostics_directory(settings: Mapping[str, Any]) -> Path:
 @dataclass
 class CheckState:
     rule: str
-    state: str  # ok | firing | unavailable | disabled | not_applicable
+    state: str  # ok | firing | grace(재시작 유예 — 해소 판정 보류) | unavailable | disabled | not_applicable
     detail: str = ""
 
     def as_dict(self) -> dict[str, Any]:
@@ -1275,6 +1334,7 @@ class PlaneWatchdog:
         run_diagnostics_inline: bool = False,
         telegram_state_path: Path | None = None,
         restart_ledger_path: Path | None = None,
+        held_alerts_path: Path | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.config = config
@@ -1313,6 +1373,16 @@ class PlaneWatchdog:
         if restart_ledger_path is None and probes is None:
             restart_ledger_path = _state_root() / "auto-restart-state.json"
         self._ledger = RestartLedger(restart_ledger_path)
+        if held_alerts_path is None and probes is None:
+            held_alerts_path = _state_root() / "held-alerts.json"
+        self._held_path = held_alerts_path
+        # 서명 None = 아직 파일과 맞춰 보지 않았다 — 첫 평가가 한 번 쓴다. 규칙이 꺼져 있으면 옛 경보를 되살리지 않고(관측하지
+        # 않으므로 영영 풀리지 않는다) 첫 평가가 빈 목록을 한 번 써서, 나중에 다시 켤 때 그 옛 경보가 되살아나지 않게 한다.
+        self._held_signature: _HeldSignature | None = None
+        if config is not None and config.enabled("prometheus_alerts"):
+            for alert in load_held_alerts(held_alerts_path):
+                self._book.active[alert.finding.key] = alert
+            self._held_signature = self._held_snapshot()[0]
         self._sleep = sleep
         self._restarts: list[dict[str, Any]] = []
         self._restart_skips: list[str] = []
@@ -1344,6 +1414,25 @@ class PlaneWatchdog:
             except Exception:  # noqa: BLE001 - 감시 루프는 죽지 않는다
                 logger.exception("plane watchdog evaluation crashed")
             await asyncio.sleep(self.config.interval_seconds)
+
+    # -- 재기동을 넘기는 경보 --------------------------------------------------
+
+    def _held_snapshot(self) -> tuple[_HeldSignature, list[Alert]]:
+        """(바뀜 판단용 서명, 넘길 경보). 호출자가 ``self._lock``을 쥐었거나 아직 루프가 돌지 않는다."""
+
+        alerts = sorted((alert for alert in self._book.active.values()
+                         if alert.finding.rule in _HELD_ACROSS_RESTART_RULES), key=lambda alert: alert.finding.key)
+        # last_seen도 서명에 넣는다 — 파일의 마지막 관측 시각이 낡지 않게(경보가 울리는 동안 평가마다 한 번 쓴다, 작은 파일).
+        signature = tuple((alert.finding.key, alert.finding.severity, alert.since, alert.last_seen) for alert in alerts)
+        return signature, [Alert(alert.finding, alert.since, alert.last_seen) for alert in alerts]
+
+    def _persist_held(self, signature: _HeldSignature, alerts: Sequence[Alert]) -> None:
+        if self._held_path is None or self.config is None:
+            return
+        if signature == self._held_signature:
+            return
+        save_held_alerts(self._held_path, alerts)
+        self._held_signature = signature
 
     # -- 평가 -------------------------------------------------------------
 
@@ -1600,9 +1689,12 @@ class PlaneWatchdog:
         # 그동안 "없음"을 해소로 읽지 않는다 — 새로 firing인 것은 그대로 올린다.
         settle = snapshot.started_at + snapshot.for_grace_seconds + _PROM_RESTART_MARGIN_SECONDS
         if now < settle:
+            # "정상"으로 보이면 안 된다 — 이 동안은 해소를 판정하지 않고 이전 경보를 쥐고 있다(새 발화는 그대로 올린다).
+            held = len(set(active) - {item.subject for item in produced})  # 이번에 보이지 않았는데 쥐고 있는 경보
             checks["prometheus_alerts"] = CheckState(
-                "prometheus_alerts", "firing" if produced else "ok",
-                f"Prometheus 재시작 직후 — {_human_duration(settle - now)} 뒤부터 해소를 판정합니다 · 발화 {len(produced)}")
+                "prometheus_alerts", "grace",
+                f"Prometheus 재시작 직후 유예 중 — {_human_duration(settle - now)} 뒤부터 해소를 판정합니다 · "
+                f"발화 {len(produced)} · 유지 {held}")
             return {"prometheus_unreachable"}
         checks["prometheus_alerts"] = CheckState(
             "prometheus_alerts", "firing" if produced else "ok", f"발화 {len(produced)} · 대기(pending) {pending}")
@@ -1719,6 +1811,8 @@ class PlaneWatchdog:
             self._checks = checks
             self._evaluated_at = now
             self._evaluation_error = error
+            held_signature, held = self._held_snapshot()
+        self._persist_held(held_signature, held)
         for item in transitions:
             alert = item.alert.finding
             if item.event in ("firing", "escalated"):
@@ -2101,7 +2195,9 @@ __all__ = [
     "evaluate_location_stalls",
     "evaluate_schedule_no_success",
     "load_config",
+    "load_held_alerts",
     "parse_config",
     "plane_watchdog",
+    "save_held_alerts",
     "schedules_needing_backfill",
 ]
