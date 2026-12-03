@@ -16,8 +16,9 @@
   C6c 특권 예외·own 지문 두 줄, `.env.example`·문서. 시험 `test_weather_has_no_own_prometheus`.
 - [x] **#673 리뷰 후속**: for-grace-period `1d`·`1w`·`1d2h`(d·w·y) 읽기; Manager·Prometheus 동시 재시작 때 긴 `for` 규칙의 pending을
   해소로 읽던 것 — `plane-watchdog/held-alerts.json`으로 울리는 경보를 넘긴다; 유예 창 점검 상태 "유예 중"(`grace`, API·패널). 시험.
-- [ ] **n150 반영**: 이 PR 머지본 Manager를 n150에 다시 설치(backend 재시작 — 새 코드·패널). compose 서비스 삭제는 n150에 그 컨테이너가
-  없어 할 일 없다(있으면 `docker ps -a --filter name=kor-travel-weather-prometheus`로 확인 후 수동 제거).
+- [ ] **n150 반영**: 이 PR 머지본 Manager를 n150에 다시 설치(backend 재시작 — 새 코드·패널). compose 서비스를 지워도 이미 있는 컨테이너는
+  Manager가 지우지 않는다 — 옛 n150 weather 시절 컨테이너가 남았는지 `docker ps -a --filter name=kor-travel-weather-prometheus`로
+  확인하고 있으면 멈추고 지운다.
 
 ## 2026-12-02 — PinVi 주유소 상세 transport 직결 env 배선
 
