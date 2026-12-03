@@ -35,6 +35,24 @@ compose_service._compose_wait_timeout_seconds는 frozen transaction의 서비스
 
 보강 뒤 관련 재구축·plane249회귀와 전체 Ruff가 통과했다. 실제 기동 시간이나 CPU 개선을 실행한 결과는 아니다.
 
+## 2026-12-03 — n150 상주 probe 30초(호스트 fork 감축)
+
+odroid 포화 조사(호스트 fork 41/s)의 후속으로 Manager compose에 남은 10초 상주 probe를 30초로 올렸다. 판정 창(간격 × retries)은
+거의 그대로 두고, 기동은 `start_interval`이 빠르게 덮는다.
+
+| 서비스 | 간격 | retries | 판정 창 |
+|---|---|---|---|
+| kor-travel-concierge-api | 10s → 30s | 12 → 4 | 120초 그대로(`start_interval: 5s` 추가) |
+| kor-travel-map-valkey | 10s → 30s | 6 → 3 | 60초 → 90초 |
+| kor-travel-map-api | 10s → 30s | 20 → 7 | 200초 → 210초 |
+| kor-travel-map-ui | 10s → 30s | 20 → 7 | 200초 → 210초 |
+| cadvisor | 10s → 30s | 12 → 4 | 120초 그대로(`start_interval: 5s` 추가) |
+
+`test_no_always_on_probe_runs_more_often_than_every_30_seconds`가 profile 밖 서비스의 상주 간격 30초 이상을 고정한다. odroid
+호스트 compose(`/opt/kor-travel-odroid/compose.yml`)의 공용 PG·RustFS·weather Valkey는 아직 10초다(Manager 정본은 PG·RustFS
+30초) — 배포 담당이 옮긴다(`docs/cpu-weights.md` §3과 같은 경로). plane watchdog의 storage 질의는 세션 재사용으로 바꿨다
+(`docs/plane-watchdog.md` §4).
+
 ## 공용 daemon 후속
 
 PR511의 공용 daemon interval360/start_interval45와 빌드 bytecode 준비는

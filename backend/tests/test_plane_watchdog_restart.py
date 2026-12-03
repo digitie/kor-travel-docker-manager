@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 import pytest
+from psql_session_fake import runner_client
 
 from kor_travel_docker_manager.services import plane_watchdog as wd
 from kor_travel_docker_manager.services import plane_watchdog_probe as pr
@@ -289,11 +290,11 @@ def test_running_runs_query_is_read_only(monkeypatch):
         seen["argv"], seen["input"] = argv, kwargs["input"]
         return subprocess.CompletedProcess(argv, 0, '{"running": 3}\n', "")
 
-    client = pr.StorageClient(statement_timeout_seconds=7, runner=runner)
+    client = runner_client(pr, runner)
     assert client.running_runs(LOCATION) == 3
-    assert seen["input"].startswith("BEGIN READ ONLY;\n")
-    assert "('STARTING', 'STARTED', 'CANCELING')" in seen["input"] and f"location={LOCATION}" in seen["argv"]
-    client = pr.StorageClient(statement_timeout_seconds=7, runner=lambda argv, **kw: subprocess.CompletedProcess(
+    assert seen["input"].startswith(f"\\set location '{LOCATION}'\nBEGIN READ ONLY;\n")
+    assert "('STARTING', 'STARTED', 'CANCELING')" in seen["input"]
+    client = runner_client(pr, lambda argv, **kw: subprocess.CompletedProcess(
         argv, 0, '{"running": "x"}\n', ""))
     with pytest.raises(pr.ProbeError):
         client.running_runs(LOCATION)

@@ -1,3 +1,15 @@
+## 2026-12-03 — plane watchdog storage 질의를 psql 세션 하나로, n150 상주 probe 30초
+
+- 실측(읽기 전용): odroid 호스트 fork 41/s·CPU 96.5%. 2분간 `docker exec` 출처: 공용 PG `pg_isready`·RustFS·weather Valkey 각 10초
+  (odroid 호스트 compose), watchdog `psql` 평가마다 여러 번, 각종 Python/node healthcheck.
+- `PsqlSession`: `docker exec -i … psql` 하나를 띄워 두고 질의를 stdin으로 보낸다(marker `SELECT '<nonce>';`). 변수는 `\set`
+  (메타 명령 따옴표 escape). SQL 오류(종료 3)는 실패·세션 폐기, 쉬던 세션 끊김(쓰기 실패·종료 2)은 새 세션으로 한 번 재시도.
+  비밀번호를 읽지 않는 원칙 때문에 TCP(asyncpg·`pg_isready`)는 쓰지 않았다. 로컬 postgres:18로 framing·escape 왕복·오류 종료 확인,
+  질의 50개 0.05초(새 exec는 질의당 약 0.22초).
+- n150 상주 probe 10초 → 30초: concierge-api·map-valkey·map-api·map-ui·cadvisor(판정 창 유지, `docs/health-cadence.md`).
+- 테스트: `test_plane_watchdog_psql_session.py`(진짜 하위 프로세스로 framing·오류·시간 초과, 가짜 세션으로 재사용·재시도), 기존
+  storage 테스트는 `psql_session_fake.runner_client`로 옮김.
+
 ## 2026-12-03 — ADR-70 후속: 경보 옮기기 정확성 셋 + weather 자체 Prometheus 잔재 정리(T-MGR-06p)
 
 - for-grace-period를 Prometheus `model.Duration`으로 읽는다(`d`·`w`·`y`, `1d2h` 같은 조합). 전에는 h·m·s·ms만 읽어 운영자가

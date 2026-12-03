@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 import pytest
 import yaml
+from psql_session_fake import runner_client
 
 from kor_travel_docker_manager.services import plane_watchdog as wd
 from kor_travel_docker_manager.services import plane_watchdog_diagnostics as diag
@@ -390,7 +391,7 @@ def test_storage_query_is_read_only_and_parses_json(monkeypatch):
         seen["argv"], seen["input"] = argv, kwargs["input"]
         return subprocess.CompletedProcess(argv, 0, next(replies), "")
 
-    client = pr.StorageClient(statement_timeout_seconds=7, runner=runner)
+    client = runner_client(pr, runner)
     [item] = client.instigators()
     assert item.last_tick == 10 and item.recent_ticks == ((10.0, "FAILURE", "e"),)
     assert seen["input"].startswith("BEGIN READ ONLY;\nSET LOCAL statement_timeout = '7s';")
@@ -401,7 +402,8 @@ def test_storage_query_is_read_only_and_parses_json(monkeypatch):
     assert not any("password" in part.lower() for part in seen["argv"])
 
     assert client.runs_since(123.5) == []
-    assert "since=123.500" in seen["argv"]
+    # 변수는 argv가 아니라 세션 입력의 `\set`으로 간다(세션 하나가 여러 질의를 받는다).
+    assert seen["input"].startswith("\\set since '123.500'\nBEGIN READ ONLY;\n")
     # 모양이 틀린 결과는 KeyError로 루프를 깨지 않고 측정 실패가 된다.
     with pytest.raises(pr.ProbeError, match="모양"):
         client.runs_since(1.0)
@@ -410,7 +412,7 @@ def test_storage_query_is_read_only_and_parses_json(monkeypatch):
 def test_storage_query_failure_is_a_probe_error(monkeypatch):
     monkeypatch.setattr(pr.standalone_backup, "_discover_admin_role", lambda container: "shared_admin")
     monkeypatch.setattr(pr.standalone_backup, "_discover_port", lambda container: 11000)
-    client = pr.StorageClient(statement_timeout_seconds=7, runner=lambda argv, **kw: subprocess.CompletedProcess(
+    client = runner_client(pr, lambda argv, **kw: subprocess.CompletedProcess(
         argv, 3, "", "ERROR:  canceling statement due to statement timeout\n"))
     with pytest.raises(pr.ProbeError, match="statement timeout"):
         client.instigators()
@@ -958,17 +960,18 @@ def test_tagged_job_runs_query_is_read_only_and_filters_location(monkeypatch):
         seen["argv"], seen["input"] = argv, kwargs["input"]
         return subprocess.CompletedProcess(argv, 0, reply + "\n", "")
 
-    client = pr.StorageClient(statement_timeout_seconds=7, runner=runner)
+    client = runner_client(pr, runner)
     runs = client.tagged_job_runs("kor-travel-transport", "airport_collection_job",
                                   "kortravel/analytics-refresh", since=100.25, limit=10)
     assert [(item.record.run_id, item.tag, item.retry_of) for item in runs] == [("a", "stale", None), ("b", None, "p")]
-    assert "since=100.250" in seen["argv"]
+    assert "\\set since '100.250'\n" in seen["input"]
     assert "'dagster/parent_run_id', 'kortravelcommon/infra_retry_parent'" in seen["input"]
-    assert seen["input"].startswith("BEGIN READ ONLY;\n")
+    assert "\nBEGIN READ ONLY;\n" in seen["input"]
     assert "t.key = :'tag_key'" in seen["input"] and "r.pipeline_name = :'job'" in seen["input"]
     for expected in ("location=kor-travel-transport", "job=airport_collection_job",
                      "tag_key=kortravel/analytics-refresh", "limit=10"):
-        assert expected in seen["argv"]
+        name, _, value = expected.partition("=")
+        assert f"\\set {name} '{value}'\n" in seen["input"]
     assert not any("password" in part.lower() for part in seen["argv"])
 
 
@@ -1289,7 +1292,7 @@ def test_role_connection_query_is_read_only_and_derives_the_role_from_the_storag
         seen["argv"], seen["input"] = argv, kwargs["input"]
         return subprocess.CompletedProcess(argv, 0, next(replies) + "\n", "")
 
-    client = pr.StorageClient(statement_timeout_seconds=7, runner=runner)
+    client = runner_client(pr, runner)
     sample = client.role_connections()
     assert (sample.connections, sample.limit, sample.capacity, sample.effective_limit) == (13, 45, 97, 45)
     assert seen["input"].startswith("BEGIN READ ONLY;")
