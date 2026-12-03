@@ -457,8 +457,11 @@ def test_committed_odroid_tunings_are_explicit_and_n150_inherits(host):
     _, _, targets, selected, _ = host
     committed = yaml.safe_load((ROOT / "config/docker-targets.yml").read_bytes())["hosts"]
     # 보존 튜닝 + 5분 특보 슬롯 예약(weather `kortravelweather/capacity=batch`, 2026-12-03).
+    # weather location 3→4와 batch 3은 한 쌍이다(슬롯 하나는 특보 몫, batch 3 ≥ 평균 수요 약 2.21).
+    expected = [dict(x, limit=4) if x["value"] == "kortravelweather_dagster.definitions" else x
+                for x in _PRESERVED_TAG_LIMITS]
     assert committed["odroid"]["dagster_tag_concurrency_limits"] == [
-        *_PRESERVED_TAG_LIMITS, {"key": "kortravelweather/capacity", "value": "batch", "limit": 2}]
+        *expected, {"key": "kortravelweather/capacity", "value": "batch", "limit": 3}]
     limits = {x["value"]: x["limit"] for x in committed["odroid"]["dagster_tag_concurrency_limits"]}
     # batch는 weather location 상한보다 작아야 슬롯 하나가 특보 몫으로 남는다.
     assert 0 < limits["batch"] < limits["kortravelweather_dagster.definitions"]

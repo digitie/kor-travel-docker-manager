@@ -224,10 +224,11 @@ def test_every_location_cap_is_below_its_host_global_budget() -> None:
         "kortravelmap.dagster.definitions": 4,
         "pinvi.etl.definitions": 2,
     })
-    # odroid는 2026-10-26 운영 대조로 보존한 값 그대로다(근거는 docker-targets.yml `hosts.odroid` 주석).
+    # odroid는 2026-10-26 운영 대조로 보존한 값이고, weather만 2026-12-03 3→4(batch 3과 한 쌍 — 늘어난 1자리는 특보 예약 몫,
+    # 근거는 docker-targets.yml `hosts.odroid` 주석·docs/cpu-weights.md §3). 4 < 전역 5라 규칙을 지킨다.
     assert rendered["odroid"] == (5, {
         "kortravelgeo_dagster.definitions": 1,
-        "kortravelweather_dagster.definitions": 3,
+        "kortravelweather_dagster.definitions": 4,
         "kor-travel-transport": 3,
     })
 

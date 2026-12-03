@@ -6,6 +6,10 @@
   지우고(기본) **상한은 두지 않는다** — I/O 위주 batch라 상한은 슬롯 점유·worker 기동만 늘린다(운영 리뷰). weather API 4096 유지.
 - `hosts.odroid`에 `kortravelweather/capacity=batch` 2 — weather 슬롯 하나를 특보·export 사전 구성에 예약(weather PR이 tag를 단다).
   평균 batch 수요 약 2.24라 신선도 저하를 본다, 대안 location 4·batch 3.
+- 운영 리뷰(2차): batch 2는 평균 수요(약 2.21)보다 작아 매시 tick을 건너뛴다 → weather location 4·batch 3(전역 5 유지, ADR-69와 달리
+  batch는 늘지 않음). 매시 특보도 예약(weather #334). odroid는 daemon 설정이 Manager 렌더 파일과 호스트 파일
+  `/opt/kor-travel-odroid/config/dagster-shared/dagster.yaml` 두 곳 — 둘 다 넣는다. weather 교체는 `--no-deps`. 남는 위험: transport 3 +
+  weather batch가 전역 5를 채움.
 - 정본 `docs/cpu-weights.md`. odroid는 이 compose를 쓰지 않는다 — daemon·webserver도 `/opt/kor-travel-odroid/compose.yml`이라
   호스트 단계(§4)가 필요하다.
 
