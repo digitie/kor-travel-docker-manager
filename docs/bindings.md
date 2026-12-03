@@ -143,7 +143,10 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
 - **정본**: registry — `metrics_path`가 있는 컨테이너마다 job 하나(`job_name` = 컨테이너 id), 그 컨테이너가 있는 호스트
   (`container_hosts`)마다 static_config 하나: 주소는 R1(Prometheus 호스트면 `127.0.0.1`, 아니면 `hosts.<이름>.addr`), 포트는
   `connection`(`scheme://{host}:<port>`)의 포트 — metrics가 다른 포트에서 나오면 컨테이너의 `metrics_port`(2026-10-17
-  T-MGR-04r, weather code-server), `labels: {host: <이름>}`(`services/prometheus_targets.py`)
+  T-MGR-04r, weather code-server), `labels: {host: <이름>}`(`services/prometheus_targets.py`). 2026-12-03 ADR-70: 외부 소유 규칙
+  (`config/prometheus/rules/`)이 다른 job 이름을 고르면 `metrics_job`(weather code-server → `kor-travel-weather-dagster`), `/metrics`가
+  bearer를 요구하면 `metrics_bearer_secret`(compose secret 이름 → `authorization.credentials_file: /run/secrets/<이름>`) — 규칙이 고르는
+  job·secret 배선은 `backend/tests/test_prometheus_rules.py`가 본다
   Manager backend job(`kor-travel-docker-manager`, systemd)도 같은 파일 안에서 파생한다(2026-10-17 NH-6): 선언된 모든 호스트마다
   static_config 하나(R1 주소·`host` label), 포트는 `deploy/systemd/ktdm-backend.service`의 `ExecStart … --port`, 경로는 backend `/metrics` route
 - **사본**: `config/prometheus/prometheus.yml` — 손으로 쓴 job은 없다
@@ -210,8 +213,21 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
 - **완화**: 효과로 드러난다 — 키 불일치는 geo 401/transport 404로 즉시 보이고, 플립 절차의 게이트("n150 쪽 컨테이너 stop 상태에서
   Map geocode·export 1 run 성공, 키 경로 200")가 그것을 전환 **전에** 잡는다(`docs/prod-deployment.md` §9.5). geo는 VWorld 공용 키
   폴백 유지(§14-21 추천)면 Map 쪽 값이 VWorld 키 하나로 고정된다
-- **weather metrics bearer는 해당 없음**: 관측 1단계(federate)에서 n150이 weather-api `/metrics`를 직접 긁지 않으므로 토큰이 한
-  호스트에만 있다
+- ~~**weather metrics bearer는 해당 없음**: 관측 1단계(federate)에서 n150이 weather-api `/metrics`를 직접 긁지 않으므로 토큰이 한
+  호스트에만 있다~~ 2026-12-03 ADR-70으로 n150 중앙 Prometheus가 weather API를 직접 수집한다 — `KOR_TRAVEL_WEATHER_METRICS_TOKEN`도
+  이 항목에 든다(odroid weather API ↔ n150 root `.env`). 완화는 효과: 불일치면 `up{job="kor-travel-weather-api"}`가 0(401)이고
+  weather 규칙 `KorTravelWeatherScrapeDown`이 울린다. 적용 전 해시 비교 절차는 `docs/weather-alerting.md` §5
+
+### U-3. weather 경보 규칙 사본(교차 저장소, ADR-70)
+
+- **사실**: weather 경보 규칙
+- **정본**: kor-travel-weather `deploy/prometheus/alerts.yml`(odroid에 **배포된** weather commit의 것)
+- **사본**: `config/prometheus/rules/kor-travel-weather.yml`(머리 주석 `# source: kor-travel-weather@<sha>`)
+- **왜 결박할 수 없나**: 다른 저장소이고, 맞춰야 할 것은 weather main이 아니라 odroid 배포본이다 — 그 배포 좌표는 저장소 밖(odroid host
+  compose)에 있다. n150에는 weather 체크아웃도 없다
+- **완화**: 저장소 안의 반쪽은 결박한다 — 규칙이 고르는 job이 파생 job인지(`test_every_job_a_rule_selects_is_a_derived_job`), 사본에 source
+  commit이 있는지(`test_weather_rule_copy_names_its_source_commit`), CI promtool이 운영 이미지로 구문을 본다. 어긋남은 효과로 보인다:
+  사본이 앞서면 `absent()` 규칙이 울리고(수집 경보 패널), 뒤처지면 새 경보가 없다. 갱신 절차는 `docs/weather-alerting.md` §4
 
 
 ## Transport 기존 project lease와 새 core 후보

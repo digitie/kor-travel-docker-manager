@@ -3,7 +3,9 @@
 `config/prometheus/prometheus.yml`은 **커밋된 파생물**이다 — Prometheus는 registry를 읽지 못한다. 규칙 하나:
 
 - registry 컨테이너 중 `metrics_path`가 있는 것마다 job 하나(`job_name` = 컨테이너 id). 포트는 connection의 포트,
-  metrics가 다른 포트에서 나오면 컨테이너의 `metrics_port`.
+  metrics가 다른 포트에서 나오면 컨테이너의 `metrics_port`. 외부 소유 rule 파일(`config/prometheus/rules/`)이 다른 job
+  이름을 고르면 `metrics_job`, `/metrics`가 bearer 토큰을 요구하면 `metrics_bearer_secret`(compose secret 이름 →
+  `authorization.credentials_file`; 값은 파일에도 저장소에도 없다).
 - 그 컨테이너가 존재하는 호스트(`registry.container_hosts`)마다 static_config 하나 — 주소는 R1: Prometheus가 도는
   호스트면 `127.0.0.1`, 아니면 그 호스트의 `addr`; 포트는 `connection`(`scheme://{host}:<port>`)의 포트;
   `labels: {host: <호스트 이름>}`. 호스트를 하나 더하면 코드 수정 없이 static_config만 늘어난다.
@@ -25,6 +27,8 @@ from typing import Any, Final
 from kor_travel_docker_manager.services import registry
 
 PROMETHEUS_CONFIG: Final = "./config/prometheus/prometheus.yml"
+#: compose secret이 컨테이너 안에 놓이는 디렉터리(`metrics_bearer_secret` → `<여기>/<secret 이름>`).
+SECRETS_DIR: Final = "/run/secrets"
 #: Manager backend job(NH-6). 경로는 backend의 `/metrics` route, 포트는 backend unit의 `--port`(아래 `manager_backend_port`).
 MANAGER_JOB: Final = "kor-travel-docker-manager"
 MANAGER_METRICS_PATH: Final = "/metrics"
@@ -68,6 +72,29 @@ def prometheus_host(config: Mapping[str, Any]) -> str:
     return next(iter(hosts))
 
 
+def prometheus_port(config: Mapping[str, Any]) -> int:
+    """그 Prometheus가 듣는 포트 — 파일을 마운트하는 컨테이너의 connection 포트(경보 API를 읽는 수집 경보가 쓴다)."""
+    services = {
+        service
+        for service, entries in (config.get("compose_binds") or {}).items()
+        if any(entry.get("source") == PROMETHEUS_CONFIG for entry in entries or [])
+    }
+    ports = {
+        int(match.group(1))
+        for spec in config["containers"].values()
+        if spec["compose_service"] in services and not spec.get("external_project")
+        and (match := registry.HOST_URL.fullmatch(str(spec["connection"]))) is not None
+    }
+    if len(ports) != 1:
+        raise registry.TargetsConfigError(f"the Prometheus that reads {PROMETHEUS_CONFIG} must have one port (found {ports})")
+    return next(iter(ports))
+
+
+def job_name(container_id: str, spec: Mapping[str, Any]) -> str:
+    """job 이름 = 컨테이너 id. 외부 소유 rule이 다른 job 이름을 고르면 `metrics_job`(weather rule의 `kor-travel-weather-dagster`)."""
+    return str(spec.get("metrics_job") or container_id)
+
+
 def _address(host: str, home: str, hosts: Mapping[str, Any]) -> str:
     """R1: Prometheus가 도는 호스트면 127.0.0.1, 아니면 그 호스트의 `addr`."""
     return "127.0.0.1" if host == home else str(hosts[host]["addr"])
@@ -104,5 +131,15 @@ def derived_scrape_configs(config: Mapping[str, Any], *, manager_port: int | Non
             if host in present
         ]
         if static_configs:
-            jobs.append({"job_name": name, "metrics_path": path, "static_configs": static_configs})
+            job: dict[str, Any] = {"job_name": job_name(name, spec), "metrics_path": path}
+            secret = spec.get("metrics_bearer_secret")
+            if secret:
+                # 토큰은 compose secret 파일로만 들어온다(`prometheus` 서비스의 `secrets:` — 시험이 대조한다).
+                job["authorization"] = {"type": "Bearer", "credentials_file": f"{SECRETS_DIR}/{secret}"}
+            job["static_configs"] = static_configs
+            jobs.append(job)
+    names = [job["job_name"] for job in jobs]
+    if len(names) != len(set(names)):
+        # `metrics_job`이 다른 컨테이너 id·다른 `metrics_job`과 겹치면 Prometheus가 설정을 거부한다 — 파생에서 먼저 멈춘다.
+        raise registry.TargetsConfigError(f"derived Prometheus job names must be unique (found {sorted(names)})")
     return jobs

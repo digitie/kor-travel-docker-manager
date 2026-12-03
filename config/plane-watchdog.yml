@@ -132,6 +132,17 @@ rules:
     critical_ratio: 0.95
     for_evaluations: 3
 
+  # 중앙 Prometheus(`kor-travel-prometheus`)에서 firing인 경보 규칙을 옮긴다(ADR-70 — Alertmanager 없이 이 감시가 발송한다).
+  # 지금 규칙은 weather 것뿐이다(`config/prometheus/rules/`). 중앙 Prometheus가 도는 호스트(registry 파생, 오늘 n150)에서만
+  # 돌고, 다른 호스트는 "해당 없음"이다. 심각도는 규칙 소유자의 label `severity`: critical_severities에 있으면 위험(바로),
+  # 나머지는 주의(매일 요약). `for:`는 Prometheus가 이미 셌으므로 여기서 다시 세지 않는다. 경보 API를 연속
+  # unreachable_after_failures회 읽지 못하면 그 자체가 위험 경보다(그동안 규칙 경보는 보낼 수 없다).
+  prometheus_alerts:
+    enabled: true
+    timeout_seconds: 5
+    unreachable_after_failures: 3
+    critical_severities: [critical]
+
 # location 정지를 감지하면 daemon과 그 location code-server의 스레드 상태를 파일로 남긴다.
 # py-spy가 있으면 Python 스택을, 없으면 /proc의 스레드 상태·커널 대기 지점과 docker 로그 꼬리만 남긴다.
 # fd 경보(주의·위험 각각 한 번)면 그 컨테이너의 `dagster api grpc` 프로세스 fd 내역(종류별 개수, 소켓은

@@ -86,6 +86,8 @@ RULE_LABELS: dict[str, str] = {
     "io_pressure": "IO 압력(PSI)",
     "dagster_fd_usage": "Dagster 열린 fd",
     "dagster_role_connections": "공용 Dagster role 연결 수",
+    "prometheus_unreachable": "중앙 Prometheus 경보 읽기",
+    "prometheus_alerts": "Prometheus 경보 규칙(weather 등)",
 }
 _STORAGE_RULES = ("location_tick_stall", "schedule_no_success", "tick_failures", "consecutive_failures",
                   "launch_failure_streak", "launch_failure_rate", "analytics_refresh_lag")
@@ -150,6 +152,8 @@ _RULE_KEYS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "dagster_fd_usage": {"enabled": bool, "warning_ratio": (int, float), "critical_ratio": (int, float)},
     "dagster_role_connections": {"enabled": bool, "warning_ratio": (int, float), "critical_ratio": (int, float),
                                  "for_evaluations": int},
+    "prometheus_alerts": {"enabled": bool, "timeout_seconds": (int, float), "unreachable_after_failures": int,
+                          "critical_severities": list},
 }
 _SECTION_KEYS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "storage": {"statement_timeout_seconds": int, "bootstrap_hours": (int, float),
@@ -233,7 +237,14 @@ def parse_config(document: Any) -> WatchdogConfig:
     if not 1 <= role_rule["for_evaluations"] <= 30:
         raise ConfigError("rules.dagster_role_connections.for_evaluations: 1~30이어야 합니다")
     _check_analytics_refresh(rules["analytics_refresh_lag"])
-    storage = _check_mapping(document["storage"], _SECTION_KEYS["storage"], "storage")
+    prom_rule = rules["prometheus_alerts"]
+    if not 1 <= float(prom_rule["timeout_seconds"]) <= 30:
+        raise ConfigError("rules.prometheus_alerts.timeout_seconds는 1~30이어야 합니다")
+    if not 1 <= prom_rule["unreachable_after_failures"] <= 30:
+        raise ConfigError("rules.prometheus_alerts.unreachable_after_failures는 1~30이어야 합니다")
+    if not all(isinstance(value, str) and value.strip() for value in prom_rule["critical_severities"]):
+        raise ConfigError("rules.prometheus_alerts.critical_severities는 문자열 목록이어야 합니다")
+    storage =_check_mapping(document["storage"], _SECTION_KEYS["storage"], "storage")
     diagnostics = _check_mapping(document["diagnostics"], _SECTION_KEYS["diagnostics"], "diagnostics")
     auto_restart = _check_mapping(document["auto_restart"], _SECTION_KEYS["auto_restart"], "auto_restart")
     if not all(isinstance(host, str) and host.strip() for host in auto_restart["hosts"]):
@@ -779,6 +790,39 @@ def evaluate_io_pressure(pressure: Mapping[str, Mapping[str, float]], rule: Mapp
     )]
 
 
+_PROM_TEXT_LIMIT = 600
+
+
+def evaluate_prometheus_alerts(alerts: Sequence[Mapping[str, Any]], rule: Mapping[str, Any]) -> list[Finding]:
+    """중앙 Prometheus에서 **firing**인 경보 하나마다 Finding 하나(ADR-70). pending은 `for:`가 아직 차지 않은 것이라 뺀다.
+
+    심각도는 규칙 소유자가 정한다: 경보 label `severity`가 `critical_severities`에 있으면 위험(바로 발송), 나머지는 주의
+    (하루 한 번 요약). 같은 경보 이름의 다른 label 조합(provider·dataset 등)은 다른 경보다.
+    """
+
+    critical = {str(value) for value in rule["critical_severities"]}
+    findings = []
+    for item in alerts:
+        if item.get("state") != "firing":
+            continue
+        labels = {str(key): str(value) for key, value in (item.get("labels") or {}).items()}
+        name = labels.get("alertname", "")
+        if not name:
+            continue
+        rest = ",".join(f'{key}="{value}"' for key, value in sorted(labels.items())
+                        if key not in ("alertname", "severity"))
+        annotations = item.get("annotations") or {}
+        summary = str(annotations.get("summary") or "").strip()
+        findings.append(Finding(
+            rule="prometheus_alerts", subject=f"{name}{{{rest}}}",
+            severity="critical" if labels.get("severity") in critical else "warning",
+            title=f"{name}: {summary}"[:_PROM_TEXT_LIMIT] if summary else name,
+            detail=str(annotations.get("description") or "").strip()[:_PROM_TEXT_LIMIT],
+            evidence={"labels": labels, "active_at": item.get("activeAt"), "value": item.get("value")},
+        ))
+    return findings
+
+
 def evaluate_fds(observations: Sequence[ContainerFds], rule: Mapping[str, Any]) -> list[Finding]:
     findings = []
     for item in observations:
@@ -1018,6 +1062,7 @@ class Probes(Protocol):
     def io_pressure(self) -> dict[str, dict[str, float]] | None: ...
     def dagster_fds(self) -> tuple[list[ContainerFds], list[str]]: ...
     def role_connections(self) -> RoleConnections: ...
+    def prometheus_alerts(self) -> list[dict[str, Any]] | None: ...
     def capture(self, location: str, context: dict[str, Any]) -> dict[str, Any] | None: ...
     def capture_fds(self, container: str, context: dict[str, Any]) -> dict[str, Any] | None: ...
     def running_runs(self, location: str) -> int: ...
@@ -1075,6 +1120,24 @@ class HostProbes:
 
     def role_connections(self) -> RoleConnections:
         return self._storage.role_connections()
+
+    def prometheus_alerts(self) -> list[dict[str, Any]] | None:
+        """이 호스트가 중앙 Prometheus의 호스트면 그 경보 목록, 아니면 ``None``(해당 없음). 주소·포트는 registry 파생이다."""
+
+        from kor_travel_docker_manager.services import prometheus_targets, registry
+
+        try:
+            config = registry.load_targets_config()
+            home = prometheus_targets.prometheus_host(config)
+            port = prometheus_targets.prometheus_port(config)
+            here = registry.current_host(config)
+        except Exception as exc:  # noqa: BLE001 - registry를 못 읽으면 측정 실패다(해당 없음으로 숨기지 않는다)
+            raise ProbeError(f"registry에서 Prometheus 위치를 읽지 못했습니다: {type(exc).__name__}") from exc
+        if here != home:
+            return None
+        rule = self._config.rule("prometheus_alerts")
+        return probe_module.read_prometheus_alerts(
+            f"http://127.0.0.1:{port}/api/v1/alerts", float(rule["timeout_seconds"]))
 
     def capture(self, location: str, context: dict[str, Any]) -> dict[str, Any] | None:
         from kor_travel_docker_manager.services.plane_watchdog_diagnostics import (
@@ -1197,6 +1260,7 @@ class PlaneWatchdog:
         self._backfill: dict[tuple[str, str], list[RunRecord]] = {}
         self._backfill_at: dict[tuple[str, str], float] = {}
         self._storage_failures = 0
+        self._prometheus_failures = 0
         self._checks: dict[str, CheckState] = {}
         self._locations: list[LocationTickState] = []
         self._fds: list[ContainerFds] = []
@@ -1445,6 +1509,49 @@ class PlaneWatchdog:
             checks["dagster_fd_usage"] = CheckState("dagster_fd_usage", "disabled")
         return observed
 
+    def _prometheus_round(self, findings: list[Finding], checks: dict[str, CheckState]) -> set[str]:
+        """중앙 Prometheus의 firing 경보를 옮긴다(ADR-70). 읽지 못하면 기존 경보를 지키고, 연속 N회면 그 자체를 경보한다."""
+
+        assert self.config is not None and self._probes is not None
+        rules = ("prometheus_unreachable", "prometheus_alerts")
+        if not self.config.enabled("prometheus_alerts"):
+            self._prometheus_failures = 0
+            for rule in rules:
+                checks[rule] = CheckState(rule, "disabled")
+            return set()
+        try:
+            alerts = self._probes.prometheus_alerts()
+        except ProbeError as exc:
+            self._prometheus_failures += 1
+            reason = str(exc)
+            checks["prometheus_alerts"] = CheckState("prometheus_alerts", "unavailable", reason)
+            limit = int(self.config.rule("prometheus_alerts")["unreachable_after_failures"])
+            if self._prometheus_failures >= limit:
+                findings.append(Finding(
+                    rule="prometheus_unreachable", subject="prometheus", severity="critical",
+                    title=f"중앙 Prometheus 경보를 {self._prometheus_failures}회 연속 읽지 못했습니다",
+                    detail=f"{reason} 그동안 weather 등 Prometheus 경보 규칙은 발송되지 않습니다. "
+                           "`kor-travel-prometheus` 컨테이너를 확인합니다.",
+                    evidence={"consecutive_failures": self._prometheus_failures},
+                ))
+                checks["prometheus_unreachable"] = CheckState("prometheus_unreachable", "firing", reason)
+            else:
+                checks["prometheus_unreachable"] = CheckState(
+                    "prometheus_unreachable", "unavailable", f"일시 실패 {self._prometheus_failures}회: {reason}")
+            return {"prometheus_unreachable"}
+        self._prometheus_failures = 0
+        if alerts is None:
+            for rule in rules:
+                checks[rule] = CheckState(rule, "not_applicable", "중앙 Prometheus는 다른 호스트에서 돕니다")
+            return set(rules)
+        produced = evaluate_prometheus_alerts(alerts, self.config.rule("prometheus_alerts"))
+        findings.extend(produced)
+        pending = sum(1 for item in alerts if item.get("state") == "pending")
+        checks["prometheus_unreachable"] = CheckState("prometheus_unreachable", "ok", "경보 API 정상")
+        checks["prometheus_alerts"] = CheckState(
+            "prometheus_alerts", "firing" if produced else "ok", f"발화 {len(produced)} · 대기(pending) {pending}")
+        return set(rules)
+
     def _forget_role_samples(self) -> None:
         """연속 관측을 처음부터 다시 센다(측정 실패·plane 없음·평가 예외). 지표도 옛 값을 내지 않는다."""
 
@@ -1531,6 +1638,7 @@ class PlaneWatchdog:
             self._plane_expected = self._probes.plane_expected()
             # 호스트 측정이 먼저다 — fd 관측의 location→컨테이너 대응을 storage 경보의 재시작 제안이 쓴다.
             observed |= self._host_round(findings, checks)
+            observed |= self._prometheus_round(findings, checks)
             if self._plane_expected:
                 observed |= self._storage_round(now, findings, checks)
                 observed |= self._role_connections_round(

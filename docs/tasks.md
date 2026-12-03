@@ -1,3 +1,19 @@
+## 2026-12-03 — weather 경보 평가·발송 공백 닫기(ADR-70)
+
+- [x] 중앙 Prometheus가 weather API(odroid `12201`, bearer secret `kor-travel-weather-metrics-token`)·code-server(job
+  `kor-travel-weather-dagster`)를 수집하고 `config/prometheus/rules/`(weather 규칙 사본, source commit 머리말)를 읽는다 — registry
+  `metrics_job`·`metrics_bearer_secret`, 파생물·compose secret·rules 디렉터리 bind·`compose_binds`.
+- [x] 수집 경보 규칙 `prometheus_alerts`·`prometheus_unreachable`(firing → 위험/주의, Telegram 기존 경로), 시험
+  (`test_prometheus_rules.py`·`test_plane_watchdog_prometheus.py`), CI promtool 검사, `docs/weather-alerting.md`·plane-watchdog §3.4.
+- [ ] **n150 적용(Codex)**: `docs/weather-alerting.md` §5 — token 해시 일치 확인 → Manager 설치 → `targets validate` → `prometheus`
+  재생성 → targets·rules·alerts·패널 확인.
+- [ ] **소유자**: n150 root `.env` `KTDM_ALERT_TELEGRAM_CHAT_ID`(사람·그룹 chat id — 봇 자신의 id면 403).
+- [ ] **규칙 사본 동기화**: weather #328(sync 실패 상태 경보)이 odroid에 배포되면 그 commit으로 사본 갱신(§4). 그 전에 바꾸지 않는다
+  (`absent()` 규칙이 아직 없는 metric을 보고 거짓으로 울린다).
+- [ ] **T-MGR-06p — weather 자체 Prometheus 잔재 정리**: registry weather target의 `kor-travel-weather-prometheus`(services·runtime_services·
+  containers), init step `weather-prometheus-rules-reload`, compose 서비스·`config/kor-travel-weather/prometheus.yml`·C6c 이미지 핀과
+  시험. odroid는 Manager compose를 쓰지 않아 지금은 무해하다(원격 상태 화면에 offline으로 보이는 것뿐). 규모 S.
+
 ## 2026-12-02 — PinVi 주유소 상세 transport 직결 env 배선
 
 - [x] compose pinvi-api `PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL`(Map과 같은 원천 `KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL`·registry

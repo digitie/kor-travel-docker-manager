@@ -30,6 +30,24 @@ jobs:
           TMPDIR: /tmp
         run: python -m pytest -q backend/tests
 
+  prometheus:
+    name: Prometheus 설정 검사
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # 중앙 Prometheus 설정과 경보 규칙(ADR-70)을 운영과 같은 이미지(compose `PROMETHEUS_IMAGE` 기본값)의 promtool로 본다.
+      # bearer 토큰 파일은 존재만 검사되므로 자리표시 값을 둔다(운영 값은 root `.env`의 compose secret).
+      - name: promtool check config(규칙 포함)
+        run: |
+          secrets="$RUNNER_TEMP/prom-secrets"
+          mkdir -p "$secrets"
+          printf ci-placeholder-token > "$secrets/kor-travel-weather-metrics-token"
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "$PWD/config/prometheus/rules:/etc/prometheus/rules:ro" \
+            -v "$secrets:/run/secrets:ro" \
+            prom/prometheus:v2.53.1 check config /etc/prometheus/prometheus.yml
+
   frontend:
     name: 프론트엔드 검사
     runs-on: ubuntu-24.04

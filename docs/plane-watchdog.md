@@ -37,6 +37,8 @@ healthcheck는 healthy였다(평소 fd 13~24개).
 | `io_pressure` | PSI `io full avg300`이 `for_evaluations`회 연속 임계 이상 | `/proc/pressure/io`(없으면 "확인 불가") |
 | `dagster_fd_usage` | Dagster 컨테이너 안 **프로세스별** 열린 fd / 그 pid의 nofile soft 한도의 최댓값 | `/proc/<pid>/fd`·`limits`(호스트 PID는 `docker top`) |
 | `dagster_role_connections` | 공용 Dagster role의 client 연결 수 / 그 role의 `CONNECTION LIMIT`이 최근 `for_evaluations`회 연속 임계 이상(§3.3) | `pg_stat_activity`·`pg_roles`(storage DB owner) |
+| `prometheus_alerts` | 중앙 Prometheus에서 firing인 경보 규칙 하나마다(§3.4) | `127.0.0.1:<prometheus 포트>/api/v1/alerts` |
+| `prometheus_unreachable` | 위 경보 API를 연속 `unreachable_after_failures`회 읽지 못함 | 같은 요청 |
 
 세부 규칙:
 
@@ -114,6 +116,19 @@ transport #283(`8041dfd`)은 공항 수집 op가 수집·사전집계 갱신 뒤
 - **plane이 없는 호스트**: "해당 없음"(다른 storage 규칙과 같다).
 - **조치**: daemon pool(`KOR_TRAVEL_DAGSTER_DAEMON_POOL_*`)을 줄이거나 root `.env` `KTDM_DAGSTER_SHARED_ROLE_CONNECTION_LIMIT`을 올린다 —
   올리기 전에 접속 예산·공용 instance 여유 표를 다시 센다(n150은 유한 한도 합이 이미 자리를 넘는다).
+
+### 3.4 중앙 Prometheus 경보(`prometheus_alerts`, ADR-70)
+
+Alertmanager 없이 Prometheus 경보 규칙(지금은 weather 규칙 — [weather-alerting.md](weather-alerting.md))을 같은 발송 경로로 보낸다.
+
+- **어디서**: 중앙 Prometheus가 도는 호스트(registry 파생 — `config/prometheus/prometheus.yml`을 마운트하는 컨테이너의 호스트, 오늘
+  n150)의 Manager만 읽는다. 다른 호스트는 "해당 없음". 주소는 loopback, 포트는 registry `prometheus` 컨테이너의 connection.
+- **무엇을**: `state=firing`인 경보만(pending은 `for:`가 아직 차지 않은 것). 대상(subject)은 `경보 이름{label…}`(`severity` 제외)이라
+  같은 규칙의 provider·dataset별 경보는 따로 울리고 따로 풀린다. 제목은 `경보 이름: summary`, 상세는 `description`(600자).
+- **심각도**: 경보 label `severity`가 `critical_severities`에 있으면 위험(바로), 아니면 주의(매일 요약). 규칙 소유자가 정한다.
+- **연속 조건 없음**: `for:`는 Prometheus가 이미 셌다. Prometheus가 경보를 지우면 다음 평가에서 해소된다.
+- **측정 실패**: 경보 API를 못 읽으면 기존 `prometheus_alerts` 경보를 그대로 두고(거짓 해소 없음), 연속 `unreachable_after_failures`회면
+  `prometheus_unreachable`(위험)을 낸다 — 그동안 규칙 경보는 보낼 수 없다는 뜻이다. 다시 읽히면 풀린다.
 
 ## 4. storage 질의(읽기 전용)
 

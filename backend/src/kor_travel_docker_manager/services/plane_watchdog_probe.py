@@ -573,6 +573,33 @@ def read_io_pressure(path: str = "/proc/pressure/io") -> dict[str, dict[str, flo
         return None
 
 
+def read_prometheus_alerts(url: str, timeout_seconds: float,
+                           transport: Any = None) -> list[dict[str, Any]]:
+    """중앙 Prometheus `GET /api/v1/alerts`의 경보 목록(ADR-70). pending도 들어 있다 — 고르는 것은 판정 쪽이다.
+
+    닿지 못하거나 응답 모양이 다르면 ``ProbeError``(메시지에 응답 본문을 싣지 않는다 — 경보 문구는 외부 소유다).
+    """
+
+    import httpx
+
+    try:
+        with httpx.Client(timeout=timeout_seconds, transport=transport) as client:
+            response = client.get(url)
+    except httpx.HTTPError as exc:
+        raise ProbeError(f"Prometheus에 닿지 못했습니다: {type(exc).__name__}") from exc
+    if response.status_code != 200:
+        raise ProbeError(f"Prometheus 경보 API가 HTTP {response.status_code}을 돌려주었습니다")
+    try:
+        document = response.json()
+    except ValueError as exc:
+        raise ProbeError("Prometheus 경보 API 응답이 JSON이 아닙니다") from exc
+    data = document.get("data") if isinstance(document, dict) else None
+    alerts = data.get("alerts") if isinstance(data, dict) else None
+    if not isinstance(document, dict) or document.get("status") != "success" or not isinstance(alerts, list):
+        raise ProbeError("Prometheus 경보 API 응답 모양이 다릅니다")
+    return [item for item in alerts if isinstance(item, dict)]
+
+
 @dataclass(frozen=True)
 class ContainerFds:
     """Dagster 컨테이너 하나의 fd 관측. 판정은 **프로세스별 비율**의 최댓값으로 한다.
@@ -731,6 +758,7 @@ __all__ = [
     "read_dagster_fds",
     "read_disks",
     "read_io_pressure",
+    "read_prometheus_alerts",
     "run_from_row",
     "storage_target",
 ]

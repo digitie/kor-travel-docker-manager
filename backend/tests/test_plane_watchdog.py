@@ -445,6 +445,9 @@ class FakeProbes:
         self.role_connections_value: list[int] = []
         self.role_limit = 45
         self.role_error: str | None = None
+        # 중앙 Prometheus 경보(ADR-70). None이면 "이 호스트에 Prometheus 없음".
+        self.prometheus_value: list[dict[str, Any]] | None = None
+        self.prometheus_error: str | None = None
 
     def host(self) -> str:
         return "test-host"
@@ -454,6 +457,11 @@ class FakeProbes:
             raise pr.ProbeError(self.role_error)
         connections = self.role_connections_value.pop(0) if self.role_connections_value else 13
         return _role(connections, self.role_limit)
+
+    def prometheus_alerts(self):
+        if self.prometheus_error:
+            raise pr.ProbeError(self.prometheus_error)
+        return self.prometheus_value
 
     def plane_expected(self) -> bool:
         return True
