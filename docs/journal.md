@@ -1,3 +1,11 @@
+## 2026-12-03 — weather 규칙 사본을 weather #329(`ab032547`, 수집 정지 경보)로 갱신
+
+- `config/prometheus/rules/kor-travel-weather.yml`을 weather `ab0325477940964bfd40ed98f0993cff404c0a52`의
+  `deploy/prometheus/alerts.yml`로 통째 교체(본문 바이트 동일, source 줄만 갱신). 새 규칙 `KorTravelWeatherCollectionStalled`(warning,
+  `ktw_sync_last_success_age_seconds > ktw_sync_stall_threshold_seconds`) 포함 14 rules — promtool v2.53.1 `check rules` SUCCESS.
+- 적용 순서 게이트(`docs/weather-alerting.md` §5-0): weather `ab032547`이 odroid에서 돌고 `/metrics`의 정지 gauge가 켜진 pair 수만큼
+  나오며 모두 임계 아래일 때만 n150에 설치한다. `CollectionStalled`는 `critical_alertnames`에 넣지 않는다.
+
 ## 2026-12-03 — weather 경보 평가·발송 공백 닫기(ADR-70)
 
 - 실측(읽기 전용): n150 중앙 Prometheus `/api/v1/rules`는 빈 목록, weather 수집은 code-server(12203)뿐, n150에서 odroid weather API
