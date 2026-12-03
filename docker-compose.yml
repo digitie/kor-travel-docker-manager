@@ -956,6 +956,10 @@ services:
     init: true
     # 공용 plane은 OOM 때 테넌트 code-server보다 나중에 죽게 한다(ADR-58 결정 8 ⅱ, T-MGR-03).
     oom_score_adj: -600
+    # CPU도 같은 원칙이다 — 포화(odroid 4코어 96.5%, 2026-12-03) 때 schedule tick을 내는 이 daemon이 batch
+    # code-server(기본 1024, `cpus: 2`)에 밀리면 5분 주기 특보·공항·고속도로 tick이 늦는다. 2048은 경합할 때만
+    # 효력이 있다(유휴 비용 0). 기준은 `docs/cpu-weights.md`.
+    cpu_shares: 2048
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     depends_on:
       kor-travel-dagster-storage-migrate:
@@ -1055,6 +1059,8 @@ services:
     init: true
     # 공용 plane은 OOM 때 테넌트 code-server보다 나중에 죽게 한다(ADR-58 결정 8 ⅱ, T-MGR-03).
     oom_score_adj: -600
+    # daemon과 같은 2048 — run 시작(StartRun)·GraphQL·배포 도구 조회가 batch에 밀리지 않게(`docs/cpu-weights.md`).
+    cpu_shares: 2048
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     depends_on:
       kor-travel-dagster-storage-migrate:
@@ -3418,7 +3424,11 @@ services:
     - *weather-export-artifact-volume
     tmpfs:
     - /var/run/kor-travel-weather-metrics
-    cpu_shares: 4096
+    # batch code-server다 — run worker(2시간짜리 `kma_short_forecast_job` 등)가 이 컨테이너 안에서 돈다. 옛
+    # `cpu_shares: 4096`(n150 시절 "이 컨테이너를 지킨다")은 공용 plane 합류 뒤 이유가 뒤집혀 기본 비중(1024,
+    # 생략)으로 둔다 — 지켜야 할 것은 schedule을 tick하는 공용 daemon(2048)이다. CPU 상한(`cpus:`)은 두지 않는다:
+    # weather batch는 I/O·DB 대기 위주(단기예보 평균 약 0.34코어)라 상한이 CPU를 아끼지 못하고, run이 슬롯을 더
+    # 오래 쥐고 run worker 기동(25~30초)만 늦춰 5분 특보의 큐 대기를 키운다(2026-12-03 odroid 실측, `docs/cpu-weights.md`).
     mem_reservation: 2g
     # 호스트별 상한(ADR-58 결정 8 ⅱ, T-MGR-03): 기본값은 오늘 값(4g), odroid `.env`가 줄인다. swap으로 새지 않게
     # `memswap_limit`는 같은 값.

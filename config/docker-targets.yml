@@ -16,7 +16,7 @@ hosts:
     # 못한다 — 그래서 값은 바꾸지 않는다(2026-10-26 운영 대조로 보존한 튜닝, docs/host-dagster-instance-config.md).
     #  - transport 3: 기본 파일 값(옛 전용 instance의 `max_concurrent_runs: 3`). run group(fuel·parking·highway·reference)은
     #    각 1이라 한 group이 몰려도 1이다. 넷이 함께 돌아도 location 상한 3이 넷째를 큐에 남긴다.
-    #  - weather 3: weather code-server는 run worker까지 한 컨테이너에서 돈다(메모리 상한 2.5 GB — 2026-11-23 감사 §2.1 실측). 외부 provider
+    #  - weather 4(2026-12-03 3→4, batch 3과 한 쌍 — 아래 항목 주석): weather code-server는 run worker까지 한 컨테이너에서 돈다(메모리 상한 2.5 GB — 2026-11-23 감사 §2.1 실측). 외부 provider
     #    수집 group은 각각 그보다 작다(`external_weather` 2·`external_weather_slow` 1) — 한 group이 3을 다 쓰지 못한다.
     #    둘이 함께 돌면 3을 다 쓸 수 있다(그때 지역·특보 run은 큐에서 기다린다). weather가 정한
     #    `kortravelweather/run_group=regional_weather` 1은 아직 여기 없다(docs/tasks.md 후속).
@@ -27,15 +27,26 @@ hosts:
       - key: dagster/code_location
         value: kortravelgeo_dagster.definitions
         limit: 1
+      # weather 4(2026-12-03, 아래 batch 3과 한 쌍): 3 중 1을 특보에 예약하면 batch 몫이 평균 수요(약 2.21)보다 작아진다.
+      # 2026-11-28 ADR-69의 4는 전역 6과 함께였고 되돌렸다 — 이번에는 전역 5 그대로, 늘어난 1자리는 예약 job 몫이다.
       - key: dagster/code_location
         value: kortravelweather_dagster.definitions
-        limit: 3
+        limit: 4
       - key: kortravelweather/run_group
         value: external_weather
         limit: 2
       - key: kortravelweather/run_group
         value: external_weather_slow
         limit: 1
+      # 특보 슬롯 예약(2026-12-03, weather `capacity.py`): 특보 두 job·export 사전 구성 밖 weather job은 모두
+      # `kortravelweather/capacity=batch`다. batch를 weather location 상한(4)보다 하나 작게 두어 슬롯 하나는 늘 특보 몫이다.
+      # 실측(24시간): 특보 생성→시작 p50 145초·p90 422초, 218회 중 106회는 batch가 location 3을 다 쥔 때(p50 204초).
+      # batch 3 ≥ 평균 수요 약 2.21이라 매시 수집이 tick을 건너뛰지 않는다(2면 건너뛴다 — 운영 리뷰).
+      # 남는 위험: transport 3 + weather batch가 전역 5를 채우면 특보도 전역 슬롯을 기다린다(priority 10으로 먼저 받는다).
+      # ⚠️ odroid 호스트 파일 `/opt/kor-travel-odroid/config/dagster-shared/dagster.yaml`에도 같은 두 값을 넣는다(`docs/cpu-weights.md` §4).
+      - key: kortravelweather/capacity
+        value: batch
+        limit: 3
     # 로그 수준은 기본(INFO, #550)을 따른다 — 옛 WARNING 보존(2026-10-26)은 odroid location의 `context.log.info` 진행을
     # 버려 실패 원인을 run 로그에서 못 보게 했다(2026-11-23 수집 실패 감사 §2.6 7). 필드는 남아 있다(호스트별 손잡이).
 

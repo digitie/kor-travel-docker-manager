@@ -1,3 +1,18 @@
+## 2026-12-03 — CPU 비중: 공용 daemon·webserver 2048, weather code-server 기본 비중, 5분 특보 슬롯 예약
+
+- 실측(읽기 전용, odroid): CPU 96.5%·load 15. 5분 특보 지연은 daemon tick이 아니라 큐 대기였다(tick 약 1초, 생성→시작
+  p50 145초·p90 422초, 218회 중 106회는 weather location 상한 3을 batch가 다 쥔 때).
+- `kor-travel-dagster-daemon`·`-webserver` `cpu_shares: 2048`(cgroup v2에서 기본 대비 약 1.74배). weather code-server의 4096을
+  지우고(기본) **상한은 두지 않는다** — I/O 위주 batch라 상한은 슬롯 점유·worker 기동만 늘린다(운영 리뷰). weather API 4096 유지.
+- `hosts.odroid`에 `kortravelweather/capacity=batch` 2 — weather 슬롯 하나를 특보·export 사전 구성에 예약(weather PR이 tag를 단다).
+  평균 batch 수요 약 2.24라 신선도 저하를 본다, 대안 location 4·batch 3.
+- 운영 리뷰(2차): batch 2는 평균 수요(약 2.21)보다 작아 매시 tick을 건너뛴다 → weather location 4·batch 3(전역 5 유지, ADR-69와 달리
+  batch는 늘지 않음). 매시 특보도 예약(weather #334). odroid는 daemon 설정이 Manager 렌더 파일과 호스트 파일
+  `/opt/kor-travel-odroid/config/dagster-shared/dagster.yaml` 두 곳 — 둘 다 넣는다. weather 교체는 `--no-deps`. 남는 위험: transport 3 +
+  weather batch가 전역 5를 채움.
+- 정본 `docs/cpu-weights.md`. odroid는 이 compose를 쓰지 않는다 — daemon·webserver도 `/opt/kor-travel-odroid/compose.yml`이라
+  호스트 단계(§4)가 필요하다.
+
 ## 2026-12-03 — plane watchdog storage 질의를 psql 세션 하나로, n150 상주 probe 30초
 
 - 범위 정정(운영 리뷰): plane watchdog은 n150 Manager backend(`ktdm-backend`)에서만 돌고 n150 plane만 본다. 이 변경은 n150
@@ -10,6 +25,7 @@
 - n150 상주 probe 10초 → 30초: concierge-api·map-valkey·map-api·map-ui·cadvisor(판정 창 유지, `docs/health-cadence.md`).
 - 테스트: `test_plane_watchdog_psql_session.py`(진짜 하위 프로세스로 framing·오류·시간 초과, 가짜 세션으로 재사용·재시도), 기존
   storage 테스트는 `psql_session_fake.runner_client`로 옮김.
+
 
 ## 2026-12-03 — ADR-70 후속: 경보 옮기기 정확성 셋 + weather 자체 Prometheus 잔재 정리(T-MGR-06p)
 

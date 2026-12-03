@@ -34,7 +34,7 @@ count ≥ limit). location 상한이 작을수록 이 문턱이 낮다(Map 10이
 | 호스트 | 전역 | location 상한 | 정본 |
 |---|---|---|---|
 | n150 | 6 | Map 4 · PinVi 2 · Concierge 2 | `config/dagster-shared/dagster.yaml`(n150은 override 없이 기본을 쓴다) |
-| odroid | 6 | transport 3 · weather 4 · geo 1 | `config/docker-targets.yml`의 `hosts.odroid`(transport는 기본 파일 값) |
+| odroid | 5 | transport 3 · weather 4(그중 batch 3) · geo 1 | `config/docker-targets.yml`의 `hosts.odroid`(transport는 기본 파일 값) |
 
 - n150: 2026-11-24 전에는 map·pinvi 10이었다. Map 전체 적재 하나가 6을 다 차지하면 PinVi·Concierge run이 큐에 남았다.
   Map 4면 Map이 몰려도 2자리가 다른 테넌트에 남는다. PinVi 2는 Concierge와 같은 크기다.
@@ -55,6 +55,10 @@ count ≥ limit). location 상한이 작을수록 이 문턱이 낮다(Map 10이
     `State.OOMKilled`, run 실패 사유), weather 외부 provider 429·한도 초과 응답, transport·geo run의 queue 대기(생성→시작)가
     전보다 늘지 않는지, 공용 role 연결 수(수집 경보 `dagster_role_connections`, run worker 몫 5→6 run), weather 쪽
     `W-EXPORT-PREBUILT-ACCEPT-20261126` 적중률. 나빠지면 `hosts.odroid`의 두 값을 되돌리는 PR → 같은 배포 절차다.
+- odroid 2026-12-03: **weather 3→4 + `kortravelweather/capacity=batch` 3, 전역 5 유지.** 특보 두 job·export 사전 구성 밖 weather
+  job이 batch라, 늘어난 1자리는 그 예약 job 몫이다(batch 몫은 3 그대로). 5분 특보 생성→시작 p50 145초 중 절반이 weather 상한 대기였다.
+  ADR-69(전역 6과 함께 4, 되돌림)와 다른 점: 전역은 그대로이고 batch는 늘지 않는다. 남는 위험은 transport 3 + weather batch가 전역
+  5를 채우는 경우(priority 10이 먼저 받는다). 근거·효과 추정은 `docs/cpu-weights.md` §3.
 - location 안의 업무 상한(`kortravelweather/run_group`·`kortraveltransport/run_group`·`kortravelcommon/job`·
   `kor_travel_map.feature_update_request_id`)은 테넌트 정책이지만 **그 location 상한보다 작아야 한다** — 같으면 그 업무 하나가
   location 몫을 다 차지한다(`test_in_location_caps_leave_room_inside_their_location`). 그래서 Map 관리자 요청 worker 상한을
