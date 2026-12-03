@@ -13,6 +13,14 @@
   own 지문 두 줄)를 지웠다. 중앙 Prometheus가 쓰는 `kor-travel-weather-metrics-token` secret은 그대로다. weather-web의
   `WEATHER_API_INTERNAL_URL: http://127.0.0.1:14101`은 경보와 무관한 n150 시절 값이라 이 범위 밖이다(odroid는 이 compose를 쓰지 않는다).
 
+## 2026-12-03 — weather 규칙 사본을 weather #329·#330(`a114e057`, 수집 정지·credential 없음 경보)으로 갱신
+
+- `config/prometheus/rules/kor-travel-weather.yml`을 weather `a114e0576d322fc2334bc13f15b4d4ff1950a152`의
+  `deploy/prometheus/alerts.yml`로 통째 교체(본문 바이트 동일, source 줄만 갱신). 새 규칙 `KorTravelWeatherCollectionStalled`(warning,
+  `ktw_sync_last_success_age_seconds > ktw_sync_stall_threshold_seconds`) 포함, #330의 `KorTravelWeatherCredentialMissing`(warning)까지 15 rules — promtool v2.53.1 `check rules` SUCCESS.
+- 적용 순서 게이트(`docs/weather-alerting.md` §5-0): weather `a114e057`이 odroid에서 돌고 `/metrics`의 정지 gauge가 켜진 pair 수만큼
+  나오며 모두 임계 아래일 때만 n150에 설치한다. `CollectionStalled`는 `critical_alertnames`에 넣지 않는다.
+
 ## 2026-12-03 — weather 경보 평가·발송 공백 닫기(ADR-70)
 
 - 실측(읽기 전용): n150 중앙 Prometheus `/api/v1/rules`는 빈 목록, weather 수집은 code-server(12203)뿐, n150에서 odroid weather API
