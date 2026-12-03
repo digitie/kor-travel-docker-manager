@@ -1168,6 +1168,11 @@ class HostProbes:
         self._storage = probe_module.StorageClient(
             statement_timeout_seconds=int(config.storage["statement_timeout_seconds"]))
 
+    def close(self) -> None:
+        """오래 사는 storage psql 세션을 닫는다(감시를 멈출 때)."""
+
+        self._storage.close()
+
     def host(self) -> str:
         try:
             from kor_travel_docker_manager.services.registry import current_host
@@ -1403,6 +1408,10 @@ class PlaneWatchdog:
         if self._task is not None:
             self._task.cancel()
             self._task = None
+        # storage psql 세션(`docker exec` 하나)을 남기지 않는다. 가짜 측정 등 close가 없는 probes도 받는다.
+        close = getattr(self._probes, "close", None)
+        if callable(close):
+            close()
 
     async def _loop(self) -> None:
         assert self.config is not None
