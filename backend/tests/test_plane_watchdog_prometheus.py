@@ -202,6 +202,126 @@ def test_prometheus_restart_does_not_resolve_or_quiet_a_real_outage(config, tmp_
     assert sent[-1].startswith("[해소]")
 
 
+def _held_watchdog(config, probes: FakeProbes, tmp_path, sent: list[str]) -> wd.PlaneWatchdog:
+    """운영처럼 상태 파일(Telegram·넘기는 경보)을 쓰는 감시자. 같은 tmp_path로 다시 만들면 Manager 재시작이다."""
+
+    watchdog = wd.PlaneWatchdog(config, probes=probes, clock=lambda: probes.now, run_diagnostics_inline=True,
+                                held_alerts_path=tmp_path / "held-alerts.json")
+    watchdog._telegram = tg.TelegramNotifier(
+        config.notifiers["telegram"], host="n150", state_path=tmp_path / "telegram.json",
+        transport=httpx.MockTransport(
+            lambda request: (sent.append(json.loads(request.content)["text"]), httpx.Response(200, json={"ok": True}))[1]),
+        clock=lambda: probes.now)
+    return watchdog
+
+
+def test_combined_restart_keeps_a_long_for_alert_that_is_still_pending(config, tmp_path, monkeypatch):
+    """Manager backend와 Prometheus가 함께 재시작(호스트 재부팅 등). 메모리 장부는 비고, `for: 1h` 규칙은 for-grace-period(10분)
+    보다 길어 유예 창이 끝난 뒤에도 pending이다(outage tolerance를 넘겨 `for` 상태가 되살아나지 않은 경우). 넘긴 경보가 없으면
+    그 pending을 몰라보고 해소로 읽어 거짓 "[해소]"와 6시간 억제를 보냈다."""
+
+    monkeypatch.setenv("PINVI_TELEGRAM_BOT_TOKEN_DEFAULT", "123:TOKEN")
+    monkeypatch.setenv("KTDM_ALERT_TELEGRAM_CHAT_ID", "42")
+    sent: list[str] = []
+    probes = FakeProbes()
+    probes.now = 1_000_000.0
+    stale = _alert("KorTravelWeatherSyncStale", severity="critical", provider="kma")
+    subject = 'KorTravelWeatherSyncStale{provider="kma"}'
+    before = _held_watchdog(config, probes, tmp_path, sent)
+    probes.prometheus_value = _snapshot([stale])
+    before.evaluate_once()
+    assert len(sent) == 1 and sent[0].startswith("[위험]")
+    since = before.status_payload()["alerts"][0]["since"]
+
+    # 둘 다 재시작: 새 감시자(빈 장부·실패 0), 같은 상태 파일들.
+    restarted = probes.now + 300
+    after = _held_watchdog(config, probes, tmp_path, sent)
+    assert _active(after) == [("prometheus_alerts", subject, "critical")]  # 첫 평가 전부터 이어 보인다
+    timeline = [
+        (restarted + 5, []),                                    # 첫 규칙 평가 전(유예 창)
+        (restarted + 120, [{**stale, "state": "pending"}]),     # 유예 창 안 pending
+        (restarted + GRACE + 120, [{**stale, "state": "pending"}]),  # 유예 창 뒤에도 pending — `for: 1h`
+        (restarted + 3_660, [stale]),                           # 다시 firing
+    ]
+    for moment, alerts in timeline:
+        probes.now = moment
+        probes.prometheus_value = _snapshot(alerts, started_at=restarted)
+        after.evaluate_once()
+        assert _active(after) == [("prometheus_alerts", subject, "critical")], moment - restarted
+    assert len(sent) == 1  # 거짓 해소도, 다시 울림도 없다
+    assert after.status_payload()["alerts"][0]["since"] == since  # 같은 경보가 이어진다(새 경보가 아니다)
+
+    # 정말 풀리면 해소하고, 넘기는 파일에서도 빠져 다음 재시작에 되살아나지 않는다.
+    probes.now += 120
+    probes.prometheus_value = _snapshot([], started_at=restarted)
+    after.evaluate_once()
+    assert _active(after) == []
+    assert sent[-1].startswith("[해소]")
+    assert _active(_held_watchdog(config, probes, tmp_path, sent)) == []
+
+
+def test_held_alerts_resolve_normally_when_prometheus_is_settled(config, tmp_path):
+    """Manager만 재시작했고 그동안 경보가 풀렸다 — 넘긴 경보는 첫 정상 관측에서 해소된다(영영 남지 않는다)."""
+
+    probes = FakeProbes()
+    probes.now = 1_000_000.0
+    probes.prometheus_value = _snapshot([_alert("Gone", severity="critical")])
+    _held_watchdog(config, probes, tmp_path, []).evaluate_once()
+    probes.now += 600
+    probes.prometheus_value = _snapshot([])
+    after = _held_watchdog(config, probes, tmp_path, [])
+    after.evaluate_once()
+    assert _active(after) == []
+    assert after.status_payload()["recent_resolved"][0]["subject"] == "Gone{}"
+
+
+@pytest.mark.parametrize("content", ["not json", "[]", '{"version": 99, "alerts": []}',
+                                     '{"version": 1, "alerts": [{"rule": "disk_usage", "subject": "/", '
+                                     '"severity": "critical", "since": 1, "last_seen": 1}, {"rule": "prometheus_alerts"}, '
+                                     '{"rule": "prometheus_alerts", "subject": "X{}", "severity": "loud", '
+                                     '"since": 1, "last_seen": 1}]}'])
+def test_broken_held_alert_files_start_empty(config, tmp_path, content):
+    (tmp_path / "held-alerts.json").write_text(content, encoding="utf-8")
+    assert _active(_held_watchdog(config, FakeProbes(), tmp_path, [])) == []
+
+
+def test_held_alerts_are_not_revived_when_the_rule_is_disabled(config, tmp_path):
+    probes = FakeProbes()
+    probes.prometheus_value = _snapshot([_alert("Old", severity="critical")])
+    _held_watchdog(config, probes, tmp_path, []).evaluate_once()
+    disabled = wd.parse_config(_with_rule(config, enabled=False))
+    assert _active(_held_watchdog(disabled, probes, tmp_path, [])) == []
+
+
+def test_restart_grace_is_shown_as_its_own_state(config):
+    """유예 창 동안 점검 항목은 "정상"이 아니라 "유예 중"이다 — 해소 판정을 보류하고 이전 경보를 쥐고 있다."""
+
+    probes = FakeProbes()
+    probes.now = 1_000_000.0
+    probes.prometheus_value = _snapshot([_alert("Held", severity="critical")])
+    watchdog = _watchdog(config, probes)
+    watchdog.evaluate_once()
+    restarted = probes.now + 60
+    probes.now = restarted + 5
+    probes.prometheus_value = _snapshot([], started_at=restarted)
+    watchdog.evaluate_once()
+    check = _checks(watchdog)["prometheus_alerts"]
+    assert check["state"] == "grace"
+    assert "유예 중" in check["detail"] and "유지 1" in check["detail"]
+    assert _active(watchdog) == [("prometheus_alerts", "Held{}", "critical")]
+
+    # 유예 창 안에 새로 firing인 경보도 "유예 중"으로 보이되(해소 판정 보류) 경보는 올라간다.
+    probes.prometheus_value = _snapshot([_alert("Fresh", severity="critical")], started_at=restarted)
+    watchdog.evaluate_once()
+    assert _checks(watchdog)["prometheus_alerts"]["state"] == "grace"
+    assert [subject for _, subject, _ in _active(watchdog)] == ["Fresh{}", "Held{}"]
+
+    probes.now = restarted + GRACE + 120
+    probes.prometheus_value = _snapshot([], started_at=restarted)
+    watchdog.evaluate_once()
+    assert _checks(watchdog)["prometheus_alerts"]["state"] == "ok"
+
+
 def test_new_alerts_fire_during_the_restart_grace(config):
     probes = FakeProbes()
     probes.now = 1_000_000.0
@@ -389,12 +509,24 @@ def test_probe_reads_alerts_start_time_and_grace():
 
 
 @pytest.mark.parametrize(("text", "seconds"), [("10m", 600.0), ("1h0m0s", 3600.0), ("90s", 90.0), ("1m30s", 90.0),
-                                                ("500ms", 0.5)])
+                                                ("500ms", 0.5), ("0s", 0.0),
+                                                # Prometheus model.Duration의 d·w·y(y = 365일, w = 7일)와 조합 형식
+                                                ("1d", 86_400.0), ("1w", 604_800.0), ("1y", 31_536_000.0),
+                                                ("1d2h", 93_600.0), ("2w3d", 1_468_800.0), ("1y2w3d4h5m6s7ms", 33_019_506.007)])
 def test_go_durations(text, seconds):
-    assert pr.parse_go_duration(text) == seconds
+    assert pr.parse_go_duration(text) == pytest.approx(seconds)
 
 
-@pytest.mark.parametrize("text", ["", "10", "ten", "10m junk"])
+def test_probe_reads_a_day_long_grace_period():
+    """`--rules.alert.for-grace-period=1d`는 flags API에 `1d`로 나온다 — 측정 실패(거짓 `prometheus_unreachable`)가 아니다."""
+
+    flags = (200, {"status": "success", "data": {"rules.alert.for-grace-period": "1d"}})
+    result = pr.read_prometheus_alerts("http://127.0.0.1:12102", 5,
+                                       transport=_api(_healthy(**{"/api/v1/status/flags": flags})))
+    assert result.for_grace_seconds == 86_400.0
+
+
+@pytest.mark.parametrize("text", ["", "10", "ten", "10m junk", "1x", "d", "1d junk", "-1d"])
 def test_bad_go_durations(text):
     with pytest.raises(ValueError):
         pr.parse_go_duration(text)

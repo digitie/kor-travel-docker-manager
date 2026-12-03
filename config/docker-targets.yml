@@ -377,17 +377,6 @@ containers:
       - "12205:12205"
     prod_url_env: KTDM_PROD_URL_WEATHER
     prod_url_path: /login
-  kor-travel-weather-prometheus:
-    name: kor-travel-weather-prometheus
-    # compose_service는 더 이상 bare prometheus가 아니다 — Manager 자신의
-    # prometheus: 서비스와 실제로 이름이 겹쳤다(외부 target일 때는 config 편집
-    # 거부로 무해했지만, internal target이 되며 그 방어막이 없어진다).
-    compose_service: kor-travel-weather-prometheus
-    role: weather-prometheus
-    display_name: Kor Travel Weather Prometheus
-    connection: "http://{host}:14104"
-    expected_ports:
-      - "14104:14104"
   # 공용 Dagster 제어 평면(platform-topology.md §7 3단계, ADR-54). gateway가 유일한 입구다.
   kor-travel-dagster-gateway:
     name: kor-travel-dagster-gateway
@@ -972,24 +961,20 @@ targets:
       - kor-travel-weather-api
       - kor-travel-weather-web
       - kor-travel-weather-dagster-code-server
-      - kor-travel-weather-prometheus
     # 옛 webserver·daemon·gateway는 공용 plane 전환(ADR-54)으로 `legacy-dagster` profile에 있다 — `up`에
     # 이름을 주면 꺼진 profile도 뜨므로 `services`·`runtime_services`에서 뺐다. `containers`에는 남아 상태
     # 화면이 찾는다(되돌리기는 지원하지 않는다 — platform-topology.md §7 4단계).
     # `kor-travel-shared-db-init-weather`/`kor-travel-weather-migrate`는
     # restart=no인 one-shot이라 runtime에서 빠진다 — 정상 상태가 exited(0)이므로
     # runtime 목록에 두면 상태 판정이 늘 실패로 읽힌다.
-    # TODO(T-MGR-06): weather 자체 Prometheus(`14104`)와 옛 gateway(`14102`)는 odroid에서 돌지 않는다(2026-10-17 실측 — 컨테이너
-    # 없음, 공용 plane·legacy profile). 그래서 그 컨테이너 상태는 원격 관측에서 offline으로 보인다. **Prometheus는 정했다(ADR-70,
-    # 2026-12-03)**: odroid에 다시 두지 않는다 — n150 중앙 Prometheus가 weather API·code-server를 직접 수집하고 weather 규칙
-    # (`config/prometheus/rules/`)을 평가하며, 수집 경보(plane watchdog)가 Telegram으로 보낸다. 이 target의
-    # `kor-travel-weather-prometheus`·reload init step 정리(`services`·`runtime_services`·`containers`·compose 서비스·C6c 핀)는
-    # `docs/tasks.md` T-MGR-06p에서 따로 한다(odroid는 이 target의 Manager compose를 쓰지 않아 지금은 무해하다).
+    # TODO(T-MGR-06): 옛 gateway(`14102`)는 odroid에서 돌지 않는다(2026-10-17 실측 — 컨테이너 없음, 공용 plane·legacy
+    # profile). 그래서 그 컨테이너 상태는 원격 관측에서 offline으로 보인다. weather 자체 Prometheus(`14104`)는 두지 않는다
+    # (ADR-70) — n150 중앙 Prometheus가 weather API·code-server를 직접 수집하고 weather 규칙(`config/prometheus/rules/`)을
+    # 평가하며, 수집 경보(plane watchdog)가 Telegram으로 보낸다. 옛 서비스·reload init step은 T-MGR-06p에서 지웠다.
     runtime_services:
       - kor-travel-weather-api
       - kor-travel-weather-web
       - kor-travel-weather-dagster-code-server
-      - kor-travel-weather-prometheus
     containers:
       - kor-travel-shared-postgresql
       - kor-travel-weather-api
@@ -998,18 +983,6 @@ targets:
       - kor-travel-weather-dagster-webserver
       - kor-travel-weather-dagster-daemon
       - kor-travel-weather-dagster-gateway
-      - kor-travel-weather-prometheus
-    # weather를 갱신(ensure)한 뒤 Prometheus가 alerts 규칙을 다시 읽게 한다. 규칙은 weather 체크아웃의 디렉터리 bind로
-    # 들어오지만(파일 bind는 git이 바꾼 inode를 따라가지 못한다) Prometheus는 기동·reload 때만 읽는다. SIGHUP이 그
-    # reload다 — `--web.enable-lifecycle`(인증 없는 `/-/reload`·`/-/quit`를 host network 포트에 연다)은 쓰지 않는다.
-    # 이미 같은 내용이면 무연산이고, 규칙이 깨졌으면 Prometheus는 옛 규칙을 지키며 로그에 남긴다.
-    init_steps:
-      - name: weather-prometheus-rules-reload
-        description: weather Prometheus가 갱신된 alerts 규칙을 다시 읽게 SIGHUP을 보냅니다.
-        command:
-          - kill
-          - --signal=SIGHUP
-          - kor-travel-weather-prometheus
     # 필드 설명은 geo target에 있다. weather의 gateway(14102)는 webserver에 기대므로 전환 때 함께
     # `legacy-dagster`로 내려간다.
     dagster:
@@ -1207,16 +1180,6 @@ compose_binds:
     - container_path: "/etc/nginx/conf.d/default.conf"
       read_only: true
       source: "./config/kor-travel-weather/dagster-gateway.conf"
-  kor-travel-weather-prometheus:
-    - container_path: "/etc/prometheus/prometheus.yml"
-      read_only: true
-      source: "./config/kor-travel-weather/prometheus.yml"
-    - container_path: "/etc/prometheus/weather-rules"
-      read_only: true
-      source: "${KOR_TRAVEL_WEATHER_REPO_DIR:-../kor-travel-weather}/deploy/prometheus"
-    - container_path: "/prometheus"
-      read_only: false
-      source: "${KOR_TRAVEL_WEATHER_PROMETHEUS_DATA_DIR:-/home/digitie/kor-travel-weather-data/prometheus}"
   prometheus:
     - container_path: "/etc/prometheus/prometheus.yml"
       read_only: true

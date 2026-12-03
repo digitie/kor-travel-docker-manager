@@ -588,13 +588,21 @@ class PrometheusAlerts:
     for_grace_seconds: float
 
 
-_GO_DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
-_GO_DURATION_SECONDS = {"h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001}
+#: Prometheus `model.Duration`(flag 값의 출력 형식)은 Go `time.Duration`의 h·m·s·ms에 더해 d·w·y를 쓴다 — `1d`, `1w`,
+#: `1d2h`처럼(y = 365일, w = 7일). `ms`는 `m`보다 먼저 맞춰야 한다.
+_GO_DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|y|w|d|h|m|s)")
+_GO_DURATION_SECONDS = {
+    "y": 365 * 86400.0, "w": 7 * 86400.0, "d": 86400.0, "h": 3600.0, "m": 60.0, "s": 1.0, "ms": 0.001,
+}
 _FRACTION = re.compile(r"(\.\d{6})\d+")
 
 
 def parse_go_duration(text: str) -> float:
-    """Prometheus flag 값(`10m`, `1h0m0s`, `90s`)을 초로. 모양이 다르면 ``ValueError``."""
+    """Prometheus flag 값(`10m`, `1h0m0s`, `90s`, `1d`, `1w`, `1d2h`)을 초로. 모양이 다르면 ``ValueError``.
+
+    `--rules.alert.for-grace-period`의 기본은 `10m`이지만 운영자가 `1d`로 두면 Prometheus는 `/api/v1/status/flags`에 그대로
+    `1d`로 낸다. 그것을 못 읽으면 평가마다 ProbeError가 되어 `prometheus_unreachable`이 거짓으로 울리고 경보 옮기기가 멈춘다.
+    """
 
     parts = _GO_DURATION_PART.findall(text)
     if not parts or "".join(number + unit for number, unit in parts) != text:

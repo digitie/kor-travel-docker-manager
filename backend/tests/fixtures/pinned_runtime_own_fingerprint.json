@@ -1,5 +1,5 @@
 {
-  "_source": "fingerprint of kor-travel-docker-manager 6f384ba (pre-ADR-54 derivation), seed-normalized; re-captured 2026-10-19 for platform-topology.md §7 stage 4 and remote Geo prerequisite (old Map/PinVi Dagster metadata DB dependencies removed; Geo checked by external health endpoint); 2026-10-23 ADR-59 adds kor-travel-map-valkey (c6c_describe, mutation_parse_up, and one infrastructure `up` before the first stop / converge up); 2026-10-23 PinVi ADR-076 adds the pinvi-api PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN canonical row and lock (c6c_candidate_canonical_api, c6c_contract_locked); 2026-11-02 the legacy Concierge APScheduler service (kor-travel-concierge-scheduler, legacy-scheduler profile) is removed from compose (one c6c_describe row and its mutation_parse_up entry); 2026-11-02 the one-time legacy override migration (stage/retire) is removed, so its geo_override_services entry is gone",
+  "_source": "fingerprint of kor-travel-docker-manager 6f384ba (pre-ADR-54 derivation), seed-normalized; re-captured 2026-10-19 for platform-topology.md §7 stage 4 and remote Geo prerequisite (old Map/PinVi Dagster metadata DB dependencies removed; Geo checked by external health endpoint); 2026-10-23 ADR-59 adds kor-travel-map-valkey (c6c_describe, mutation_parse_up, and one infrastructure `up` before the first stop / converge up); 2026-10-23 PinVi ADR-076 adds the pinvi-api PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN canonical row and lock (c6c_candidate_canonical_api, c6c_contract_locked); 2026-11-02 the legacy Concierge APScheduler service (kor-travel-concierge-scheduler, legacy-scheduler profile) is removed from compose (one c6c_describe row and its mutation_parse_up entry); 2026-11-02 the one-time legacy override migration (stage/retire) is removed, so its geo_override_services entry is gone; 2026-12-03 T-MGR-06p removes the weather-own Prometheus service (kor-travel-weather-prometheus — ADR-70 central Prometheus evaluates weather rules), so one c6c_describe row and its mutation_parse_up entry are gone",
  "build_compose_environment": {
   "KOR_TRAVEL_MAP_API_IMAGE": "sha256:0000000000000000000000000000000000000000000000000000000000000065",
   "KOR_TRAVEL_MAP_DAGSTER_IMAGE": "sha256:0000000000000000000000000000000000000000000000000000000000000066",
@@ -497,7 +497,6 @@
   "<unrecognized service key sha256:3d74ba21>",
   "<unrecognized service key sha256:8db4946e>",
   "<unrecognized service key sha256:cca2f4e6>",
-  "<unrecognized service key sha256:61fa55bf>",
   "<unrecognized service key sha256:a9823483>",
   "pinvi-admin-bootstrap",
   "pinvi-api",
@@ -1065,9 +1064,6 @@
   ],
   "kor-travel-weather-migrate": [
    "kor-travel-weather-migrate"
-  ],
-  "kor-travel-weather-prometheus": [
-   "kor-travel-weather-prometheus"
   ],
   "kor-travel-weather-web": [
    "kor-travel-weather-web"

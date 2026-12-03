@@ -133,6 +133,15 @@ Alertmanager 없이 Prometheus 경보 규칙(지금은 weather 규칙 — [weath
   재시작 직후 그 경보는 없거나(첫 평가 전) pending이다. 그래서 (1) 이미 울리는 경보가 pending으로 보이면 이전 그대로 둔다,
   (2) Prometheus 기동 시각(`/api/v1/status/runtimeinfo`)부터 for-grace-period(`/api/v1/status/flags`) + 1분 동안은 이 규칙을
   "관측됨"으로 치지 않는다 — 해소도, 해소 통지도, 그 뒤의 반복 억제(6시간)도 없다. 그 사이 새로 firing인 경보는 그대로 올린다.
+  점검 항목은 그동안 **"유예 중"**(`grace`)이다 — "정상"이 아니다(해소 판정을 보류하고 이전 경보를 쥐고 있다; 상세에 남은 시간·
+  발화 수·이번에 보이지 않았는데 쥐고 있는 경보 수). for-grace-period는 Prometheus `model.Duration` 형식 그대로 읽는다(`10m`,
+  `1h0m0s`, `1d`, `1w`, `1d2h` — d·w·y 포함; 못 읽으면 측정 실패라 `prometheus_unreachable`로 이어진다).
+- **Manager와 Prometheus가 함께 재시작**(호스트 재부팅 등): 메모리 장부가 비면 (1)이 쓸 "이미 울리는 경보"가 없다. `for`가
+  for-grace-period보다 긴 규칙(30분·1시간)은 Prometheus가 `for` 상태를 되살리지 못하면(outage tolerance 초과 등) 유예 창이 끝난 뒤에도
+  pending이라, 그대로면 해소로 읽혀 거짓 "[해소]"와 6시간 억제가 나간다. 그래서 울리는 `prometheus_alerts` 경보를 상태 root
+  `plane-watchdog/held-alerts.json`(0600, 바뀔 때만 쓴다)에 두고 기동 때 장부를 다시 채운다(`since` 유지 — 새 경보가 아니다, webhook
+  firing 전이도 다시 나가지 않는다). 다음 관측이 firing·pending이면 그대로, 정말 없으면 그때 해소한다. 규칙이 꺼져 있으면 되살리지
+  않는다(관측하지 않으므로 영영 풀리지 않는다). 파일이 깨졌으면 빈 장부로 시작한다.
 - **측정 실패**: 경보 API를 못 읽으면 기존 `prometheus_alerts` 경보를 그대로 두고(거짓 해소 없음), 연속 `unreachable_after_failures`회면
   `prometheus_unreachable`(위험)을 낸다 — 그동안 규칙 경보는 보낼 수 없다는 뜻이다. 다시 읽히면 풀린다. 실패 횟수는 메모리에만
   있으므로 한도 밑의 실패는 `prometheus_unreachable`도 "관측됨"으로 치지 않는다(Manager 재시작 직후 첫 실패가 이미 알린 경보를

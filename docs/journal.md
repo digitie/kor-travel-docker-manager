@@ -1,3 +1,18 @@
+## 2026-12-03 — ADR-70 후속: 경보 옮기기 정확성 셋 + weather 자체 Prometheus 잔재 정리(T-MGR-06p)
+
+- for-grace-period를 Prometheus `model.Duration`으로 읽는다(`d`·`w`·`y`, `1d2h` 같은 조합). 전에는 h·m·s·ms만 읽어 운영자가
+  `--rules.alert.for-grace-period=1d`로 두면 평가마다 ProbeError → 거짓 `prometheus_unreachable` + 경보 옮기기 정지였다.
+- Manager·Prometheus 동시 재시작: 메모리 장부가 비어 `for`가 긴(30분·1시간) 규칙이 유예 창 뒤에도 pending이면 해소로 읽혀
+  거짓 "[해소]" + 6시간 억제가 나갔다. 유예 창을 max(규칙 `for`)로 늘리는 안은 재시작마다 해소 판정을 최대 1시간 늦추고, outage
+  tolerance를 넘긴 경우를 규칙별로 정확히 가리지 못해 버렸다. 대신 울리는 `prometheus_alerts` 경보를 `plane-watchdog/held-alerts.json`
+  (0600, 바뀔 때만)으로 넘겨 기동 때 장부를 다시 채운다 — 기존 "울리던 경보의 pending은 유지" 규칙이 그대로 이어지고, `since`가
+  유지되며, 정말 사라진 경보는 첫 정상 관측에서 해소된다. 규칙이 꺼져 있으면 되살리지 않는다.
+- 유예 창 동안 점검 상태가 "정상"으로 보이던 것 → `grace`("유예 중", 상세에 남은 시간·발화·유지 수). API `checks[].state`와 패널.
+- T-MGR-06p: `kor-travel-weather-prometheus`(registry container·weather target services/runtime_services/containers·`compose_binds`,
+  reload init step, compose 서비스, `config/kor-travel-weather/prometheus.yml` — 멈춘 n150 `127.0.0.1:14101`을 긁던 사본, C6c 특권 예외,
+  own 지문 두 줄)를 지웠다. 중앙 Prometheus가 쓰는 `kor-travel-weather-metrics-token` secret은 그대로다. weather-web의
+  `WEATHER_API_INTERNAL_URL: http://127.0.0.1:14101`은 경보와 무관한 n150 시절 값이라 이 범위 밖이다(odroid는 이 compose를 쓰지 않는다).
+
 ## 2026-12-03 — weather 경보 평가·발송 공백 닫기(ADR-70)
 
 - 실측(읽기 전용): n150 중앙 Prometheus `/api/v1/rules`는 빈 목록, weather 수집은 code-server(12203)뿐, n150에서 odroid weather API

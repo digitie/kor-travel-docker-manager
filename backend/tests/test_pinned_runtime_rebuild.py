@@ -3914,6 +3914,8 @@ def _own_fingerprint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[st
     2026-11-02 옛 Concierge APScheduler(`kor-travel-concierge-scheduler`, `legacy-scheduler` profile)를 compose에서 지워
     같은 두 항목에서 그 서비스 한 줄씩이 빠졌다(의도한 변경). 같은 날 1회성 legacy override 이관(stage/retire)을 지워
     그것이 알아보던 옛 Geo override 서비스 목록 항목(`geo_override_services`)도 지문에서 빠졌다(의도한 변경).
+    2026-12-03 T-MGR-06p가 weather 자체 Prometheus(`kor-travel-weather-prometheus`, ADR-70이 중앙 Prometheus로 대신)를 지워
+    `c6c_describe`·`mutation_parse_up`에서 그 서비스 한 줄씩이 빠졌다(의도한 변경).
     의도한 변경 셋은 빠져 있다 — M05 이미지 역할 키(`pinvi-app-dagster`), 보존 namespace가 알아보는
     이름(family 전부, 적대 리뷰 MED-3), 그리고 seed에 묶인 generation sha256.
     """

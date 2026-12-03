@@ -832,20 +832,26 @@ def test_no_long_running_service_binds_a_single_file_from_a_sibling_checkout() -
     assert offenders == []
 
 
-def test_the_weather_rules_reload_step_signals_only_its_prometheus() -> None:
-    """weather를 ensure한 뒤 그 Prometheus가 규칙을 다시 읽는다(SIGHUP) — 변경 범위는 그 서비스 하나다."""
+def test_weather_has_no_own_prometheus() -> None:
+    """weather 경보 규칙은 n150 중앙 Prometheus가 평가한다(ADR-70) — weather 자체 Prometheus의 흔적이 남지 않는다(T-MGR-06p).
 
-    from kor_travel_docker_manager.services.compose_service import ComposeService
+    남아 있으면 `ktdctl up weather`·ensure가 아무도 읽지 않는 두 번째 Prometheus(옛 `14104`, 멈춘 n150 weather
+    `127.0.0.1:14101`을 긁는 사본)를 띄우고, 그 reload init step이 실패한다.
+    """
 
     targets = yaml.safe_load((_ROOT / "config" / "docker-targets.yml").read_text(encoding="utf-8"))
     compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    steps = {step["name"]: step["command"] for step in targets["targets"]["weather"]["init_steps"]}
-    command = steps["weather-prometheus-rules-reload"]
-    scope, _ = ComposeService._parse_compose_mutation(command)
-    assert scope == ["kor-travel-weather-prometheus"], (command, scope)
-    # 그 Prometheus는 규칙을 디렉터리 bind로 받는다(파일 bind면 SIGHUP이 옛 inode를 다시 읽는다).
-    volumes = [str(v) for v in compose["services"]["kor-travel-weather-prometheus"]["volumes"]]
-    assert any(v.endswith("/deploy/prometheus:/etc/prometheus/weather-rules:ro") for v in volumes), volumes
+    weather = targets["targets"]["weather"]
+    name = "kor-travel-weather-prometheus"
+    assert name not in compose["services"]
+    assert name not in targets["containers"]
+    assert name not in targets["compose_binds"]
+    for key in ("services", "runtime_services", "containers"):
+        assert name not in weather.get(key, []), key
+    assert not [step for step in weather.get("init_steps", []) if name in step["command"]]
+    assert not (_ROOT / "config" / "kor-travel-weather" / "prometheus.yml").exists()
+    # 중앙 Prometheus가 weather를 수집하는 비밀은 그대로다.
+    assert "kor-travel-weather-metrics-token" in compose["secrets"]
 
 
 # ── `hosts:`·target `host:`(ADR-58 결정 1의 부분집합 — 잠정, 2026-10-14) ──────────────
