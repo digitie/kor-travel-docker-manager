@@ -2809,8 +2809,15 @@ services:
     - --web.listen-address=:${PROMETHEUS_PORT:-12102}
     ports:
     - ${PROMETHEUS_PORT:-12102}:${PROMETHEUS_PORT:-12102}
+    # weather API `/metrics`의 bearer 토큰(ADR-70). 파생 job의 `authorization.credentials_file`이
+    # `/run/secrets/<이 target>`를 읽는다(`metrics_bearer_secret`, 시험이 대조). 값은 root `.env`에만 있다.
+    secrets:
+    - source: kor-travel-weather-metrics-token
+      target: kor-travel-weather-metrics-token
     volumes:
     - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    # 경보 규칙 디렉터리(ADR-70). 파일이 아니라 디렉터리를 붙인다(weather Prometheus 주석과 같은 inode 이유).
+    - ./config/prometheus/rules:/etc/prometheus/rules:ro
     - ${PROMETHEUS_DATA_DIR:-/home/digitie/kor-travel-geo-data/prometheus}:/prometheus
   grafana:
     image: ${GRAFANA_IMAGE:-grafana/grafana:11.1.4}

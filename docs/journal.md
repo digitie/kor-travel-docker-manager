@@ -1,3 +1,26 @@
+## 2026-12-03 — weather 경보 평가·발송 공백 닫기(ADR-70)
+
+- 실측(읽기 전용): n150 중앙 Prometheus `/api/v1/rules`는 빈 목록, weather 수집은 code-server(12203)뿐, n150에서 odroid weather API
+  `/metrics`(12201)는 401(닿고 token을 요구), n150에는 weather 체크아웃이 없다. weather 자체 Prometheus(14104)는 odroid에 없다(T-MGR-04r).
+  Alertmanager는 없고 외부 발송은 수집 경보 Telegram뿐이다 — 그래서 weather 경보는 평가도 발송도 되지 않았다.
+- 결정(ADR-70): odroid에 weather Prometheus를 되살리지 않고(ADR-58 결정 11 "odroid에는 exporter만", odroid 포화, 저장소 밖 compose) n150
+  중앙 Prometheus가 weather API를 bearer secret으로 직접 수집·weather 규칙 사본을 평가한다. 발송은 Alertmanager 대신 수집 경보 규칙
+  `prometheus_alerts`(같은 Telegram 경로·요약·억제·해소). ADR-58 결정 11의 weather-federate 계획을 대체한다.
+- 변경: registry `metrics_job`(weather 규칙의 `kor-travel-weather-dagster`)·`metrics_bearer_secret` → 파생 job·`authorization.credentials_file`;
+  `prometheus` 서비스에 compose secret·`config/prometheus/rules` 디렉터리 bind, `rule_files`; weather 규칙 사본(weather `c4af8706` — #328 상태 기반 sync 실패 경보 포함);
+  수집 경보 규칙 둘(`prometheus_alerts`·`prometheus_unreachable`); CI에 promtool 검사; `.env.example`에 `KOR_TRAVEL_WEATHER_METRICS_TOKEN`
+  (compose가 이미 `:?`로 요구하던 값); `docs/weather-alerting.md`(구성·사본 갱신·n150 적용 체크리스트).
+- weather 쪽 변경은 없다(`/metrics` 인증·포트 그대로). 사본은 weather #328 머지본 `c4af8706`(`ktw_sync_failing` 상태 기반
+  SyncFailed·`keep_firing_for: 15m`, SchemaDrift 둘째 갈래, SyncStateUnknown `absent()`)이고 promtool v2.53.1로 13 rules 통과. 그래서
+  **Manager 적용은 weather `c4af8706`이 odroid에서 돈 뒤**다 — 먼저면 `KorTravelWeatherSyncStateUnknown`이 30분 뒤 거짓으로 울린다.
+- 리뷰 반영(정확성·운영): Prometheus 재시작 직후 pending·빈 목록을 해소로 읽던 것(위험 경보면 거짓 "[해소]" + 6시간 억제) —
+  이미 울리는 경보의 pending은 유지, 기동 시각 + for-grace-period + 1분 동안 해소 판정 보류. Manager 재시작 직후 한도 밑 실패가
+  `prometheus_unreachable`을 거짓 해소하던 것, 같은 대상 심각도 둘이면 높은 쪽, 모양 어긋난 항목·예상 밖 예외를 이 규칙에 가둠,
+  HostProbes 시험. weather API 수집 30초(`metrics_interval`). `critical_alertnames`(ScrapeDown·SyncStateUnknown 즉시). 문서: symlink
+  release라 `--force-recreate` 필수, 0단계 하드 스톱(`ktw_sync_state_pairs` ≥ 1 — 2026-12-03 실측 0), token은 HTTP 200, 규칙 13개,
+  code-server job 이름 변경의 series 끊김.
+- 남은 것: n150 적용(Codex), `KTDM_ALERT_TELEGRAM_CHAT_ID`(소유자), T-MGR-06p(weather Prometheus 잔재 정리).
+
 ## 2026-12-02 — PinVi 장소 상세 날씨 weather 직결 token 배선
 
 - 출처: Map ADR-135·PinVi ADR-086 — 장소 상세 날씨(예보 팝업·"+N"·지난 날의 아침/점심/저녁·관리 weather-values)는 pinvi-api가

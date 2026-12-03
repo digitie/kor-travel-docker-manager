@@ -226,7 +226,8 @@ def test_a_metrics_port_overrides_the_connection_port() -> None:
     jobs = {job["job_name"]: job for job in prometheus_targets.derived_scrape_configs(config)}
     for name in with_port:
         port = config["containers"][name]["metrics_port"]
-        assert all(target.endswith(f":{port}") for static in jobs[name]["static_configs"] for target in static["targets"])
+        job = jobs[prometheus_targets.job_name(name, config["containers"][name])]
+        assert all(target.endswith(f":{port}") for static in job["static_configs"] for target in static["targets"])
     # 포트를 바꾸고 파일을 따라 고치지 않으면 빨강.
     config["containers"][with_port[0]]["metrics_port"] += 1
     assert _mismatch(config, _file_jobs())

@@ -1471,6 +1471,8 @@ cutover는 root 환경을 별도 파싱하지 않고 기존 frozen/resolved moun
     **NOTE(2026-10-16, T-MGR-NH):** 위 rule·federate job은 아직 `config/prometheus/`에 없다(파생된 것은 scrape 타깃뿐). 결정 10의
     offbox 방향과 이 결정의 "중앙 = n150"은 **오늘은 관례에 따른 역할**이다 — registry 필드가 없고, N-호스트 일반화에서도
     deferred다(`docs/multi-host.md` §5).
+    **NOTE(2026-12-03, ADR-70):** `weather-federate`와 "weather-api는 직접 scrape하지 않는다"는 ADR-70으로 대체 — 중앙 Prometheus가
+    weather API를 bearer secret으로 직접 수집하고 weather 규칙 사본을 평가하며, 발화는 수집 경보가 보낸다(Alertmanager는 여전히 없다).
 12. **Manager 범용성 원칙(소유자 반복 지시).** 호스트 이름·주소·odroid 특유의 값을 코드에 리터럴로 박지 않는다 — 주소는 registry
     `hosts:` 한 곳, 자기 식별은 `KTDM_HOST` 하나, 호스트 차이는 root `.env`의 env 파생(기본값 = n150 값)과 rendered 모델 파생,
     검증은 효과 기반 런타임 검사(IPv4 집합·`findmnt` 장치·이미지 arch·`docker compose config` 렌더 성공·컨테이너명 조회)로 한다.
@@ -2245,3 +2247,78 @@ daemon·webserver `dagster.yaml`은 max 5·weather 3, daemon 로그는 "Maximum 
 transport 대기는 상향 전(95초/175초) 수준으로 돌아왔고, weather p75는 상향 전 239초보다 아직 높다.
 정리 run의 `retire:statement_timeout`은 상향 전(11-28 09:55)에도 있었으므로 슬롯 수와 별개인 weather 쪽 과제다.
 되돌림 뒤 run 집계는 GraphQL 한 번 조회 상한 1,000건(약 1.6일분)이다.
+
+## ADR-70: weather 경보 규칙은 n150 중앙 Prometheus가 평가하고, 발화는 수집 경보(plane watchdog)가 Telegram으로 보낸다
+
+- 상태: accepted — 소스 구현, 운영 적용 전(n150 `prom` 재생성·Manager 설치, `docs/weather-alerting.md` §5)
+- 날짜: 2026-12-03
+- 결정자: 소유자 지시(weather 경보가 어디서도 평가·발송되지 않는 공백을 닫는다), 설계·구현은 Claude
+
+### 컨텍스트
+
+weather는 자기 경보 규칙(`deploy/prometheus/alerts.yml` — scrape down, 5xx, provider 실패·형식 변경, partition 창, sync 실패,
+recovery 정지, 특보 breaker)을 갖고, ADR-47 때는 Manager compose의 `kor-travel-weather-prometheus`(14104)가 그것을 평가했다.
+ADR-58 결정 11은 odroid로 옮긴 뒤 그 Prometheus를 n150이 `/federate`로 읽는다고 계획했다. 실제로는:
+
+- weather는 2026-10-14부터 odroid의 host compose(`kor-travel-odroid` project)로 돌고, 그 compose에 weather Prometheus가 없다
+  (14104 리스너 없음, 2026-10-17 실측 — T-MGR-04r). odroid는 Manager compose를 쓰지 않는다.
+- n150 중앙 Prometheus(`kor-travel-prometheus`, v2.53)는 weather code-server(12203)만 수집하고 weather API는 수집하지 않으며
+  규칙 파일을 하나도 읽지 않는다(`/api/v1/rules` 빈 목록, 2026-12-03 실측). n150에는 weather 체크아웃도 없다.
+- Alertmanager는 없다(ADR-58 결정 11 "두지 않는다"). 외부 발송 수단은 수집 경보(ADR-64)의 Telegram(소유자 결정 2026-11-24)뿐이다.
+
+그래서 weather 경보는 평가되지도, 발송되지도 않았다(weather `docs/architecture/observability.md`도 그렇게 적는다).
+
+### 결정
+
+1. **평가는 n150 중앙 Prometheus.** odroid에 weather Prometheus를 다시 두지 않는다. 중앙 Prometheus가 weather API `/metrics`
+   (odroid `12201`, bearer token)와 code-server(`12203`)를 직접 수집하고 규칙 디렉터리 `config/prometheus/rules/`를 읽는다.
+   ADR-58 결정 11의 `weather-federate` job과 "weather-api는 직접 scrape하지 않는다(bearer 토큰 중복 회피)"를 이것으로 대체한다 —
+   토큰을 가진 Prometheus는 이제 하나다.
+2. **규칙은 weather 정본의 사본.** `config/prometheus/rules/kor-travel-weather.yml`은 weather `deploy/prometheus/alerts.yml`을
+   통째로 옮긴 것이고, 머리에 weather commit을 적는다. **odroid에 배포된 weather release와 같은 commit**으로 맞춘다(아직 배포되지
+   않은 metric의 `absent()` 규칙은 거짓으로 울린다). 손으로 고치지 않는다 — 고칠 것은 weather에서 고친다.
+3. **job 이름은 registry 파생물로 맞춘다.** weather 규칙이 고르는 `kor-travel-weather-api`·`kor-travel-weather-dagster`가 중앙
+   Prometheus의 job 이름이 되도록 registry 컨테이너에 `metrics_job`(job 이름 덮어쓰기)과 `metrics_bearer_secret`(compose secret →
+   `authorization.credentials_file`)을 더한다. 파생 규칙(T-MGR-04, B-8)은 그대로이고, 규칙이 고르는 job이 파생 job인지 시험이 본다.
+4. **발송은 수집 경보.** Manager backend 수집 경보에 규칙 `prometheus_alerts`를 더한다: 중앙 Prometheus가 도는 호스트(registry 파생)의
+   Manager가 `127.0.0.1:<port>/api/v1/alerts`를 읽어 firing 경보마다 경보 하나를 만든다. 심각도는 규칙 소유자의 label —
+   `critical_severities`(기본 `[critical]`)면 위험(Telegram 바로), 나머지는 주의(매일 요약). 경보 API를 연속 N회 못 읽으면
+   `prometheus_unreachable`(위험). Alertmanager는 여전히 두지 않는다.
+
+### 근거
+
+- odroid는 CPU 포화(load 20대)·메모리 7.5 GiB 호스트이고 ADR-58 결정 11이 "odroid에는 exporter만"으로 정했다. 그 호스트의 compose는
+  저장소 밖 손 설정이라 두 번째 Prometheus는 검증·파생 밖에 놓인다. n150 중앙 Prometheus는 이미 odroid exporter를 수집하고
+  설정이 커밋된 파생물로 시험된다.
+- Alertmanager를 두면 새 컨테이너·포트·설정과 두 번째 Telegram 경로(중복 억제·요약·해소 규칙이 둘)가 생기고, Alertmanager 설정은 env를
+  펼치지 않아 chat id·토큰을 파일로 따로 써야 한다. 수집 경보에는 이미 위험 즉시·주의 요약·반복 억제·해소·실패 재시도·상태 파일·
+  대시보드 패널이 있다(plane-watchdog.md §7) — 새 규칙 하나로 같은 받는 사람·같은 규칙을 쓴다.
+- 규칙을 weather 체크아웃 bind(옛 `kor-travel-weather-prometheus` 방식)로 받을 수 없다 — n150에 체크아웃이 없고, 있어도 배포된 weather와
+  어긋난다. 사본 + commit 머리말이 "어느 규칙이 평가되는가"를 Manager release 하나로 고정한다.
+
+### 결과(긍정)
+
+- weather의 sync 실패·형식 변경·partition·recovery 정지 경보가 평가되고 Telegram(위험) 또는 매일 요약(주의)으로 간다. 대시보드 "수집 경보"
+  패널에도 보인다.
+- 다른 형제 서비스의 규칙도 같은 디렉터리에 사본을 두면 같은 길로 간다.
+
+### 결과(부정)·잃는 것
+
+- 규칙 사본은 weather 배포와 손으로 맞춘다(weather 규칙을 바꾸는 weather PR이 배포되면 Manager PR 하나가 따라온다). 어긋나면 규칙이
+  조용히 아무것도 고르지 않거나 `absent()` 규칙이 거짓으로 울린다.
+- weather 규칙은 지금 전부 `severity: warning`이라 Telegram에는 매일 요약으로 간다. 예외는 Manager 쪽 `critical_alertnames`
+  (수집 단절 `KorTravelWeatherScrapeDown`·`KorTravelWeatherSyncStateUnknown` — 다른 경보를 모두 침묵시키므로 바로 보낸다). 그 밖에 바로
+  깨울 경보는 weather가 `severity: critical`로 올리거나 이 목록에 더한다.
+- Prometheus 재시작 직후(for-grace-period 10분 + 1분)는 해소를 판정하지 않는다 — 그 사이 실제로 풀린 경보의 해소 통지가 그만큼 늦다.
+- code-server job 이름이 바뀌어(`kor-travel-weather-dagster-code-server` → `kor-travel-weather-dagster`) 그 series가 끊긴다.
+- 경보 평가·발송이 n150 하나에 기댄다 — n150 Prometheus·Manager가 멈추면 weather 경보도 멈춘다(`prometheus_unreachable`은 Manager가 살아
+  있을 때만 운다).
+- odroid weather API `/metrics`는 수집마다 DB를 읽는다 — 그래서 그 job만 `metrics_interval: 30s`(weather 자체 Prometheus와 같은 주기)다.
+- Telegram chat id(`KTDM_ALERT_TELEGRAM_CHAT_ID`)가 비거나 틀리면 화면에만 남는다 — 소유자가 넣을 값이다.
+
+### 후속
+
+- (open) n150 적용 — **weather `c4af8706`(규칙 사본의 source, #328)이 odroid에서 돈 뒤에만**: `KOR_TRAVEL_WEATHER_METRICS_TOKEN` 값 일치 확인 → Manager 설치 → `prom` 재생성 → targets·rules 확인
+  ([weather-alerting.md](weather-alerting.md) §5).
+- (open) 소유자: `KTDM_ALERT_TELEGRAM_CHAT_ID`(n150 root `.env`).
+- (open) T-MGR-06p: registry weather target의 `kor-travel-weather-prometheus`·reload init step·compose 서비스 정리.

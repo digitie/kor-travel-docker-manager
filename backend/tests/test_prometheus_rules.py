@@ -1,0 +1,163 @@
+"""중앙 Prometheus의 경보 규칙과 그 배선(ADR-70).
+
+- 규칙 사본(`config/prometheus/rules/*.yml`)이 고르는 job 이름은 registry 파생 job이어야 한다 — 아니면 규칙은 조용히
+  아무것도 고르지 않는다(weather 규칙의 `kor-travel-weather-dagster`는 `metrics_job`이 맞춘다).
+- 규칙 디렉터리가 Prometheus에 붙고 `rule_files`가 그것을 읽는다.
+- bearer 토큰 job(`metrics_bearer_secret`)의 credentials 파일은 `prometheus` 서비스의 compose secret이다(값은 root `.env`).
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from kor_travel_docker_manager.services import prometheus_targets, registry
+from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
+
+_ROOT = Path(__file__).resolve().parents[2]
+_RULES_DIR = _ROOT / "config" / "prometheus" / "rules"
+_JOB_MATCHER = re.compile(r'\bjob\s*(=~|=)\s*"([^"]*)"')
+_SOURCE = re.compile(r"^# source: kor-travel-weather@([0-9a-f]{40}) deploy/prometheus/alerts\.yml$", re.MULTILINE)
+
+
+def _registry() -> dict[str, Any]:
+    return load_yaml_rejecting_duplicate_keys((_ROOT / "config/docker-targets.yml").read_text(encoding="utf-8"))
+
+
+def _rule_files() -> list[Path]:
+    files = sorted(_RULES_DIR.glob("*.yml"))
+    assert files, "규칙 파일이 하나도 없다 — 아래 대조가 항진이다"
+    return files
+
+
+def _exprs(path: Path) -> list[str]:
+    document = load_yaml_rejecting_duplicate_keys(path.read_text(encoding="utf-8"))
+    return [str(rule["expr"]) for group in document["groups"] for rule in group["rules"]]
+
+
+def _compose_prometheus() -> dict[str, Any]:
+    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    return compose
+
+
+def test_every_job_a_rule_selects_is_a_derived_job() -> None:
+    jobs = {job["job_name"] for job in prometheus_targets.derived_scrape_configs(_registry())}
+    seen = 0
+    for path in _rule_files():
+        for expr in _exprs(path):
+            for operator, value in _JOB_MATCHER.findall(expr):
+                seen += 1
+                if operator == "=":
+                    assert value in jobs, (path.name, expr)
+                else:
+                    assert any(re.fullmatch(value, job) for job in jobs), (path.name, expr)
+    assert seen >= 5, seen  # 하한은 본 것에 — 패턴이 빗나가면 위 대조가 항진이다
+
+
+def test_weather_rules_need_both_weather_jobs() -> None:
+    """weather 규칙의 수집 job 둘(API·code-server)이 registry 파생물에 있다 — 하나를 빼면(또는 이름을 되돌리면) 빨강."""
+
+    config = _registry()
+    jobs = {job["job_name"] for job in prometheus_targets.derived_scrape_configs(config)}
+    assert {"kor-travel-weather-api", "kor-travel-weather-dagster"} <= jobs
+    reverted = copy.deepcopy(config)
+    del reverted["containers"]["kor-travel-weather-dagster-code-server"]["metrics_job"]
+    reverted_jobs = {job["job_name"] for job in prometheus_targets.derived_scrape_configs(reverted)}
+    assert "kor-travel-weather-dagster" not in reverted_jobs
+
+
+def test_weather_rule_copy_names_its_source_commit() -> None:
+    text = (_RULES_DIR / "kor-travel-weather.yml").read_text(encoding="utf-8")
+    assert _SOURCE.search(text), "사본 머리에 `# source: kor-travel-weather@<40자 sha> deploy/prometheus/alerts.yml`이 없다"
+
+
+def test_rule_directory_is_mounted_and_loaded() -> None:
+    prometheus = load_yaml_rejecting_duplicate_keys((_ROOT / "config/prometheus/prometheus.yml").read_text(encoding="utf-8"))
+    assert prometheus["rule_files"] == ["/etc/prometheus/rules/*.yml"]
+    service = _compose_prometheus()["services"]["prometheus"]
+    assert "./config/prometheus/rules:/etc/prometheus/rules:ro" in [str(volume) for volume in service["volumes"]]
+    binds = _registry()["compose_binds"]["prometheus"]
+    assert {"container_path": "/etc/prometheus/rules", "read_only": True, "source": "./config/prometheus/rules"} in binds
+
+
+def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
+    config = _registry()
+    compose = _compose_prometheus()
+    service_secrets = {item["target"]: item["source"] for item in compose["services"]["prometheus"].get("secrets", [])}
+    with_secret = {
+        name: spec["metrics_bearer_secret"] for name, spec in config["containers"].items()
+        if spec.get("metrics_bearer_secret")
+    }
+    assert with_secret == {"kor-travel-weather-api": "kor-travel-weather-metrics-token"}
+    for secret in with_secret.values():
+        assert service_secrets.get(secret) == secret
+        assert secret in compose["secrets"]
+    for job in prometheus_targets.derived_scrape_configs(config):
+        authorization = job.get("authorization")
+        if authorization:
+            assert authorization["type"] == "Bearer"
+            target = authorization["credentials_file"].removeprefix(prometheus_targets.SECRETS_DIR + "/")
+            assert target in service_secrets
+
+
+def test_the_prometheus_port_is_the_registry_connection_port() -> None:
+    config = _registry()
+    assert prometheus_targets.prometheus_port(config) == int(
+        registry.HOST_URL.fullmatch(config["containers"]["prometheus"]["connection"]).group(1))
+
+
+@pytest.mark.parametrize("field", ["metrics_job", "metrics_bearer_secret"])
+@pytest.mark.parametrize("value", ["Upper", "", 1, "has space"])
+def test_registry_rejects_bad_metrics_names(field: str, value: Any) -> None:
+    config = _registry()
+    config["containers"]["kor-travel-weather-api"][field] = value
+    with pytest.raises(registry.TargetsConfigError, match=field):
+        registry._validate_targets_config(config, label="test")
+
+
+@pytest.mark.parametrize("field", ["metrics_job", "metrics_bearer_secret"])
+def test_metrics_names_need_a_metrics_path(field: str) -> None:
+    config = _registry()
+    container = next(name for name, spec in config["containers"].items() if not spec.get("metrics_path"))
+    config["containers"][container][field] = "something"
+    with pytest.raises(registry.TargetsConfigError, match=field):
+        registry._validate_targets_config(config, label="test")
+
+
+def test_a_metrics_job_that_collides_is_rejected() -> None:
+    config = _registry()
+    config["containers"]["kor-travel-weather-dagster-code-server"]["metrics_job"] = "kor-travel-weather-api"
+    with pytest.raises(registry.TargetsConfigError, match="unique"):
+        prometheus_targets.derived_scrape_configs(config)
+
+
+def test_ci_checks_with_the_production_prometheus_image() -> None:
+    """CI promtool 이미지 == compose `prometheus` 기본 이미지(다른 버전으로 검사하면 운영에서 깨지는 규칙을 놓친다)."""
+
+    service = _compose_prometheus()["services"]["prometheus"]
+    default = re.fullmatch(r"\$\{PROMETHEUS_IMAGE:-([^}]+)\}", service["image"])
+    assert default, service["image"]
+    workflow = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    used = re.findall(r"(prom/prometheus:\S+) check config", workflow)
+    assert used == [default.group(1)], used
+
+
+def test_the_weather_api_is_scraped_at_its_own_interval() -> None:
+    """weather API `/metrics`는 수집마다 DB를 읽는다 — weather 자신의 주기(30초)로, 전역(15초)으로 두 배 읽지 않는다."""
+
+    jobs = {job["job_name"]: job for job in prometheus_targets.derived_scrape_configs(_registry())}
+    assert jobs["kor-travel-weather-api"]["scrape_interval"] == "30s"
+    assert "scrape_interval" not in jobs["kor-travel-weather-dagster"]
+
+
+@pytest.mark.parametrize("value", ["5s", "30", "1h", 30, "0m", "30 s"])
+def test_registry_rejects_a_bad_metrics_interval(value: Any) -> None:
+    config = _registry()
+    config["containers"]["kor-travel-weather-api"]["metrics_interval"] = value
+    with pytest.raises(registry.TargetsConfigError, match="metrics_interval"):
+        registry._validate_targets_config(config, label="test")
