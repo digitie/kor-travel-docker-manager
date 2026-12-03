@@ -236,6 +236,8 @@ def test_every_location_cap_is_below_its_host_global_budget() -> None:
 _IN_LOCATION_KEYS = {
     "kor_travel_map.feature_update_request_id": "kortravelmap.dagster.definitions",
     "kortravelweather/run_group": "kortravelweather_dagster.definitions",
+    # 5분 특보 슬롯 예약(2026-12-03): weather batch 전체 상한 — location 상한보다 작아야 슬롯 하나가 남는다.
+    "kortravelweather/capacity": "kortravelweather_dagster.definitions",
     "kortraveltransport/run_group": "kor-travel-transport",
 }
 _IN_LOCATION_VALUE_PREFIXES = {("kortravelcommon/job", "concierge/"): "ktc.dagster.definitions"}
