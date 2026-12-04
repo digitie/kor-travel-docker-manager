@@ -13,3 +13,7 @@ candidate: touch-focus-ui-0.2.6-main-05d7f91a4151
 
 기존 직접 의존성만 갱신한다(toast 0.1.6은 같은 release에 있지만 Manager가 쓰지 않는다).
 ui 0.2.6·tokens 0.1.7의 의존 그래프는 0.2.5·0.1.6과 같아(tgz package.json 차이는 version과 ui peer tokens뿐) lock은 두 항목의 version·resolved·integrity와 peer만 바뀐다.
+
+## UI 0.2.9 및 tokens 0.1.10
+
+Common #104의 main 제작 SHA는 `6aacddb4c5622a87a7c6be0761166491e2358084`이고 카탈로그 머지 SHA는 `b1367d7d74b01aa0a2748b558ca5ee974f1dc0e5`이다. main docs CI run 47231857361의 artifact 15787600427을 다운로드해 ZIP digest, 두 tarball의 SHA256 및 catalog/SRI 일치를 확인했다.
