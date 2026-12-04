@@ -1,3 +1,14 @@
+## 2026-12-04 — 공용 Dagster에 Map 운영 경고 logger 셋 추가(T-DAGSTER-CLIENT-LOGGERS)
+
+- `python_logs.managed_python_loggers`에 `kortravelmap.client`·`kortravelmap.infra.lock_wait`·`kortravelmap.infra.valkey_state`
+  추가. 그동안 이 경고(feature update 후처리 실패, 잠금 대기 55P03 실패, 공용 자리 상실 등)는 code-server stderr로만 가서
+  run 로그에서 보이지 않았다.
+- Map 저장소 `getLogger(__name__)` 전수 확인 뒤 최소 집합만 골랐다. 후보로 남긴 것: `kortravelmap.dagster.weather_state`·
+  `transport_state`·`mois_source_sync`·`geo_reuse`, `kortravelmap.infra.feature_update_executor`(run 밖 API 경로가 대부분).
+- `config/dagster-shared/dagster.yaml` 내용이 바뀌어 instance digest anchor(`docker-compose.yml`)와
+  `test_host_workspaces.py`의 원문 sha256을 갱신했다. `config/docker-targets.yml`에는 이 목록을 재정의하는 호스트 항목이 없다.
+- n150 적용은 소유자가 한다(기존 공용 plane 적용 절차, `docs/dagster-progress-logging.md` §적용과 되돌림).
+
 ## 2026-12-03 — CPU 비중: 공용 daemon·webserver 2048, weather code-server 기본 비중, 5분 특보 슬롯 예약
 
 - 실측(읽기 전용, odroid): CPU 96.5%·load 15. 5분 특보 지연은 daemon tick이 아니라 큐 대기였다(tick 약 1초, 생성→시작

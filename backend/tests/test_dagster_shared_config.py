@@ -317,14 +317,19 @@ def test_map_warning_loggers_reach_the_run_event_stream() -> None:
 
     `managed_python_loggers`에 없는 logger의 경고는 컨테이너 stderr로만 가고 운영 run 로그에는 보이지 않는다.
     `kortravelmap.infra.feature_repo`는 place-locator 경고를 남긴다(Map `feature_repo.py`의 `_LOG`).
+    `kortravelmap.client`·`kortravelmap.infra.lock_wait`·`kortravelmap.infra.valkey_state`는 적재 후처리 실패·잠금 대기
+    실패·공용 자리 상실 경고를 남긴다(T-DAGSTER-CLIENT-LOGGERS).
     """
 
     python_logs = _instance_config()["python_logs"]
     assert python_logs["python_log_level"] == "INFO"
     assert {
+        "kortravelmap.client",
         "kortravelmap.dagster.provider_fetchers",
         "kortravelmap.dagster.resources",
         "kortravelmap.infra.feature_repo",
+        "kortravelmap.infra.lock_wait",
+        "kortravelmap.infra.valkey_state",
     } <= set(python_logs["managed_python_loggers"])
 
 
