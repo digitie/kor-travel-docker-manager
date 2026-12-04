@@ -212,12 +212,18 @@ retention:
 
 # 모든 location의 context.log.info 진행을 event stream에 보존한다. Python 일반 로그는
 # 아래 명시한 이름만 수집한다 — root나 HTTP/provider logger 전체로 확장하지 않는다.
-# Map의 세 logger를 event stream에 결선한다. 다른 테넌트에는 그 이름의 logger가 없어
-# 무해하다. `kortravelmap.infra.feature_repo`는 run 안의 place-locator 경고를 남긴다 — 여기
-# 없으면 그 경고는 code-server stderr로만 가고 운영 run 로그에 보이지 않는다.
+# Map의 여섯 logger를 event stream에 결선한다. 다른 테넌트에는 그 이름의 logger가 없어
+# 무해하다. 여기 없으면 그 경고는 code-server stderr로만 가고 운영 run 로그에 보이지 않는다.
+# `kortravelmap.infra.feature_repo`는 run 안의 place-locator 경고, `kortravelmap.client`는
+# 저장값 재사용 실패·feature update 후처리 실패와 스트리밍 적재 fence 대기 요약,
+# `kortravelmap.infra.lock_wait`는 잠금 대기 실패(55P03)·1초 이상 대기, `kortravelmap.infra.valkey_state`는
+# 공용 자리 상실·적재 잠금 해제 실패를 남긴다(T-DAGSTER-CLIENT-LOGGERS).
 python_logs:
   managed_python_loggers:
+    - kortravelmap.client
     - kortravelmap.dagster.provider_fetchers
     - kortravelmap.dagster.resources
     - kortravelmap.infra.feature_repo
+    - kortravelmap.infra.lock_wait
+    - kortravelmap.infra.valkey_state
   python_log_level: INFO

@@ -7,8 +7,14 @@
 보존하므로 공용 plane에 연결된 모든 location이 같은 정책을 받는다. 현재 location 목록은
 `config/dagster-shared/workspace.*.yaml`에서 확인하며 별도 목록을 만들지 않는다.
 
-`managed_python_loggers`는 기존 명시 목록을 유지한다. root·HTTP·provider logger 전체를
-수집하지 않는다. 프로젝트는 건수·단계·경과 시간 같은 요약을 `context.log.info`로 남기고,
+`managed_python_loggers`는 이름을 하나씩 적은 명시 목록이다. root·HTTP·provider logger 전체를
+수집하지 않는다. Map은 run 안에서 운영 판단에 필요한 경고를 남기는 여섯 logger만 올린다 —
+`kortravelmap.client`(저장값 재사용 실패·feature update 후처리 실패·스트리밍 적재 fence 대기 요약),
+`kortravelmap.infra.lock_wait`(잠금 대기 실패·1초 이상 대기), `kortravelmap.infra.valkey_state`(공용 자리
+상실·적재 잠금 해제 실패), 그리고 기존 `kortravelmap.dagster.provider_fetchers`·`kortravelmap.dagster.resources`·
+`kortravelmap.infra.feature_repo`. Python logger는 부모로 전파되므로 `kortravelmap.client`는 그 하위 logger도 받는다.
+다른 테넌트에는 이 이름의 logger가 없어 무해하다. Map 실행 위치는 n150 공용 plane이므로 odroid 호스트 파일에는
+넣지 않아도 된다(odroid 렌더는 이 정본에서 파생한다). 프로젝트는 건수·단계·경과 시간 같은 요약을 `context.log.info`로 남기고,
 인증값·요청 URL·원문 응답을 진행 메시지에 넣지 않는다. Transport의 provider 로그 가림은
 Transport가 계속 소유한다. 공용 라이브러리나 소비자 버전 변경은 필요 없다.
 

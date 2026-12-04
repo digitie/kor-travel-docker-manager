@@ -1,3 +1,17 @@
+## 2026-12-04 — 공용 Dagster에 Map 운영 경고 logger 셋 추가(T-DAGSTER-CLIENT-LOGGERS)
+
+- `python_logs.managed_python_loggers`에 `kortravelmap.client`·`kortravelmap.infra.lock_wait`·`kortravelmap.infra.valkey_state`
+  추가. 그동안 이 경고(feature update 후처리 실패, 잠금 대기 55P03 실패, 공용 자리 상실 등)는 code-server stderr로만 가서
+  run 로그에서 보이지 않았다.
+- Map 저장소 `getLogger(__name__)` 전수 확인 뒤 최소 집합만 골랐다. 후보로 남긴 것: `kortravelmap.dagster.weather_state`·
+  `transport_state`·`mois_source_sync`·`geo_reuse`, `kortravelmap.infra.feature_update_executor`(run 밖 API 경로가 대부분).
+- `config/dagster-shared/dagster.yaml` 내용이 바뀌어 instance digest anchor(`docker-compose.yml`)와
+  `test_host_workspaces.py`의 원문 sha256을 갱신했다. `config/docker-targets.yml`에는 이 목록을 재정의하는 호스트 항목이 없다.
+- n150 적용은 소유자가 한다(기존 공용 plane 적용 절차, `docs/dagster-progress-logging.md` §적용과 되돌림). `dagster-instance-config
+  prepare` 뒤 공용 daemon·webserver와 **모든 code-server**를 다시 만들어야 한다 — run의 `InstanceRef`는 daemon에서 온다.
+  odroid 렌더의 digest·마운트 경로도 바뀌지만 다음 공용 plane 적용 때 해도 된다(Map은 n150에서만 돈다).
+- 덤: `config/plane-watchdog.yml` Map Valkey 주석 정정 — 메모리 위험(≥ critical_ratio)은 연속을 기다리지 않는다(#679 결정).
+
 ## 2026-12-04 — plane watchdog 규칙 `map_valkey_state`: Map Valkey 메모리·orphan 상태 키
 
 - 계기: prod n150 Map Valkey(`kor-travel-map-valkey`, maxmemory 1gb·noeviction)에 `transport.fuel_stations` orphan 세대 키 16개(약 7 MB)가
