@@ -158,7 +158,8 @@ _RULE_KEYS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "dagster_role_connections": {"enabled": bool, "warning_ratio": (int, float), "critical_ratio": (int, float),
                                  "for_evaluations": int},
     "map_valkey_state": {"enabled": bool, "warning_ratio": (int, float), "critical_ratio": (int, float),
-                         "for_evaluations": int, "timeout_seconds": (int, float)},
+                         "for_evaluations": int, "critical_for_evaluations": int,
+                         "timeout_seconds": (int, float)},
     "prometheus_alerts": {"enabled": bool, "timeout_seconds": (int, float), "unreachable_after_failures": int,
                           "critical_severities": list, "critical_alertnames": list},
 }
@@ -248,6 +249,8 @@ def parse_config(document: Any) -> WatchdogConfig:
         raise ConfigError("rules.map_valkey_state: 0 < warning_ratio ≤ critical_ratio ≤ 1이어야 합니다")
     if not 1 <= valkey_rule["for_evaluations"] <= 30:
         raise ConfigError("rules.map_valkey_state.for_evaluations: 1~30이어야 합니다")
+    if not 1 <= valkey_rule["critical_for_evaluations"] <= valkey_rule["for_evaluations"]:
+        raise ConfigError("rules.map_valkey_state.critical_for_evaluations: 1~for_evaluations이어야 합니다")
     if not 1 <= float(valkey_rule["timeout_seconds"]) <= 30:
         raise ConfigError("rules.map_valkey_state.timeout_seconds는 1~30이어야 합니다")
     _check_analytics_refresh(rules["analytics_refresh_lag"])
@@ -968,8 +971,8 @@ _VALKEY_TITLE_DATASETS = 5
 def evaluate_map_valkey_state(state: MapValkeyState, rule: Mapping[str, Any]) -> list[Finding]:
     """Map Valkey 한 번의 관측 → 메모리(`memory`)·orphan 상태 키(`orphans`) Finding.
 
-    연속 조건(`for_evaluations`)은 여기서 세지 않는다 — 경보 장부(`AlertBook.apply`의 규칙별 연속 횟수)가 두 대상 모두에
-    건다. orphan은 Map 적재 job이 다음 실행에서 치우므로 비정상 종료 직후 잠깐 보이는 것은 정상이고, 연속으로 남을 때만
+    연속 조건은 여기서 세지 않는다 — 경보 장부(`AlertBook.apply`)가 건다: 주의는 `for_evaluations`회, 위험(메모리
+    ≥ `critical_ratio`)은 `critical_for_evaluations`회(기본 1 — 바로). orphan은 Map 적재 job이 다음 실행에서 치우므로 비정상 종료 직후 잠깐 보이는 것은 정상이고, 연속으로 남을 때만
     사람이 볼 일이다(job 정지·은퇴한 dataset). maxmemory가 0이면(한도 없음 — compose는 1gb로 띄운다) 비율이 없으므로 그
     자체를 주의로 낸다.
     """
@@ -1078,7 +1081,9 @@ class AlertBook:
                     transitions.append(Transition("escalated", alert))
                 continue
             count = self._pending.get(key, 0) + 1
-            if count < max(1, int(required.get(item.rule, 1))):
+            # `규칙:심각도` 키가 있으면 그것이 우선이다(같은 규칙의 위험만 바로 울리게 — map_valkey_state 메모리).
+            need = required.get(f"{item.rule}:{item.severity}", required.get(item.rule, 1))
+            if count < max(1, int(need)):
                 self._pending[key] = count
                 continue
             self._pending.pop(key, None)
@@ -1940,8 +1945,11 @@ class PlaneWatchdog:
             logger.exception("plane watchdog evaluation failed")
             error = f"{type(exc).__name__}: {exc}"
             self._forget_role_samples()  # 이번 평가의 role 관측이 빠졌을 수 있다 — 끊긴 관측을 잇지 않는다.
+        valkey_rule = self.config.rule("map_valkey_state")
         required = {"io_pressure": int(self.config.rule("io_pressure")["for_evaluations"]),
-                    "map_valkey_state": int(self.config.rule("map_valkey_state")["for_evaluations"])}
+                    "map_valkey_state": int(valkey_rule["for_evaluations"]),
+                    # 메모리 위험(≥ critical_ratio)은 연속을 기다리지 않는다(소유자 결정 2026-12-04) — noeviction 쓰기 거절이 가깝다.
+                    "map_valkey_state:critical": int(valkey_rule["critical_for_evaluations"])}
         with self._lock:
             transitions = self._book.apply(findings, observed, now, required)
             for rule, state in checks.items():

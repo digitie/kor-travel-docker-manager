@@ -37,7 +37,7 @@ healthcheck는 healthy였다(평소 fd 13~24개).
 | `io_pressure` | PSI `io full avg300`이 `for_evaluations`회 연속 임계 이상 | `/proc/pressure/io`(없으면 "확인 불가") |
 | `dagster_fd_usage` | Dagster 컨테이너 안 **프로세스별** 열린 fd / 그 pid의 nofile soft 한도의 최댓값 | `/proc/<pid>/fd`·`limits`(호스트 PID는 `docker top`) |
 | `dagster_role_connections` | 공용 Dagster role의 client 연결 수 / 그 role의 `CONNECTION LIMIT`이 최근 `for_evaluations`회 연속 임계 이상(§3.3) | `pg_stat_activity`·`pg_roles`(storage DB owner) |
-| `map_valkey_state` | Map Valkey의 used_memory / maxmemory, orphan 상태 키 수 — 둘 다 `for_evaluations`회 연속일 때(§3.5) | `docker exec <map-valkey> valkey-cli` `INFO memory`·읽기 전용 Lua(`EVAL_RO`) |
+| `map_valkey_state` | Map Valkey의 used_memory / maxmemory, orphan 상태 키 수 — 주의는 `for_evaluations`회 연속, 메모리 위험은 바로(§3.5) | `docker exec <map-valkey> valkey-cli` `INFO memory`·읽기 전용 Lua(`EVAL_RO`) |
 | `prometheus_alerts` | 중앙 Prometheus에서 firing인 경보 규칙 하나마다(§3.4) | `127.0.0.1:<prometheus 포트>/api/v1/alerts` |
 | `prometheus_unreachable` | 위 경보 API를 연속 `unreachable_after_failures`회 읽지 못함 | 같은 요청 |
 
@@ -173,9 +173,12 @@ orphan 16키(약 7 MB)가 나왔다(원인 수정과 적재마다 orphan sweep�
 - **판정**: 메모리 비율(`used_memory / maxmemory`) ≥ `warning_ratio` 주의, ≥ `critical_ratio` 위험(대상 `memory`). `maxmemory`가 0이면
   (한도 없음 — compose 정의와 어긋남, 결국 컨테이너 `mem_limit` OOM) 비율 대신 그 자체를 주의로 낸다. 전체 시스템 메모리를 분모로 쓰지
   않는다 — 컨테이너 한도와 무관한 값이라 판정이 틀어진다. orphan 합계 > 0이면 주의(대상 `orphans`, 제목에 dataset별 수, evidence에 전부).
-- **연속 조건**: 두 대상 모두 `for_evaluations`회 연속 관측돼야 울린다(경보 장부의 규칙별 연속 횟수 — `io_pressure`와 같은 장치). orphan은
+- **연속 조건**: 주의(메모리 ≥ `warning_ratio`, orphan)는 `for_evaluations`회 연속 관측돼야 울린다(경보 장부의 연속 횟수 — `io_pressure`와 같은
+  장치). **메모리 위험(≥ `critical_ratio`)은 `critical_for_evaluations`회(기본 1 — 바로)** 울린다(소유자 결정 2026-12-04 — noeviction 쓰기 거절이
+  가까워 몇 분을 기다리지 않는다). 장부는 `규칙:심각도` 키(`map_valkey_state:critical`)가 있으면 규칙 값보다 그것을 쓴다. 주의로 울리던 경보가
+  위험으로 오르면 기존 승격(`escalated`)이다. orphan 경보는 dataset별로 나누지 않고 하나(대상 `orphans`)다(소유자 결정). orphan은
   Map 적재 job이 다음 실행에서 치우므로 비정상 종료 직후 잠깐 보이는 것은 정상이다. 연속으로 남는다는 것은 그 dataset의 sweep이 돌지 않는다는
-  뜻이다(job 정지·은퇴한 dataset) — 사람이 Map 감사 스크립트로 확인한다. 메모리는 천천히 움직이는 값이라 같은 조건이 늦추는 것은 몇 분이다.
+  뜻이다(job 정지·은퇴한 dataset) — 사람이 Map 감사 스크립트로 확인한다.
   다음 관측에서 조건이 사라지면 풀린다.
 - **측정 실패**: docker exec 오류·`timeout_seconds` 초과(두 exec 각각)·응답 모양이 다름(오류 문구, 잘린 목록, prefix 모양, orphan > 키 수)은
   이 규칙만 "확인 불가"이고 기존 경보는 그대로다. 예상 밖 예외도 이 규칙에 가둔다.

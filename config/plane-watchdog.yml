@@ -143,7 +143,10 @@ rules:
     enabled: true
     warning_ratio: 0.5
     critical_ratio: 0.8
+    # 주의(메모리 ≥ warning_ratio, orphan > 0)는 이만큼 연속 평가에서 보여야 낸다.
     for_evaluations: 3
+    # 메모리 위험(≥ critical_ratio)은 연속을 기다리지 않는다(소유자 결정 2026-12-04 — noeviction 쓰기 거절이 가깝다).
+    critical_for_evaluations: 1
     # docker exec 한 번(`INFO memory`·Lua 각각)의 상한(초).
     timeout_seconds: 10
 

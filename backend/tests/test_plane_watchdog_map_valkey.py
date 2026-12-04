@@ -187,6 +187,8 @@ def test_repository_config_carries_the_rule(config):
     ("critical_ratio", 1.5, "critical_ratio ≤ 1"),
     ("warning_ratio", 0, "0 < warning_ratio"),
     ("for_evaluations", 0, "for_evaluations"),
+    ("critical_for_evaluations", 0, "critical_for_evaluations"),
+    ("critical_for_evaluations", 4, "critical_for_evaluations"),
     ("timeout_seconds", 0, "timeout_seconds"),
     ("timeout_seconds", 60, "timeout_seconds"),
 ])
@@ -259,6 +261,27 @@ def test_orphans_fire_only_after_three_consecutive_evaluations_and_resolve_when_
     probes.valkey_value = _state()
     assert [item.event for item in _step(watchdog, probes)] == ["resolved"]
     assert _alerts(watchdog) == {}
+
+
+def test_memory_critical_fires_at_once_and_warning_waits_for_three_evaluations(config):
+    """소유자 결정 2026-12-04: 메모리 위험(≥ 0.8)은 바로, 주의(≥ 0.5)는 3회 연속."""
+
+    probes = FakeProbes()
+    watchdog = _watchdog(config, probes)
+    probes.valkey_value = _state(used_mib=850)  # 83% — 위험
+    assert [item.event for item in _step(watchdog, probes)] == ["firing"]
+    assert _alerts(watchdog)["memory"]["severity"] == "critical"
+    probes.valkey_value = _state()
+    assert [item.event for item in _step(watchdog, probes)] == ["resolved"]
+
+    probes.valkey_value = _state(used_mib=600)  # 59% — 주의
+    events = [[item.event for item in _step(watchdog, probes)] for _ in range(3)]
+    assert events == [[], [], ["firing"]]
+    assert _alerts(watchdog)["memory"]["severity"] == "warning"
+    # 울리던 주의가 위험으로 오르면 승격 한 번.
+    probes.valkey_value = _state(used_mib=900)
+    assert [item.event for item in _step(watchdog, probes)] == ["escalated"]
+    assert _alerts(watchdog)["memory"]["severity"] == "critical"
 
 
 def test_measurement_failure_is_unavailable_and_keeps_the_alert(config):
