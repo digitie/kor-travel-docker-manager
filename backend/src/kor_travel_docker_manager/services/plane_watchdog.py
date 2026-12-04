@@ -1002,7 +1002,7 @@ def evaluate_map_valkey_state(state: MapValkeyState, rule: Mapping[str, Any]) ->
                        f" · 정책 {state.maxmemory_policy or '?'}"),
                 detail=("noeviction이라 maxmemory에 닿으면 쓰기 명령이 OOM 오류로 거절되어 Map weather·transport 상태 적재가 "
                         "실패합니다(지우지 않으므로 조용한 유실은 없습니다). orphan 상태 키(이 규칙의 다른 대상)와 세대 크기 증가를 "
-                        "먼저 보고, Map `scripts/n150/valkey-state-audit.sh`로 dataset별 키를 확인합니다."),
+                        "먼저 보고, Map 저장소의 읽기 전용 감사 스크립트(`valkey-state-audit.sh`)로 dataset별 키를 확인합니다."),
                 evidence=memory_evidence,
             ))
     orphaned = sorted((item for item in state.datasets if item.orphans), key=lambda item: (-item.orphans, item.prefix))
@@ -1015,7 +1015,7 @@ def evaluate_map_valkey_state(state: MapValkeyState, rule: Mapping[str, Any]) ->
             title=f"Map Valkey orphan 상태 키 {total}개: {names}{f' 외 {more}개' if more > 0 else ''}",
             detail=(f"current·previous 세대가 아니고 TTL도 없는 세대 키는 영영 만료되지 않습니다. Map 적재 job은 실행마다 그 "
                     f"dataset의 orphan을 치우므로, 최근 {int(rule['for_evaluations'])}회 평가 연속 남아 있다는 것은 그 dataset의 "
-                    "적재가 돌지 않는다는 뜻입니다(job 정지·은퇴한 dataset). Map `scripts/n150/valkey-state-audit.sh`(읽기 전용)로 "
+                    "적재가 돌지 않는다는 뜻입니다(job 정지·은퇴한 dataset). Map 저장소의 읽기 전용 감사 스크립트(`valkey-state-audit.sh`)로 "
                     "확인하고, 불변식은 Map `docs/architecture/weather-transport-valkey-state.md` D3 6·7입니다."),
             evidence={"orphans": total, "by_dataset": {item.prefix: item.orphans for item in orphaned}},
         ))
