@@ -15,6 +15,7 @@
 | Dagster 컨테이너 열린 fd / nofile 한도 | `/proc/<pid>/fd`·`limits` |
 | 공용 Dagster role 연결 수 / CONNECTION LIMIT | `pg_stat_activity`·`pg_roles`(storage DB owner) |
 | storage에 닿지 못함 | 위 질의의 연속 실패 |
+| Map Valkey 메모리·orphan 상태 키 | `docker exec … valkey-cli` `INFO memory`·읽기 전용 Lua |
 
 설계 원칙:
 
@@ -51,6 +52,7 @@ from kor_travel_docker_manager.services.plane_watchdog_probe import (
     ContainerFds,
     DiskObservation,
     Instigator,
+    MapValkeyState,
     ProbeError,
     PrometheusAlerts,
     RoleConnections,
@@ -88,6 +90,7 @@ RULE_LABELS: dict[str, str] = {
     "io_pressure": "IO 압력(PSI)",
     "dagster_fd_usage": "Dagster 열린 fd",
     "dagster_role_connections": "공용 Dagster role 연결 수",
+    "map_valkey_state": "Map Valkey 메모리·orphan 상태 키",
     "prometheus_unreachable": "중앙 Prometheus 경보 읽기",
     "prometheus_alerts": "Prometheus 경보 규칙(weather 등)",
 }
@@ -154,6 +157,9 @@ _RULE_KEYS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "dagster_fd_usage": {"enabled": bool, "warning_ratio": (int, float), "critical_ratio": (int, float)},
     "dagster_role_connections": {"enabled": bool, "warning_ratio": (int, float), "critical_ratio": (int, float),
                                  "for_evaluations": int},
+    "map_valkey_state": {"enabled": bool, "warning_ratio": (int, float), "critical_ratio": (int, float),
+                         "for_evaluations": int, "critical_for_evaluations": int,
+                         "timeout_seconds": (int, float)},
     "prometheus_alerts": {"enabled": bool, "timeout_seconds": (int, float), "unreachable_after_failures": int,
                           "critical_severities": list, "critical_alertnames": list},
 }
@@ -238,6 +244,15 @@ def parse_config(document: Any) -> WatchdogConfig:
         raise ConfigError("rules.dagster_role_connections: 0 < warning_ratio ≤ critical_ratio ≤ 1이어야 합니다")
     if not 1 <= role_rule["for_evaluations"] <= 30:
         raise ConfigError("rules.dagster_role_connections.for_evaluations: 1~30이어야 합니다")
+    valkey_rule = rules["map_valkey_state"]
+    if not 0 < float(valkey_rule["warning_ratio"]) <= float(valkey_rule["critical_ratio"]) <= 1:
+        raise ConfigError("rules.map_valkey_state: 0 < warning_ratio ≤ critical_ratio ≤ 1이어야 합니다")
+    if not 1 <= valkey_rule["for_evaluations"] <= 30:
+        raise ConfigError("rules.map_valkey_state.for_evaluations: 1~30이어야 합니다")
+    if not 1 <= valkey_rule["critical_for_evaluations"] <= valkey_rule["for_evaluations"]:
+        raise ConfigError("rules.map_valkey_state.critical_for_evaluations: 1~for_evaluations이어야 합니다")
+    if not 1 <= float(valkey_rule["timeout_seconds"]) <= 30:
+        raise ConfigError("rules.map_valkey_state.timeout_seconds는 1~30이어야 합니다")
     _check_analytics_refresh(rules["analytics_refresh_lag"])
     prom_rule = rules["prometheus_alerts"]
     if not 1 <= float(prom_rule["timeout_seconds"]) <= 30:
@@ -945,6 +960,71 @@ def role_connections_settled(samples: Sequence[RoleConnections], rule: Mapping[s
         item.ratio is not None and item.effective_limit > 0 and item.ratio < warning for item in recent)
 
 
+def _mib(value: int) -> str:
+    return f"{value / 1024**2:.1f} MB"
+
+
+#: 제목에 이름을 싣는 orphan dataset 수(나머지는 "외 N개", evidence에는 전부).
+_VALKEY_TITLE_DATASETS = 5
+
+
+def evaluate_map_valkey_state(state: MapValkeyState, rule: Mapping[str, Any]) -> list[Finding]:
+    """Map Valkey 한 번의 관측 → 메모리(`memory`)·orphan 상태 키(`orphans`) Finding.
+
+    연속 조건은 여기서 세지 않는다 — 경보 장부(`AlertBook.apply`)가 건다: 주의는 `for_evaluations`회, 위험(메모리
+    ≥ `critical_ratio`)은 `critical_for_evaluations`회(기본 1 — 바로). orphan은 Map 적재 job이 다음 실행에서 치우므로 비정상 종료 직후 잠깐 보이는 것은 정상이고, 연속으로 남을 때만
+    사람이 볼 일이다(job 정지·은퇴한 dataset). maxmemory가 0이면(한도 없음 — compose는 1gb로 띄운다) 비율이 없으므로 그
+    자체를 주의로 낸다.
+    """
+
+    findings: list[Finding] = []
+    ratio = state.ratio
+    memory_evidence = {"used_memory": state.used_memory, "maxmemory": state.maxmemory,
+                       "maxmemory_policy": state.maxmemory_policy,
+                       "ratio": None if ratio is None else round(ratio, 3)}
+    if ratio is None:
+        findings.append(Finding(
+            rule="map_valkey_state", subject="memory", severity="warning",
+            title=f"Map Valkey maxmemory가 없습니다(0) — 사용 {_mib(state.used_memory)}",
+            detail=("Manager compose는 `--maxmemory 1gb --maxmemory-policy noeviction`으로 띄웁니다. 한도가 없으면 컨테이너 "
+                    "mem_limit에 닿아 OOM으로 죽습니다. `CONFIG SET` 등으로 설정이 바뀌었는지, 컨테이너가 compose 정의대로 "
+                    f"떴는지 확인합니다({state.container})."),
+            evidence=memory_evidence,
+        ))
+    else:
+        if ratio >= float(rule["critical_ratio"]):
+            severity = "critical"
+        elif ratio >= float(rule["warning_ratio"]):
+            severity = "warning"
+        else:
+            severity = ""
+        if severity:
+            findings.append(Finding(
+                rule="map_valkey_state", subject="memory", severity=severity,
+                title=(f"Map Valkey 메모리 {_mib(state.used_memory)}/{_mib(state.maxmemory)}({ratio:.0%})"
+                       f" · 정책 {state.maxmemory_policy or '?'}"),
+                detail=("noeviction이라 maxmemory에 닿으면 쓰기 명령이 OOM 오류로 거절되어 Map weather·transport 상태 적재가 "
+                        "실패합니다(지우지 않으므로 조용한 유실은 없습니다). orphan 상태 키(이 규칙의 다른 대상)와 세대 크기 증가를 "
+                        "먼저 보고, Map 저장소의 읽기 전용 감사 스크립트(`valkey-state-audit.sh`)로 dataset별 키를 확인합니다."),
+                evidence=memory_evidence,
+            ))
+    orphaned = sorted((item for item in state.datasets if item.orphans), key=lambda item: (-item.orphans, item.prefix))
+    if orphaned:
+        total = sum(item.orphans for item in orphaned)
+        names = ", ".join(f"{item.dataset} {item.orphans}" for item in orphaned[:_VALKEY_TITLE_DATASETS])
+        more = len(orphaned) - _VALKEY_TITLE_DATASETS
+        findings.append(Finding(
+            rule="map_valkey_state", subject="orphans", severity="warning",
+            title=f"Map Valkey orphan 상태 키 {total}개: {names}{f' 외 {more}개' if more > 0 else ''}",
+            detail=(f"current·previous 세대가 아니고 TTL도 없는 세대 키는 영영 만료되지 않습니다. Map 적재 job은 실행마다 그 "
+                    f"dataset의 orphan을 치우므로, 최근 {int(rule['for_evaluations'])}회 평가 연속 남아 있다는 것은 그 dataset의 "
+                    "적재가 돌지 않는다는 뜻입니다(job 정지·은퇴한 dataset). Map 저장소의 읽기 전용 감사 스크립트(`valkey-state-audit.sh`)로 "
+                    "확인하고, 불변식은 Map `docs/architecture/weather-transport-valkey-state.md` D3 6·7입니다."),
+            evidence={"orphans": total, "by_dataset": {item.prefix: item.orphans for item in orphaned}},
+        ))
+    return findings
+
+
 # ---------------------------------------------------------------------------
 # 경보 상태
 # ---------------------------------------------------------------------------
@@ -1001,7 +1081,9 @@ class AlertBook:
                     transitions.append(Transition("escalated", alert))
                 continue
             count = self._pending.get(key, 0) + 1
-            if count < max(1, int(required.get(item.rule, 1))):
+            # `규칙:심각도` 키가 있으면 그것이 우선이다(같은 규칙의 위험만 바로 울리게 — map_valkey_state 메모리).
+            need = required.get(f"{item.rule}:{item.severity}", required.get(item.rule, 1))
+            if count < max(1, int(need)):
                 self._pending[key] = count
                 continue
             self._pending.pop(key, None)
@@ -1152,6 +1234,7 @@ class Probes(Protocol):
     def dagster_fds(self) -> tuple[list[ContainerFds], list[str]]: ...
     def role_connections(self) -> RoleConnections: ...
     def prometheus_alerts(self) -> PrometheusAlerts | None: ...
+    def map_valkey_state(self) -> MapValkeyState | None: ...
     def capture(self, location: str, context: dict[str, Any]) -> dict[str, Any] | None: ...
     def capture_fds(self, container: str, context: dict[str, Any]) -> dict[str, Any] | None: ...
     def running_runs(self, location: str) -> int: ...
@@ -1232,6 +1315,25 @@ class HostProbes:
         rule = self._config.rule("prometheus_alerts")
         return probe_module.read_prometheus_alerts(
             f"http://127.0.0.1:{port}", float(rule["timeout_seconds"]))
+
+    def map_valkey_state(self) -> MapValkeyState | None:
+        """registry가 이 호스트에 role `map-valkey` 컨테이너를 두면 그 관측, 아니면 ``None``(해당 없음)."""
+
+        from kor_travel_docker_manager.services import registry
+
+        try:
+            config = registry.load_targets_config()
+            here = registry.current_host(config)
+            local = [str(spec["name"]) for cid, spec in config["containers"].items()
+                     if spec.get("role") == probe_module.MAP_VALKEY_ROLE and here in registry.container_hosts(cid, config)]
+        except Exception as exc:  # noqa: BLE001 - registry를 못 읽으면 측정 실패다(해당 없음으로 숨기지 않는다)
+            raise ProbeError(f"registry에서 Map Valkey 위치를 읽지 못했습니다: {type(exc).__name__}") from exc
+        if not local:
+            return None
+        if len(local) > 1:
+            raise ProbeError(f"이 호스트에 role {probe_module.MAP_VALKEY_ROLE} 컨테이너가 둘 이상입니다: {', '.join(local)}")
+        rule = self._config.rule("map_valkey_state")
+        return probe_module.read_map_valkey_state(local[0], float(rule["timeout_seconds"]))
 
     def capture(self, location: str, context: dict[str, Any]) -> dict[str, Any] | None:
         from kor_travel_docker_manager.services.plane_watchdog_diagnostics import (
@@ -1709,6 +1811,39 @@ class PlaneWatchdog:
             "prometheus_alerts", "firing" if produced else "ok", f"발화 {len(produced)} · 대기(pending) {pending}")
         return set(rules)
 
+    def _map_valkey_round(self, findings: list[Finding], checks: dict[str, CheckState]) -> set[str]:
+        """Map Valkey 메모리·orphan 상태 키. 측정이 실패하면 이 규칙만 "확인 불가"이고 기존 경보는 그대로 둔다.
+
+        예상 밖 예외도 이 규칙에 가둔다(같은 평가의 다른 점검을 멈추지 않는다). 연속 조건은 `evaluate_once`가 경보 장부에 건다.
+        """
+
+        assert self.config is not None and self._probes is not None
+        name = "map_valkey_state"
+        if not self.config.enabled(name):
+            checks[name] = CheckState(name, "disabled")
+            return set()
+        try:
+            state = self._probes.map_valkey_state()
+        except ProbeError as exc:
+            checks[name] = CheckState(name, "unavailable", str(exc))
+            return set()
+        except Exception as exc:  # noqa: BLE001 - 이 규칙의 실패는 이 규칙에 가둔다
+            logger.exception("plane watchdog map valkey round failed")
+            checks[name] = CheckState(name, "unavailable", type(exc).__name__)
+            return set()
+        if state is None:
+            checks[name] = CheckState(name, "not_applicable", "이 호스트에는 Map Valkey(registry role map-valkey)가 없습니다")
+            return {name}
+        produced = evaluate_map_valkey_state(state, self.config.rule(name))
+        findings.extend(produced)
+        ratio = state.ratio
+        memory = (f"{_mib(state.used_memory)}/{_mib(state.maxmemory)}({ratio:.0%})" if ratio is not None
+                  else f"{_mib(state.used_memory)}/한도 없음")
+        keys = sum(item.keys for item in state.datasets)
+        checks[name] = CheckState(name, "firing" if produced else "ok",
+                                  f"{memory} · 상태 dataset {len(state.datasets)}개 키 {keys} · orphan {state.orphans}")
+        return {name}
+
     def _forget_role_samples(self) -> None:
         """연속 관측을 처음부터 다시 센다(측정 실패·plane 없음·평가 예외). 지표도 옛 값을 내지 않는다."""
 
@@ -1796,6 +1931,7 @@ class PlaneWatchdog:
             # 호스트 측정이 먼저다 — fd 관측의 location→컨테이너 대응을 storage 경보의 재시작 제안이 쓴다.
             observed |= self._host_round(findings, checks)
             observed |= self._prometheus_round(now, findings, checks)
+            observed |= self._map_valkey_round(findings, checks)
             if self._plane_expected:
                 observed |= self._storage_round(now, findings, checks)
                 observed |= self._role_connections_round(
@@ -1809,7 +1945,11 @@ class PlaneWatchdog:
             logger.exception("plane watchdog evaluation failed")
             error = f"{type(exc).__name__}: {exc}"
             self._forget_role_samples()  # 이번 평가의 role 관측이 빠졌을 수 있다 — 끊긴 관측을 잇지 않는다.
-        required = {"io_pressure": int(self.config.rule("io_pressure")["for_evaluations"])}
+        valkey_rule = self.config.rule("map_valkey_state")
+        required = {"io_pressure": int(self.config.rule("io_pressure")["for_evaluations"]),
+                    "map_valkey_state": int(valkey_rule["for_evaluations"]),
+                    # 메모리 위험(≥ critical_ratio)은 연속을 기다리지 않는다(소유자 결정 2026-12-04) — noeviction 쓰기 거절이 가깝다.
+                    "map_valkey_state:critical": int(valkey_rule["critical_for_evaluations"])}
         with self._lock:
             transitions = self._book.apply(findings, observed, now, required)
             for rule, state in checks.items():
@@ -2202,6 +2342,7 @@ __all__ = [
     "evaluate_role_connections",
     "evaluate_tick_failures",
     "evaluate_location_stalls",
+    "evaluate_map_valkey_state",
     "evaluate_schedule_no_success",
     "load_config",
     "load_held_alerts",

@@ -1,3 +1,17 @@
+## 2026-12-04 — plane watchdog 규칙 `map_valkey_state`: Map Valkey 메모리·orphan 상태 키
+
+- 계기: prod n150 Map Valkey(`kor-travel-map-valkey`, maxmemory 1gb·noeviction)에 `transport.fuel_stations` orphan 세대 키 16개(약 7 MB)가
+  쌓였는데 아무도 몰랐다. 원인 수정과 적재마다 orphan sweep은 Map PR #1618. Manager 쪽은 그 불변식(Map
+  `docs/architecture/weather-transport-valkey-state.md` D3 6·7)이 계속 지켜지는지와 메모리 비율만 본다.
+- registry가 role `map-valkey` 컨테이너를 그 호스트에 둘 때만 평가한다(아니면 "해당 없음"). 평가마다 `docker exec … valkey-cli -e`로
+  `INFO memory`와 읽기 전용 Lua `EVAL_RO`(dataset별 키·orphan 수 — Map 감사 스크립트 `scripts/n150/valkey-state-audit.sh`와 같은 Lua)를 읽는다.
+  비밀번호는 컨테이너 env `VALKEYCLI_AUTH`를 valkey-cli가 읽는다. 메모리 0.5 주의·0.8 위험, maxmemory 0이면 주의, orphan > 0 주의 — 둘 다
+  3회 연속일 때만(기존 `AlertBook` 연속 장치). 측정 실패(exec 오류·`timeout_seconds` 10초·응답 모양)는 "확인 불가"·기존 경보 유지.
+- 실측(로컬 valkey 9.0-alpine, 같은 argv): Lua가 current·previous·TTL 걸린 옛 세대를 빼고 TTL 없는 옛 세대만 센다, 빈 결과는 빈 줄 하나,
+  `-e` 없이는 NOAUTH·스크립트 오류에도 종료 0(`-e`면 1, 오류 문구는 stderr) — 출력 두 개를 fixture로 남겼다.
+- Prometheus·exporter는 쓰지 않았다(Valkey exporter 없음, 이 감시가 이미 호스트 로컬 점검을 Telegram으로 보낸다). 화면·Telegram은 규칙 목록을
+  그대로 그리므로 바뀐 것이 없다. 시험 `test_plane_watchdog_map_valkey.py`. 정본 `docs/plane-watchdog.md` §3.5.
+
 ## 2026-12-03 — CPU 비중: 공용 daemon·webserver 2048, weather code-server 기본 비중, 5분 특보 슬롯 예약
 
 - 실측(읽기 전용, odroid): CPU 96.5%·load 15. 5분 특보 지연은 daemon tick이 아니라 큐 대기였다(tick 약 1초, 생성→시작

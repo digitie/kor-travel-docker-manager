@@ -37,6 +37,7 @@ healthcheck는 healthy였다(평소 fd 13~24개).
 | `io_pressure` | PSI `io full avg300`이 `for_evaluations`회 연속 임계 이상 | `/proc/pressure/io`(없으면 "확인 불가") |
 | `dagster_fd_usage` | Dagster 컨테이너 안 **프로세스별** 열린 fd / 그 pid의 nofile soft 한도의 최댓값 | `/proc/<pid>/fd`·`limits`(호스트 PID는 `docker top`) |
 | `dagster_role_connections` | 공용 Dagster role의 client 연결 수 / 그 role의 `CONNECTION LIMIT`이 최근 `for_evaluations`회 연속 임계 이상(§3.3) | `pg_stat_activity`·`pg_roles`(storage DB owner) |
+| `map_valkey_state` | Map Valkey의 used_memory / maxmemory, orphan 상태 키 수 — 주의는 `for_evaluations`회 연속, 메모리 위험은 바로(§3.5) | `docker exec <map-valkey> valkey-cli` `INFO memory`·읽기 전용 Lua(`EVAL_RO`) |
 | `prometheus_alerts` | 중앙 Prometheus에서 firing인 경보 규칙 하나마다(§3.4) | `127.0.0.1:<prometheus 포트>/api/v1/alerts` |
 | `prometheus_unreachable` | 위 경보 API를 연속 `unreachable_after_failures`회 읽지 못함 | 같은 요청 |
 
@@ -147,6 +148,42 @@ Alertmanager 없이 Prometheus 경보 규칙(지금은 weather 규칙 — [weath
   `prometheus_unreachable`(위험)을 낸다 — 그동안 규칙 경보는 보낼 수 없다는 뜻이다. 다시 읽히면 풀린다. 실패 횟수는 메모리에만
   있으므로 한도 밑의 실패는 `prometheus_unreachable`도 "관측됨"으로 치지 않는다(Manager 재시작 직후 첫 실패가 이미 알린 경보를
   거짓으로 해소하지 않게). 이 규칙의 예상 밖 예외는 이 규칙의 "확인 불가"로 끝나고 같은 평가의 다른 점검을 멈추지 않는다.
+
+### 3.5 Map Valkey 메모리·orphan 상태 키(`map_valkey_state`)
+
+Map은 weather·transport 현재·예보 상태를 전용 Valkey(registry role `map-valkey`, 오늘 n150 `kor-travel-map-valkey`, ADR-59)에 둔다.
+`maxmemory 1gb` + `noeviction`이라 차면 지우지 않고 **쓰기를 거절**한다 — Map 적재가 실패한다. 상태 키는
+`ktm:state:v{N}:{dataset}:{세대}:{meta|items|ids|geo|lookup|members}`와 `…:{dataset}:current|previous|recent_counts|lock`이고 세대 id는
+`YYYYMMDDTHHMMSSZ-<8 hex>`다. 불변식(Map `docs/architecture/weather-transport-valkey-state.md` D3 6·7): TTL이 없는(-1) 세대 키는 그
+dataset의 `current`(또는 `previous`) 세대여야 한다. 아니면 **orphan** — 영영 만료되지 않는다. 2026-12 prod에서 `transport.fuel_stations`
+orphan 16키(약 7 MB)가 나왔다(원인 수정과 적재마다 orphan sweep은 Map PR #1618). 오늘 n150 약 84 MB / 1 GB, 약 115키.
+
+- **어디서**: registry가 role `map-valkey` 컨테이너를 이 호스트에 두는 Manager만 본다(`container_hosts` — 그 컨테이너를 `services`로
+  가진 target의 호스트). 다른 호스트는 "해당 없음". 같은 호스트에 둘 이상이면 측정 실패다. registry를 못 읽어도 측정 실패다(해당 없음으로
+  숨기지 않는다).
+- **측정**: 평가마다 `docker exec <컨테이너> valkey-cli -e -h 127.0.0.1 -p 12704 --no-auth-warning …` 두 번 — `INFO memory`와
+  `EVAL_RO <감사 Lua> 0`. 비밀번호는 컨테이너 env `VALKEYCLI_AUTH`를 valkey-cli가 스스로 읽는다(Manager는 읽지 않고 argv에도 없다). `-e`가
+  없으면 valkey-cli는 오류 응답(NOAUTH·LOADING·스크립트 오류)에도 0으로 끝난다(2026-12-04 valkey 9.0 실측 — healthcheck 주석과 같다).
+  둘 다 읽기만 한다. 포트 12704는 compose `--port`·`x-map-valkey-url`과 같은지 시험이 본다.
+- **감사 Lua**(`plane_watchdog_probe.VALKEY_STATE_AUDIT_LUA`): `SCAN MATCH ktm:state:v* COUNT 500`으로 keyspace를 돌며 세대 키를
+  `ktm:state:v{N}:{dataset}`별로 세고, `current`·`previous`가 아니면서 `TTL = -1`인 것을 orphan으로 센다. 결과는 dataset마다 (prefix, 키 수,
+  orphan 수)의 평평한 목록이다. 쓰는 명령은 `SCAN`·`GET`·`TTL`뿐이고 `EVAL_RO`가 쓰기를 거절한다. **Map의 읽기 전용 감사 스크립트
+  `scripts/n150/valkey-state-audit.sh`의 Lua와 같아야 한다** — 한쪽을 고치면 다른 쪽도 고친다. 스크립트가 도는 동안 Valkey는 다른 명령을
+  받지 않지만, keyspace가 Map 상태 키뿐이고(약 115키) 한 번에 끝난다.
+- **판정**: 메모리 비율(`used_memory / maxmemory`) ≥ `warning_ratio` 주의, ≥ `critical_ratio` 위험(대상 `memory`). `maxmemory`가 0이면
+  (한도 없음 — compose 정의와 어긋남, 결국 컨테이너 `mem_limit` OOM) 비율 대신 그 자체를 주의로 낸다. 전체 시스템 메모리를 분모로 쓰지
+  않는다 — 컨테이너 한도와 무관한 값이라 판정이 틀어진다. orphan 합계 > 0이면 주의(대상 `orphans`, 제목에 dataset별 수, evidence에 전부).
+- **연속 조건**: 주의(메모리 ≥ `warning_ratio`, orphan)는 `for_evaluations`회 연속 관측돼야 울린다(경보 장부의 연속 횟수 — `io_pressure`와 같은
+  장치). **메모리 위험(≥ `critical_ratio`)은 `critical_for_evaluations`회(기본 1 — 바로)** 울린다(소유자 결정 2026-12-04 — noeviction 쓰기 거절이
+  가까워 몇 분을 기다리지 않는다). 장부는 `규칙:심각도` 키(`map_valkey_state:critical`)가 있으면 규칙 값보다 그것을 쓴다. 주의로 울리던 경보가
+  위험으로 오르면 기존 승격(`escalated`)이다. orphan 경보는 dataset별로 나누지 않고 하나(대상 `orphans`)다(소유자 결정). orphan은
+  Map 적재 job이 다음 실행에서 치우므로 비정상 종료 직후 잠깐 보이는 것은 정상이다. 연속으로 남는다는 것은 그 dataset의 sweep이 돌지 않는다는
+  뜻이다(job 정지·은퇴한 dataset) — 사람이 Map 감사 스크립트로 확인한다.
+  다음 관측에서 조건이 사라지면 풀린다.
+- **측정 실패**: docker exec 오류·`timeout_seconds` 초과(두 exec 각각)·응답 모양이 다름(오류 문구, 잘린 목록, prefix 모양, orphan > 키 수)은
+  이 규칙만 "확인 불가"이고 기존 경보는 그대로다. 예상 밖 예외도 이 규칙에 가둔다.
+- **Prometheus·exporter를 쓰지 않은 이유**: Valkey exporter가 없고, 이 감시가 이미 호스트 로컬 점검을 평가하고 Telegram으로 보낸다.
+  exporter·scrape·경보 규칙을 새로 두면 컨테이너와 비밀번호 전달 경로가 하나 더 생긴다.
 
 ## 4. storage 질의(읽기 전용)
 
@@ -270,7 +307,11 @@ PinVi launch 연속 실패(11-13 19:57 발화), PinVi sensor tick 연속 실패(
 40개(11-24 01:21~07:26Z, 실물 간격)에 시나리오 태그를 덧씌워 재생한다(#283 태그는 추출 시점 배포 전): 한 번 튄 delayed 무시 → delayed
 2회 주의 → stale 1회는 아직 주의 → 태그 없는 FAILURE 건너뜀 → stale 2회 위험 → 태그 없는 SUCCESS로 해소, n150 해당 없음.
 공용 role 연결 수 규칙은 n150·odroid instance 모양(자리 97)의 합성 관측열로 연속 조건·주의 → 위험 상승·연속 해소·주의선 근처 깜빡임
-없음·측정 실패와 재시작 뒤 거짓 해소 없음·storage 실패 시 질의 생략·한도 0·지표를 본다. 화면은 `frontend/e2e/plane-alerts.spec.ts`.
+없음·측정 실패와 재시작 뒤 거짓 해소 없음·storage 실패 시 질의 생략·한도 0·지표를 본다. Map Valkey 규칙은
+`backend/tests/test_plane_watchdog_map_valkey.py`가 valkey 9.0-alpine에서 받은 실물 출력(`map_valkey_info_memory.txt`·
+`map_valkey_state_audit.txt`)의 해석, docker exec argv(비밀번호 없음)·실패 종류, 임계·maxmemory 0, 연속 조건(잠깐 보인 orphan은 울리지
+않음)·측정 실패 시 경보 유지·해당 없음·registry 호스트 판정을 본다. 화면은 `frontend/e2e/plane-alerts.spec.ts`(점검 항목은 규칙 목록에서
+그대로 그리므로 새 규칙에 화면 변경이 없다).
 
 ## 9. code-server 자동 재시작(소유자 승인 2026-11-24 — 제한적)
 

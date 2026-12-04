@@ -1,3 +1,11 @@
+## 2026-12-04 — Map Valkey 상태 감시(`map_valkey_state`)
+
+- [x] plane watchdog 규칙: Map Valkey used_memory/maxmemory(0.5 주의·0.8 위험, maxmemory 0 주의)와 orphan 상태 키(> 0 주의), 3회 연속 —
+  registry role `map-valkey` 호스트에서만, `docker exec … valkey-cli -e` 읽기 두 번. 소스·단위 시험·[§3.5](plane-watchdog.md).
+- [ ] **n150 반영**: 이 PR 머지본 Manager를 n150에 다시 설치(backend 재시작). 첫 평가에서 화면 "수집 경보" 점검 항목
+  "Map Valkey 메모리·orphan 상태 키"가 약 84 MB/1024 MB·orphan 0으로 보이는지(Map #1618 sweep 배포 뒤). odroid는 "해당 없음".
+- [ ] Map 감사 스크립트 `scripts/n150/valkey-state-audit.sh`가 머지되면 그 Lua와 `VALKEY_STATE_AUDIT_LUA`가 같은지 대조.
+
 ## 2026-12-03 — weather 경보 평가·발송 공백 닫기(ADR-70)
 
 - [x] 중앙 Prometheus가 weather API(odroid `12201`, bearer secret `kor-travel-weather-metrics-token`)·code-server(job
