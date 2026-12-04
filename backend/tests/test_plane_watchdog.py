@@ -450,6 +450,14 @@ class FakeProbes:
         # 중앙 Prometheus 경보(ADR-70). None이면 "이 호스트에 Prometheus 없음".
         self.prometheus_value: list[dict[str, Any]] | None = None
         self.prometheus_error: str | None = None
+        # Map Valkey(`map_valkey_state`). None이면 "이 호스트에 Map Valkey 없음".
+        self.valkey_value: pr.MapValkeyState | None = None
+        self.valkey_error: str | None = None
+
+    def map_valkey_state(self):
+        if self.valkey_error:
+            raise pr.ProbeError(self.valkey_error)
+        return self.valkey_value
 
     def host(self) -> str:
         return "test-host"

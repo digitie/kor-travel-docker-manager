@@ -132,6 +132,24 @@ rules:
     critical_ratio: 0.95
     for_evaluations: 3
 
+  # Map Valkey(registry role `map-valkey`, 오늘 n150 `kor-travel-map-valkey`)의 메모리와 orphan 상태 키. registry가 그 컨테이너를
+  # 이 호스트에 두지 않으면 "해당 없음"이다. 평가마다 `docker exec … valkey-cli` 읽기 두 번(`INFO memory`, 읽기 전용 Lua `EVAL_RO`).
+  # 메모리: used_memory / maxmemory(compose 1gb, noeviction — 넘치면 쓰기가 실패한다). maxmemory가 0이면 그 자체가 주의다.
+  # orphan: current·previous 세대가 아니고 TTL이 없는 세대 키(영영 만료되지 않는다). Map 적재 job이 실행마다 치우므로 잠깐은
+  # 정상이고, for_evaluations회 연속 남아 있을 때만 주의다. 메모리 주의(≥ warning_ratio)도 연속 조건(평가 120초 × 3 — 약 4~6분), 메모리 위험(≥ critical_ratio)은 즉시다.
+  # 측정 실패(docker exec 오류·timeout_seconds 초과·응답 모양)는 "확인 불가"이고 기존 경보는 그대로다.
+  # 2026-12 n150 실측 약 84 MB / 1 GB, 약 115키(설명: docs/plane-watchdog.md §3.5).
+  map_valkey_state:
+    enabled: true
+    warning_ratio: 0.5
+    critical_ratio: 0.8
+    # 주의(메모리 ≥ warning_ratio, orphan > 0)는 이만큼 연속 평가에서 보여야 낸다.
+    for_evaluations: 3
+    # 메모리 위험(≥ critical_ratio)은 연속을 기다리지 않는다(소유자 결정 2026-12-04 — noeviction 쓰기 거절이 가깝다).
+    critical_for_evaluations: 1
+    # docker exec 한 번(`INFO memory`·Lua 각각)의 상한(초).
+    timeout_seconds: 10
+
   # 중앙 Prometheus(`kor-travel-prometheus`)에서 firing인 경보 규칙을 옮긴다(ADR-70 — Alertmanager 없이 이 감시가 발송한다).
   # 지금 규칙은 weather 것뿐이다(`config/prometheus/rules/`). 중앙 Prometheus가 도는 호스트(registry 파생, 오늘 n150)에서만
   # 돌고, 다른 호스트는 "해당 없음"이다. 심각도는 규칙 소유자의 label `severity`: critical_severities에 있으면 위험(바로),
