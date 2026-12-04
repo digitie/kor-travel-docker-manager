@@ -6,6 +6,8 @@
   primitive와 같은 경로).
 - 호스트의 디스크(statvfs), IO 압력(PSI), Dagster 컨테이너 프로세스의 열린 fd 수와 nofile 한도
   (`/proc`, Manager는 root로 돈다)를 읽는다.
+- Map Valkey(registry role `map-valkey`)의 메모리(`INFO memory`)와 상태 키 orphan 수(읽기 전용 Lua `EVAL_RO`)를
+  `docker exec … valkey-cli`로 읽는다(비밀번호는 컨테이너 env — Manager가 읽지 않는다).
 
 질의는 모두 Dagster 인덱스를 탄다(2026-11-24 두 호스트 실측, `docs/plane-watchdog.md`):
 instigator별 마지막 tick은 `idx_tick_selector_timestamp` 역방향 1행, 종료 run 증분은
@@ -950,10 +952,152 @@ def read_dagster_fds(
     return observations, unreadable
 
 
+# ---------------------------------------------------------------------------
+# Map Valkey 상태(`map_valkey_state`) — `docker exec … valkey-cli` 읽기 두 번
+# ---------------------------------------------------------------------------
+
+#: registry role. 이 role의 컨테이너를 registry가 이 호스트에 두지 않으면 규칙은 "해당 없음"이다.
+MAP_VALKEY_ROLE = "map-valkey"
+#: 컨테이너 안 loopback 포트. 정본은 `docker-compose.yml` `kor-travel-map-valkey`의 `--port`(와 `x-map-valkey-url`)다 —
+#: `test_plane_watchdog_map_valkey.py`가 둘이 같은지 본다.
+MAP_VALKEY_PORT = 12704
+
+#: `ktm:state:v{N}:{dataset}`마다 (prefix, 세대 키 수, orphan 키 수)를 평평한 목록으로 돌려주는 읽기 전용 Lua.
+#: orphan = 세대 키(`…:{dataset}:{YYYYMMDDTHHMMSSZ-<8 hex>}:{meta|items|…}`) 가운데 그 dataset의 `current`·`previous` 세대가
+#: 아니면서 TTL이 없는(-1) 것 — 영영 만료되지 않는다.
+#: **Map의 감사 Lua와 같아야 한다**: kor-travel-map `scripts/n150/valkey-state-audit.sh`(불변식은 Map
+#: `docs/architecture/weather-transport-valkey-state.md` D3 6·7). 한쪽을 고치면 다른 쪽도 고친다. valkey 9.0에서 검증했다.
+#: SCAN은 스크립트 안에서 keyspace 전체(오늘 n150 약 115키)를 돈다 — 그동안 서버는 다른 명령을 받지 않는다.
+VALKEY_STATE_AUDIT_LUA = """\
+local out = {}
+local seen = {}
+local cursor = '0'
+repeat
+  local page = redis.call('SCAN', cursor, 'MATCH', 'ktm:state:v*', 'COUNT', 500)
+  cursor = page[1]
+  for _, key in ipairs(page[2]) do
+    local prefix, gen = string.match(key, '^(ktm:state:v%d+:[^:]+):(%d%d%d%d%d%d%d%dT%d%d%d%d%d%dZ%-%x%x%x%x%x%x%x%x):%a+$')
+    if prefix then
+      local entry = seen[prefix]
+      if not entry then
+        entry = {current = redis.call('GET', prefix .. ':current') or '', previous = redis.call('GET', prefix .. ':previous') or '', keys = 0, orphans = 0}
+        seen[prefix] = entry
+        table.insert(out, prefix)
+      end
+      entry.keys = entry.keys + 1
+      if gen ~= entry.current and gen ~= entry.previous and redis.call('TTL', key) == -1 then
+        entry.orphans = entry.orphans + 1
+      end
+    end
+  end
+until cursor == '0'
+local reply = {}
+for _, prefix in ipairs(out) do
+  table.insert(reply, prefix)
+  table.insert(reply, seen[prefix].keys)
+  table.insert(reply, seen[prefix].orphans)
+end
+return reply
+"""
+
+_STATE_PREFIX = re.compile(r"^ktm:state:v\d+:[^:\s]+$")
+
+
+@dataclass(frozen=True)
+class ValkeyStateDataset:
+    prefix: str  # `ktm:state:v{N}:{dataset}`
+    keys: int  # 세대 키 수
+    orphans: int  # current·previous가 아니고 TTL이 없는 세대 키 수
+
+    @property
+    def dataset(self) -> str:
+        return self.prefix.split(":", 3)[3]
+
+
+@dataclass(frozen=True)
+class MapValkeyState:
+    container: str
+    used_memory: int
+    maxmemory: int  # 0이면 한도 없음
+    maxmemory_policy: str
+    datasets: tuple[ValkeyStateDataset, ...]
+
+    @property
+    def ratio(self) -> float | None:
+        return None if self.maxmemory <= 0 else self.used_memory / self.maxmemory
+
+    @property
+    def orphans(self) -> int:
+        return sum(item.orphans for item in self.datasets)
+
+
+def parse_info_memory(text: str) -> tuple[int, int, str]:
+    """`INFO memory`(`key:value` 줄, CRLF도 받는다)에서 (used_memory, maxmemory, maxmemory_policy)."""
+
+    fields: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.strip().partition(":")
+        if sep and not key.startswith("#"):
+            fields[key] = value.strip()
+    try:
+        used, limit = int(fields["used_memory"]), int(fields["maxmemory"])
+    except (KeyError, ValueError) as exc:
+        raise ProbeError("Map Valkey INFO memory 응답에 used_memory·maxmemory가 없습니다") from exc
+    if used < 0 or limit < 0:
+        raise ProbeError("Map Valkey INFO memory 값이 음수입니다")
+    return used, limit, fields.get("maxmemory_policy", "")
+
+
+def parse_state_audit(text: str) -> list[ValkeyStateDataset]:
+    """감사 Lua의 raw 출력(줄마다 prefix·키 수·orphan 수 반복; 빈 결과는 빈 줄 하나)을 읽는다. 모양이 다르면 ProbeError."""
+
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) % 3:
+        raise ProbeError(f"Map Valkey 상태 감사 응답 모양이 다릅니다({len(lines)}줄)")
+    datasets: list[ValkeyStateDataset] = []
+    for index in range(0, len(lines), 3):
+        prefix, keys, orphans = lines[index:index + 3]
+        if not _STATE_PREFIX.match(prefix) or not keys.isdigit() or not orphans.isdigit() or int(orphans) > int(keys):
+            raise ProbeError("Map Valkey 상태 감사 응답 모양이 다릅니다")
+        datasets.append(ValkeyStateDataset(prefix, int(keys), int(orphans)))
+    return datasets
+
+
+def _valkey_cli(container: str, arguments: list[str], timeout_seconds: float, runner: Runner) -> str:
+    """컨테이너 안 `valkey-cli`(비밀번호는 컨테이너 env `VALKEYCLI_AUTH` — argv에 두지 않는다). `-e`: 오류 응답이면 0이 아니다."""
+
+    argv = ["docker", "exec", container, "valkey-cli", "-e", "-h", "127.0.0.1", "-p", str(MAP_VALKEY_PORT),
+            "--no-auth-warning", *arguments]
+    try:
+        completed = runner(argv, capture_output=True, text=True, check=False, timeout=timeout_seconds, cwd="/")
+    except subprocess.TimeoutExpired as exc:
+        raise ProbeError(f"Map Valkey {arguments[0]}가 {timeout_seconds:g}초 안에 끝나지 않았습니다") from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ProbeError(f"docker exec를 실행할 수 없습니다: {type(exc).__name__}") from exc
+    if completed.returncode != 0:
+        reason = " ".join(((completed.stderr or "") + " " + (completed.stdout or "")).split())[:200]
+        raise ProbeError(f"Map Valkey {arguments[0]} 실패(exit {completed.returncode}): {reason or '출력 없음'}")
+    return completed.stdout or ""
+
+
+def read_map_valkey_state(container: str, timeout_seconds: float, runner: Runner = subprocess.run) -> MapValkeyState:
+    """`INFO memory`와 감사 Lua(`EVAL_RO`) — 둘 다 읽기만 한다. 어느 하나라도 실패하면 ProbeError."""
+
+    used, limit, policy = parse_info_memory(_valkey_cli(container, ["INFO", "memory"], timeout_seconds, runner))
+    datasets = parse_state_audit(_valkey_cli(container, ["EVAL_RO", VALKEY_STATE_AUDIT_LUA, "0"],
+                                             timeout_seconds, runner))
+    return MapValkeyState(container, used, limit, policy, tuple(datasets))
+
+
 __all__ = [
     "ContainerFds",
     "DiskObservation",
     "Instigator",
+    "MAP_VALKEY_PORT",
+    "MAP_VALKEY_ROLE",
+    "MapValkeyState",
+    "VALKEY_STATE_AUDIT_LUA",
+    "ValkeyStateDataset",
     "ProbeError",
     "PrometheusAlerts",
     "PsqlSession",
@@ -972,6 +1116,9 @@ __all__ = [
     "read_disks",
     "read_io_pressure",
     "parse_go_duration",
+    "parse_info_memory",
+    "parse_state_audit",
+    "read_map_valkey_state",
     "read_prometheus_alerts",
     "run_from_row",
     "storage_target",

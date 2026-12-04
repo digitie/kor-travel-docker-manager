@@ -275,6 +275,7 @@ def test_watchdog_routes_alerts_to_telegram_and_lists_it(config, monkeypatch):
         def dagster_fds(self): return [], []
         def role_connections(self): return pr.RoleConnections("kor_travel_dagster_shared_app", 13, 60, 36, 100, 3)
         def prometheus_alerts(self): return None
+        def map_valkey_state(self): return None
         def capture(self, location, context): return None
         def capture_fds(self, container, context): return None
 
