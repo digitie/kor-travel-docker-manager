@@ -242,7 +242,9 @@ Dagster 스토리지 `dagster_shared`)는 **Manager 쪽 정의가 있다** — d
 백업 role `dagster_shared`, target `dagster`. n150에 생기는 것은 그 release를 설치한 뒤 창에서
 `ensure dagster`를 돌렸을 때다(두 one-shot은 init step이라 어느 하나라도 실패하면 ensure가 실패한다).
 2단계 검증의 백업은 crontab 줄이 부르는 **그 경로**(설치본 `/opt/kor-travel-docker-manager/scripts/
-run-standalone-backup.sh dagster_shared 7`)를 cron 계정으로 돌린다. 3단계(공용 daemon·webserver·gateway,
+run-standalone-backup.sh dagster_shared 7`)를 cron 계정으로 돌린다. n150 운영 주기는 매일 **01:32 KST(16:32 UTC)**다.
+12:40 KST의 백업은 공용 PostgreSQL을 쓰는 Map 공간 조회와 경합해 503을 일으켰다(2026-12-05).
+주유소 00:35 배치와 다른 DB dump 시간을 피해 배치하며, 보존 개수 7은 유지한다. 3단계(공용 daemon·webserver·gateway,
 target별 합류 스위치)도 **Manager 쪽 정의가 있다**(ADR-54) — 모든 target이 `own`이라 plane은 빈
 workspace로 돌고, 어느 프로젝트도 아직 합류하지 않았다. 4단계(프로젝트별 webserver/daemon 철거)는
 계획이다. 다른 프로젝트가 5단계를 먼저 밟는 절차는
