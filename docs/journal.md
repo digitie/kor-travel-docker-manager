@@ -1,7 +1,7 @@
 ## 2026-12-11 — odroid 공용 PG WAL: `max_wal_size` 8GB·`wal_compression` lz4(ADR-71)
 
 - 실측(읽기 전용, odroid, 통계 초기화 11-17 뒤 약 24일): WAL 2,296 GiB(하루 약 95 GiB), checkpoint 2,688번 중 1,070번(40%)이
-  requested, FPI 4.03억 건, `pg_wal` 624 MB, `/mnt/media` 186 GB 여유. `wal_compression`은 `default`(off) — ADR-58 결정 8 ⅰ의
+  requested(누적 — PG 로그로 최근 3일은 약 20%, 11월 말~12월 초는 날마다 40~55%; 기준선은 적용 직전 며칠), FPI 4.03억 건, `pg_wal` 624 MB, `/mnt/media` 186 GB 여유. `wal_compression`은 `default`(off) — ADR-58 결정 8 ⅰ의
   `zstd`는 호스트 compose에 들어간 적이 없다. 이미지 PG 18.6(PGDG)은 `--with-lz4`·`liblz4` 링크 확인.
 - 결정: `max_wal_size=8GB`(강제 문턱 약 1.05 → 4.2 GiB), `wal_compression=lz4`(FPI만, zstd보다 CPU가 싸다). `checkpoint_completion_target`
   (0.9 기본)·`min_wal_size`(80MB)·`checkpoint_timeout`(900)은 그대로 — 과튜닝 회피. 정본 기록 ADR-71, 절차 onboarding §15.
