@@ -47,8 +47,23 @@
   overcommit이다. PG 쪽 튜닝으로 풀 문제가 아니다.
 
 **호스트 compose 쪽 확인 거리(Codex·소유자, 이 저장소 밖).** ADR-58 결정 8 ⅳ는 "`mem_limit`가 있으면 `memswap_limit == mem_limit`"인데
-weather code-server(2.5g / 5g)와 geo API(1.5g / 3g)가 다르다 — swap이 상한 밖으로 새는 자리다. 맞추면 swap 대신 OOM kill이 되므로
-(weather code-server는 run worker가 같은 컨테이너다) 값과 함께 소유자가 정한다. `.env.example`의 odroid 예시 `KTDM_PG_MEM_LIMIT=4g`와 달리
+다음은 memswap이 mem_limit의 2배다 — swap이 상한 밖으로 새는 자리다.
+
+| 컨테이너 | mem_limit / memswap |
+| --- | --- |
+| weather code-server | 2.5g / 5g |
+| geo API | 1.5g / 3g |
+| geo UI | 512m / 1g |
+| rustfs | 512m / 1g |
+| cAdvisor | 256m / 512m |
+| node-exporter | 128m / 256m |
+| `buildx_buildkit_codex-transport104-bounded0` | 1.5g / 3g |
+| `buildx_buildkit_harvey-tr-m4b-20261113-809aedb00` | 2g / 3g |
+
+끝의 두 buildx builder는 **빌드가 끝난 뒤 남아 돌고 있는** 컨테이너다(사용 11~45 MiB). 상한만큼 잡지는 않지만 지워도 되는지 만든 쪽(Codex·
+transport 빌드)에 확인한다 — 운영 박스는 빌드하지 않는다는 ADR-67과도 어긋난다. 맞추면 swap 대신 OOM kill이 되므로
+(weather code-server는 run worker가 같은 컨테이너다) weather code-server·geo API는 값과 함께 소유자가 정한다. 작은 넷(geo UI·rustfs·
+cAdvisor·node-exporter)은 사용량이 상한보다 훨씬 작아 맞춰도 위험이 낮다. `.env.example`의 odroid 예시 `KTDM_PG_MEM_LIMIT=4g`와 달리
 실제는 3g다(호스트 compose 리터럴).
 
 ## 다. Python을 띄우는 상태 점검

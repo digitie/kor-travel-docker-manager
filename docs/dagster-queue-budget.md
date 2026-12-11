@@ -112,11 +112,39 @@ StartRun 예산(proxy 300 < daemon 360 < 시작 감시 600)과 재제출 횟수�
 `dagster_instance_config`에 넣어 세 키가 schema를 통과함을 확인했다(로컬 `python:3.12-slim` + `dagster==1.13.24`).
 
 **기대·확인.** 기대: 둘 이상 꺼낸 확인에서 둘째 run의 대기가 StartRun 한 번(p50 25초)만큼, 모든 run의 대기가 평균 7.5초 준다. 자리가
-없어서 기다린 시간은 줄지 않는다. 적용 뒤 48시간 같은 질의로 큐 대기 p50·launch p50과 연속 `PIPELINE_STARTING` 간격 10초 미만의 비율,
-호스트 load·daemon heartbeat(`liveness-check`) 실패 수를 비교한다. 나빠지면 `dequeue_use_threads`만 false로 되돌린다.
+없어서 기다린 시간은 줄지 않는다. 적용 뒤 48시간, 적용 전 같은 길이 구간과 같은 질의로 비교한다.
 
-**적용.** 기본 `config/dagster-shared/dagster.yaml`이 바뀌어 instance digest(`docker-compose.yml` anchor·`test_host_workspaces.py`
-원문 sha256)가 바뀐다 — n150·odroid 두 호스트 모두 `dagster-instance-config prepare` 뒤 공용 daemon·webserver·code-server 재생성
-(`docs/prod-deployment.md` §8.2 `dagster-plane converge`). odroid의 daemon·webserver는 Manager 렌더 파일
-(`/var/lib/kor-travel-docker-manager/dagster-instance/<digest>.yaml`)을 마운트한다. 2026-12-11 odroid의 마운트 파일은 아직 `highway`
-run group과 weather `external_weather` 2를 담은 옛 렌더다 — 이 변경과 함께 최신 main으로 수렴한다.
+- 큐 대기 p50·p90, launch p50, StartRun(STARTING → "Started process") p50·p90.
+- 한 번의 확인에서 run을 둘 이상 꺼낸 횟수 — 연속 `PIPELINE_STARTING` 간격 2초 미만 묶음 수(전에는 10초 미만이 0건이었다). daemon 로그의
+  "Launched N runs."에서 N ≥ 2인 줄 수로도 센다.
+- **중복 기동 신호**: StartRun 재제출 수(daemon 로그 `DagsterUserCodeUnreachableError`·"Retrying"과 run의 같은 STARTING 반복), code-server
+  로그의 "unexpectedly exited with code 0"와 "Ignoring a duplicate run" 실패 수, transport `CollectionLeaseLost` 수. 이 경로는 StartRun
+  예산이 막는 것이 전제다 — thread 2개가 같은 weather code-server에 StartRun을 동시에 보내면 그 code-server의 자식 spawn이 겹쳐 StartRun이
+  길어질 수 있다. 같은 location에 2초 안에 STARTING이 둘인 경우의 StartRun 시간을 따로 본다.
+- 호스트 load, daemon heartbeat(`liveness-check`) 실패 수.
+
+**되돌림.** 위 중복 기동 신호가 하나라도 늘거나 StartRun p90이 나빠지면 `dequeue_use_threads: false`와 `dequeue_num_workers` 줄 삭제,
+`dequeue_interval_seconds: 30`으로 **셋 다** 되돌린다(이 절 이전 상태). 되돌림도 digest가 바뀌므로 같은 적용 절차다.
+
+**적용 — 선행 조건(게이트).** 이 PR의 렌더는 main의 최신 기본 YAML 위에 있다. 그래서 수렴하면 이 PR의 세 키만 바뀌는 것이 아니다. 같은
+수렴에 이미 main에 있는 다음 두 가지가 함께 따라온다.
+
+- **transport `run_group=highway` 상한 제거와 plane watchdog의 `realtime_collection_job` 전환**(#682). 2026-12-11 odroid는 아직 transport
+  `b027d4aa`를 돌리고, 거기서는 `highway_collection_job`·`highway_retention_job`이 `run_group=highway`를 단다. 그 상태로 수렴하면 두 job이
+  상한 1 없이 겹쳐 돈다. 그러므로 **odroid 수렴은 transport #366·#367이 odroid에 배포된 뒤에만** 한다. n150도 그 transport보다 옛 것을
+  돌리면 같은 조건이다.
+- Map 운영 경고 logger 셋(`kortravelmap.client` 등, 2026-12-04). n150에만 의미가 있고 odroid에서는 무해하다.
+
+**적용 — 절차(소유자·Codex).**
+
+1. `ktdctl dagster-instance-config prepare` 뒤 `show --json`으로 새 파일을 확인하고, `dagster-plane converge --dry-run`이 보여 주는
+   **현재 마운트 파일 대비 diff를 검토**한다. odroid 2026-12-11 기준 예상 diff는 `highway` 상한 3줄 삭제, `run_queue` 세 키, logger 3개뿐이다.
+   odroid의 weather location 4·`external_weather` 2·batch 3은 `hosts.odroid` override가 그대로 유지한다.
+2. `dagster-plane converge --confirm`. 다시 만드는 것은 **daemon·webserver 둘**이다. queue 설정은 daemon만 읽는다. code-server는 다시
+   만들 필요가 없다(`docs/prod-deployment.md` §8.2).
+3. **odroid의 두 번째 정본.** 호스트 compose(`/opt/kor-travel-odroid/compose.yml`)도 daemon·webserver를 정의한다. 거기서는 **호스트 파일**
+   `/opt/kor-travel-odroid/config/dagster-shared/dagster.yaml`을 마운트한다(`docs/cpu-weights.md` §4-3). 2026-12-11 그 파일은
+   `dequeue_interval_seconds: 30`, `max_user_code_failure_retries: 3`, `highway` 상한을 담은 옛 내용이다. 지금 컨테이너는 Manager 렌더를
+   붙이고 있지만, 호스트 compose 전체 `up -d`가 한 번 돌면 이 옛 파일로 되돌아간다. 그래서 2번 뒤에 그 파일을 Manager가 렌더한 새 파일과
+   같은 내용으로 바꾼다(사본을 남기고, tag 상한 목록과 `run_queue`를 대조한다). 같은 transport 게이트를 따른다.
+4. 공용 PG WAL 변경(#683, PG 재생성)과 **같은 창에 넣지 않는다.** 두 효과를 따로 재고 따로 되돌리기 위해서다.

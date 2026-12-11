@@ -144,7 +144,7 @@ concurrency:
 # code-server가 재시작하는 동안 꺼낸 run을 실패로 만들지 않는다 — 공용 daemon 하나가
 # 여러 location을 보므로 한 location의 재시작이 흔하다.
 run_queue:
-  # 큐 확인 주기. 2026-10 CPU 절감으로 30초였다가 2026-12-11 15초로 되돌렸다 — 한 번의 확인은 run 표 조회 몇 개뿐이고,
+  # 큐 확인 주기. Dagster 기본 5초를 2026-10 CPU 절감으로 30초로 늘렸고, 2026-12-11 15초로 줄였다 — 한 번의 확인은 run 표 조회 몇 개뿐이고,
   # odroid 48시간 실측에서 30초가 평균 15초를 대기에 더했다(`docs/dagster-queue-budget.md` 2026-12-11). scheduler·sensor 평가
   # 주기와는 무관하다.
   dequeue_interval_seconds: 15
