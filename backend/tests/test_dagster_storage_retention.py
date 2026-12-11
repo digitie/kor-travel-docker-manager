@@ -157,7 +157,7 @@ def test_dry_run_only_reads_and_reports_the_plan() -> None:
     assert runner.kinds().count("plan_runs") == 1
     plan_call = next(argv for argv, script in runner.calls if retention.PLAN_RUNS_SQL.strip() in script)
     assert {"success_days=30", "failure_days=90"} <= set(plan_call)
-    assert result["plan"]["runs"] == {**plan, "days": {"SUCCESS": 90, "FAILURE": 180, "CANCELED": 180}}
+    assert result["plan"]["runs"] == {**plan, "days": {"SUCCESS": 30, "FAILURE": 90, "CANCELED": 90}}
     assert result["plan"]["ticks"] == {
         "days": 14, "selectors": 2, "ticks": 9,
         "by_instigator_state": {"DECLARED_IN_CODE": {"selectors": 1, "ticks": 7}, "ABSENT": {"selectors": 1, "ticks": 2}},
@@ -389,7 +389,7 @@ def test_config_is_read_from_the_trusted_install_root(monkeypatch: pytest.Monkey
     monkeypatch.setattr(trusted_install, "running_from_trusted_install_root", lambda: True)
     monkeypatch.setattr(retention, "get_project_root", lambda: str(tmp_path / "venv/lib"))
     assert retention._install_root() == tmp_path
-    assert retention.load_policy().success_days == 90
+    assert retention.load_policy().success_days == 30
 
 
 def test_lock_lives_in_the_manager_lock_directory() -> None:
