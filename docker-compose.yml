@@ -2540,7 +2540,9 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 60s
+      # 300초: 재구축은 이 서비스를 `up --wait`한다 — 부하 속 냉기동 창(pinvi-api와 같은 하한,
+      # `backend/tests/test_rebuild_start_budget.py`). start_interval이 빨리 뜬 기동을 바로 healthy로 만든다.
+      start_period: 300s
       start_interval: 5s
   # PinVi ADR-069 — `pinvi.etl.definitions`를 실제로 import·실행하는 유일한
   # 프로세스. webserver/daemon은 이 컨테이너에 gRPC로만 접속하고(`workspace.yaml`)
