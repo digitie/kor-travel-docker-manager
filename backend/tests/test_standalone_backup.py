@@ -729,6 +729,8 @@ def test_required_space_is_twice_the_dump_plus_the_reserve() -> None:
 _RESERVE_CASES = pytest.mark.parametrize(
     ("max_wal_bytes", "reserve"),
     [
+        # odroid 공용 instance(2026-12-11 ADR-71, 8GB): 예약분 9 GiB — 고정 하한의 4.5배다.
+        pytest.param(8 * 1024**3, 9 * 1024**3, id="max_wal_size-8GB"),
         # D4 튜닝 뒤 공용 instance(2GB): 고정 2 GiB는 WAL 상한보다 작다.
         pytest.param(2 * 1024**3, 3 * 1024**3, id="max_wal_size-2GB"),
         # D4 이전 공용 instance(1GB): 하한과 같다.

@@ -15,6 +15,18 @@
   geo API·transport backend(30초, 이미지에 curl 있음)는 각 저장소 몫으로 넘긴다. `docs/reports/2026-12-11-odroid-memory-probe-audit.md`.
 - 관측 당시 odroid load average 356~368(4코어)·sy 54~62% — 원인은 이 작업 범위 밖, 운영 확인 필요.
 
+## 2026-12-11 — odroid 공용 PG WAL: `max_wal_size` 8GB·`wal_compression` lz4(ADR-71)
+
+- 실측(읽기 전용, odroid, 통계 초기화 11-17 뒤 약 24일): WAL 2,296 GiB(하루 약 95 GiB), checkpoint 2,688번 중 1,070번(40%)이
+  requested(누적 — PG 로그로 최근 3일은 약 20%, 11월 말~12월 초는 날마다 40~55%; 기준선은 적용 직전 며칠), FPI 4.03억 건, `pg_wal` 624 MB, `/mnt/media` 186 GB 여유. `wal_compression`은 `default`(off) — ADR-58 결정 8 ⅰ의
+  `zstd`는 호스트 compose에 들어간 적이 없다. 이미지 PG 18.6(PGDG)은 `--with-lz4`·`liblz4` 링크 확인.
+- 결정: `max_wal_size=8GB`(강제 문턱 약 1.05 → 4.2 GiB), `wal_compression=lz4`(FPI만, zstd보다 CPU가 싸다). `checkpoint_completion_target`
+  (0.9 기본)·`min_wal_size`(80MB)·`checkpoint_timeout`(900)은 그대로 — 과튜닝 회피. 정본 기록 ADR-71, 절차 onboarding §15.
+- 저장소 변경은 기록·`.env.example` odroid 예시·백업 예약분 8GB 경우의 테스트(예약분 9 GiB)뿐이다. odroid PG는 저장소 밖 호스트
+  compose(`/opt/kor-travel-odroid/compose.yml`)라 Manager compose 기본값(n150)은 바꾸지 않았다. 운영에는 아무것도 바꾸지 않았다.
+- 적용은 Codex(소유자 승인 창): 호스트 compose 두 자리 → `CHECKPOINT` → `up -d --no-deps kor-travel-shared-postgres`(전 tenant 약 30초
+  순단). 같은 창에 §13·§14의 odroid 몫을 함께 넣으면 재생성이 한 번이다.
+
 ## 2026-12-04 — 공용 Dagster에 Map 운영 경고 logger 셋 추가(T-DAGSTER-CLIENT-LOGGERS)
 
 - `python_logs.managed_python_loggers`에 `kortravelmap.client`·`kortravelmap.infra.lock_wait`·`kortravelmap.infra.valkey_state`
