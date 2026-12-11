@@ -1,3 +1,11 @@
+## 2026-12-12 — HTTP healthcheck curl exec·앱 컨테이너 init(H1 1단계, `claude/h1-http-probes`)
+
+- odroid 읽기 전용 `docker inspect`(23개): 점검마다 Python 분당 약 7.5회·Node 약 6.7회 spawn, 부하 때 probe timeout이 건강한 서비스를
+  unhealthy로 만든다. n150: map-api·concierge-api Python, map-ui Node, 좀비 map-api 3·map-ui 6·pinvi-web 4·pinvi-api 1.
+- HTTP 전용 7개(geo-api·geo-ui·concierge-api·map-api·map-ui·pinvi-api·weather-api)를 같은 curl exec argv로, 그 서비스와 pinvi-web에
+  `init: true`. 판정·주기는 그대로(strict 2xx·redirect 비추종·1MiB·시간 상한). 상세·배포 순서는 `docs/health-cadence.md` 끝 절.
+- 2단계(code-server → Common heartbeat 파일)는 별도 PR(Common #111 의존).
+
 ## 2026-12-11 — 공용 Dagster 큐 확인 15초·launch thread 2 + odroid 메모리·상태 점검 감사
 
 - odroid 48시간 실측(run 1,698): 큐 대기 p50 133초·p90 2,091초, launch p50 56초, StartRun p50 25초·p90 39초·최대 598초. 연속 launch

@@ -1,3 +1,11 @@
+## 2026-12-12 — H1 healthcheck 인터프리터 제거
+
+- [ ] **배포 게이트(Codex)**: 1단계(HTTP curl·init) 적용 전에 geo·weather·map·concierge H1 A 이미지(curl 포함)가 각 호스트에 배포됐는지
+  `docker exec <c> command -v curl`로 확인. 2단계(code-server heartbeat)는 Common #111 병합·태그 → 각 프로젝트 이미지 재핀·배포 뒤.
+- [ ] 적용 뒤 확인: `docker inspect` Health 로그가 curl/find 한 줄, unhealthy 0, 호스트 fork율(odroid 41/s 기준) 비교.
+- [ ] 후속(H1 범위 밖): 공용 daemon(360초)·webserver(90초) probe는 아직 `python -I -c`다(분당 약 0.83회). digest 대조를 Manager 감시로
+  옮기거나 dagster-host 이미지에 Common heartbeat를 넣는 방안.
+
 ## 2026-12-11 — 공용 Dagster 큐 확인·launch 병렬화, odroid 메모리·상태 점검 감사
 
 - [x] `run_queue` 15초·`dequeue_use_threads`·`dequeue_num_workers: 2`(소스·테스트·digest). [자세히](dagster-queue-budget.md)
