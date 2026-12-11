@@ -1411,9 +1411,10 @@ cutover는 root 환경을 별도 파싱하지 않고 기존 frozen/resolved moun
    geo가 빠져 있으니 T-MGR-02의 1회 수정에서 주석만 함께 고친다; `mv_refresh`만 geo T-GEO-02에서 결정). `legacy-dagster` profile은
    재활용하지 않는다. 두 plane은 같은 체크아웃·같은 `docker/dagster-host/Dockerfile`에서 **호스트별 arch로** 빌드한다(같은 sha).
    **2026-10-26 좁은 정정(호스트 상한 보존).** 위 단일 기본 YAML과 location 정책은 유지한다. 현재 n1506/Odroid5를 설치·후속 수렴이 보존하도록 `hosts.dagster_max_concurrent_runs`를 정본으로 추가한다. 후속 RO 대조에서 확인한 Odroid의 기존 Geo1·Weather3·external_weather2·slow1과 WARNING도 같은 hosts의 typed 태그/로그 정책으로 보존한다. 동일 identity만 교체하고 새 slow는 더하며 기본 나머지 목록과 새 Concierge 안전 상한은 유지한다. override 없는 n1506은 원 bytes/path/digest 그대로, 다른 effective 구성은 root 소유 내용 주소 파일을 기존 G 아래 명시 준비한다. 별도 수기 YAML·임의 patch·새 상한 튜닝·PG 정책·부팅 마운트 조건은 추가하지 않는다. 모든 Manager consumer와 외부 공식 caller는 이 한 결과를 사용한다. 외부 caller가 Manager G 전체를 소유하는 것은 아니므로 alias 전환의 잔여 경합과 설치 선행 순서를 [기능 계약](host-dagster-instance-config.md)에 명시한다. 구현·순수 회귀와 운영 적용 수용은 구분한다.
-8. **PG·메모리 정책.** (ⅰ) odroid 튜닝(env 파생, 기본값 = n150 `docker-compose.yml:265-291`의 현재 값): `shared_buffers 1GB`,
+8. **PG·메모리 정책.** (ⅰ) odroid 튜닝(env 파생, 기본값 = n150 `docker-compose.yml:265-291`의 현재 값): `shared_buffers 1GB`(**실제 odroid 호스트 compose는
+   `768MB`** — 2026-12-11 실측, ADR-71),
    `effective_cache_size 2GB`(n150 1536MB), `work_mem 16MB`(n150 64MB), `maintenance_work_mem 256MB`, `max_parallel_workers 2`/`_per_gather 1`,
-   `effective_io_concurrency 200`(fio 뒤 확정), `checkpoint_timeout 900`, `wal_compression zstd`, `autovacuum_max_workers 2`;
+   `effective_io_concurrency 200`(fio 뒤 확정), `checkpoint_timeout 900`, `wal_compression zstd`(**2026-12-11 ADR-71이 대체 — `lz4`, 그리고 `max_wal_size 8GB`**), `autovacuum_max_workers 2`;
    **`max_locks_per_transaction=256`은 env 파생이 아니라 두 호스트 같은 리터럴**이다(2026-10-13 #471 — 공유 lock table은 cluster 전역 한
    벌이고 크기는 그 instance에 붙는 테넌트의 가장 큰 트랜잭션이 정한다; 호스트마다 다르게 둘 근거가 없다. odroid의
    `autovacuum_max_workers 2`는 MaxBackends를 1 줄일 뿐이다, onboarding §6.1 C10) — 앞 목록 중 뒤의 여섯
@@ -2326,3 +2327,53 @@ ADR-58 결정 11은 odroid로 옮긴 뒤 그 Prometheus를 n150이 `/federate`�
 - (done 2026-12-03) #673 리뷰 후속: for-grace-period의 `d`·`w`·`y`(Prometheus `model.Duration`) 읽기, Manager·Prometheus 동시 재시작에서
   `for`가 긴 규칙의 pending을 해소로 읽던 것 — 울리는 경보를 `plane-watchdog/held-alerts.json`으로 넘겨 장부를 다시 채운다, 유예 창의
   점검 상태 "유예 중"(`grace`). 자세히는 [plane-watchdog.md](plane-watchdog.md) §3.4.
+
+## ADR-71: odroid 공용 PostgreSQL WAL — `max_wal_size` 2GB→8GB, `wal_compression` off→lz4
+
+- 상태: accepted(소스·기록), 운영 적용 대기(odroid 호스트 compose — Codex)
+- 날짜: 2026-12-11
+- 결정자: 소유자(값 승인), 기록은 Claude
+
+### 컨텍스트
+
+odroid 공용 instance(`kor-travel-shared-postgres`, PG 18.6 arm64, 4코어·RAM 7.6 GB·NVMe)를 읽기 전용으로 쟀다(통계 초기화
+2026-11-17 뒤 약 24일). WAL 2,296 GiB(약 2.46 TB, 하루 약 95 GiB), checkpoint 2,688번 중 1,070번(40%)이 requested(강제)다. 비율은
+WAL 양을 따라 움직인다 — PG 로그로 11-20~12-06은 날마다 약 40~55%(WAL 하루 94~114 GiB), 최근 3일(12-08~10)은 약 20%(81~85 GiB).
+timed checkpoint의 write 약 810초는 `checkpoint_completion_target` 0.9가 설계대로 주기에 편 것이다. 설정은 `max_wal_size=2GB`·`checkpoint_timeout=900`·`checkpoint_completion_target=0.9`이고
+`wal_compression`은 꺼져 있었다 — ADR-58 결정 8 ⅰ의 odroid 값 `zstd`는 호스트 compose(`/opt/kor-travel-odroid/compose.yml`)에
+들어간 적이 없다. 15분 평균 WAL(약 1.0 GiB)이 강제 checkpoint 문턱(2048/1.9 ≈ 1.05 GiB)에 붙어 있다.
+
+### 결정
+
+odroid 공용 PG의 `-c`를 `max_wal_size=8GB`, `wal_compression=lz4`로 한다. `checkpoint_completion_target`(0.9 기본)·`min_wal_size`(80MB
+기본)·`checkpoint_timeout`(900)은 그대로 둔다. ADR-58 결정 8 ⅰ의 odroid `wal_compression zstd`를 대체한다. Manager `docker-compose.yml`
+기본값(n150: `2GB`·`off`, n150 root `.env`는 이미 `lz4`)은 바꾸지 않는다.
+
+### 근거
+
+- 강제 문턱이 약 4.2 GiB가 되어 15분 평균의 약 4배 — 몰림을 흡수하고 checkpoint가 시간 기준으로 돈다. checkpoint가 줄면 그 뒤
+  첫 변경마다 쓰는 full-page image(FPI)가 준다.
+- lz4는 FPI만 압축하고 zstd보다 CPU가 싸다 — 이 호스트는 CPU가 이미 포화다(기록된 load 15~27, 2026-12-11 관측 중 271~368). 이미지(PGDG 18.6)는 `--with-lz4`로
+  빌드돼 `liblz4`를 링크한다(2026-12-11 `pg_config --configure`·`ldd` 확인).
+- `checkpoint_completion_target`은 이미 0.9(PG 14+ 기본), `min_wal_size`는 세그먼트 재활용이 이동 평균으로 이미 남겨 두므로 올릴 이득이
+  작다 — 과튜닝을 피한다.
+
+### 결과(긍정)
+
+- 강제 checkpoint 비율이 한 자릿수 %로, FPI와 하루 WAL 바이트(=NVMe 쓰기)가 준다(얼마인지는 적용 뒤 잰다 — 기준선은 적용 직전
+  며칠의 PG 로그, 24일 누적이 아니다).
+
+### 결과(부정)
+
+- `pg_wal`이 최대 약 8 GB(soft)까지 큰다(지금 624 MB, `/mnt/media` 여유 186 GB).
+- 비정상 종료 뒤 재생할 WAL이 최악 약 8 GiB로 늘어 모든 tenant의 복구가 최악 수 분(추정 1.5~5분, 실측 아님) 늦다(평소 15분 timed
+  주기에서는 지금과 비슷하다).
+- Manager 백업의 디스크 예약분이 살아있는 값에서 유도되어 3 GiB → 9 GiB, restore rehearsal은 `max_wal_size`를 한 번 더 센다.
+- 적용에 공용 PG 재생성이 필요하다 — 전 tenant(geo·weather·transport·공용 Dagster plane) 약 30초 순단.
+
+### 후속
+
+- (open) odroid 적용(Codex, 소유자 승인 창): 호스트 compose 두 자리 수정 → `CHECKPOINT` → `up -d --no-deps kor-travel-shared-postgres`
+  (`--dry-run` 먼저). STARTED run 0인 창(geo `full_load_batch` 등 장기 run이 끝난 뒤), 공용 Dagster 큐 변경(#684)과는 다른 창.
+  절차·확인·되돌림은 [shared-postgres-onboarding.md](shared-postgres-onboarding.md) §15.
+- (open) 적용 24~48시간 뒤 `pg_stat_checkpointer`·`pg_stat_wal` 증가분과 `pg_wal` 크기를 이 ADR "결과"에 적는다.
