@@ -186,7 +186,7 @@ def test_warnings_wait_for_one_daily_digest_and_escalation_is_immediate(config, 
     api = Telegram()
     clock = Clock("2026-11-23T20:00:00Z")  # 11-24 05:00 KST — 요약 시각(09시) 전
     notifier = _notifier(config, clock, api, tmp_path)
-    analytics = "analytics_refresh_lag:kor-travel-transport/airport_collection_job"
+    analytics = "analytics_refresh_lag:kor-travel-transport/realtime_collection_job"
     notifier.reconcile([_alert("warning", analytics), _alert("warning", "io_pressure:io")], RULES)
     clock.now += 600
     notifier.reconcile([_alert("warning", analytics)], RULES)  # io 풀림

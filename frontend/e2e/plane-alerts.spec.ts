@@ -69,9 +69,9 @@ test('수집 경보 패널: 진행 중인 경보·점검 항목·발송 꺼짐�
 // transport 공항 통계 사전집계 갱신 지연(transport #283 run 태그 `kortravel/analytics-refresh`). odroid는 delayed
 // 2회 연속(주의), n150은 그 job이 없어 "해당 없음"이다.
 const analyticsAlert = {
-  key: 'analytics_refresh_lag:kor-travel-transport/airport_collection_job', rule: 'analytics_refresh_lag',
-  rule_label: '공항 통계 사전집계 갱신', subject: 'kor-travel-transport/airport_collection_job', severity: 'warning',
-  title: '공항 통계 사전집계 갱신 지연: airport_collection_job 최근 2회 연속(delayed)',
+  key: 'analytics_refresh_lag:kor-travel-transport/realtime_collection_job', rule: 'analytics_refresh_lag',
+  rule_label: '공항 통계 사전집계 갱신', subject: 'kor-travel-transport/realtime_collection_job', severity: 'warning',
+  title: '공항 통계 사전집계 갱신 지연: realtime_collection_job 최근 2회 연속(delayed)',
   detail: '사전집계에 반영되지 않은 가장 오래된 적재가 15분을 넘었습니다. 대시보드는 아직 직전 사전집계를 냅니다. '
     + '공항 수집 run 자체는 SUCCESS일 수 있습니다 — 수집은 되는데 대시보드 묶음 갱신이 밀린 것입니다.',
   evidence: { statuses: ['delayed', 'delayed'], streak: 2 },
@@ -107,14 +107,14 @@ test('수집 경보 패널: 공항 통계 사전집계 갱신 지연은 주의�
   payload = {
     ...quietPlaneAlerts, host: 'n150',
     checks: [{ rule: 'analytics_refresh_lag', label: '공항 통계 사전집계 갱신', state: 'not_applicable',
-      detail: '최근 2시간 안에 끝난 kor-travel-transport/airport_collection_job run이 없습니다' }],
+      detail: '최근 2시간 안에 끝난 kor-travel-transport/realtime_collection_job run이 없습니다' }],
   };
   await page.reload();
   await expect(panel.getByTestId('plane-alerts-summary')).toContainText('경보가 없습니다.');
   await expect(panel.getByRole('list', { name: '진행 중인 수집 경보' })).toHaveCount(0);
   await panel.getByText('점검 항목 1개').click();
   await expect(panel.getByRole('list', { name: '수집 감시 점검 항목' }))
-    .toContainText('공항 통계 사전집계 갱신 · 해당 없음 — 최근 2시간 안에 끝난 kor-travel-transport/airport_collection_job run이 없습니다');
+    .toContainText('공항 통계 사전집계 갱신 · 해당 없음 — 최근 2시간 안에 끝난 kor-travel-transport/realtime_collection_job run이 없습니다');
   expect(backend.errors).toEqual([]);
 });
 
