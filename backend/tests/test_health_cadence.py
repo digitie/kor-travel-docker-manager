@@ -75,7 +75,7 @@ _CURL_TAIL = ["--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/n
         ("kor-travel-geo-ui", "4", "http://127.0.0.1:${KOR_TRAVEL_GEO_UI_CONTAINER_PORT:-12505}/login"),
         ("kor-travel-concierge-api", "2", "http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}/health"),
         ("kor-travel-map-api", "4", "http://127.0.0.1:${KOR_TRAVEL_MAP_API_CONTAINER_PORT:-12701}/health"),
-        ("kor-travel-map-ui", "4", "http://127.0.0.1:${KOR_TRAVEL_MAP_UI_CONTAINER_PORT:-12705}/"),
+        ("kor-travel-map-ui", "4", "http://127.0.0.1:${KOR_TRAVEL_MAP_UI_CONTAINER_PORT:-12705}/login"),
         ("pinvi-api", "4", "http://127.0.0.1:${PINVI_API_PORT:-12801}/health"),
         ("pinvi-web", "4", "http://127.0.0.1:${PINVI_WEB_PORT:-12805}/"),
         ("kor-travel-weather-api", "3", "http://127.0.0.1:${KOR_TRAVEL_WEATHER_API_PORT:-14101}/health"),
