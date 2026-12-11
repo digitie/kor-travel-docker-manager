@@ -66,10 +66,11 @@ pinvi-api·weather-api. `curl -q --silent --fail --location --max-redirs 0 --max
 (`--max-redirs 0`이면 3xx는 실패 47 — strict 2xx, 1MiB·전체 시간 상한). 주기·timeout·retries·start_period는 그대로이고 `--max-time`은 각
 서비스의 옛 HTTP 예산(concierge 2초, weather 3초, 나머지 4초)이다. URL은 컨테이너 listen 포트 변수(`*_CONTAINER_PORT` 등)로 쓴다.
 
-같은 서비스와 pinvi-web에 `init: true`를 더했다(n150 실측 좀비 map-api 3·map-ui 6·pinvi-web 4·pinvi-api 1 — npm·sh가 남긴 자식).
+pinvi-web에는 healthcheck을 새로 둔다 — pinvi H1 A 이미지의 HEALTHCHECK가 기본 CMD 포트 3000을 보므로 listen 포트(`${PINVI_WEB_PORT:-12805}`)로
+덮어야 한다(`/`는 정적 첫 화면 200, redirect 없음). 같은 서비스와 pinvi-web에 `init: true`를 더했다(n150 실측 좀비 map-api 3·map-ui 6·pinvi-web 4·pinvi-api 1 — npm·sh가 남긴 자식).
 
 로컬 x86 자식 CPU(30회 평균): `python -I -m kortravelcommon.http_health` 25.8 ms, `python -c urllib` 비슷, `node -e` 29.5 ms → curl 5.9 ms.
 odroid는 Python 분당 약 7.5회·Node 6.7회 spawn이었다(읽기 전용 `docker inspect`).
 
 **배포 순서**: 각 이미지에 curl이 들어간 프로젝트 PR이 먼저 배포돼야 한다 — geo-ui(geo H1 A), weather-api(weather H1 A), map-api·map-ui(map H1 A),
-concierge-api(concierge H1 A). geo-api·pinvi-api 이미지에는 이미 curl이 있다. curl 없는 옛 이미지에 이 compose가 붙으면 unhealthy다.
+concierge-api(concierge H1 A), pinvi-web(pinvi H1 A). geo-api·pinvi-api 이미지에는 이미 curl이 있다. curl 없는 옛 이미지에 이 compose가 붙으면 unhealthy다.

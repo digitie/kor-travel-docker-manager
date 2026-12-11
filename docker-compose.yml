@@ -2533,6 +2533,15 @@ services:
       NEXT_PUBLIC_PINVI_API_URL: ${PINVI_PUBLIC_API_URL:-http://127.0.0.1:12801}
     ports:
     - ${PINVI_WEB_PORT:-12805}:${PINVI_WEB_PORT:-12805}
+    # H1: 이미지의 HEALTHCHECK(curl, 기본 CMD 포트 3000)는 이 서비스의 listen 포트(`-p ${PINVI_WEB_PORT}`)와 달라 여기서
+    # 덮는다 — 같은 curl exec argv(셸·Node 없음, strict 2xx, `/`는 정적 첫 화면 200). pinvi H1 A 이미지(curl 포함)가 먼저다.
+    healthcheck:
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${PINVI_WEB_PORT:-12805}/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 5s
   # PinVi ADR-069 — `pinvi.etl.definitions`를 실제로 import·실행하는 유일한
   # 프로세스. webserver/daemon은 이 컨테이너에 gRPC로만 접속하고(`workspace.yaml`)
   # 유저 코드를 전혀 만지지 않는다 — job 코드의 버그나 무거운 import가 그 둘의

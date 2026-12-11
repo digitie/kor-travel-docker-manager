@@ -60,3 +60,33 @@ def test_no_always_on_probe_runs_more_often_than_every_30_seconds() -> None:
         if value < 30:
             too_fast.append(f"{name}={interval}")
     assert too_fast == []
+
+
+_CURL = [
+    "CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time",
+]
+_CURL_TAIL = ["--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null"]
+
+
+@pytest.mark.parametrize(
+    ("service_name", "seconds", "url"),
+    [
+        ("kor-travel-geo-api", "4", "http://127.0.0.1:${KOR_TRAVEL_GEO_API_CONTAINER_PORT:-12501}/v1/healthz"),
+        ("kor-travel-geo-ui", "4", "http://127.0.0.1:${KOR_TRAVEL_GEO_UI_CONTAINER_PORT:-12505}/login"),
+        ("kor-travel-concierge-api", "2", "http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}/health"),
+        ("kor-travel-map-api", "4", "http://127.0.0.1:${KOR_TRAVEL_MAP_API_CONTAINER_PORT:-12701}/health"),
+        ("kor-travel-map-ui", "4", "http://127.0.0.1:${KOR_TRAVEL_MAP_UI_CONTAINER_PORT:-12705}/"),
+        ("pinvi-api", "4", "http://127.0.0.1:${PINVI_API_PORT:-12801}/health"),
+        ("pinvi-web", "4", "http://127.0.0.1:${PINVI_WEB_PORT:-12805}/"),
+        ("kor-travel-weather-api", "3", "http://127.0.0.1:${KOR_TRAVEL_WEATHER_API_PORT:-14101}/health"),
+    ],
+)
+def test_http_probes_are_exec_form_curl_and_apps_run_under_init(service_name: str, seconds: str, url: str) -> None:
+    """H1: 점검마다 Python/Node/셸을 띄우지 않는다 — curl exec(strict 2xx·redirect 비추종·1MiB·시간 상한)·init."""
+    service = load_yaml_rejecting_duplicate_keys(
+        (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    )["services"][service_name]
+    assert service["healthcheck"]["test"] == [*_CURL, seconds, *_CURL_TAIL, url]
+    timeout = int(service["healthcheck"]["timeout"][:-1])
+    assert int(seconds) < timeout
+    assert service["init"] is True
