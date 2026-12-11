@@ -2063,6 +2063,10 @@ concurrency를 쥔 run은 남기고, 재실행 계보(root tag 묶음)는 통째
 ### 후속
 
 - (open) 두 호스트 설치·timer 활성, 첫 실행 결과 기록. 수집 감시가 timer 실패를 보게 할지.
+- (2026-12-12 정정, **소유자 확인 필요**) 보존 일수를 SUCCESS 90→30일, FAILURE·CANCELED 180→90일로 줄인다. n150 timer는 설치·
+  활성이고(매주 일요일, 지금까지 tick만 지움) run은 90일 창이라 한 건도 지우지 않았다. Dagster 태그·커서 조회의 비용이 그 태그를 단
+  run 수에 비례하고(n150 Map 1.8만 run, 평균 116 ms), 90일 정상 상태면 31% 더 커진다(재현 shared 블록 85.6천 → 111.8천, 30일이면
+  37.2천). 근거·잃는 것은 [dagster-storage-retention.md](dagster-storage-retention.md) §6. 되돌림은 설정 두 값.
 
 ## ADR-67: 운영 박스는 공용 Dagster host 이미지를 빌드하지 않는다 — WSL에서 빌드해 tar로 옮기고 plane 수렴은 받은 이미지만 쓴다
 
@@ -2377,3 +2381,43 @@ odroid 공용 PG의 `-c`를 `max_wal_size=8GB`, `wal_compression=lz4`로 한다.
   (`--dry-run` 먼저). STARTED run 0인 창(geo `full_load_batch` 등 장기 run이 끝난 뒤), 공용 Dagster 큐 변경(#684)과는 다른 창.
   절차·확인·되돌림은 [shared-postgres-onboarding.md](shared-postgres-onboarding.md) §15.
 - (open) 적용 24~48시간 뒤 `pg_stat_checkpointer`·`pg_stat_wal` 증가분과 `pg_wal` 크기를 이 ADR "결과"에 적는다.
+
+## ADR-72: n150 공용 PostgreSQL — `effective_cache_size` 4GB, `wal_buffers` 64MB, `jit` off(`pg_stat_statements.max`는 그대로)
+
+- 상태: accepted(소스·기록), 운영 적용 대기(n150 공용 PG 재생성 — 소유자 승인 창, Codex)
+- 날짜: 2026-12-12
+- 결정자: 기록·제안은 Claude, 적용 창은 소유자
+
+### 컨텍스트
+
+n150 공용 instance(`kor-travel-shared-postgres`, PG 18, 4코어·RAM 15 GB, 통계 초기화 2026-11-15 뒤 약 27일)를 읽기 전용으로 쟀다.
+`effective_cache_size`는 1536MB(compose 기본값 = n150)인데 호스트 page cache는 약 4.5 GB(+ shared_buffers 1 GB), available 9.5 GB다.
+`wal_buffers`는 기본(-1 → 16MB)이고 `wal_buffers_full`이 18.5만 번(WAL 117 GB, 기록 2.2억 건)이다. `jit`은 기본 on이고 JIT를 탄 문장
+12종(1,206회)이 컴파일에 73초를 썼다. `pg_stat_statements` dealloc 1,649번 — 9,085개 `dagster_shared` 항목 중 8,974개가 호출 1번인
+`NOTIFY run_events, '<run_id>_<event id>'`(Dagster event log의 알림; 상수가 정규화되지 않는 utility 문장)다.
+
+### 결정
+
+Manager `docker-compose.yml`(기본값 = n150)의 공용 PG `-c`: `effective_cache_size=${KTDM_PG_EFFECTIVE_CACHE_SIZE:-4GB}`(1536MB에서),
+새 `wal_buffers=${KTDM_PG_WAL_BUFFERS:-64MB}`, 새 `jit=${KTDM_PG_JIT:-off}`. C6c PG GUC 허용 목록(B-10)에 두 이름을 더한다.
+`pg_stat_statements.max` 10000·`track=all`은 그대로 둔다. odroid 공용 PG는 저장소 밖 호스트 compose라 이 변경이 닿지 않는다.
+
+### 근거
+
+- `effective_cache_size`는 계획기 힌트일 뿐 메모리를 잡지 않는다. 4GB = shared_buffers 1 GB + page cache 중 PG 몫 약 3 GB(다른 테넌트·
+  swap 2.9 GB 사용 중이라 page cache 전부를 세지 않는다).
+- `wal_buffers` 64MB는 공유 메모리 +48MB다. 로컬 재현은 [shared-postgres-onboarding.md](shared-postgres-onboarding.md) §16.
+- JIT는 짧은 OLTP 문장에서 이득이 없고, 비용 문턱이 행 수 추정에 달려 짧은 문장도 탄다(실행 183 ms에 JIT 100 ms, 2.1초에 648 ms).
+- `pg_stat_statements.max`를 올려도 NOTIFY 항목이 다시 채운다(호출 1번 항목이 먼저 쫓겨나므로 실제 문장 통계는 대체로 남는다).
+  `track_utility=off`는 NOTIFY를 없애지만 Map의 `CALL feature.*` 최상위 통계도 잃어 택하지 않았다.
+
+### 결과
+
+- (긍정) 큰 nested loop·인덱스 반복 조회의 캐시 적중을 덜 비관한다. WAL 버퍼가 차서 backend가 직접 쓰는 일이 준다. JIT 컴파일
+  시간이 0이 된다.
+- (부정) 적용에 공용 PG 재생성이 필요하다(전 tenant 약 30초 순단). JIT로 이득을 보던 긴 분석 질의가 있다면 느려질 수 있다 — 그 세션에서
+  `SET jit = on`으로 되돌린다.
+
+### 후속
+
+- (open) n150 적용(onboarding §16 절차, 소유자 승인 창) 뒤 24~48시간: `pg_stat_wal.wal_buffers_full` 증가분, JIT 0, 상위 문장 평균.

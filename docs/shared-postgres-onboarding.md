@@ -925,6 +925,56 @@ PG 로그(`log_checkpoints` on)의 `checkpoint starting: time` / `wal` 줄을 �
 **되돌림.** 2의 사본으로 되돌리거나 두 자리를 `2GB`·(줄 삭제)로 고친 뒤 같은 6번. 남은 `pg_wal` 세그먼트는 다음 checkpoint들이
 `max_wal_size`에 맞춰 지운다.
 
+## 16. n150 메모리·WAL 버퍼·JIT — `effective_cache_size=4GB`·`wal_buffers=64MB`·`jit=off` (2026-12-12, ADR-72)
+
+**왜(읽기 전용 실측, n150 `kor-travel-shared-postgres`, PG 18, 4코어·RAM 15 GB, 통계 초기화 2026-11-15 05:21Z 뒤 약 27일).**
+
+| 항목 | 값 | 판단 |
+| --- | --- | --- |
+| `effective_cache_size` | 1536MB(command line, compose 기본값) | page cache 약 4.5 GB(`Cached`)+shared_buffers 1 GB, available 9.5 GB — 계획기가 캐시 적중을 낮게 친다 |
+| `wal_buffers` | 16MB(default -1 = shared_buffers/32의 상한) | `pg_stat_wal.wal_buffers_full` 185,483번(WAL 117 GB·기록 2.2억 건) — 버퍼가 차서 backend가 직접 WAL을 썼다 |
+| `jit` | on(default) | JIT를 탄 문장 12종·1,206회가 컴파일 73초. 예: 실행 183 ms 문장에 JIT 100 ms, 2.1초 문장에 648 ms(Map count 질의) |
+| `pg_stat_statements.max` | 10000, dealloc 1,649 | `dagster_shared` 9,085항목 중 8,974개가 호출 1번 `NOTIFY run_events, '<run_id>_<id>'` |
+
+**설정(compose `command:`, 정본).** `effective_cache_size=${KTDM_PG_EFFECTIVE_CACHE_SIZE:-4GB}`(종전 1536MB), 새
+`wal_buffers=${KTDM_PG_WAL_BUFFERS:-64MB}`, 새 `jit=${KTDM_PG_JIT:-off}`. 두 새 이름은 C6c 허용 목록(`docs/bindings.md` B-10)에 더했다.
+`ALTER SYSTEM`은 쓰지 않는다(§13과 같은 이유).
+
+- `effective_cache_size`는 메모리를 잡지 않는 계획기 힌트다. page cache 전부(약 4.5 GB)가 아니라 다른 테넌트 몫과 swap 사용(2.9 GB)을 빼고
+  PG 몫을 약 3 GB로 본다.
+- `wal_buffers` 64MB는 공유 메모리 +48MB(`shm_size` 1gb·호스트 메모리에 여유). 로컬 재현(PG18 tmpfs, 대량 INSERT 200행 묶음 + 작은 UPDATE 1:5, 6 client 40초)은 16MB에서도
+  `wal_buffers_full` 0이었다 — tmpfs는 WAL 쓰기가 즉시 끝나 버퍼가 차지 않는다. tps는 16MB 2,250 / 64MB 2,033~2,362로 잡음 안이다(나빠지지
+  않음). 효과는 n150 디스크 대기에 달려 있어 적용 뒤 운영 카운터로만 확인한다(아래 확인 ②).
+- `jit=off`: 공용 instance의 문장은 짧은 OLTP다. 비용 문턱(`jit_above_cost` 10만)은 행 수 **추정**으로 넘으므로 짧은 문장도 탄다.
+  로컬 재현(PG18 tmpfs, 300만 행 표의 식 많은 집계, 계획 비용 10.3만 — 문턱을 막 넘는 크기, 15회): JIT on p50 626 ms /
+  off 532 ms(−15%). leader의 JIT만 약 30 ms(emission 25 ms)이고 병렬 worker마다 따로 컴파일한다. 문턱 아래 질의(비용 6.7만)는 차이 없음. 긴 분석 질의가 JIT로 이득을 본다는 측정이 생기면 그 세션에서 `SET jit = on`.
+- `pg_stat_statements.max`는 **바꾸지 않는다.** 항목을 채우는 것은 Dagster PostgreSQL event log storage가 event마다 보내는 `NOTIFY`다 —
+  utility 문장이라 상수(채널 payload)가 정규화되지 않아 event마다 새 항목이 생긴다(27일 186만 event). 상한을 올려도 다시 차고, dealloc은
+  사용량이 가장 적은 5%(호출 1번 NOTIFY)부터 쫓아내므로 실제 문장 통계는 대체로 남는다. `pg_stat_statements.track_utility=off`는 NOTIFY를
+  없애지만 Map의 `CALL feature.*` 최상위 통계(총 시간 상위 45위 안 여섯)도 잃어 택하지 않았다.
+
+**적용(재생성 창, Codex·소유자 승인).** §13 절차와 같다 — Manager 설치만으로는 바뀌지 않고 공용 PG **재생성**(전 tenant 약 30초 순단) 때
+반영된다. n150 root `.env`에는 `KTDM_PG_CHECKPOINT_TIMEOUT`·`KTDM_PG_WAL_COMPRESSION` 둘만 있고 이 세 키는 없다(2026-12-12 키 이름 확인) —
+compose 기본값이 그대로 들어간다.
+
+1. 이 변경을 담은 Manager release 설치 → `pin rebind-execution` → verify. 공용 Dagster STARTED run 0, Map 적재 큐 정지(§13 1번).
+2. 렌더 확인: §13 5번의 compose 명령에 `config kor-travel-shared-postgres` — `command`의 차이가 `effective_cache_size=4GB`와 끝의
+   `wal_buffers=64MB`·`jit=off` 두 쌍뿐인지 본다. 같은 명령의 `up -d --no-deps kor-travel-shared-postgres --dry-run`으로 대상이 PG 하나인지.
+3. `CHECKPOINT` → `up -d --no-deps kor-travel-shared-postgres`(§13 5번 그대로, global lock 아래).
+4. healthy 뒤 tenant `/health`(Map·PinVi·Concierge)와 공용 Dagster plane 확인 → Map 큐 재개.
+
+공용 Dagster 큐 변경(#684)·보존 변경(ADR-66 정정)의 plane 수렴과는 **다른 창**에 둔다(효과를 따로 잰다).
+
+**확인.** ① `SELECT name, setting, unit, source FROM pg_settings WHERE name IN ('effective_cache_size','wal_buffers','jit')` → `524288`·`8kB`
+(=4GB) / `8192`·`8kB`(=64MB) / `off`, source 모두 `command line`. ② 24~48시간 뒤 `pg_stat_wal.wal_buffers_full` 증가분(적용 전 하루 평균 약
+6,900번)과 `wal_bytes` 증가분. ③ `pg_stat_statements`의 `jit_functions` 합이 그 뒤 0. ④ 상위 문장(`dagster_shared` tick DELETE·runs 태그
+조회, Map upsert)의 평균 시간이 나빠지지 않았는지 — 통계를 적용 직전에 `pg_stat_statements_reset()`하지 말고 전후 스냅샷의 차이로 본다.
+
+**되돌림.** root `.env`에 `KTDM_PG_EFFECTIVE_CACHE_SIZE=1536MB`·`KTDM_PG_WAL_BUFFERS=-1`·`KTDM_PG_JIT=on`(해당 키만) + 재생성.
+
+**odroid.** odroid 공용 instance는 저장소 밖 호스트 compose라 이 변경이 닿지 않는다. 같은 판단을 odroid에 적용하려면 odroid 실측
+(RAM 7.6 GB·`shared_buffers` 768MB — `effective_cache_size`는 더 작아야 한다)으로 따로 정한다.
+
 ---
 
 ## 관련
