@@ -1,3 +1,16 @@
+## 2026-12-11 — 공용 Dagster 큐 확인 15초·launch thread 2 + odroid 메모리·상태 점검 감사
+
+- odroid 48시간 실측(run 1,698): 큐 대기 p50 133초·p90 2,091초, launch p50 56초, StartRun p50 25초·p90 39초·최대 598초. 연속 launch
+  간격은 한 번도 10초 밑이 아니었다 — 기본(`dequeue_use_threads` false)은 StartRun을 하나씩 보낸다. 전역 5가 찬 시간 34%.
+- `config/dagster-shared/dagster.yaml` `run_queue`: `dequeue_interval_seconds` 30 → 15, `dequeue_use_threads: true`,
+  `dequeue_num_workers: 2`. 전역·tag 상한과 StartRun 예산은 그대로(ADR-69 교훈 — 자리는 늘리지 않는다). Dagster 1.13.24 schema 통과 확인.
+  instance digest anchor·`test_host_workspaces.py` 원문 sha256 갱신 — 두 호스트 plane 재생성이 필요하다. 정본 `docs/dagster-queue-budget.md`.
+- 공용 PG 메모리(`shared_buffers` 768MB 등)는 실측 뒤 **바꾸지 않았다** — swap이 상시 오가는 호스트에서 shmem을 늘리면 손해이고,
+  문장당 temp 넘침은 0.4 MB 수준이다. weather code-server·geo API의 memswap ≠ mem_limit(ADR-58 결정 8 ⅳ 위반)는 호스트 쪽 확인 거리.
+- Python 상태 점검은 분당 약 7.5회, 그중 Manager 렌더(daemon 360초·webserver 90초)는 0.8회이고 이미지에 wget·curl이 없어 두었다.
+  geo API·transport backend(30초, 이미지에 curl 있음)는 각 저장소 몫으로 넘긴다. `docs/reports/2026-12-11-odroid-memory-probe-audit.md`.
+- 관측 당시 odroid load average 356~368(4코어)·sy 54~62% — 원인은 이 작업 범위 밖, 운영 확인 필요.
+
 ## 2026-12-04 — 공용 Dagster에 Map 운영 경고 logger 셋 추가(T-DAGSTER-CLIENT-LOGGERS)
 
 - `python_logs.managed_python_loggers`에 `kortravelmap.client`·`kortravelmap.infra.lock_wait`·`kortravelmap.infra.valkey_state`

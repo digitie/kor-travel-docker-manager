@@ -80,3 +80,43 @@ main 대비 제품 차이는 기존 두 scalar·instance digest7개 소비자와
 Ruff/diff PASS를 확인했다. 원130/59·과거 CI 수치는 해당 이전 검증의 기록이며 합산하지 않는다.
 새 integration head의 독립2리뷰·CI와 실제 daemon dispatch·CPU/대기 수용은 별도다.
 운영 RC20b 및 e02 후보를 변경하거나 이미 채택된 정책을 다시 적용하지 않았다.
+
+## 2026-12-11 — 큐 확인 15초 + launch thread 2개
+
+**실측(odroid 공용 instance, 읽기 전용, 최근 48시간 run 1,698개).** `event_logs`의 `PIPELINE_ENQUEUED`→`PIPELINE_STARTING`(큐 대기)과
+`PIPELINE_STARTING`→`PIPELINE_START`(launch·run worker 기동), 같은 run의 `Started process for run` engine event(StartRun 응답)로 쟀다.
+
+| location | run | 큐 대기 p50 / p90 | launch p50 / p90 |
+| --- | --- | --- | --- |
+| geo | 115 | 212초 / 2,850초 | 27초 / 90초 |
+| transport | 768 | 71초 / 449초 | 45초 / 72초 |
+| weather | 815 | 224초 / 2,728초 | 70초 / 89초 |
+| 전체 | 1,698 | 133초 / 2,091초 | 56초 / 85초 |
+
+- StartRun(STARTING → "Started process") p50 **25초**, p90 39초, 최대 598초.
+- 연속한 두 `PIPELINE_STARTING`의 간격은 한 번도 10초 밑이 아니었다(10~60초 575번, 60~120초 592번) — 같은 확인에서 꺼낸 run도
+  앞 run의 StartRun이 끝나야 다음이 나간다(`dequeue_use_threads` 기본 false, `_dequeue_runs_iter_loop`).
+- 분 단위 표본으로 전역 5가 다 찬 시간 34.3%, weather location 상한이 찬 시간 16.9%, transport 3.2%, 평균 동시 run 3.99.
+
+**판단.** 큐 대기의 긴 꼬리(p90 35분 안팎)는 **자리 부족**이다 — 전역 상한을 올리는 것은 ADR-69(6으로 올렸다 되돌림)가 이미 실패를
+보였으므로 손대지 않는다. 줄일 수 있는 것은 자리와 무관한 두 몫이다.
+
+1. `dequeue_interval_seconds` 30 → **15**: 자리가 난 뒤 다음 확인까지 평균 15초 → 7.5초. 확인 한 번은 진행 중·대기 run 조회 몇 개라
+   공용 PG·daemon 비용이 작다(2026-10의 30초는 dispatch 부하를 줄이려던 것이고, 동시 run 수는 상한이 정한다).
+2. `dequeue_use_threads: true`, `dequeue_num_workers: 2`: 같은 확인에서 꺼낸 run의 StartRun을 둘씩 함께 보낸다. 꺼낼 run은 thread에
+   넘기기 전에 전역·tag 상한으로 한 번에 정해지므로(`_get_runs_to_dequeue`) 동시 run 수는 바뀌지 않는다. 2로 묶는 것은 4코어
+   호스트에서 run 프로세스 spawn(Python import)이 한꺼번에 몰리지 않게 하려는 것이다. 확인 한 번은 여전히 마지막 StartRun이 끝날 때까지
+   기다린다(`as_completed`).
+
+StartRun 예산(proxy 300 < daemon 360 < 시작 감시 600)과 재제출 횟수·간격, 전역·tag 상한은 그대로다. Dagster 1.13.24로 이 YAML을
+`dagster_instance_config`에 넣어 세 키가 schema를 통과함을 확인했다(로컬 `python:3.12-slim` + `dagster==1.13.24`).
+
+**기대·확인.** 기대: 둘 이상 꺼낸 확인에서 둘째 run의 대기가 StartRun 한 번(p50 25초)만큼, 모든 run의 대기가 평균 7.5초 준다. 자리가
+없어서 기다린 시간은 줄지 않는다. 적용 뒤 48시간 같은 질의로 큐 대기 p50·launch p50과 연속 `PIPELINE_STARTING` 간격 10초 미만의 비율,
+호스트 load·daemon heartbeat(`liveness-check`) 실패 수를 비교한다. 나빠지면 `dequeue_use_threads`만 false로 되돌린다.
+
+**적용.** 기본 `config/dagster-shared/dagster.yaml`이 바뀌어 instance digest(`docker-compose.yml` anchor·`test_host_workspaces.py`
+원문 sha256)가 바뀐다 — n150·odroid 두 호스트 모두 `dagster-instance-config prepare` 뒤 공용 daemon·webserver·code-server 재생성
+(`docs/prod-deployment.md` §8.2 `dagster-plane converge`). odroid의 daemon·webserver는 Manager 렌더 파일
+(`/var/lib/kor-travel-docker-manager/dagster-instance/<digest>.yaml`)을 마운트한다. 2026-12-11 odroid의 마운트 파일은 아직 `highway`
+run group과 weather `external_weather` 2를 담은 옛 렌더다 — 이 변경과 함께 최신 main으로 수렴한다.

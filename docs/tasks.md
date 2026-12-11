@@ -1,3 +1,11 @@
+## 2026-12-11 — 공용 Dagster 큐 확인·launch 병렬화, odroid 메모리·상태 점검 감사
+
+- [x] `run_queue` 15초·`dequeue_use_threads`·`dequeue_num_workers: 2`(소스·테스트·digest). [자세히](dagster-queue-budget.md)
+- [ ] 적용(소유자·Codex): n150·odroid `dagster-instance-config prepare` → `dagster-plane converge --dry-run`/`--confirm`. 48시간 뒤 같은 질의로
+  큐 대기·launch p50, 연속 launch 간격 10초 미만 비율, load·daemon liveness 실패 수 비교. 나빠지면 `dequeue_use_threads`만 false.
+- [ ] 호스트 쪽(Codex·소유자): weather code-server·geo API memswap ≠ mem_limit 정리 여부 결정. geo·transport 저장소에 30초 Python 점검을
+  curl 또는 90초로 바꾸도록 전달. [감사](reports/2026-12-11-odroid-memory-probe-audit.md)
+
 ## 2026-12-04 — Map Valkey 상태 감시(`map_valkey_state`)
 
 - [x] plane watchdog 규칙: Map Valkey used_memory/maxmemory(0.5 주의·0.8 위험, maxmemory 0 주의)와 orphan 상태 키(> 0 주의), 3회 연속 —
