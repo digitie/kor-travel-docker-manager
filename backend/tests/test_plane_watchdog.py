@@ -810,7 +810,7 @@ def _airport_moment(index: int) -> float:
 def test_airport_fixture_is_the_real_cadence():
     data = _fixture(_AIRPORT)
     runs = data["runs"]
-    assert (data["location"], data["job"]) == ("kor-travel-transport", "airport_collection_job")
+    assert (data["location"], data["job"]) == ("kor-travel-transport", "realtime_collection_job")
     assert len(runs) == 40 and all(run["location"] == "kor-travel-transport" for run in runs)
     gaps = [later["created"] - earlier["created"] for earlier, later in zip(runs, runs[1:], strict=False)]
     assert 290 <= min(gaps) and max(gaps) <= 960  # 5분 cron, coalescing으로 5~15분 간격
@@ -820,7 +820,7 @@ def test_repository_config_carries_the_analytics_refresh_rule(config):
     rule = config.rule("analytics_refresh_lag")
     assert rule["enabled"] is True
     assert (rule["location"], rule["job"], rule["tag_key"]) == (
-        "kor-travel-transport", "airport_collection_job", "kortravel/analytics-refresh")
+        "kor-travel-transport", "realtime_collection_job", "kortravel/analytics-refresh")
     # 소유자 결정: delayed=주의, stale·missing=위험, 연속 N회로 오탐 억제.
     assert rule["warning_values"] == ["delayed"] and sorted(rule["critical_values"]) == ["missing", "stale"]
     assert rule["consecutive_runs"] >= 2
@@ -861,7 +861,7 @@ def test_analytics_refresh_needs_consecutive_runs_and_takes_the_lowest_severity(
     assert judge(21) == []  # 태그 없는 SUCCESS가 연속을 끊는다
     assert judge(24) == []
     [warning] = judge(25)
-    assert warning.severity == "warning" and warning.subject == "kor-travel-transport/airport_collection_job"
+    assert warning.severity == "warning" and warning.subject == "kor-travel-transport/realtime_collection_job"
     assert warning.evidence["statuses"] == ["delayed", "delayed"]
     assert "갱신 지연" in warning.title and "SUCCESS일 수 있습니다" in warning.detail
     # stale 한 번으로는 위험이 아니다 — 최근 2회 중 낮은 쪽(delayed).
@@ -880,14 +880,14 @@ def test_analytics_refresh_needs_consecutive_runs_and_takes_the_lowest_severity(
 def test_analytics_refresh_ignores_old_runs_and_other_locations(config):
     rule = config.rule("analytics_refresh_lag")
     # n150: 공항 job은 10-14 odroid로 옮긴 뒤 없다 — 옛 run만 남았다(2026-11-24 실측 3,268건, 마지막 10-14).
-    old = [pr.TaggedRun(pr.RunRecord("old", "airport_collection_job", "kor-travel-transport", None, "SUCCESS",
+    old = [pr.TaggedRun(pr.RunRecord("old", "realtime_collection_job", "kor-travel-transport", None, "SUCCESS",
                                      _epoch("2026-10-14T21:10:00Z"), _epoch("2026-10-14T21:14:00Z"), False),
                         "stale")] * 3
     now = _epoch("2026-11-24T08:00:00Z")
     assert wd.relevant_analytics_runs(old, now, rule) == []
     assert wd.evaluate_analytics_refresh(old, now, rule) == []
     # 다른 location의 같은 이름 job은 보지 않는다.
-    other = [pr.TaggedRun(pr.RunRecord(f"o{i}", "airport_collection_job", "elsewhere", None, "SUCCESS",
+    other = [pr.TaggedRun(pr.RunRecord(f"o{i}", "realtime_collection_job", "elsewhere", None, "SUCCESS",
                                        now - 600 * (i + 1), now - 600 * i - 60, False), "stale") for i in range(3)]
     assert wd.evaluate_analytics_refresh(other, now, rule) == []
 
@@ -907,7 +907,7 @@ def test_watchdog_escalates_resolves_and_marks_n150_not_applicable(config):
     assert checks["analytics_refresh_lag"]["state"] == "ok"
     assert "SUCCESS 정상(태그 없음)" in checks["analytics_refresh_lag"]["detail"]
     assert payload["alerts"] == []
-    assert probes.tagged_calls[-1] == ("kor-travel-transport", "airport_collection_job",
+    assert probes.tagged_calls[-1] == ("kor-travel-transport", "realtime_collection_job",
                                        "kortravel/analytics-refresh", probes.now - 2 * 3600,
                                        2 + wd._ANALYTICS_RUN_MARGIN)
 
@@ -927,7 +927,7 @@ def test_watchdog_escalates_resolves_and_marks_n150_not_applicable(config):
     payload = step(39)
     checks = {check["rule"]: check for check in payload["checks"]}
     assert checks["analytics_refresh_lag"]["state"] == "not_applicable"
-    assert "kor-travel-transport/airport_collection_job run이 없습니다" in checks["analytics_refresh_lag"]["detail"]
+    assert "kor-travel-transport/realtime_collection_job run이 없습니다" in checks["analytics_refresh_lag"]["detail"]
     assert payload["alerts"] == []
 
 
@@ -955,12 +955,12 @@ def test_tagged_job_runs_query_is_read_only_and_filters_location(monkeypatch):
     monkeypatch.setattr(pr.standalone_backup, "_discover_port", lambda container: 11000)
     seen: dict[str, Any] = {}
     reply = json.dumps([
-        {"run_id": "a", "job": "airport_collection_job", "status": "SUCCESS", "created": 2.0, "updated": 3.0,
+        {"run_id": "a", "job": "realtime_collection_job", "status": "SUCCESS", "created": 2.0, "updated": 3.0,
          "never_started": False, "location": "kor-travel-transport", "schedule": "s", "tag_value": "stale"},
-        {"run_id": "b", "job": "airport_collection_job", "status": "SUCCESS", "created": 1.0, "updated": 1.5,
+        {"run_id": "b", "job": "realtime_collection_job", "status": "SUCCESS", "created": 1.0, "updated": 1.5,
          "never_started": False, "location": "kor-travel-transport", "schedule": "s", "tag_value": None,
          "retry_of": "p"},
-        {"run_id": "c", "job": "airport_collection_job", "status": "SUCCESS", "created": 0.5, "updated": 0.7,
+        {"run_id": "c", "job": "realtime_collection_job", "status": "SUCCESS", "created": 0.5, "updated": 0.7,
          "never_started": False, "location": "elsewhere", "schedule": None, "tag_value": "stale"},
     ])
 
@@ -969,14 +969,14 @@ def test_tagged_job_runs_query_is_read_only_and_filters_location(monkeypatch):
         return subprocess.CompletedProcess(argv, 0, reply + "\n", "")
 
     client = runner_client(pr, runner)
-    runs = client.tagged_job_runs("kor-travel-transport", "airport_collection_job",
+    runs = client.tagged_job_runs("kor-travel-transport", "realtime_collection_job",
                                   "kortravel/analytics-refresh", since=100.25, limit=10)
     assert [(item.record.run_id, item.tag, item.retry_of) for item in runs] == [("a", "stale", None), ("b", None, "p")]
     assert "\\set since '100.250'\n" in seen["input"]
     assert "'dagster/parent_run_id', 'kortravelcommon/infra_retry_parent'" in seen["input"]
     assert "\nBEGIN READ ONLY;\n" in seen["input"]
     assert "t.key = :'tag_key'" in seen["input"] and "r.pipeline_name = :'job'" in seen["input"]
-    for expected in ("location=kor-travel-transport", "job=airport_collection_job",
+    for expected in ("location=kor-travel-transport", "job=realtime_collection_job",
                      "tag_key=kortravel/analytics-refresh", "limit=10"):
         name, _, value = expected.partition("=")
         assert f"\\set {name} '{value}'\n" in seen["input"]
@@ -984,7 +984,7 @@ def test_tagged_job_runs_query_is_read_only_and_filters_location(monkeypatch):
 
 
 def _tagged(run_id: str, at: float, tag: str | None, status: str = "SUCCESS", retry_of: str | None = None) -> pr.TaggedRun:
-    record = pr.RunRecord(run_id, "airport_collection_job", "kor-travel-transport", None, status, at - 300, at, False)
+    record = pr.RunRecord(run_id, "realtime_collection_job", "kor-travel-transport", None, status, at - 300, at, False)
     return pr.TaggedRun(record=record, tag=tag, retry_of=retry_of)
 
 
@@ -1031,7 +1031,7 @@ def test_failures_after_an_alert_keep_it_instead_of_resolving(config):
 def test_missing_runs_resolve_on_a_plane_without_the_location_but_not_where_it_is_active(config):
     base = _epoch("2026-11-24T08:00:00Z")
     stale = [_tagged("s2", base - 60, "stale"), _tagged("s1", base - 600, "stale")]
-    active_transport = [pr.Instigator("sel", "SCHEDULE", "RUNNING", "airport_collection_job_schedule",
+    active_transport = [pr.Instigator("sel", "SCHEDULE", "RUNNING", "realtime_collection_job_schedule",
                                       "kor-travel-transport", "*/5 * * * *", None, base)]
 
     for instigators, expected_state, alerts_after in (

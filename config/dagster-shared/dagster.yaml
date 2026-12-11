@@ -129,15 +129,13 @@ concurrency:
       - key: kortravelweather/run_group
         value: external_weather
         limit: 3
-      # transport: 겹치는 수집을 묶는 run group마다 하나(transport `backend/dagster_home/dagster.yaml`).
+      # transport: 겹치는 수집을 묶는 run group마다 하나(transport `backend/dagster_home/dagster.yaml`). 2026-12-11부터
+      # `parking`은 5분 실시간 수집(공항+고속도로)·주차 통계 보관·고속도로 분할 정리가 함께 쓴다 — `highway` group은 없어졌다(transport #366).
       - key: kortraveltransport/run_group
         value: fuel
         limit: 1
       - key: kortraveltransport/run_group
         value: parking
-        limit: 1
-      - key: kortraveltransport/run_group
-        value: highway
         limit: 1
       - key: kortraveltransport/run_group
         value: reference

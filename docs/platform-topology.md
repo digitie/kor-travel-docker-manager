@@ -290,7 +290,7 @@ Manager 배포로 옮겨 오지 않고(M-T 없이) **형제 프로젝트 그대�
 그 저장소에 있어 Manager는 모양을 파생할 수 없으므로 target의 `dagster.external`이 모양을 선언한다 —
 code-server·옛 webserver·daemon·gateway의 compose 서비스 이름, location `kor-travel-transport`(옛 workspace의
 이름 그대로), literal 포트 `14005`. 공용 workspace의 항목과 공용 `dagster.yaml`의 상한(`dagster/code_location`
-3, `kortraveltransport/run_group` 넷 각 1)이 그 선언에서 나오고, 창 스크립트가 그 프로젝트의 렌더에서 파생한
+3, `kortraveltransport/run_group` 각 1 — 2026-12-11부터 fuel·parking·reference 셋)이 그 선언에서 나오고, 창 스크립트가 그 프로젝트의 렌더에서 파생한
 모양과 대조한다. 옛 메타DB `kor_travel_transport_dagster`는 다른 테넌트처럼 보존한다(D1·D6).
 
 **포트(D2).** `11001`은 공용 Dagster의 **입구 하나**다 — nginx Basic Auth gateway가 듣고,
