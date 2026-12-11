@@ -1,3 +1,15 @@
+## 2026-12-11 — 공용 Dagster 큐 확인·launch 병렬화, odroid 메모리·상태 점검 감사
+
+- [x] `run_queue` 15초·`dequeue_use_threads`·`dequeue_num_workers: 2`(소스·테스트·digest). [자세히](dagster-queue-budget.md)
+- [ ] **게이트**: transport #366·#367이 odroid(그리고 옛 transport면 n150)에 배포된 뒤에만 수렴 — 수렴이 main의 `highway` 상한 제거·
+  watchdog `realtime_collection_job` 전환(#682)을 함께 가져온다. #683(PG 재생성)과 다른 창.
+- [ ] 적용(소유자·Codex): `dagster-instance-config prepare` → `dagster-plane converge --dry-run`(마운트 파일 대비 diff 검토: highway 3줄·
+  run_queue 3키·Map logger 3개) → `--confirm`(daemon·webserver만). odroid는 호스트 파일 `/opt/kor-travel-odroid/config/dagster-shared/dagster.yaml`도
+  같은 내용으로(사본 남김). 48시간 뒤 큐 대기·launch·StartRun p50/p90, 한 확인에 2개 이상 꺼낸 횟수, 재제출 수·"unexpectedly exited with
+  code 0"·`CollectionLeaseLost`, 같은 weather code-server 동시 StartRun, load·liveness 실패 비교. 나빠지면 세 키 모두(30초·threads off) 되돌림.
+- [ ] 호스트 쪽(Codex·소유자): weather code-server·geo API memswap ≠ mem_limit 정리 여부 결정. geo·transport 저장소에 30초 Python 점검을
+  curl 또는 90초로 바꾸도록 전달. [감사](reports/2026-12-11-odroid-memory-probe-audit.md)
+
 ## 2026-12-11 — odroid 공용 PG WAL 튜닝(ADR-71)
 
 - [x] 값 결정·기록: `max_wal_size=8GB`, `wal_compression=lz4`(ADR-71, onboarding §15, `.env.example` odroid 예시, 백업 예약분 8GB 테스트).

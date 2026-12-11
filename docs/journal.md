@@ -1,3 +1,20 @@
+## 2026-12-11 — 공용 Dagster 큐 확인 15초·launch thread 2 + odroid 메모리·상태 점검 감사
+
+- odroid 48시간 실측(run 1,698): 큐 대기 p50 133초·p90 2,091초, launch p50 56초, StartRun p50 25초·p90 39초·최대 598초. 연속 launch
+  간격은 한 번도 10초 밑이 아니었다 — 기본(`dequeue_use_threads` false)은 StartRun을 하나씩 보낸다. 전역 5가 찬 시간 34%.
+- `config/dagster-shared/dagster.yaml` `run_queue`: `dequeue_interval_seconds` 30 → 15, `dequeue_use_threads: true`,
+  `dequeue_num_workers: 2`. 전역·tag 상한과 StartRun 예산은 그대로(ADR-69 교훈 — 자리는 늘리지 않는다). Dagster 1.13.24 schema 통과 확인.
+  instance digest anchor·`test_host_workspaces.py` 원문 sha256 갱신 — 두 호스트 daemon·webserver 재생성(code-server 불필요). 정본 `docs/dagster-queue-budget.md`.
+- **적용 게이트(리뷰)**: 수렴은 main에 이미 있는 `run_group=highway` 상한 제거·watchdog `realtime_collection_job`(#682)도 함께 가져온다 —
+  odroid는 transport #366·#367 배포 뒤에만 수렴한다(지금 `b027d4aa`는 highway job 둘이 그 상한을 쓴다). odroid 호스트 파일
+  `/opt/kor-travel-odroid/config/dagster-shared/dagster.yaml`(호스트 compose가 마운트, 지금 30초·retries 3·highway)도 같은 내용으로.
+  #683(PG 재생성)과 다른 창.
+- 공용 PG 메모리(`shared_buffers` 768MB 등)는 실측 뒤 **바꾸지 않았다** — swap이 상시 오가는 호스트에서 shmem을 늘리면 손해이고,
+  문장당 temp 넘침은 0.4 MB 수준이다. weather code-server·geo API의 memswap ≠ mem_limit(ADR-58 결정 8 ⅳ 위반)는 호스트 쪽 확인 거리.
+- Python 상태 점검은 분당 약 7.5회, 그중 Manager 렌더(daemon 360초·webserver 90초)는 0.8회이고 이미지에 wget·curl이 없어 두었다.
+  geo API·transport backend(30초, 이미지에 curl 있음)는 각 저장소 몫으로 넘긴다. `docs/reports/2026-12-11-odroid-memory-probe-audit.md`.
+- 관측 당시 odroid load average 356~368(4코어)·sy 54~62% — 원인은 이 작업 범위 밖, 운영 확인 필요.
+
 ## 2026-12-11 — odroid 공용 PG WAL: `max_wal_size` 8GB·`wal_compression` lz4(ADR-71)
 
 - 실측(읽기 전용, odroid, 통계 초기화 11-17 뒤 약 24일): WAL 2,296 GiB(하루 약 95 GiB), checkpoint 2,688번 중 1,070번(40%)이
@@ -542,7 +559,7 @@ dagster-postgres 0.29.24·dagster-webserver 1.13.24 원문으로 다시 확인�
   `user_code_failure_retry_delay`·`block_op_concurrency_limited_runs`)에는 재제출 전 떠 있는 프로세스를 확인하는 것이 없다. 그래서
   방어는 예산이다 — proxy 300 < daemon 360 < 시작 감시 600(odroid host compose가 이미 쓰던 daemon 360·geo 300과 같다). 일반 예산을
   따라 오르는 schedule·sensor(60)·repository(180)·shutdown 유예(60)는 오늘 값으로 못박았다. 대가: 느린 StartRun 하나가 dequeue 루프
-  (`dequeue_use_threads` 기본 false)를 최대 360초 붙잡는다.
+  (`dequeue_use_threads` 기본 false — 2026-12-11부터 true·worker 2, `docs/dagster-queue-budget.md`)를 최대 360초 붙잡는다.
 - **tick 보존**: `retention`은 이미 있었다(14/7/14/14/30일). n150 `job_ticks` 46.9만 행 중 35.6만이 **보존 기간 안의** sensor
   SKIPPED(하루 약 5만)라 1.09 GB는 보존 누락이 아니라 SKIPPED 양이다 — SKIPPED 7 → 2일. 기간을 넘긴 약 7.4만 행은 Dagster가
   안 지운다: purge는 RUNNING instigator가 **자기** tick만 다음 tick에서 지운다(`_scheduler/scheduler.py`·`_daemon/sensor.py`) —

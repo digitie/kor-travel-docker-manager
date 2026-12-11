@@ -176,7 +176,10 @@ def test_global_dispatch_budget_preserves_independent_tag_caps() -> None:
     runs = config["concurrency"]["runs"]
     assert runs["max_concurrent_runs"] == 6
     assert config["run_queue"] == {
-        "dequeue_interval_seconds": 30,
+        "dequeue_interval_seconds": 15,
+        # launch(StartRun)를 하나씩 보내면 느린 StartRun 하나가 같은 확인에서 꺼낸 나머지를 붙잡는다(odroid p50 25초).
+        "dequeue_use_threads": True,
+        "dequeue_num_workers": 2,
         "max_user_code_failure_retries": 10,
         "user_code_failure_retry_delay": 60,
     }

@@ -234,7 +234,8 @@ x-dagster-nofile: &dagster-nofile
 # run_id당 마지막 프로세스만 추적한다) — 원래 프로세스는 계속 돌다 lease를 잃는다(odroid run `30c6e83e`, 14일 52+38건).
 # Dagster 1.13.24 `run_queue`에는 재제출 전에 떠 있는 run 프로세스를 확인하는 설정이 없다. 그래서 방어는 예산이다:
 # proxy 300 < daemon 360 < 시작 감시 600(감시는 `STARTING`부터 세므로 StartRun과 그 뒤 definitions 적재가 함께 600 안에
-# 든다). 대가: 느린 StartRun 하나가 dequeue 루프(`dequeue_use_threads` 기본 false)를 그 시간만큼 붙잡고, 그 동안 queue daemon
+# 든다). 대가: 느린 StartRun이 dequeue 루프를 그 시간만큼 붙잡는다(2026-12-11부터 `dequeue_use_threads: true`·worker 2라 같은 확인의
+# 다른 run은 함께 나가지만, 확인 한 번은 가장 느린 StartRun이 끝나야 끝난다 — `config/dagster-shared/dagster.yaml`), 그 동안 queue daemon
 # heartbeat가 늦어 liveness(유예 300)가 잠깐 실패할 수 있다(경보만, 자동 재시작 없음). 일반 예산을 올리면 schedule·sensor·shutdown 유예의 기본값도 따라 오르므로 그 넷은 오늘 값으로
 # 못박는다.
 x-dagster-code-server-rpc-env: &dagster-code-server-rpc-env
@@ -1004,7 +1005,7 @@ services:
       # `x-` 키로 두지 않은 것은 `compose config` 렌더가 그 키를 그대로 내보내 n150 렌더가 한 줄 늘기 때문이다 — 여기 두면
       # 렌더는 종전과 byte 같다. 파일을 바꾸면 이 값을 함께 바꾼다(`test_workspace_digest_validate.py`가 대조한다).
       # 이 서비스를 alias 사용처(`*dagster-instance-digest`)보다 아래로 옮기지 말 것 — YAML은 정의 전 alias를 거부한다.
-      KOR_TRAVEL_DAGSTER_INSTANCE_DIGEST: &dagster-instance-digest "${KTDM_DAGSTER_INSTANCE_DIGEST:-2afcceddc7dc139b}"
+      KOR_TRAVEL_DAGSTER_INSTANCE_DIGEST: &dagster-instance-digest "${KTDM_DAGSTER_INSTANCE_DIGEST:-76b47e5259fa58b1}"
       KOR_TRAVEL_DAGSTER_WORKSPACE_DIGEST: ${KTDM_DAGSTER_WORKSPACE_DIGEST:-4461abc13cce9c4f}
     volumes:
     - ${KTDM_DAGSTER_INSTANCE_CONFIG:-./config/dagster-shared/dagster.yaml}:/opt/dagster/dagster_home/dagster.yaml:ro

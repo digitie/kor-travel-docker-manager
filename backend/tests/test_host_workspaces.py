@@ -113,7 +113,7 @@ def test_unknown_host_rejected(documents):
 def test_instance_bytes_match_reviewed_queue_budget():
     """큐 정책·공용 INFO 진행을 검토한 원문 snapshot — host 파생이 instance를 다시 쓰면 실패한다."""
 
-    assert hashlib.sha256((ROOT / "config/dagster-shared/dagster.yaml").read_bytes()).hexdigest() == "2afcceddc7dc139b8b13f6cfaca9c5c846cf36133a484cc730efc2796dea223b"
+    assert hashlib.sha256((ROOT / "config/dagster-shared/dagster.yaml").read_bytes()).hexdigest() == "76b47e5259fa58b1b1bb2374a1c83f3f1acd22d423b1041073f9041a495fefe6"
 
 
 @pytest.fixture
