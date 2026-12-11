@@ -1,3 +1,11 @@
+## 2026-12-11 — odroid 공용 PG WAL 튜닝(ADR-71)
+
+- [x] 값 결정·기록: `max_wal_size=8GB`, `wal_compression=lz4`(ADR-71, onboarding §15, `.env.example` odroid 예시, 백업 예약분 8GB 테스트).
+- [ ] **odroid 적용(Codex, 소유자 승인 창)**: 호스트 compose(`/opt/kor-travel-odroid/compose.yml`) `kor-travel-shared-postgres` `command`의
+  `max_wal_size=2GB`→`8GB`, `-c wal_compression=lz4` 추가 → `CHECKPOINT` → `up -d --no-deps kor-travel-shared-postgres`(`--dry-run` 먼저). 전
+  tenant 약 30초 순단. 적용 전 `pg_stat_checkpointer`·`pg_stat_wal` 값을 적어 둔다(초기화하지 않는다). 절차는 onboarding §15.
+- [ ] 적용 24~48시간 뒤: requested checkpoint 비율·하루 WAL 바이트·`wal_fpi` 증가분·`pg_wal` 크기를 ADR-71 "결과"와 journal에.
+
 ## 2026-12-04 — Map Valkey 상태 감시(`map_valkey_state`)
 
 - [x] plane watchdog 규칙: Map Valkey used_memory/maxmemory(0.5 주의·0.8 위험, maxmemory 0 주의)와 orphan 상태 키(> 0 주의), 3회 연속 —

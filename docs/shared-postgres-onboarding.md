@@ -642,7 +642,7 @@ concierge 실측: **cutover 직후(2026-09-20 기준)에도 옛 instance는 heal
   때 `pg_isready` 경로와 `postgis_full_version()` major.minor를 n150과 대조한다.
 - **튜닝(env 파생, 기본값 = `docker-compose.yml:265-291`의 n150 값).** odroid `.env`: `effective_cache_size 2GB`(n150 1536MB),
   `work_mem 16MB`(n150 64MB), `max_parallel_workers 2`/`_per_gather 1`, `effective_io_concurrency 200`(fio 뒤), `checkpoint_timeout 900`,
-  `wal_compression zstd`, `autovacuum_max_workers 2` — 뒤의 여섯 키는 n150 compose에 없어 env 파생 줄이 새로 생기고 기본값은 PG 16 서버
+  `wal_compression zstd`(실제 호스트 compose에는 들어가지 않았다 — 2026-12-11 `lz4`·`max_wal_size 8GB`로 정함, §15·ADR-71), `autovacuum_max_workers 2` — 뒤의 여섯 키는 n150 compose에 없어 env 파생 줄이 새로 생기고 기본값은 PG 16 서버
   기본값(효과 0, ADR-58 결정 1 ⑦); `shared_buffers 1GB`·`maintenance_work_mem 256MB`·`shm_size 1gb`·`init: true`·exec healthcheck(ADR-52)는
   동일. `max_locks_per_transaction=256`(§6.1 C10)도 env 파생 없이 **두 호스트 같은 리터럴**이다(ADR-58 결정 8 ⅰ).
   **`max_connections`는 compose에 없다(서버 기본 100) — 추가하지 않는다**(실측 사용 ≈17이라 내려도 이득이 없다); connlimit은
@@ -821,6 +821,91 @@ db-init 일곱 곳에 사본이 생기고 Map은 db-init이 없어 택하지 않
 
 **odroid.** odroid 공용 instance는 저장소 밖 compose(`kor-travel-odroid` project)라 같은 `-c` 한 줄을 그 compose에 넣는 것은 odroid
 담당의 몫이다.
+
+## 15. odroid WAL 볼륨 — `max_wal_size=8GB`·`wal_compression=lz4` (2026-12-11, ADR-71)
+
+**왜(읽기 전용 실측, odroid `kor-travel-shared-postgres`, 통계 초기화 2026-11-17 08:16Z 뒤 약 24일).** 설정은
+`max_wal_size=2GB`(command line)·`checkpoint_timeout=900`(command line)·`wal_compression=off`(**default** — ADR-58 결정 8 ⅰ의
+`zstd`는 호스트 compose에 들어간 적이 없다)·`checkpoint_completion_target=0.9`·`min_wal_size=80MB`(둘 다 기본값)·`full_page_writes=on`·
+`archive_mode=off`·replication slot 0.
+
+| 항목 | 값 |
+| --- | --- |
+| WAL 누적(`pg_stat_wal.wal_bytes`) | 2,296 GiB(약 2.46 TB) — 하루 약 95 GiB, 15분에 약 1.0 GiB |
+| WAL 레코드 / full-page image(`wal_fpi`) | 29.5억 / 4.03억 |
+| checkpoint timed / requested(`pg_stat_checkpointer`) | 1,618 / **1,070(40%)** |
+| checkpoint write 시간 | 거의 쉬지 않고 이어진다 |
+| `pg_wal` 현재 | 624 MB(세그먼트 39개) |
+| `/mnt/media`(NVMe, PGDATA·pg_wal 같은 장치) | 186 GB 남음 |
+
+PG는 지난 checkpoint 뒤 WAL이 `max_wal_size / (1 + checkpoint_completion_target)` ≈ 2048/1.9 ≈ **1.05 GiB**를 넘으면 시간
+(15분)을 기다리지 않고 checkpoint를 당긴다. 15분 평균 WAL(약 1.0 GiB)이 그 문턱에 거의 붙어 있어, 조금만 몰려도 강제 checkpoint가
+된다 — 그것이 40%다. checkpoint가 잦을수록 그 뒤 페이지마다 첫 변경이 full-page image(FPI)를 다시 쓰고, FPI가 다시 WAL을 키운다.
+
+**값.**
+
+| 키 | 전 | 후 | 근거 |
+| --- | --- | --- | --- |
+| `max_wal_size` | `2GB` | `8GB` | 강제 문턱 ≈ 8192/1.9 ≈ 4.2 GiB — 15분 평균의 약 4배라 몰림을 흡수하고 checkpoint 대부분이 시간(15분) 기준이 된다 |
+| `wal_compression` | `off` | `lz4` | FPI만 압축한다(일반 레코드는 그대로). zstd보다 CPU가 싸다 — 4코어 ARM이 이미 load 15~27로 포화라 압축률보다 CPU를 택했다. n150은 2026-11-23부터 `lz4`(root `.env`) |
+
+**바꾸지 않는 것.**
+
+- `checkpoint_completion_target` — PG 14부터 기본값이 `0.9`이고 지금도 `0.9`다. 이미 checkpoint write를 주기의 90%에 펴고 있어 더
+  올릴 자리가 거의 없다(1.0에 가까우면 다음 checkpoint와 겹칠 뿐이다).
+- `min_wal_size` — 기본 `80MB` 그대로. PG는 checkpoint 사이 WAL 양의 이동 평균만큼 세그먼트를 **재활용**해 남기므로, 쉬지 않고 WAL을
+  쓰는 이 호스트에서는 이미 필요한 만큼 남는다. 올리면 유휴 뒤 첫 몰림의 세그먼트 생성만 줄고 디스크를 상시 잡는다 — 이득이 작다.
+- `checkpoint_timeout` — `900`(15분) 그대로. 더 늘리면 FPI는 더 줄지만 장애 복구 재생 양과 `pg_wal`이 함께 는다. 이번에는 강제
+  checkpoint만 없앤다.
+
+**기대 효과.** ① `num_requested` 비율이 40% → 한 자릿수 %로(대부분 timed). ② checkpoint 횟수가 줄어 FPI가 준다(줄어드는 것은 강제
+checkpoint 몫 — 15분 timed 주기는 그대로라 FPI가 사라지지는 않는다). ③ 남은 FPI는 lz4로 압축된다. ②·③이 겹쳐 하루 WAL 바이트와 그만큼의
+NVMe 쓰기가 준다. 얼마나 줄지는 재지 않았다 — 적용 뒤 아래 "확인"으로 잰다.
+
+**비용·위험.**
+
+- **디스크.** `pg_wal`이 평소 약 2 GiB(15분 × 약 1 GiB × (1 + 0.9)) 안팎, 몰림 때 **최대 약 8 GB**까지 큰다(`max_wal_size`는 soft
+  limit이라 짧게 넘을 수도 있다). 지금 624 MB에서 최대 약 +7.5 GB — `/mnt/media` 186 GB 여유에 비해 작다. replication slot·archive가
+  없어 WAL을 붙잡는 다른 원인은 없다.
+- **백업 예약분.** Manager 백업(`standalone_backup`)은 디스크 예약분을 **살아있는** `max_wal_size`에서 유도한다 — max(2 GiB,
+  `max_wal_size` + 1 GiB) = **9 GiB**(전 3 GiB). restore rehearsal은 `max_wal_size`를 한 번 더 센다. 이 instance에서 백업·rehearsal을
+  돌릴 때 디스크 사전 검사가 그만큼 더 많은 여유를 요구한다(코드 변경 없음 — 값을 읽어 계산한다).
+- **장애 복구 시간.** postmaster가 비정상 종료 뒤 재생할 WAL은 마지막 checkpoint의 redo 지점부터다. 평소(15분 timed)는 약 1~2 GiB로
+  지금과 비슷하고, 최악(몰림 직후)은 지금의 약 2 GB 대신 수 GB다. 그동안 `pg_isready`가 거부하므로 모든 tenant가 그만큼 더 기다린다.
+  정상 종료(`stop_grace_period` 300s)는 shutdown checkpoint가 dirty buffer(`shared_buffers` 768MB 이내)만 쓰므로 영향이 없다.
+- **CPU.** lz4 압축은 FPI를 쓸 때만 돈다. 비용이 가장 작은 방식을 골랐다.
+- 두 키 모두 PG에서는 reload(`sighup`) 키지만, 여기서는 `-c`(command line)로 넣어 command line이 설정 파일보다 우선한다 — 그래서
+  **컨테이너 재생성만이 적용 경로**다. `ALTER SYSTEM`은 쓰지 않는다(`postgresql.auto.conf`는 빈 채로, §13).
+
+**정본 자리.** odroid 공용 PG는 Manager `docker-compose.yml`이 아니라 호스트 compose `/opt/kor-travel-odroid/compose.yml`(project
+`kor-travel-odroid`, 저장소 밖, 리터럴 `-c`)로 돈다(§11·§13). 그래서 이 저장소의 변경은 기록(이 절·ADR-71)과 `.env.example`의 odroid
+예시(`KTDM_PG_MAX_WAL_SIZE=8GB`·`KTDM_PG_WAL_COMPRESSION=lz4` — PG가 Manager compose로 옮겨 올 때의 값)뿐이고, Manager compose 기본값
+(n150 값 `2GB`·`off`)은 바꾸지 않는다 — n150 렌더는 그대로다.
+
+**적용(odroid 담당 — Codex, 소유자 승인 창).** 재생성은 geo·weather·transport·공용 Dagster plane **전 tenant 약 30초 순단**이다.
+같은 창에서 §13(질의 관측 다섯 줄)·§14(`idle_in_transaction_session_timeout`)의 odroid 몫도 함께 넣으면 재생성이 한 번으로 끝난다
+(넣을지는 소유자가 정한다 — 이 절의 범위는 두 키다).
+
+1. 사전 확인(읽기 전용): `df -h /mnt/media` 여유 ≥ 20 GB, `postgresql.auto.conf`가 비어 있음, 공용 Dagster STARTED run 0(또는 끝나기를
+   기다림), 아래 "확인" ①·③의 **적용 전 값**을 적어 둔다(통계는 초기화하지 않는다 — 전후 차이로 본다).
+2. 호스트 compose 사본: `sudo cp -a /opt/kor-travel-odroid/compose.yml /opt/kor-travel-odroid/compose.yml.bak-20261211-wal`.
+3. `kor-travel-shared-postgres`의 `command:`에서 `- max_wal_size=2GB`를 `- max_wal_size=8GB`로 바꾸고, 그 바로 뒤에 두 줄
+   `- -c` / `- wal_compression=lz4`를 더한다. 다른 줄은 건드리지 않는다.
+4. 렌더 확인: `docker compose -p kor-travel-odroid --project-directory /opt/kor-travel-odroid -f /opt/kor-travel-odroid/compose.yml config
+   kor-travel-shared-postgres`의 `command`가 바뀐 두 자리만 다른지 본다(컨테이너 label `config_files`는 `compose.yml` 하나다).
+5. `sudo docker exec --user postgres kor-travel-shared-postgres psql -X -h /var/run/postgresql -p 11000 -U shared_admin -d postgres -c CHECKPOINT`
+   (재생성 중 shutdown checkpoint를 짧게 한다).
+6. 같은 `-p`·`--project-directory`·`-f`로 `up -d --no-deps kor-travel-shared-postgres` — **먼저 `--dry-run`으로 대상이 PG 하나인지** 본다.
+7. healthy 뒤 tenant 확인: geo·weather·transport `/health`, 공용 Dagster daemon·webserver·code-server(재생성 직후 webserver가 옛 연결로
+   `startSchedule` 500을 낸 선례가 있다 — journal 2026-11-23 ④).
+
+**확인.** ① `SELECT name, setting, unit, source FROM pg_settings WHERE name IN ('max_wal_size','wal_compression')` → `8192`·`MB`·
+`command line` / `lz4`·`command line`. ② 24~48시간 뒤 `pg_stat_checkpointer`의 `num_timed`·`num_requested` **증가분** — requested 비율이
+한 자릿수 %. ③ 같은 기간 `pg_stat_wal`의 `wal_bytes`·`wal_fpi` 증가분을 적용 전 같은 길이 구간과 비교(하루 WAL 바이트가 줄어야 한다).
+④ `SELECT pg_size_pretty(sum(size)) FROM pg_ls_waldir()` — 최대 약 8 GB 안. 결과는 journal과 ADR-71 "결과"에 적는다.
+
+**되돌림.** 2의 사본으로 되돌리거나 두 자리를 `2GB`·(줄 삭제)로 고친 뒤 같은 6번. 남은 `pg_wal` 세그먼트는 다음 checkpoint들이
+`max_wal_size`에 맞춰 지운다.
 
 ---
 
