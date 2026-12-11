@@ -1,3 +1,14 @@
+## 2026-12-12 — code-server healthcheck을 Common heartbeat 파일로(H1 2단계, `claude/h1-code-server-heartbeat`)
+
+- 다섯 공용 plane code-server(Map·PinVi·Concierge·Geo·Weather)의 healthcheck이 점검마다 `python -I -c <inline probe>`·`python -I -m
+  kortravelcommon.grpc_health`를 띄워 grpc를 import했다(로컬 x86 import만 81.5 ms CPU, n150 Map probe 1회 0.49초).
+- command 앞에 Common 래퍼를 둔다: `python -m kortravelcommon.heartbeat run --file /tmp/kt-heartbeat <probe> -- dagster code-server start ...`
+  — 같은 프로세스에서 proxy를 실행하고, 래퍼 스레드가 30초마다 판정해 성공할 때만 파일을 갱신한다. Map·PinVi·Concierge는
+  `--probe kortravelcommon.dagster_heartbeat:code_server_probe`(옛 `x-dagster-code-server-probe`와 같은 판정·PID 1 종료·고아 run 정리),
+  Geo·Weather는 `--grpc-port`(옛 `grpc_health --check live`). healthcheck은 `find /tmp/kt-heartbeat -mmin +2 -exec false {} +`.
+  주기·timeout·retries·start_period는 그대로. anchor를 지웠고 `dagster-shared-cutover.sh`의 형제 대조를 래퍼 + find argv로 바꿨다.
+- 이미지에 Common py 0.1.0.dev6(#111) 이상이 있어야 한다 — 각 프로젝트 재핀 PR 배포 뒤 적용(transport #373, weather·geo·map·pinvi·concierge H1 B).
+
 ## 2026-12-11 — 공용 Dagster 큐 확인 15초·launch thread 2 + odroid 메모리·상태 점검 감사
 
 - odroid 48시간 실측(run 1,698): 큐 대기 p50 133초·p90 2,091초, launch p50 56초, StartRun p50 25초·p90 39초·최대 598초. 연속 launch

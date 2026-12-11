@@ -247,6 +247,11 @@ def test_every_dagster_webserver_probe_asks_whether_code_loaded(
 #: 누가 부르는지(dagster CLI냐 grpc_health 직접이냐)는 계약이 아니다.
 _GRPC_HEALTH_FRAGMENTS = ("grpc_health", "DagsterApi", "SERVING")
 
+#: H1 heartbeat 래퍼와 그 파일의 신선도 점검(GNU find 한 번 — 2분보다 낡았거나 없으면 1).
+_HEARTBEAT_RUN = ["python", "-m", "kortravelcommon.heartbeat", "run", "--file", "/tmp/kt-heartbeat"]
+_DAGSTER_HEARTBEAT_PROBE = ["--probe", "kortravelcommon.dagster_heartbeat:code_server_probe"]
+_HEARTBEAT_TEST = ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+
 
 #: 장기 실행 code-server의 두 모양. `code-server start`의 proxy도 `DagsterApi` health를 답하지만 그 답은
 #: **proxy의 것**이다 — 자식이 load error를 냈거나 죽어도 SERVING이다(아래 effect 검사).
@@ -295,17 +300,17 @@ def test_every_dagster_code_server_has_a_grpc_health_healthcheck(
         f"`{service_name}`이 유저 코드를 실행하는 유일한 프로세스인데 "
         "healthcheck가 없다 — 죽거나 응답 없어져도 조용하다."
     )
-    probe = _command_text(healthcheck.get("test"))
-    if "kortravelcommon.grpc_health" in probe:
-        assert healthcheck["test"][:5] == ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health"]
-        assert healthcheck["test"][6:] == ["--check", "live"]
-        assert healthcheck.get("start_period")
-        return
-    missing = [fragment for fragment in _GRPC_HEALTH_FRAGMENTS if fragment not in probe]
-    assert not missing, (
-        f"`{service_name}`의 healthcheck가 dagster의 gRPC health protocol을 부르지 않는다"
-        f"(빠진 조각: {missing}): {probe}."
-    )
+    # H1(2026-12-12): 판정은 Common heartbeat 래퍼가 code-server 프로세스 **안에서** 한다 — `--grpc-port`는 dagster의
+    # gRPC health(`DagsterApi` SERVING, `grpc_health`와 같은 판정), `--probe ...dagster_heartbeat:code_server_probe`는
+    # 거기에 자식 `ListRepositories`·PID 1 종료·고아 run 정리까지. 성공할 때만 heartbeat 파일을 갱신하고 Docker는
+    # 그 신선도만 본다(점검마다 Python+grpc를 띄우지 않는다).
+    assert healthcheck["test"] == _HEARTBEAT_TEST, (service_name, healthcheck["test"])
+    command = [str(word) for word in service.get("command") or []]
+    command[:1] = [command[0].rsplit("/", 1)[-1]] if command else []  # `/usr/local/bin/python`(Map)도 같다
+    assert command[: len(_HEARTBEAT_RUN)] == _HEARTBEAT_RUN, (service_name, command[:6])
+    probe = command[len(_HEARTBEAT_RUN) : command.index("--")]
+    port = command[command.index("-p") + 1]
+    assert probe in (["--grpc-port", port], _DAGSTER_HEARTBEAT_PROBE), (service_name, probe)
     assert healthcheck.get("start_period"), (service_name, healthcheck)
 
 
@@ -319,13 +324,14 @@ def test_every_dagster_code_server_comes_back_on_its_own(service_name: str) -> N
     )
 
 
-#: `code-server start` probe가 자식까지 닿는 조각 — proxy가 자식에 **전달하는** RPC, 그 답의 load error 표지,
-#: 확정된 죽음에서 PID 1(tini)을 끝내는 동작. 판정 자체는 아래 `_ProbeWorld` 테스트가 실행해서 잰다.
-_PROXY_EFFECT_FRAGMENTS = ("/api.DagsterApi/ListRepositories", "SerializableErrorInfo", "os.kill(1,")
 _PROXY_HEARTBEAT_ENV = "DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS"
 #: proxy→자식 heartbeat의 범위. 기본 30초는 n150 디스크 대기 급등에 짧아 멀쩡한 자식이 내려간다. 너무 길면
 #: reload 뒤 `shutdown_server()`가 실패한 옛 자식(code import 하나)이 그만큼 남는다 — 하루는 너무 길다.
 _PROXY_HEARTBEAT_RANGE_SECONDS = (300, 1800)
+#: 자식에 묶은 판정(옛 inline probe `x-dagster-code-server-probe`)을 쓰는 테넌트. Geo·Weather는 live만(`--grpc-port`).
+_CHILD_BOUND_TENANTS = frozenset({
+    "kor-travel-concierge-dagster-code-server", "kor-travel-map-dagster-code-server", "pinvi-dagster-code-server",
+})
 
 
 def _proxy_code_server_services() -> dict[str, dict[str, Any]]:
@@ -337,549 +343,32 @@ def _proxy_code_server_services() -> dict[str, dict[str, Any]]:
     }
 
 
-def _the_probe() -> str:
-    """네 code-server가 공유하는 probe 원문(`x-dagster-code-server-probe`)."""
-    probes = {
-        str(((service.get("healthcheck") or {}).get("test") or [None] * 5)[4])
-        for service in _proxy_code_server_services().values()
-        if service["healthcheck"]["test"][:5] != ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health"]
-    }
-    assert len(probes) == 1, f"code-server probe가 서로 다르다({len(probes)}종)"
-    return next(iter(probes))
-
-
 def test_the_compose_declares_a_proxy_code_server() -> None:
     """유도의 전제 — 공용 plane code-server는 `code-server start`다(못 찾으면 아래 검사가 항진이다)."""
     assert _proxy_code_server_services()
+    assert "x-dagster-code-server-probe" not in _compose()  # H1: inline probe 원문은 Common으로 옮겨 갔다.
 
 
 @pytest.mark.parametrize("service_name", sorted(_proxy_code_server_services()))
 def test_every_proxy_code_server_probe_uses_its_declared_health_policy(service_name: str) -> None:
-    """legacy는 자식 확인·reaper를 유지하고 Common opt-in은 순수 live 조회만 한다.
+    """자식 묶음 테넌트는 `dagster_heartbeat` 판정(자식 확인·PID 1 종료·reaper), Geo·Weather는 live만.
 
-    init과 proxy heartbeat 범위는 두 정책 모두에 적용한다. live의 자식 준비/복구 보장은
-    별도 상태 확인과 실행 복구 경계에서 검증하며 이 테스트가 그 성공을 주장하지 않는다.
+    판정 규칙의 **실행** 시험(문턱 90초·5분·30분, run worker 대기·2시간 천장, reaper 5분 재시도·시작 시각 필터·
+    location 규칙, monotonic 시계)은 Common `tests/test_dagster_heartbeat.py`가 소유한다(옛 `_ProbeWorld` 시험).
     """
     service = _proxy_code_server_services()[service_name]
-    probe = _command_text((service.get("healthcheck") or {}).get("test"))
-    if service["healthcheck"]["test"][:5] == ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health"]:
-        # opt-in 서비스는 조회만 한다. PID 종료·orphan reaper를 기대하지 않는다.
-        assert service["healthcheck"]["test"][6:] == ["--check", "live"]
+    command = [str(word) for word in service.get("command") or []]
+    probe = command[len(_HEARTBEAT_RUN) : command.index("--")]
+    if service_name in _CHILD_BOUND_TENANTS:
+        assert probe == _DAGSTER_HEARTBEAT_PROBE, (service_name, probe)
     else:
-        missing = [fragment for fragment in _PROXY_EFFECT_FRAGMENTS if fragment not in probe]
-        assert not missing, (service_name, missing)
-        assert service["healthcheck"]["test"][4] == _the_probe(), service_name
+        assert probe[0] == "--grpc-port", (service_name, probe)
     assert service.get("init") is True, f"`{service_name}`: PID 1이 tini가 아니다(`init: true`)"
     ttl = str((service.get("environment") or {}).get(_PROXY_HEARTBEAT_ENV, ""))
     low, high = _PROXY_HEARTBEAT_RANGE_SECONDS
     assert ttl.isdigit() and low <= int(ttl) <= high, (
         f"`{service_name}`: `{_PROXY_HEARTBEAT_ENV}`가 {low}..{high}초가 아니다: {ttl!r}"
     )
-
-
-# ── probe를 실행해서 잰다 (2026-10-02~03 적대 리뷰) ───────────────────────
-#
-# probe는 `/proc`·`/tmp`·grpc·dagster·시계에 닿는다. 원문의 `/proc`·`/tmp` 경로를 임시 디렉터리로 바꾸고 grpc·
-# dagster는 대역 module로, 시계는 고정값으로 넣어 **원문 그대로** 실행한다 — 조각 문자열이 아니라 판정을 잰다.
-
-
-class _FakeRpcError(Exception):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self._code = code
-
-    def code(self) -> str:
-        return self._code
-
-
-class _FakeRun:
-    def __init__(self, run_id: str) -> None:
-        self.run_id = run_id
-
-
-class _FakeRecord:
-    def __init__(self, run_id: str, start_time: float | None) -> None:
-        self.dagster_run = _FakeRun(run_id)
-        self.start_time = start_time
-
-
-class _ProbeWorld:
-    """한 컨테이너의 `/proc`·`/tmp`와 그 안에서 실행한 probe의 관측."""
-
-    def __init__(self, root: Path, *, cmdline: list[str], pid1_ticks: int, uptime: float) -> None:
-        self.proc = root / "proc"
-        self.tmp = root / "tmp"
-        (self.proc / "1" / "fd").mkdir(parents=True)
-        (self.proc / "sys" / "kernel" / "random").mkdir(parents=True)
-        self.tmp.mkdir()
-        self.set_cmdline(cmdline)
-        (self.proc / "1" / "fd" / "2").write_text("")
-        (self.proc / "uptime").write_text(f"{uptime} 0.0")
-        self.incarnation(boot_id="boot-a", pid1_ticks=pid1_ticks)
-        self.kills: list[tuple[int, int]] = []
-        self.spawned: list[list[str]] = []
-        self.failed: list[str] = []
-        self.query: dict[str, Any] = {}
-        self.queried = False
-
-    def set_cmdline(self, cmdline: list[str]) -> None:
-        (self.proc / "1" / "cmdline").write_text("\0".join(cmdline) + "\0")
-
-    def incarnation(self, *, boot_id: str, pid1_ticks: int) -> None:
-        """컨테이너 재시작(PID 1 시작 tick) 또는 호스트 재부팅(`boot_id`)."""
-        stat = f"1 (docker-init) S {' '.join(['0'] * 18)} {pid1_ticks} 0 0"
-        (self.proc / "1" / "stat").write_text(stat)
-        (self.proc / "sys" / "kernel" / "random" / "boot_id").write_text(boot_id + "\n")
-
-    def add_process(self, pid: int, argv: list[str]) -> None:
-        (self.proc / str(pid)).mkdir()
-        (self.proc / str(pid) / "cmdline").write_bytes("\0".join(argv).encode() + b"\0")
-
-    def run(
-        self,
-        probe: str,
-        *,
-        reply: bytes = b"",
-        error: str | None = None,
-        check_error: str | None = None,
-        reap: bool = False,
-        now: float | None = None,
-        wall: float | None = None,
-        records: tuple[_FakeRecord, ...] = (),
-    ) -> int:
-        """probe를 한 번 실행하고 exit code를 돌려준다(끝까지 가면 0).
-
-        `now`는 monotonic 시계, `wall`은 벽시계다(없으면 `now`와 같다 — NTP step을 흉내낼 때만 따로 준다).
-        """
-
-        import os
-        import subprocess
-        import sys
-        import time
-        import types
-
-        # `/tmp/` 먼저 — pytest의 tmp_path가 `/tmp` 아래라 거꾸로 하면 넣은 경로를 다시 바꾼다.
-        source = probe.replace("'/tmp/", f"'{self.tmp}/").replace("'/proc", f"'{self.proc}")
-        assert "'/proc" not in source and "'/tmp/.ktdm" not in source
-        world = self
-
-        class _Channel:
-            def unary_unary(self, method: str) -> Any:
-                assert method == "/api.DagsterApi/ListRepositories"
-
-                def call(request: bytes, timeout: float) -> bytes:
-                    if error is not None:
-                        raise _FakeRpcError(error)
-                    return reply
-
-                return call
-
-        class _Response:
-            SERVING = 1
-
-        class _Stub:
-            def __init__(self, channel: Any) -> None:
-                pass
-
-            def Check(self, request: Any, timeout: float) -> Any:  # noqa: N802 - grpc의 이름
-                if check_error is not None:
-                    raise _FakeRpcError(check_error)
-                return types.SimpleNamespace(status=_Response.SERVING)
-
-        class _Status:
-            STARTED = "STARTED"
-
-        class _RunsFilter:
-            def __init__(self, **kwargs: Any) -> None:
-                world.query.update(kwargs)
-
-        class _Instance:
-            @staticmethod
-            def get() -> _Instance:
-                world.queried = True
-                return _Instance()
-
-            def get_run_records(self, filters: Any) -> list[_FakeRecord]:
-                return list(records)
-
-            def report_run_failed(self, run: _FakeRun, message: str) -> None:
-                world.failed.append(run.run_id)
-
-        grpc = types.ModuleType("grpc")
-        grpc.RpcError = _FakeRpcError  # type: ignore[attr-defined]
-        grpc.StatusCode = types.SimpleNamespace(  # type: ignore[attr-defined]
-            DEADLINE_EXCEEDED="DEADLINE_EXCEEDED", UNAVAILABLE="UNAVAILABLE"
-        )
-        grpc.insecure_channel = lambda address: _Channel()  # type: ignore[attr-defined]
-        v1 = types.ModuleType("grpc_health.v1")
-        v1.health_pb2 = types.SimpleNamespace(  # type: ignore[attr-defined]
-            HealthCheckRequest=lambda service: service, HealthCheckResponse=_Response
-        )
-        v1.health_pb2_grpc = types.SimpleNamespace(HealthStub=_Stub)  # type: ignore[attr-defined]
-        dagster = types.ModuleType("dagster")
-        dagster.DagsterInstance = _Instance  # type: ignore[attr-defined]
-        runs = types.ModuleType("dagster._core.storage.dagster_run")
-        runs.DagsterRunStatus = _Status  # type: ignore[attr-defined]
-        runs.RunsFilter = _RunsFilter  # type: ignore[attr-defined]
-        fakes = {
-            "grpc": grpc,
-            "grpc_health": types.ModuleType("grpc_health"),
-            "grpc_health.v1": v1,
-            "dagster": dagster,
-            "dagster._core.storage.dagster_run": runs,
-        }
-        saved_modules = {name: sys.modules.get(name) for name in fakes}
-        saved = (sys.argv, sys.orig_argv, time.time, time.monotonic, os.kill, subprocess.Popen)
-        sys.modules.update(fakes)
-        sys.argv = ["-c", "12345", *(["reap"] if reap else [])]
-        sys.orig_argv = ["python", "-I", "-c", probe, *sys.argv[1:]]
-        if now is not None:
-            time.monotonic = lambda: now  # type: ignore[assignment]
-            time.time = lambda: now if wall is None else wall  # type: ignore[assignment]
-        os.kill = lambda pid, sig: world.kills.append((pid, sig))  # type: ignore[assignment]
-        subprocess.Popen = lambda argv, **kwargs: world.spawned.append(argv)  # type: ignore[assignment,misc]
-        try:
-            exec(compile(source, "probe", "exec"), {"__name__": "__main__"})
-            code = 0
-        except SystemExit as exited:
-            code = 0 if exited.code is None else int(exited.code)
-        finally:
-            (sys.argv, sys.orig_argv, time.time, time.monotonic, os.kill, subprocess.Popen) = saved  # type: ignore[assignment,misc]
-            for name, module in saved_modules.items():
-                if module is None:
-                    sys.modules.pop(name, None)
-                else:
-                    sys.modules[name] = module
-        return code
-
-    def series(
-        self, probe: str, start: float, end: float, step: float, **kwargs: Any
-    ) -> float | None:
-        """start부터 end까지 step초마다 probe를 돌리고, 처음 죽인 시각(start 기준 초)을 돌려준다."""
-        t = start
-        while t <= end:
-            self.run(probe, now=_T0 + t, **kwargs)
-            if self.kills:
-                return t
-            t += step
-        return None
-
-
-_T0 = 1_800_000_000.0
-_WEATHER_PID1 = [
-    "/sbin/docker-init",
-    "--",
-    "dagster",
-    "code-server",
-    "start",
-    "-h",
-    "127.0.0.1",
-    "-p",
-    "12206",
-    "-m",
-    "kortravelweather_dagster.definitions",
-]
-#: run worker — 자식 gRPC가 multiprocessing spawn으로 띄운다(2026-10-02 n150 실측 argv).
-_RUN_WORKER = [
-    "/usr/local/bin/python",
-    "-B",
-    "-s",
-    "-c",
-    "from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=12, pipe_handle=14)",
-    "--multiprocessing-fork",
-]
-_LOAD_ERROR = {"reply": b'{"__class__": "SerializableErrorInfo", "message": "boom"}'}
-_UNREACHABLE = {"error": "UNAVAILABLE"}
-_TIMEOUT = {"error": "DEADLINE_EXCEEDED"}
-_LOADED = {"reply": b'{"__class__": "ListRepositoriesResponse"}'}
-#: probe 원문의 시간 문턱 — load error·닿지 못함 90초, 시간 초과 5분, 천장 2시간.
-_DOWN_SECONDS = 90
-_TIMEOUT_SECONDS = 300
-_ABANDON_SECONDS = 7200
-#: 한 번도 healthy가 아닌 컨테이너의 시간 초과 문턱 — 부팅 때 느린 자식은 기다리고, 부팅부터 멈춘 자식은 죽인다.
-_PRE_HEALTHY_TIMEOUT_SECONDS = 1800
-
-
-def _hz() -> int:
-    import os
-
-    return os.sysconf("SC_CLK_TCK")
-
-
-@pytest.fixture
-def world(tmp_path: Path) -> _ProbeWorld:
-    return _ProbeWorld(tmp_path, cmdline=_WEATHER_PID1, pid1_ticks=1000 * _hz(), uptime=5000.0)
-
-
-def _healthy_once(world: _ProbeWorld, probe: str) -> None:
-    assert world.run(probe, now=_T0 - 1, **_LOADED) == 0
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "after"),
-    [(_LOAD_ERROR, _DOWN_SECONDS), (_UNREACHABLE, _DOWN_SECONDS), (_TIMEOUT, _TIMEOUT_SECONDS)],
-    ids=["load error", "unreachable", "timeout"],
-)
-@pytest.mark.parametrize("step", [30, 5], ids=["interval 30s", "start_interval 5s"])
-def test_the_probe_kills_pid1_only_after_failing_for_long_enough(
-    world: _ProbeWorld, kwargs: dict[str, Any], after: int, step: int
-) -> None:
-    """한 번의 일시 오류(n150 디스크 대기)로는 죽이지 않는다. 판정은 시간이다 — 첫 healthy 전 `start_interval` 5초
-    cadence에서도 횟수로 일찍 죽이지 않는다. 시간 초과는 부하일 수 있어 더 오래 본다."""
-    probe = _the_probe()
-    _healthy_once(world, probe)
-    killed_at = world.series(probe, 0, after + 60, step, **kwargs)
-    assert killed_at is not None and after <= killed_at < after + step + 1, killed_at
-    assert world.kills == [(1, 15)]
-
-
-def test_before_the_first_healthy_probe_timeouts_wait_half_an_hour(world: _ProbeWorld) -> None:
-    """부팅 때 디스크 폭주로 느린 자식은 5분 문턱으로 죽이지 않는다. 그러나 부팅부터 멈춘 자식(`Check`는 SERVING,
-    `ListRepositories`는 처음부터 시간 초과)은 한 번도 healthy가 못 되니 그 문턱이 영영 안 걸린다 — 30분이면
-    죽인다(2026-10-03 적대 리뷰 LOW)."""
-    killed_at = world.series(_the_probe(), 0, _PRE_HEALTHY_TIMEOUT_SECONDS + 60, 30, **_TIMEOUT)
-    assert killed_at == _PRE_HEALTHY_TIMEOUT_SECONDS, killed_at
-    assert world.kills == [(1, 15)]
-
-
-@pytest.mark.parametrize("kwargs", [_LOAD_ERROR, _UNREACHABLE], ids=["load error", "unreachable"])
-@pytest.mark.parametrize("step", [-3600, 3600], ids=["clock stepped back", "clock stepped forward"])
-def test_an_ntp_step_does_not_move_the_thresholds(
-    world: _ProbeWorld, kwargs: dict[str, Any], step: int
-) -> None:
-    """문턱은 monotonic 시계로 잰다 — 벽시계가 NTP로 한 시간 뒤로 가도 90초에 죽이고, 앞으로 가도 일찍 죽이지
-    않는다(2026-10-03 적대 리뷰 LOW). Linux monotonic은 시스템 전역이고 상태 키가 `boot_id`를 품는다."""
-    probe = _the_probe()
-    _healthy_once(world, probe)
-    killed_at = None
-    for t in range(0, _DOWN_SECONDS + 61, 30):
-        world.run(probe, now=_T0 + t, wall=_T0 + t + (step if t >= 30 else 0), **kwargs)
-        if world.kills:
-            killed_at = t
-            break
-    assert killed_at == _DOWN_SECONDS, killed_at
-
-
-def test_concurrent_probes_never_share_a_temp_file(
-    world: _ProbeWorld, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """부하 때 timeout을 넘긴 probe는 다음 probe와 겹친다. 같은 `path + '.new'`를 쓰면 서로의 임시 파일을 덮거나
-    옮긴다 — 임시 이름은 probe마다 다르고(pid + 난수) 쓰기는 `os.replace`로 원자적이다(2026-10-03 적대 리뷰 LOW)."""
-    import os
-
-    probe = _the_probe()
-    sources: list[str] = []
-    real_replace = os.replace
-
-    def replace(src: Any, dst: Any) -> None:
-        sources.append(str(src))
-        real_replace(src, dst)
-
-    monkeypatch.setattr(os, "replace", replace)
-    foreign = world.tmp / ".ktdm-probe-fails.new"
-    foreign.write_text("another probe is writing this")
-    world.run(probe, now=_T0, **_LOAD_ERROR)
-    world.run(probe, now=_T0 + 30, **_LOAD_ERROR)
-    assert len(sources) == 2 and len(set(sources)) == 2, sources
-    assert str(foreign) not in sources
-    assert foreign.read_text() == "another probe is writing this"
-    assert (world.tmp / ".ktdm-probe-fails").read_text().split()[1] == "2"
-    left = sorted(p.name for p in world.tmp.iterdir() if p.name.startswith(".ktdm-probe-fails"))
-    assert left == [".ktdm-probe-fails", ".ktdm-probe-fails.new"], left
-
-
-def test_a_child_that_never_loads_is_still_killed(world: _ProbeWorld) -> None:
-    """없는 `-m`처럼 한 번도 healthy가 못 되는 자식도 load error 90초면 죽인다(옛 `api grpc`의 재시작 루프)."""
-    assert world.series(_the_probe(), 0, 200, 5, **_LOAD_ERROR) == _DOWN_SECONDS
-
-
-@pytest.mark.parametrize(
-    ("check_error", "after"),
-    [("UNAVAILABLE", _DOWN_SECONDS), ("DEADLINE_EXCEEDED", _TIMEOUT_SECONDS)],
-    ids=["unavailable", "deadline"],
-)
-def test_health_check_failures_count_once_the_container_was_healthy(
-    world: _ProbeWorld, check_error: str, after: int
-) -> None:
-    """멈춘 자식이 proxy 스레드 풀을 다 묶으면 health `Check`부터 실패한다 — 안 세면 영영 안 죽는다(docker는
-    unhealthy를 재시작하지 않는다). 초기 로딩 중(한 번도 healthy가 아님)에는 세지 않는다."""
-    probe = _the_probe()
-    assert world.series(probe, 0, 600, 30, check_error=check_error) is None
-    assert not (world.tmp / ".ktdm-probe-fails").exists()
-    _healthy_once(world, probe)
-    killed_at = world.series(probe, 0, after + 60, 30, check_error=check_error)
-    assert killed_at is not None and after <= killed_at < after + 31, killed_at
-
-
-def test_a_timeout_neither_resets_nor_breaks_the_streak(world: _ProbeWorld) -> None:
-    """load error → 시간 초과 → load error: 시간 초과도 이어진 실패다 — load error 시계는 처음부터 돈다."""
-    probe = _the_probe()
-    world.run(probe, now=_T0, **_LOAD_ERROR)
-    world.run(probe, now=_T0 + 30, **_TIMEOUT)
-    world.run(probe, now=_T0 + 60, **_LOAD_ERROR)
-    assert world.kills == []
-    world.run(probe, now=_T0 + _DOWN_SECONDS, **_LOAD_ERROR)
-    assert world.kills == [(1, 15)]
-
-
-def test_a_success_resets_the_streak(world: _ProbeWorld) -> None:
-    probe = _the_probe()
-    _healthy_once(world, probe)
-    world.series(probe, 0, 60, 30, **_UNREACHABLE)
-    assert world.run(probe, now=_T0 + 75, **_LOADED) == 0
-    assert world.series(probe, 80, 80 + _DOWN_SECONDS - 10, 30, **_UNREACHABLE) is None
-
-
-@pytest.mark.parametrize(
-    "change", ["container restart", "host reboot", "corrupt file", "wall-clock format file"]
-)
-def test_a_new_incarnation_or_a_broken_file_starts_the_streak_over(
-    world: _ProbeWorld, change: str
-) -> None:
-    """`/tmp`는 `docker restart`를 넘어 남는다 — 옛 incarnation의 실패를 이어 세지 않는다. 호스트 재부팅 뒤에는 같은
-    PID 1 tick이 다시 나올 수 있어 `boot_id`도 본다. 깨진 파일은 처음부터다. 벽시계로 쓴 옛 형식 파일(필드 넷)도
-    처음부터다 — 그 시각을 monotonic 시계에서 빼면 문턱이 엉뚱해진다."""
-    probe = _the_probe()
-    world.series(probe, 0, 60, 30, **_LOAD_ERROR)
-    if change == "container restart":
-        world.incarnation(boot_id="boot-a", pid1_ticks=9000 * _hz())
-    elif change == "host reboot":
-        world.incarnation(boot_id="boot-b", pid1_ticks=1000 * _hz())
-    elif change == "corrupt file":
-        (world.tmp / ".ktdm-probe-fails").write_text("garbage")
-    else:
-        old = _T0 - 1000
-        (world.tmp / ".ktdm-probe-fails").write_text(f"boot-a:{1000 * _hz()} 5 {old} {old}")
-    world.run(probe, now=_T0 + 200, **_LOAD_ERROR)
-    assert world.kills == [], change
-    assert (world.tmp / ".ktdm-probe-fails").read_text().split()[1:3] == ["1", str(_T0 + 200)]
-    left = sorted(p.name for p in world.tmp.iterdir() if p.name.startswith(".ktdm-probe-fails"))
-    assert left == [".ktdm-probe-fails"], left
-
-
-@pytest.mark.parametrize("kwargs", [_LOAD_ERROR, _UNREACHABLE], ids=["load error", "unreachable"])
-def test_runs_in_flight_hold_off_the_kill_until_they_end(
-    world: _ProbeWorld, kwargs: dict[str, Any]
-) -> None:
-    """실패한 reload 뒤 proxy는 load error를 답하면서 옛 자식이 run을 마저 돌게 둔다. 그 직후 닿지 못함도 잠깐 보인다
-    (n150 실측: 그 창에서 죽여 정상 run을 잃었다). run worker가 있는 동안은 죽이지 않고, 끝나면 죽인다."""
-    import shutil
-
-    probe = _the_probe()
-    # run이 끝나도 남는 것: probe 자신(그 `-c` 원문이 `spawn_main` 낱말을 품는다 — n150에서 probe가 자기를 run
-    # worker로 세어 끝내 죽이지 못했다)과 multiprocessing resource tracker.
-    world.add_process(77, ["/usr/local/bin/python", "-I", "-c", probe, "12345"])
-    world.add_process(
-        78,
-        ["/usr/local/bin/python", "-B", "-s", "-c",
-         "from multiprocessing.resource_tracker import main;main(11)"],
-    )
-    world.add_process(4242, _RUN_WORKER)
-    assert world.series(probe, 0, 600, 30, **kwargs) is None
-    shutil.rmtree(world.proc / "4242")
-    world.run(probe, now=_T0 + 630, **kwargs)
-    assert world.kills == [(1, 15)]
-
-
-@pytest.mark.parametrize(
-    ("kwargs", "killed"),
-    [(_UNREACHABLE, True), (_TIMEOUT, True), (_LOAD_ERROR, False)],
-    ids=["unreachable", "timeout", "load error"],
-)
-def test_a_child_down_for_two_hours_is_killed_even_with_runs_in_flight(
-    world: _ProbeWorld, kwargs: dict[str, Any], killed: bool
-) -> None:
-    """천장: 닿지 못함·시간 초과 구간이 2시간이면 run worker가 있어도 죽인다 — 자식이 죽었거나 멈춰 location이
-    내려가 있고 취소도 그 자식을 거친다. load error에는 천장이 없다(그 run은 옛 자식에서 정상으로 돈다)."""
-    probe = _the_probe()
-    _healthy_once(world, probe)
-    world.add_process(4242, _RUN_WORKER)
-    assert world.series(probe, 0, _ABANDON_SECONDS - 60, 600, **kwargs) is None
-    world.run(probe, now=_T0 + _ABANDON_SECONDS + 1, **kwargs)
-    assert world.kills == ([(1, 15)] if killed else [])
-
-
-def test_the_ceiling_clock_runs_only_in_the_down_part_of_a_streak(world: _ProbeWorld) -> None:
-    """2시간 넘은 load error(실패한 reload 뒤 옛 자식이 긴 weather run을 도는 중) 끝에 시간 초과나 닿지 못함 하나가
-    와도 천장이 아니다 — 천장 시계는 닿지 못함·시간 초과 구간에서만 돈다."""
-    probe = _the_probe()
-    _healthy_once(world, probe)
-    world.add_process(4242, _RUN_WORKER)
-    assert world.series(probe, 0, _ABANDON_SECONDS + 600, 600, **_LOAD_ERROR) is None
-    world.run(probe, now=_T0 + _ABANDON_SECONDS + 630, **_TIMEOUT)
-    world.run(probe, now=_T0 + _ABANDON_SECONDS + 660, **_UNREACHABLE)
-    assert world.kills == []
-
-
-def test_the_reaper_is_tried_at_most_every_five_minutes(world: _ProbeWorld) -> None:
-    """reaper(dagster import)는 incarnation 표지가 없을 때만, 시도는 5분에 한 번이다 — 실패해도 30초마다 다시
-    import하지 않는다."""
-    import os
-    import time
-
-    probe = _the_probe()
-    assert world.run(probe, **_LOADED) == 0
-    assert len(world.spawned) == 1 and world.spawned[0][-2:] == ["12345", "reap"]
-    assert world.spawned[0][3] == probe, "reaper는 probe 원문 그대로다"
-    world.run(probe, **_LOADED)
-    assert len(world.spawned) == 1, "5분 안에 reaper를 다시 띄웠다"
-    past = time.time() - 301
-    os.utime(world.tmp / ".ktdm-orphan-reap.tried", (past, past))
-    world.run(probe, **_LOADED)
-    assert len(world.spawned) == 2, "표지 없이 5분이 지났는데 reaper를 다시 띄우지 않았다"
-
-
-def test_the_reaper_fails_only_runs_started_before_this_container(world: _ProbeWorld) -> None:
-    """재시작 전에 시작한 STARTED run만 실패로, 그 뒤(같은 incarnation의 긴 run 포함)는 그대로 둔다.
-
-    PID 1은 부팅 뒤 1000초에 떴고 지금은 부팅 뒤 5000초다 — 컨테이너 시작은 now−4000. 끝나면 incarnation 표지
-    (`boot_id` + PID 1 tick)를 쓴다 — 그래야 매 probe가 reaper를 띄우지 않는다.
-    """
-    born = _T0 - 4000
-    records = (
-        _FakeRecord("orphan-old", born - 50_000),
-        _FakeRecord("orphan-just-before", born - 1),
-        _FakeRecord("healthy-long", born + 30),
-        _FakeRecord("healthy-new", _T0 - 5),
-    )
-    assert world.run(_the_probe(), reap=True, now=_T0, records=records) == 0
-    assert world.failed == ["orphan-old", "orphan-just-before"], world.failed
-    assert world.query == {
-        "statuses": ["STARTED"],
-        "tags": {"dagster/code_location": "kortravelweather_dagster.definitions"},
-    }
-    assert (world.tmp / ".ktdm-orphan-reap").read_text() == f"boot-a:{1000 * _hz()}"
-
-
-@pytest.mark.parametrize(
-    ("flags", "location"),
-    [
-        (["-m", "m.defs", "--location-name", "named"], "named"),
-        (["-m", "m.defs", "-l", "short"], "short"),
-        (["--module-name=m.defs", "--location-name=eq"], "eq"),
-        (["--module-name=m.defs"], "m.defs"),
-    ],
-    ids=["--location-name", "-l", "--x=value", "module only"],
-)
-def test_the_reaper_reads_the_location_like_the_manager_derivation(
-    world: _ProbeWorld, flags: list[str], location: str
-) -> None:
-    """reaper의 location 규칙은 `runtime_topology.code_server_location_name`과 같다(`-l`, `--x=값` 포함)."""
-    from kor_travel_docker_manager.services.runtime_topology import code_server_location_name
-
-    command = ["dagster", "code-server", "start", *flags]
-    assert code_server_location_name({"command": command}) == location
-    world.set_cmdline(["/sbin/docker-init", "--", *command])
-    world.run(_the_probe(), reap=True, now=_T0)
-    assert world.query["tags"] == {"dagster/code_location": location}
-
-
-def test_a_reaper_without_a_location_logs_once_and_is_done(world: _ProbeWorld) -> None:
-    """location을 못 찾으면 5분마다 dagster를 다시 import하지 않는다 — 한 번 로그하고 표지를 쓴다."""
-    world.set_cmdline(["/sbin/docker-init", "--", "dagster", "code-server", "start", "-f", "/w/defs.py"])
-    assert world.run(_the_probe(), reap=True, now=_T0) == 0
-    assert not world.queried
-    assert (world.tmp / ".ktdm-orphan-reap").read_text() == f"boot-a:{1000 * _hz()}"
 
 
 # ── probe가 스스로 쌓이지 않게 (2026-09-27) ────────────────────────────

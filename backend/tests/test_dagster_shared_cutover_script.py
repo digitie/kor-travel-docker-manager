@@ -167,14 +167,16 @@ def _shared_code_servers() -> list[dict[str, Any]]:
     ]
 
 
-def _shared_probe() -> str:
-    probes = {
-        str(service["healthcheck"]["test"][4])
-        for service in _shared_code_servers()
-        if service["healthcheck"]["test"][:5] != ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health"]
-    }
+#: H1: 공용 plane code-server는 Common heartbeat 래퍼가 같은 프로세스에서 실행하고 healthcheck은 파일 신선도만 본다.
+_HEARTBEAT_TEST = ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+_HEARTBEAT_RUN = ["python", "-m", "kortravelcommon.heartbeat", "run", "--file", "/tmp/kt-heartbeat"]
+_HEARTBEAT_PROXY = [*_HEARTBEAT_RUN, "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--"]
+
+
+def _shared_probe() -> list[str]:
+    probes = {tuple(str(w) for w in service["healthcheck"]["test"]) for service in _shared_code_servers()}
     assert len(probes) == 1, len(probes)
-    return next(iter(probes))
+    return list(next(iter(probes)))
 
 
 def _shared_heartbeat() -> str:
@@ -187,6 +189,7 @@ def _sibling_render(**changes: Any) -> dict[str, Any]:
     """transport `docker-compose.shared.yml`의 공용 plane 모양(렌더된 JSON) — 그 저장소의 계약 테스트가 정본을 본다."""
 
     code_command = [
+        *_HEARTBEAT_PROXY,
         "dagster", "code-server", "start", "-h", "127.0.0.1", "-p", "12306",
         "-m", "app.dagster.definitions", "--location-name", "kor-travel-transport",
         "--inject-env-vars-from-instance",
@@ -209,7 +212,7 @@ def _sibling_render(**changes: Any) -> dict[str, Any]:
                 "DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS": _shared_heartbeat(),
             },
             "init": True,
-            "healthcheck": {"test": ["CMD", "python", "-I", "-c", _shared_probe(), "12306"]},
+            "healthcheck": {"test": _shared_probe()},
         },
         "dagster-webserver": {
             "image": "kor-travel-transport-backend:rel-x",
@@ -315,11 +318,13 @@ def _code_with(**changes: Any) -> dict[str, Any]:
         if key == "command":
             code["command"] = value
         elif key == "probe":
-            code["healthcheck"]["test"][4] = value
+            code["healthcheck"]["test"][2] = value
         elif key == "probe_port":
-            code["healthcheck"]["test"][5] = value
+            code["command"] = [*_HEARTBEAT_RUN, "--grpc-port", value, "--", *code["command"][len(_HEARTBEAT_PROXY):]]
+        elif key == "unwrapped":
+            code["command"] = code["command"][len(_HEARTBEAT_PROXY):]
         elif key == "shell":
-            code["healthcheck"]["test"] = ["CMD-SHELL", "python -I -c 'x' 12306"]
+            code["healthcheck"]["test"] = ["CMD-SHELL", "find /tmp/kt-heartbeat -mmin -2"]
         elif key == "ttl":
             code["environment"].pop("DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS")
         elif key == "init":
@@ -332,8 +337,9 @@ def _code_with(**changes: Any) -> dict[str, Any]:
     [
         ({"command": ["dagster", "api", "grpc", "-h", "127.0.0.1", "-p", "12306", "-m", "app.dagster.definitions",
                       "--location-name", "kor-travel-transport"]}, "does not run `dagster code-server start`"),
-        ({"probe": "import sys; sys.exit(0)"}, "is not the shared probe"),
+        ({"probe": "/tmp/other"}, "is not the shared probe"),
         ({"probe_port": "14015"}, "is not the shared probe"),
+        ({"unwrapped": True}, "is not the shared probe"),
         ({"shell": True}, "is not the shared probe"),
         ({"ttl": True}, "DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS differs"),
         ({"init": True}, "does not run under init"),
@@ -353,12 +359,11 @@ def test_a_sibling_code_server_on_the_shared_plane_follows_the_shared_code_serve
     assert said in completed.stderr, completed.stderr
 
 
-def test_the_shared_probe_the_sibling_must_carry_is_the_manager_anchor() -> None:
-    """형제가 맞출 기준은 Manager compose의 `x-dagster-code-server-probe` 원문이다(본 것에 하한)."""
+def test_the_shared_probe_the_sibling_must_carry_is_the_heartbeat_freshness_check() -> None:
+    """형제가 맞출 기준은 Manager 공용 code-server의 heartbeat 신선도 점검이다(H1, 본 것에 하한)."""
 
-    anchor = yaml.safe_load(_COMPOSE.read_text(encoding="utf-8"))["x-dagster-code-server-probe"]
     assert len(_shared_code_servers()) >= 4
-    assert _shared_probe() == anchor
+    assert _shared_probe() == _HEARTBEAT_TEST
 
 
 # ── 펜스 전 가드(2026-10-03 적대 리뷰 H1·M1) ──────────────────────────────────────
@@ -440,22 +445,24 @@ def test_a_sibling_image_with_another_dagster_than_the_plane_is_refused(image: s
 
 @pytest.mark.parametrize("target", ["geo", "weather"])
 def test_common_live_probe_matches_code_server_port_and_keeps_timing(target: str) -> None:
+    """Geo·Weather는 래퍼의 `--grpc-port`(옛 `grpc_health --check live`와 같은 판정)가 command의 `-p`와 같다."""
     service = _rendered()["services"][f"kor-travel-{target}-dagster-code-server"]
-    command = service["command"]
-    port = str(command[command.index("-p") + 1])
+    command = [str(w) for w in service["command"]]
+    port = command[command.index("-p") + 1]
+    assert command[: len(_HEARTBEAT_RUN) + 3] == [*_HEARTBEAT_RUN, "--grpc-port", port, "--"]
     health = service["healthcheck"]
     assert health == {
-        "test": ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health", port, "--check", "live"],
+        "test": _HEARTBEAT_TEST,
         "interval": "90s", "timeout": "10s", "retries": 5,
         "start_period": "600s", "start_interval": "5s",
     }
 
 
 @pytest.mark.parametrize("replacement", [
-    ["CMD", "python", "-m", "kortravelcommon.grpc_health", "12503", "--check", "live"],
-    ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health", "1", "--check", "live"],
-    ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health", "12503", "--check", "ready"],
-    ["CMD-SHELL", "python -m kortravelcommon.grpc_health 12503 --check live"],
+    ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health", "12503", "--check", "live"],
+    ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+5", "-exec", "false", "{}", "+"],
+    ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "-2"],
+    ["CMD-SHELL", "find /tmp/kt-heartbeat -mmin +2 -exec false {} +"],
 ])
 def test_cutover_does_not_hide_malformed_common_probe(
     tmp_path: Path, replacement: list[str],
@@ -467,13 +474,17 @@ def test_cutover_does_not_hide_malformed_common_probe(
     assert "do not share one probe" in completed.stderr
 
 
-def test_other_code_servers_keep_the_legacy_anchor_and_transport_is_external() -> None:
+def test_other_code_servers_use_the_heartbeat_code_server_probe_and_transport_is_external() -> None:
     document = yaml.safe_load(_COMPOSE.read_text(encoding="utf-8"))
     opted = {"kor-travel-geo-dagster-code-server", "kor-travel-weather-dagster-code-server"}
+    assert "x-dagster-code-server-probe" not in document
     for name, service in document["services"].items():
         if " code-server start " in " " + " ".join(str(w) for w in service.get("command") or []) + " ":
+            assert service["healthcheck"]["test"] == _HEARTBEAT_TEST, name
             if name not in opted:
-                assert service["healthcheck"]["test"][4] == document["x-dagster-code-server-probe"]
+                command = [str(w) for w in service["command"]]
+                command[0] = command[0].rsplit("/", 1)[-1]  # Map은 `/usr/local/bin/python`(이미지 entrypoint 규칙)
+                assert command[: len(_HEARTBEAT_PROXY)] == _HEARTBEAT_PROXY, name
     assert not any("transport" in name and "code-server" in name for name in document["services"])
     targets = yaml.safe_load(_TARGETS.read_text())
     assert targets["targets"]["transport"]["external_project"]

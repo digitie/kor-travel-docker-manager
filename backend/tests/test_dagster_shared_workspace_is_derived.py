@@ -249,6 +249,16 @@ def _code_server_subcommand(service: Mapping[str, Any]) -> tuple[str, ...] | Non
     return None
 
 
+def _code_argv(service: Mapping[str, Any]) -> list[str]:
+    """code-server 명령행. H1 heartbeat 래퍼(`python -m kortravelcommon.heartbeat run ... --`)면 `--` 뒤만 —
+    래퍼의 `-m`이 location으로 읽히지 않게(Manager `runtime_topology.code_server_argv`와 같은 규칙)."""
+
+    argv = _words(service.get("command"))
+    if argv[:1] and [argv[0].rsplit("/", 1)[-1], *argv[1:3]] == ["python", "-m", "kortravelcommon.heartbeat"] and "--" in argv:
+        return argv[argv.index("--") + 1 :]
+    return argv
+
+
 def _is_code_server(service: Mapping[str, Any]) -> bool:
     return _code_server_subcommand(service) is not None
 
@@ -309,7 +319,7 @@ def _code_servers(compose: dict[str, Any], spec: Mapping[str, Any]) -> dict[str,
 
 
 def _location(service: Mapping[str, Any]) -> str:
-    argv = _words(service.get("command"))
+    argv = _code_argv(service)
     location = _flag(argv, "--location-name", "-l") or _flag(argv, "-m", "--module-name")
     assert location, f"code-server command에 `-m`도 `--location-name`도 없다: {argv}"
     return location
@@ -351,7 +361,7 @@ def _legacy_ports(compose: dict[str, Any], legacy: set[str]) -> set[int]:
     for name in legacy:
         service = compose["services"][name]
         if _runs(service, "dagster-webserver"):
-            ports.add(_port(_words(service.get("command"))))
+            ports.add(_port(_code_argv(service)))
         for mapping in service.get("ports") or []:
             ports.add(int(_resolve(str(mapping), {}).rsplit(":", 1)[-1].split("/")[0]))
     return ports
@@ -424,7 +434,7 @@ def _shared_locations(compose: dict[str, Any], spec: Mapping[str, Any]) -> list[
     if declared is not None:
         return [declared]
     return [
-        (_location(service), _port(_words(service.get("command"))))
+        (_location(service), _port(_code_argv(service)))
         for _, service in sorted(_code_servers(compose, spec).items())
     ]
 
@@ -546,11 +556,11 @@ def _contract_violations(
                 others = [v for v in volumes if _mount_target(v) == instance_path and v != mount]
                 if others:
                     violations.append(f"(a) `{name}`: `{instance_path}`에 다른 마운트가 남았다: {others}")
-                host = _flag(_words(service.get("command")), "-h", "--host")
+                host = _flag(_code_argv(service), "-h", "--host")
                 if host != "127.0.0.1":
                     violations.append(f"(a) `{name}`: gRPC가 `{host}`에서 듣는다 — 공용 plane은 loopback만")
                 # workspace는 정적 파일이라 `.env`의 포트 override를 모른다 — `-p`는 literal이어야 둘이 갈리지 않는다.
-                port = _flag(_words(service.get("command")), "-p", "--port") or ""
+                port = _flag(_code_argv(service), "-p", "--port") or ""
                 if not port.isdigit():
                     violations.append(f"(a) `{name}`: `-p {port}`는 literal 포트여야 한다 — workspace가 그 값을 싣는다")
                 # healthcheck가 포트를 따로 들면 `-p`와 같은 literal이다 — env override가 probe만 옮기면 healthy가 거짓이다.

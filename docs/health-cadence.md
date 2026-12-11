@@ -58,3 +58,10 @@ n150의 fork다. odroid 몫은 아래 호스트 compose 단계다. 판정 창(�
 
 PR511의 공용 daemon interval360/start_interval45와 빌드 bytecode 준비는
 [별도 후속 범위](daemon-health-cadence.md)로 정산한다. 위 기존8개 interval 정책은 유지한다.
+
+## 2026-12-12 — code-server healthcheck heartbeat 파일(H1 2단계)
+
+code-server 다섯 개의 healthcheck을 Common heartbeat 래퍼(같은 프로세스) + `find /tmp/kt-heartbeat -mmin +2 -exec false {} +`로 바꿨다 —
+판정 규칙과 주기는 그대로, 점검마다 Python+grpc를 띄우지 않는다. 설명은 compose 머리 "공용 plane code-server의 healthcheck" 주석.
+정지 판정: 래퍼 스레드가 자기 gRPC 포트로 serving 경로를 4초 예산으로 돌아야 갱신하므로 proxy가 멈추면 파일이 낡는다(로컬 Docker
+SIGSTOP 실측 unhealthy → SIGCONT healthy). **배포 게이트**: 각 code-server 이미지가 Common 0.1.0.dev6(#111 병합 커밋) 이상이어야 한다.
