@@ -35,8 +35,8 @@ def _policy(**overrides: Any) -> retention.Policy:
 
 def test_committed_policy_is_the_owner_decision() -> None:
     policy = retention.load_policy(ROOT / "config/dagster-storage-retention.yml")
-    assert (policy.success_days, policy.failure_days, policy.stopped_instigator_tick_days) == (90, 180, 14)
-    assert policy.run_classes == (("SUCCESS", 90), ("FAILURE", 180), ("CANCELED", 180))
+    assert (policy.success_days, policy.failure_days, policy.stopped_instigator_tick_days) == (30, 90, 14)
+    assert policy.run_classes == (("SUCCESS", 30), ("FAILURE", 90), ("CANCELED", 90))
     # 한 배치는 statement timeout 안에, 한 번 실행은 systemd 상한 안에 끝나야 한다.
     service = (ROOT / "deploy/systemd/ktdm-dagster-storage-retention.service").read_text(encoding="utf-8")
     limit = re.search(r"^TimeoutStartSec=(\d+)min$", service, re.M)
@@ -52,7 +52,7 @@ def test_committed_policy_is_the_owner_decision() -> None:
     lambda d: d["runs"].update(success_days=True),
     lambda d: d["runs"].update(success_days="90"),
     lambda d: d["runs"].update(success_days=90.0),
-    lambda d: d["runs"].update(failure_days=30),
+    lambda d: d["runs"].update(failure_days=20),
     lambda d: d["runs"].pop("failure_days"),
     lambda d: d["ticks"].update(stopped_instigator_days=-1),
     lambda d: d["batch"].update(pause_seconds=0),
@@ -156,7 +156,7 @@ def test_dry_run_only_reads_and_reports_the_plan() -> None:
     # 계보 묶음이 상태를 섞을 수 있어 run 집계는 한 문장 한 번이다(상태별로 세면 두 번 센다).
     assert runner.kinds().count("plan_runs") == 1
     plan_call = next(argv for argv, script in runner.calls if retention.PLAN_RUNS_SQL.strip() in script)
-    assert {"success_days=90", "failure_days=180"} <= set(plan_call)
+    assert {"success_days=30", "failure_days=90"} <= set(plan_call)
     assert result["plan"]["runs"] == {**plan, "days": {"SUCCESS": 90, "FAILURE": 180, "CANCELED": 180}}
     assert result["plan"]["ticks"] == {
         "days": 14, "selectors": 2, "ticks": 9,
@@ -205,7 +205,7 @@ def test_apply_deletes_ticks_then_runs_in_bounded_batches() -> None:
     tick_call = next(argv for argv, script in runner.calls if retention.DELETE_TICKS_SQL.strip() in script)
     assert f"selector={'a' * 40}" in tick_call and "batch=5" in tick_call and "tick_days=14" in tick_call
     run_call = next(argv for argv, script in runner.calls if retention.DELETE_RUNS_SQL.strip() in script)
-    assert {"status=SUCCESS", "days=90", "success_days=90", "failure_days=180", "batch=2"} <= set(run_call)
+    assert {"status=SUCCESS", "days=30", "success_days=30", "failure_days=90", "batch=2"} <= set(run_call)
 
 
 def test_runtime_budget_stops_and_reports_not_a_failure() -> None:

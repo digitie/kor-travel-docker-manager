@@ -1,4 +1,4 @@
-# 공용 Dagster storage 보존 정리 설정 — 두 plane(n150·odroid) 공통(2026-11-24 소유자 결정, ADR-66).
+# 공용 Dagster storage 보존 정리 설정 — 두 plane(n150·odroid) 공통(2026-11-24 소유자 결정, ADR-66; 2026-12-12 창 단축 30/90일).
 # 정리 job: backend/src/kor_travel_docker_manager/dagster_storage_retention.py, 주 1회 systemd timer
 # (deploy/systemd/ktdm-dagster-storage-retention.timer). 설명: docs/dagster-storage-retention.md.
 # 모든 키가 필수다 — 빠지거나 모르는 키, 0 이하는 거부한다(기본값을 조용히 채우지 않는다).
@@ -6,8 +6,11 @@ version: 1
 
 runs:
   # 종료 run의 보존 일수(마지막 갱신 시각 `runs.update_timestamp` 기준). 진행 중·대기 run은 나이와 무관하게 남는다.
-  success_days: 90   # SUCCESS
-  failure_days: 180  # FAILURE·CANCELED — 실패 원인을 오래 본다
+  # 2026-12-12 90/180 → 30/90: Dagster 태그 조회(`runs JOIN run_tags … WHERE runs.id > 커서`)의 비용이 그 태그를 단 run 수에
+  # 비례한다(n150 Map code_location 1.8만 run을 매 호출 nested loop — 평균 116 ms). 90일 창이면 n150 하루 약 1,450 run이 13만
+  # run까지 쌓인다. 자세히는 docs/dagster-storage-retention.md §6.
+  success_days: 30   # SUCCESS
+  failure_days: 90   # FAILURE·CANCELED — 실패 원인을 오래 본다
 
 ticks:
   # 멈춘 instigator(RUNNING이 아님: STOPPED·DECLARED_IN_CODE·행 없음)의 tick 중 이보다 오래된 것. 그 selector에
