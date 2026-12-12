@@ -366,7 +366,8 @@ def test_concierge_env_file_allows_only_what_every_loader_or_the_ui_alone_receiv
     - 파일을 읽지 않는 UI만, 가족 밖 누구도 받지 않음: UI auth 세 값, BFF backend key.
     - 파일을 읽지 않는 UI만 받음(T-212 실행 env `KTC_VWORLD_BROWSER_KEY`): Concierge UI VWorld key.
     - `NEXT_PUBLIC_*`로 공개: Map UI VWorld build arg.
-    - 운영 콘솔 실시간 ticket 비밀(concierge T-221): API(검증)와 파일을 읽지 않는 UI(BFF 발급)만 받는다 — MCP·code server는 받지 않는다.
+    - 운영 콘솔 실시간 ticket 비밀(concierge T-221): compose env로는 API(검증)와 파일을 읽지 않는 UI(BFF 발급)만 받는다. admin
+      proxy 비밀과 같이 파일에 적는 것은 허용 집합(규칙 2)이라 막지 않는다 — root `.env`에만 둔다.
     """
 
     environment = _environment()
