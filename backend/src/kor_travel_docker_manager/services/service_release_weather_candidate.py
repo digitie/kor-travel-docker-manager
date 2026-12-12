@@ -450,6 +450,17 @@ def _apply(plan, manifests, normal, runtime, sha, tree, source, lineage,
         if _schema(fd) != runtime["schema_before"] or core._fingerprint(cs["Id"], fd) != runtime["state"]["fingerprint"]:
             raise ServiceReleaseError("Weather live schema/state가 승인 입력과 다릅니다")
         backup.require_local_backup_role("weather")
+        # H1: runtime 정지·snapshot·backup·migration **전**에 새 컨테이너 렌더의 이미지 능력을 본다(plan 모드 포함).
+        prefix = ["docker", "compose", "--project-name", project, "--project-directory", group["working_dir"],
+                  "--env-file", "/dev/null", "-f", "-"]
+        frozen.preflight_capabilities(
+            prefix, json.dumps(_escape_materialized_compose_environment_values(runtime_document), ensure_ascii=False),
+            sorted(RUNTIME), env=frozen._environment())
+        if runtime["schema_before"] != runtime["schema_target"]:
+            frozen.preflight_capabilities(
+                prefix,
+                json.dumps(_escape_materialized_compose_environment_values(migration_document), ensure_ascii=False),
+                [MIGRATE], env=frozen._environment())
 
     admission()
     if not execute:

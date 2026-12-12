@@ -542,6 +542,12 @@ def _apply_current(plan: dict[str, Any], manifests: dict[str, Any], image_id: st
                 result.setdefault("postcondition_errors", {})[key] = type(exc).__name__
                 raise
     admission()
+    # H1: plan 모드에서도 실패를 보고하도록 실행 전에 같은 렌더로 이미지 능력을 본다(실행 때는 `_run_mutation`이 또 본다).
+    frozen.preflight_capabilities(
+        ["docker", "compose", "--project-name", project, "--project-directory", working_dir,
+         "--env-file", "/dev/null", "-f", "-"],
+        json.dumps(_escape_materialized_compose_environment_values(materialized), ensure_ascii=False),
+        [runtime], env=environment)
     if ui_identity(_inventory(client)) != initial_ui:
         raise ServiceReleaseError("실행 전에 현재 UI identity가 변경되었습니다")
     if not execute:

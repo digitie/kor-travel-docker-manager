@@ -25,6 +25,7 @@ from typing import Any
 import yaml
 from dotenv import dotenv_values
 
+from kor_travel_docker_manager.services import h1_preflight
 from kor_travel_docker_manager.services.c6c_deployment import (
     ComposeCandidateContractError,
     DeploymentContractError,
@@ -216,7 +217,8 @@ def _validate_canonical_compose_projection(
     raw_document: Mapping[str, Any],
     environment: Mapping[str, str],
     runner: ComposeConfigRunner,
-) -> None:
+) -> Mapping[str, Any]:
+    """projection을 compose로 해석해 C6c 경계를 확인하고, 해석된 문서(재생성에 쓸 같은 렌더)를 돌려준다."""
     result = runner(
         [
             "docker",
@@ -248,6 +250,7 @@ def _validate_canonical_compose_projection(
         )
     except ComposeCandidateContractError as exc:
         raise ConciergeActivationError("canonical Compose C6c contract is invalid") from exc
+    return resolved_document
 
 
 def _activate_canonical_concierge_locked(
@@ -262,7 +265,7 @@ def _activate_canonical_concierge_locked(
         projection_path,
         raw_document,
     ):
-        _validate_canonical_compose_projection(
+        resolved_document = _validate_canonical_compose_projection(
             project_root,
             projection_path,
             env_path,
@@ -292,6 +295,15 @@ def _activate_canonical_concierge_locked(
             "--no-build",
             *_CONCIERGE_RECREATE_SERVICES,
         ]
+        # H1 이미지 능력 사전 점검(재리뷰 P1-1): 재생성은 compose_service·service_release 경계를 지나지 않으므로
+        # 여기서 같은 해석 문서(바로 위 `config --format json`)로 확인한다. 모자라면 컨테이너를 바꾸기 전에 멈춘다 —
+        # 예: curl 없는 옛 Concierge API 이미지로 되돌리는 재생성이 unhealthy로 조용히 뜨지 않는다.
+        try:
+            h1_preflight.assert_render_capabilities(
+                command, resolved_document, env=_canonical_compose_environment(environment)
+            )
+        except h1_preflight.H1PreflightError as exc:
+            raise ConciergeActivationError(str(exc)) from exc
         if up_runner(command, project_root, environment) != 0:
             raise ConciergeActivationError("canonical Concierge recreation failed")
 

@@ -732,3 +732,48 @@ def test_activation_refuses_a_browser_map_key_the_ui_would_treat_as_missing(tmp_
                                      compose_up_runner=_must_not_run, require_root=False)
     message = str(raised.value)
     assert "vworld key" not in message and "abc/def" not in message and "your_" not in message.lower()
+
+
+def test_activation_runs_h1_preflight_on_the_resolved_render_before_recreate(
+    tmp_path: Path, _h1_preflight_stand_in: list[tuple[list[str], object]]
+) -> None:
+    """재리뷰 P1-1: 재생성은 compose_service·service_release 경계를 지나지 않으므로 여기서 같은 해석 문서로 본다."""
+    root, _root_env = _canonical_tree(tmp_path)
+    order: list[str] = []
+
+    def up_runner(command: list[str], project_root: Path, _values: dict[str, str]) -> int:
+        order.append("up")
+        assert _h1_preflight_stand_in, "H1 preflight must run before the recreate"
+        return 0
+
+    activate_canonical_concierge(
+        project_root=root,
+        compose_config_runner=_valid_config_runner,
+        compose_up_runner=up_runner,
+        require_root=False,
+    )
+    (command, render), = _h1_preflight_stand_in
+    assert order == ["up"] and command[-4:] == _RECREATED and "--no-build" in command
+    assert isinstance(render, dict) and "services" in render
+
+
+def test_activation_h1_capability_gap_aborts_without_recreate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kor_travel_docker_manager.services import h1_preflight
+
+    root, _root_env = _canonical_tree(tmp_path)
+
+    def refuse(command, render, **kwargs):  # type: ignore[no-untyped-def]
+        raise h1_preflight.H1PreflightError("H1 이미지 능력 사전 점검 실패 — 이미지에 curl이 없다")
+
+    monkeypatch.setattr(h1_preflight, "assert_render_capabilities", refuse)
+    with pytest.raises(ConciergeActivationError, match="curl"):
+        activate_canonical_concierge(
+            project_root=root,
+            compose_config_runner=_valid_config_runner,
+            compose_up_runner=_must_not_run,  # type: ignore[arg-type]
+            require_root=False,
+        )
+    assert not list(root.glob(".concierge-c6c-*"))
+

@@ -354,3 +354,23 @@ def test_cancel_after_partial_api_switch_restores_and_propagates(geo_case):
         apply_geo(s, execute=True)
     assert s.mutations == [[geo.ROLES["api"]], [geo.ROLES["api"]]]
     assert all(s.records[n]["Image"] == s.before[n]["Image"] for n in geo.RUNTIME)
+
+
+def _refuse_h1(seen):
+    def refuse(prefix, render, names, *, env=None):
+        seen.append((list(prefix), sorted(names)))
+        raise ServiceReleaseError("H1 이미지 능력 사전 점검 실패 — 이미지에 curl이 없다")
+    return refuse
+
+
+@pytest.mark.parametrize("execute", [False, True])
+def test_geo_h1_capability_gap_refused_before_any_recreate(geo_case, monkeypatch, execute):
+    """재리뷰 P1-2: 역할별 순차 재생성 중간에 능력 점검으로 멈추면 한쪽만 바뀐다 — 첫 재생성 전(plan 포함)에 본다."""
+    s = geo_case
+    seen = []
+    monkeypatch.setattr(geo.frozen, "preflight_capabilities", _refuse_h1(seen))
+    with pytest.raises(ServiceReleaseError, match="H1"):
+        apply_geo(s, execute=execute)
+    assert seen and seen[0][1] == sorted(geo.RUNTIME)
+    assert not s.mutations
+    assert release.read_current_release("geo", root=s.root) == s.current
