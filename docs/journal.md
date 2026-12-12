@@ -1,3 +1,17 @@
+## 2026-12-12 — Common ui 0.2.10·tokens 0.1.11 채택, 공용 Dagster 호스트 이미지 Common dev7 → dev8
+
+- frontend consumer guard·`common-ref`를 dev6 릴리스 기록(`e6f3d50f`)에서 Common #119 릴리스 기록 병합 커밋(`02d08af8`)으로, Python policy
+  checkout ref도 dev7 기록(`d564519c`)에서 같은 `02d08af8`로 옮겼다. Common T-320a(ui 0.2.10 미발행)가 #119로 풀렸다.
+- `frontend/`: vendored ui 0.2.9 → 0.2.10, tokens 0.1.10 → 0.1.11(main pack artifact 16603492602 — ZIP digest·SHA256SUMS·SRI 확인).
+  `common-artifacts.json`은 `02d08af8`의 `frontend-artifacts.json`과 같다. 두 tgz의 package.json 차이는 version·peer tokens·ui `./ops`·
+  `./ops-ticket` export뿐이라 lock은 두 항목만 바뀌고 화면 코드는 바꾸지 않았다(toast는 쓰지 않는다).
+- dagster-host vendored wheel을 `py-v0.1.0.dev8`(060ee84, PR116) 자산으로(SHA256 `50b77b84…e376`, 194632B, python:3.13·uv 0.11.21 두 번
+  재빌드 byte 동일). dev7 대비 바뀐 것은 `ops/` 패키지뿐(`calllog.py`·`live.py` 변경, 6개 추가 — 이 이미지는 import하지 않는다)이고
+  daemon·webserver·plugin·heartbeat 모듈은 byte 같다. core 의존성(없음)·entrypoint 같음. 잠금 해시·Dockerfile·`common-source.json`(package 48·
+  RECORD 53, heartbeat 제작 커밋은 dev7 그대로)·README·시험 갱신.
+- host 이미지 tag `88b34d8f0cdcc43c` → `d2f470c5a010ccd9`(내용 해시). 운영 반영은 ADR-67대로 개발 장비에서 빌드해 운반한 뒤다 — 이미지가
+  없는 호스트에 이 compose를 수렴시키지 않는다.
+
 ## 2026-12-12 — 공용 Dagster 호스트 이미지 Common dev6 → dev7(H1 B PR 재핀)
 
 - vendored wheel을 `py-v0.1.0.dev7`(088fa94, PR115 — PR114 포함) 자산으로(SHA256 `bc1b156b…0171`, 176313B). dev6 package 파일 중 바뀐 것은
