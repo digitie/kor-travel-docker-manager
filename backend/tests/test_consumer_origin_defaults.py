@@ -38,6 +38,11 @@ _KNOWN_CONSUMERS: frozenset[tuple[str, str]] = frozenset(
         ("pinvi-api", "PINVI_KOR_TRAVEL_WEATHER_BASE_URL"),
         ("pinvi-api", "PINVI_KOR_TRAVEL_GEO_BASE_URL"),
         ("pinvi-api", "PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL"),  # 주유소 상세 transport 직결(2026-12-02)
+        # 공용 운영 콘솔(ADR-73) — 앱 API가 읽기 전용 Prometheus 질의 gateway(`prom.consumer_origin`)를 부른다.
+        ("kor-travel-map-api", "KT_OPS_PROMETHEUS_URL"),
+        ("pinvi-api", "KT_OPS_PROMETHEUS_URL"),
+        ("kor-travel-geo-api", "KT_OPS_PROMETHEUS_URL"),
+        ("kor-travel-weather-api", "KT_OPS_PROMETHEUS_URL"),
     }
 )
 
@@ -137,11 +142,18 @@ def test_moving_the_port_without_retiring_the_old_one_breaks_the_floor(sibling: 
 
 @pytest.mark.parametrize("sibling", _SIBLINGS)
 def test_moving_a_target_back_to_the_default_host_is_named(sibling: str) -> None:
-    """빨간 대조군 — registry에서 `host:`를 지우면(default로 되돌리면) 기대 origin이 loopback이 되어 그 소비자가 빨갛다."""
+    """빨간 대조군 — registry에서 `host:`를 지우면(default로 되돌리면) 기대 origin이 loopback이 되어 그 소비자가 빨갛다.
+    이미 default 호스트에 있는 형제(`prom` — 질의 gateway, ADR-73)는 반대로 다른 호스트로 옮겨 같은 것을 본다."""
 
     compose, targets = _documents()
-    targets["targets"][sibling]["host"] = registry.default_host(targets)
-    assert registry.consumer_origin(sibling, registry.default_host(targets), targets).startswith("http://127.0.0.1:")
+    default = registry.default_host(targets)
+    if targets["targets"][sibling]["host"] == default:
+        other = next(name for name in targets["hosts"] if name != default)
+        targets["targets"][sibling]["host"] = other
+        assert not registry.consumer_origin(sibling, default, targets).startswith("http://127.0.0.1:")
+    else:
+        targets["targets"][sibling]["host"] = default
+        assert registry.consumer_origin(sibling, default, targets).startswith("http://127.0.0.1:")
     named = [v for v in consumer_origins.default_violations(compose, targets) if f"`{sibling}`" in v]
     assert named
 
@@ -201,13 +213,15 @@ def test_a_trailing_slash_is_not_a_difference() -> None:
 
 @pytest.mark.parametrize("consumer", sorted(_KNOWN_CONSUMERS))
 def test_reverting_any_one_consumer_to_loopback_is_named(consumer: tuple[str, str]) -> None:
-    """빨간 대조군 — 한 곳만 loopback으로 되돌려도 그 곳이 이름으로 빨갛다."""
+    """빨간 대조군 — 한 곳만 loopback으로 되돌려도 그 곳이 이름으로 빨갛다. 기대값이 이미 loopback인 소비자(같은 호스트의
+    형제 — Map·PinVi → 질의 gateway, ADR-73)는 반대로 다른 호스트 주소로 바꿔 같은 것을 본다."""
 
     compose, targets = _documents()
     name, key = consumer
     env = consumer_origins.scan(compose, targets)[consumer]
     port = env.expected.rsplit(":", 1)[1]
-    compose["services"][name]["environment"][key] = f"${{{key}:-http://127.0.0.1:{port}}}"
+    wrong = "127.0.0.1" if "://127.0.0.1:" not in env.expected else "192.0.2.1"
+    compose["services"][name]["environment"][key] = f"${{{key}:-http://{wrong}:{port}}}"
     violations = consumer_origins.default_violations(compose, targets)
     assert [v for v in violations if v.startswith(f"`{name}`.{key}:")], violations
 

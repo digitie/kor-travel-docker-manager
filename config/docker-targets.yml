@@ -308,6 +308,16 @@ containers:
     expected_ports:
       - "12103:12103"
   # 호스트 메트릭(swap·메모리·디스크 여유·시계 — ADR-58 핵심 위험). Manager compose 밖의 호스트 측 stack이다(`node` target).
+  # 앱 운영 콘솔이 호스트 지표를 읽는 읽기 전용 Prometheus 질의 gateway(ADR-73). Prometheus 자체(`12102`)는 UI·lifecycle·전체
+  # API를 가진다 — 앱(특히 odroid의 geo·weather·transport)에는 고정 PromQL을 보낼 두 경로만 연다.
+  kor-travel-prometheus-query-gateway:
+    name: kor-travel-prometheus-query-gateway
+    compose_service: kor-travel-prometheus-query-gateway
+    role: prometheus-query-gateway
+    display_name: Prometheus 읽기 전용 질의 gateway
+    connection: http://{host}:12107
+    expected_ports:
+      - "12107:12107"
   kor-travel-node-exporter:
     name: kor-travel-node-exporter
     compose_service: node-exporter
@@ -526,20 +536,27 @@ targets:
 
   prom:
     host: n150
+    # R2(T-MGR-01c): 앱 API(운영 콘솔 leader)가 호스트 지표를 읽는 origin은 Prometheus(`12102`)가 아니라 읽기 전용 질의
+    # gateway `12107`이다(ADR-73 — `/api/v1/query`·`/api/v1/query_range`만, 출발지 주소 허용 목록). `{host}`는 R1으로
+    # 렌더한다: n150의 Map·PinVi는 `127.0.0.1`, odroid의 geo·weather·transport는 n150 addr.
+    consumer_origin: "http://{host}:12107"
     port_band: "12400-12499"
     depends_on: [cadv]
     display_name: Prometheus
-    description: cAdvisor와 앱 메트릭을 수집하고 Grafana datasource로 제공하는 메트릭 저장소입니다.
+    description: cAdvisor와 앱 메트릭을 수집하고 Grafana datasource로 제공하는 메트릭 저장소입니다. 앱 운영 콘솔은 읽기 전용 질의 gateway(:12107)로 읽습니다.
     aliases:
       - prometheus
       - metrics
       - monitoring
     services:
       - prometheus
+      - kor-travel-prometheus-query-gateway
     runtime_services:
       - prometheus
+      - kor-travel-prometheus-query-gateway
     containers:
       - prometheus
+      - kor-travel-prometheus-query-gateway
     init_steps: []
 
   geo:
@@ -593,6 +610,18 @@ targets:
       - kor-travel-geo-dagster-daemon
       - kor-travel-geo-dagster-code-server
     init_steps: []
+    # 공용 운영 콘솔(kor-travel-common ops console, ADR-73 — `docs/ops-console-prerequisites.md`). 이 블록 하나가 앱 하나의
+    # Manager 몫 사실이다: `app`(경보 첫 줄 `[geo]`·`KT_OPS_APP`), `api_service`(KT_OPS_* env를 받는 compose 서비스 — 운영
+    # 콘솔의 WS·브리지 leader가 도는 앱 API. 없으면 외부 project라 `ktdctl ops-console env`가 붙일 줄을 렌더한다),
+    # `admin_origin_env`(관리자 화면의 공개 origin을 가진 root `.env` 키 — WS `Origin` 허용 목록, R6), `database`·`runtime_roles`
+    # (`ktdctl ops-monitor provision`이 `ops_monitor` 함수를 만들고 EXECUTE를 주는 앱 DB와 runtime 역할). compose env는 이
+    # 블록의 커밋된 파생물이다(`services/ops_console.py`, `test_ops_console_env_is_derived.py`).
+    ops_console:
+      app: geo
+      api_service: kor-travel-geo-api
+      admin_origin_env: KTDM_PROD_URL_GEO
+      database: kor_travel_geo
+      runtime_roles: [kor_travel_geo_app]
     # 공용 Dagster 제어 평면(ADR-54)에 합류했는가. code-server(`dagster code-server start`)를 가진 target은 모두
     # 이 필드를 적는다. `own`은 자기 webserver·daemon·메타DB, `shared`는 공용 plane이다.
     # `shared`로 바꾸는 PR은 같은 커밋에서 compose를 그 모양으로 바꾼다 — code-server가 공용 URL 앵커와
@@ -698,6 +727,14 @@ targets:
       - kor-travel-map-dagster-code-server
       - kor-travel-map-dagster-daemon
     init_steps: []
+    # 공용 운영 콘솔(필드 설명은 geo target). runtime 역할은 Map API의 LOGIN `ktm_feature_service`(ADR-100) — schema owner
+    # 역할은 EXECUTE를 받지 않는다(그것은 migration만 쓴다).
+    ops_console:
+      app: map
+      api_service: kor-travel-map-api
+      admin_origin_env: KTDM_PROD_URL_MAP
+      database: kor_travel_map
+      runtime_roles: [ktm_feature_service]
     # 필드 설명은 geo target에 있다. Map API의 `KOR_TRAVEL_MAP_API_DAGSTER_ALLOWED_HOSTS`(host
     # allowlist, URL이 아니다)는 여기 적지 않는다.
     #
@@ -771,6 +808,13 @@ targets:
       - pinvi-dagster
       - pinvi-dagster-daemon
     init_steps: []
+    # 공용 운영 콘솔(필드 설명은 geo target). PinVi 관리자 화면은 pinvi-web 안에 있다.
+    ops_console:
+      app: pinvi
+      api_service: pinvi-api
+      admin_origin_env: KTDM_PROD_URL_PINVI
+      database: pinvi
+      runtime_roles: [pinvi_app]
     # 필드 설명은 geo target에 있다.
     dagster:
       control_plane: shared
@@ -829,7 +873,10 @@ targets:
     # (금지 source `/etc`·`/proc`·`/sys`… 의 상위)를 새로 여는 예외라 단순하지 않다(T-MGR-04 PR 근거). 그래서 형제 프로젝트처럼
     # 등록만 한다: Manager는 상태·로그·start/stop을 보고, 중앙 Prometheus 타깃은 이 등록에서 파생한다. 다른 호스트에 같은
     # stack을 두면 `host:`를 넓힌다(좌표는 호스트 상대, R5).
-    host: odroid
+    # 2026-12-12 ADR-73: n150에도 같은 stack(저장소의 `deploy/host-monitoring/compose-mon.yml`)을 둔다 — 공용 운영 콘솔의
+    # 호스트 PSI·디스크 지표 원천이다(kor-travel-common ops-console §7.1 Q3). odroid의 호스트 파일은 T-OPS-01b에서 같은
+    # 파일로 수렴한다(그 전까지 cAdvisor 블록이 더 있다).
+    host: all
     external_project:
       # 호스트 이름이 없는 이름(T-MGR-NH NH-5) — 같은 stack을 다른 호스트에 두어도 이름이 그대로다. 모니터링 stack
       # (`compose-mon.yml` 하나)만 자기 디렉터리로 옮긴다. 옛 `/opt/kor-travel-odroid`는 odroid의 geo·weather·transport
@@ -926,6 +973,14 @@ targets:
     containers:
       - kor-travel-transport-backend
       - kor-travel-transport-frontend
+    # 공용 운영 콘솔(필드 설명은 geo target). transport compose는 형제 저장소가 소유한다 — `api_service`가 없으니 env는
+    # `ktdctl ops-console env transport`가 렌더한 줄을 그 배포 env에 붙인다. 관리자 화면 origin은 관찰 컨테이너의 공개 링크
+    # (`observed_public_url_envs`)다.
+    ops_console:
+      app: transport
+      admin_origin_env: KTDM_PROD_URL_TRANSPORT
+      database: kor_travel_transport
+      runtime_roles: [kor_travel_transport_app]
     # 공용 Dagster 제어 평면(ADR-54). 필드 설명은 geo target에 있다. 형제 프로젝트라 compose가 이 저장소 밖이다 —
     # Manager는 그 모양을 파생할 수 없어 `external`에 적는다(code-server·옛 webserver·daemon·gateway의 compose
     # 서비스 이름, code-server의 `--location-name`과 literal `-p`). 공용 workspace의 항목과 공용 `dagster.yaml`의
@@ -998,6 +1053,13 @@ targets:
       - kor-travel-weather-dagster-webserver
       - kor-travel-weather-dagster-daemon
       - kor-travel-weather-dagster-gateway
+    # 공용 운영 콘솔(필드 설명은 geo target).
+    ops_console:
+      app: weather
+      api_service: kor-travel-weather-api
+      admin_origin_env: KTDM_PROD_URL_WEATHER
+      database: kor_travel_weather
+      runtime_roles: [kor_travel_weather_app]
     # 필드 설명은 geo target에 있다. weather의 gateway(14102)는 webserver에 기대므로 전환 때 함께
     # `legacy-dagster`로 내려간다.
     dagster:
@@ -1154,6 +1216,10 @@ compose_binds:
     - container_path: "/etc/kor-travel-dagster-gateway/nginx.conf.template"
       read_only: true
       source: "./config/dagster-shared/gateway.conf"
+  kor-travel-prometheus-query-gateway:
+    - container_path: "/etc/kor-travel-prometheus-query-gateway/nginx.conf.template"
+      read_only: true
+      source: "./config/prometheus/query-gateway.conf"
   kor-travel-map-db-role-bootstrap:
     - container_path: "/usr/local/bin/postgres-role-bootstrap"
       read_only: true

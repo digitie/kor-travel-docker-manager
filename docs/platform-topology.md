@@ -742,6 +742,11 @@ geo·map·transport·weather·pinvi 다섯 앱이 각자 관리자 화면 안에
 30초 1회용 ticket), 원천은 앱 DB마다 있는 이벤트 원장 `ops_event`(같은 transaction, commit 순서 seq), Dagster 변화는 앱마다 leader 하나가
 공용 webserver를 polling해 원장에 낸다. 단계: common P0 → Map·PinVi P1(진행 중) → geo·transport·weather P2(나중, 다른 에이전트) → 지표 P3.
 
+> **구현(2026-12-12, ADR-73)**: 아래 다섯은 저장소에 구현됐다 — 계약·명령·배포 노트는 [`ops-console-prerequisites.md`](ops-console-prerequisites.md).
+> 요약: ① 정본 `deploy/host-monitoring/compose-mon.yml` + `node` target `host: all` ② 읽기 전용 질의 gateway `12107`(앱 env `KT_OPS_PROMETHEUS_URL`)
+> ③ `ktdctl ops-monitor provision|verify`(`kt_ops_monitor`·`ops_monitor` v1) ④ root `.env` `KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID`
+> ⑤ registry target `ops_console` → 앱 API env `KT_OPS_*`·`ktdctl ops-console env <target>`. 운영 적용은 Codex(그 문서 §5).
+
 **Manager가 소유하는 외부 선행**(앱은 이것을 만들지 않고 존재만 확인한다 — 설계 §7.1·§12·§13 P3·§13.1 11·12):
 
 1. **n150 node-exporter**. 지금 node-exporter는 odroid만 있다. 이것이 없으면 콘솔의 n150 호스트 PSI·디스크가 `unavailable`이고 CPU·메모리만

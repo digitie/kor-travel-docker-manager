@@ -21,7 +21,7 @@ from kor_travel_docker_manager.services.plane_watchdog_telegram import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOKEN = "123456:SECRET-TOKEN-VALUE"
-ENV = {"PINVI_TELEGRAM_BOT_TOKEN_DEFAULT": TOKEN, "KTDM_ALERT_TELEGRAM_CHAT_ID": "-100200",
+ENV = {"KT_OPS_TELEGRAM_BOT_TOKEN": TOKEN, "KT_OPS_TELEGRAM_CHAT_ID": "-100200",
        "KTDM_ALERT_DASHBOARD_URL": "https://manager.example.org/"}
 STALL = "location_tick_stall:pinvi.etl.definitions"
 RULES = set(wd.RULE_LABELS)
@@ -77,21 +77,21 @@ def _alert(severity: str, key: str = STALL, since: str = "2026-11-24T00:00:00Z")
 
 def test_repository_config_points_at_the_pinvi_system_bot(config):
     telegram = config.notifiers["telegram"]
-    assert telegram["token_env"] == "PINVI_TELEGRAM_BOT_TOKEN_DEFAULT"
-    assert telegram["chat_id_env"] == "KTDM_ALERT_TELEGRAM_CHAT_ID"
+    assert telegram["token_env"] == "KT_OPS_TELEGRAM_BOT_TOKEN"
+    assert telegram["chat_id_env"] == "KT_OPS_TELEGRAM_CHAT_ID"
     assert telegram["api_base"] == "https://api.telegram.org"
     assert telegram["enabled"] is True and 0 <= telegram["digest_hour_kst"] <= 23
-    assert "KTDM_ALERT_TELEGRAM_CHAT_ID" in (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+    assert "KT_OPS_TELEGRAM_CHAT_ID" in (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
 
 
 def test_missing_token_or_chat_disables_delivery_and_says_why(config):
     api = Telegram()
-    notifier = _notifier(config, Clock("2026-11-24T01:00:00Z"), api, env={"PINVI_TELEGRAM_BOT_TOKEN_DEFAULT": TOKEN})
+    notifier = _notifier(config, Clock("2026-11-24T01:00:00Z"), api, env={"KT_OPS_TELEGRAM_BOT_TOKEN": TOKEN})
     notifier.reconcile([_alert("critical")], RULES)
     assert api.sent == [] and notifier.state()["enabled"] is False
-    assert notifier.state()["disabled_reason"] == "KTDM_ALERT_TELEGRAM_CHAT_ID이(가) 비어 있습니다"
-    only_chat = _notifier(config, Clock("2026-11-24T01:00:00Z"), api, env={"KTDM_ALERT_TELEGRAM_CHAT_ID": "1"})
-    assert only_chat.state()["disabled_reason"] == "PINVI_TELEGRAM_BOT_TOKEN_DEFAULT이(가) 비어 있습니다"
+    assert notifier.state()["disabled_reason"] == "KT_OPS_TELEGRAM_CHAT_ID이(가) 비어 있습니다"
+    only_chat = _notifier(config, Clock("2026-11-24T01:00:00Z"), api, env={"KT_OPS_TELEGRAM_CHAT_ID": "1"})
+    assert only_chat.state()["disabled_reason"] == "KT_OPS_TELEGRAM_BOT_TOKEN이(가) 비어 있습니다"
 
 
 def test_critical_is_immediate_with_host_rule_subject_and_link(config, caplog):
