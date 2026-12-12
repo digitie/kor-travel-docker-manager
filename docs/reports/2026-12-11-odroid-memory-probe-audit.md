@@ -144,7 +144,7 @@ Python 점검은 합쳐 분당 약 7.5회다(30초 2개 = 4회, 90초 5개 = 3.3
 일회용 컨테이너는 모두 지웠다(`i1-swaptest-*` 0개). n150(Docker 29.6.1·runc 1.3.6·systemd driver)도 같다 — `memswap == mem`인 map API·
 PinVi API·map valkey가 `swap.max=max`(n150은 swap 장치가 없어 지금은 효과가 없다).
 
-**권고(T-MGR-MEMSWAP-SYSTEMD, 실행 컨테이너는 이 작업에서 바꾸지 않았다).** 규칙을 "`memswap_limit = mem_limit + 1m`"로 바꾼다 — swap 1 MiB는
+**권고(T-MGR-MEMSWAP-SYSTEMD — 같은 날 03:44 UTC 적용됨, `docs/memswap-systemd.md` §5).** 규칙을 "`memswap_limit = mem_limit + 1m`"로 바꾼다 — swap 1 MiB는
 사실상 0이고, 0이 아니라서 systemd 속성으로 실려 재적용에도 남는다. 실행 중 컨테이너는 재생성 없이
 `docker update --memory <mem> --memory-swap <mem+1m> <컨테이너>`로 cgroup과 scope 속성이 함께 바뀐다(위 표 마지막 줄; run을 죽이지 않는다)
 — 다만 compose 파일도 같은 값이어야 다음 재생성이 되돌리지 않는다. 대상: odroid 호스트 `compose.yml`·`compose-mon.yml`의 여섯 + 공용 PG·

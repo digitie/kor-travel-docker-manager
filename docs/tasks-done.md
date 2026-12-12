@@ -1,5 +1,9 @@
 # TASKS-DONE — 완료 태스크 기록
 
+## 2026-12-12 — memswap = 상한 + 1m
+
+- [x] **T-MGR-MEMSWAP-SYSTEMD — `memswap_limit == mem_limit`가 systemd cgroup driver에서 swap을 끄지 못함**. 규칙 `mem + 1m`(ADR-58 8ⅳ 정정), compose 변수 쌍·렌더 문서 검사·시험, odroid 호스트 compose 두 파일과 실행 중 13개 `docker update`(재생성 없음, `swap.max`·`MemorySwapMax` 1 MiB 확인). 남은 것: transport 저장소 compose·시험(transport PR), geo 배포 렌더의 geo API·UI 값. [근거·적용](memswap-systemd.md)
+
 ## 2026-11-09 — 상태 점검 배포와 첫 조회 UI 수용
 
 - [x] **T-CS-LIVE — Weather·Geo code-server 순수 조회 점검**. #486의 두 리뷰·CI·병합, 소비 이미지 CLI·격리 모드·원래 점검 시간·Geo 튜닝 보존, healthy·현재 workspace server ID를 확인했다. 수집 run 취소·SQL 수정 없이 자연 종료를 기다리고 원래 예약을 복원했다. Transport 외부 Compose·동일 부하 성능 비교는 범위 밖이다. [운영 기록](reports/2026-11-09-manager-healthcheck-rollout.md).

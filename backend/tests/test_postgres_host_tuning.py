@@ -16,6 +16,7 @@ from test_shared_postgres_runtime_contract import compose_default
 from test_workspace_digest_validate import project  # noqa: F401 - fixture
 
 from kor_travel_docker_manager.services import registry
+from kor_travel_docker_manager.services.memswap_policy import memswap_violations
 from kor_travel_docker_manager.services.runtime_topology import derive_shared_dagster_plane
 from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
@@ -120,34 +121,57 @@ def test_postgres_images_are_host_overridable_with_todays_defaults():
         assert services[name]["image"] == "${KTDM_POSTGRES_CLIENT_IMAGE:-postgis/postgis:18-3.6}", name
 
 
-_ENV_LIMIT = re.compile(r"\$\{(KTDM_[A-Z0-9_]+_MEM_LIMIT):-([^}]+)\}")
+_ENV_LIMIT = re.compile(r"\$\{(KTDM_[A-Z0-9_]+)_MEM_LIMIT:-([^}]+)\}")
+_ENV_SWAP = re.compile(r"\$\{(KTDM_[A-Z0-9_]+)_MEMSWAP_LIMIT:-([^}]+)\}")
 
 
 def _host_limited(services: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """`mem_limit`가 호스트별 env(`KTDM_*_MEM_LIMIT`)에서 오는 서비스 — memswap 규칙의 범위다."""
+    """`mem_limit`가 호스트별 env(`KTDM_*_MEM_LIMIT`)에서 오는 서비스."""
     return {name: service for name, service in services.items()
             if _ENV_LIMIT.fullmatch(str(service.get("mem_limit", "")))}
 
 
-def test_every_host_limited_service_pins_memswap_to_the_same_value():
-    """`mem_limit`가 호스트별 env인 서비스마다 `memswap_limit == mem_limit`(같은 식) — 상한을 두는 호스트에서 swap으로 새지
-    않게. 범위는 PG·geo cs·weather cs다. concierge cs(고정 `mem_limit: 2g`, n150 전용)는 이 규칙 **밖**이다 —
-    거기에 memswap을 걸면 n150에서 swap 0 효과가 새로 생긴다(PR 본문)."""
+def _with_memory_limit(services: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {name: service for name, service in services.items() if "mem_limit" in service}
+
+
+def test_every_host_limited_service_pairs_a_memswap_variable():
+    """호스트별 상한마다 같은 접두의 `KTDM_*_MEMSWAP_LIMIT` 한 쌍(ADR-58 결정 8 ⅳ) — compose 보간은 더하기를 못 한다.
+    기본값끼리도 규칙을 지킨다: 상한 없음 `0`이면 `0`, 아니면 상한 + 1m."""
     services = _compose()["services"]
     limited = _host_limited(services)
-    assert {_PG, "kor-travel-geo-dagster-code-server", "kor-travel-weather-dagster-code-server"} <= set(limited)
+    assert {_PG, "kor-travel-geo-dagster-code-server", "kor-travel-weather-dagster-code-server",
+            "kor-travel-map-api", "pinvi-api"} <= set(limited)
     for name, service in limited.items():
-        assert service.get("memswap_limit") == service["mem_limit"], name
-    concierge = {name: s for name, s in services.items() if name.startswith("kor-travel-concierge") and s.get("mem_limit")}
-    assert concierge and all("memswap_limit" not in s for s in concierge.values())
+        memory = _ENV_LIMIT.fullmatch(str(service["mem_limit"]))
+        swap = _ENV_SWAP.fullmatch(str(service.get("memswap_limit", "")))
+        assert memory and swap and swap.group(1) == memory.group(1), name
+        assert not memswap_violations({name: {"mem_limit": memory.group(2), "memswap_limit": swap.group(2)}}), name
 
 
-def test_a_missing_memswap_is_red():
-    services = _compose()["services"]
-    limited = _host_limited(services)
-    name = next(iter(limited))
-    del services[name]["memswap_limit"]
-    assert any(s.get("memswap_limit") != s["mem_limit"] for s in _host_limited(services).values())
+def test_every_memory_limit_in_the_compose_keeps_swap_at_one_mebibyte():
+    """상한이 있는 **모든** 서비스(리터럴 포함 — concierge cs·map valkey)가 기본값 렌더에서 memswap = 상한 + 1m.
+    `memswap == mem`은 systemd cgroup driver에서 swap 무제한이 된다(`docs/memswap-systemd.md`)."""
+    services = {
+        name: {key: compose_default(str(service[key])) for key in ("mem_limit", "memswap_limit") if key in service}
+        for name, service in _with_memory_limit(_compose()["services"]).items()
+    }
+    assert {"kor-travel-concierge-dagster-code-server", "kor-travel-map-valkey"} <= set(services)
+    assert memswap_violations(services) == []
+
+
+@pytest.mark.parametrize(
+    ("memory", "swap", "ok"),
+    [
+        ("3g", "3073m", True), ("3221225472", "3222274048", True), ("0", "0", True), (None, None, True),
+        ("3g", "3g", False),  # 옛 규칙 — systemd driver에서 swap 무제한
+        ("3g", None, False),  # memswap 변수를 빠뜨린 `.env` — Docker 기본 2배
+        ("3g", "6g", False), ("0", "1m", False), ("3g", "lots", False),
+    ],
+)
+def test_memswap_policy_judges_resolved_values(memory, swap, ok):
+    service = {key: value for key, value in (("mem_limit", memory), ("memswap_limit", swap)) if value is not None}
+    assert (memswap_violations({"svc": service}) == []) is ok
 
 
 @pytest.mark.parametrize("name", [_PG, "kor-travel-geo-dagster-code-server"])
@@ -161,6 +185,7 @@ def test_pg_and_geo_code_server_have_no_effective_limit_on_the_default_host(name
 def test_weather_code_server_keeps_todays_limit_by_default():
     service = _compose()["services"]["kor-travel-weather-dagster-code-server"]
     assert compose_default(service["mem_limit"]) == "4g"
+    assert compose_default(service["memswap_limit"]) == "4097m"
     assert service["oom_score_adj"] == -500
 
 

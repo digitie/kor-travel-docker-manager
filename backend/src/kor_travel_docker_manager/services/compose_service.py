@@ -121,6 +121,7 @@ from kor_travel_docker_manager.services.errors import (
 from kor_travel_docker_manager.services.map_application_candidate import (
     MapApplicationCandidate,
 )
+from kor_travel_docker_manager.services.memswap_policy import memswap_violations
 from kor_travel_docker_manager.services.pinned_runtime_generation import (
     PinnedRuntimeGeneration,
     PinnedRuntimeStatePaths,
@@ -3708,6 +3709,14 @@ class ComposeService:
                     "compose candidate resolution returned an invalid document"
                 )
             _assert_resolved_external_inputs_materialized(resolved)
+            services = resolved.get("services")
+            violations = memswap_violations(services) if isinstance(services, Mapping) else []
+            if violations:
+                # ADR-58 결정 8 ⅳ — `KTDM_*_MEM_LIMIT`만 주고 `KTDM_*_MEMSWAP_LIMIT`를 빠뜨린 `.env`가 여기서 걸린다.
+                raise ComposeCandidateContractError(
+                    "memswap_limit must be mem_limit + 1m (ADR-58 decision 8 iv): "
+                    + ", ".join(violations)
+                )
             return resolved
         except ComposeCandidateContractError:
             raise
