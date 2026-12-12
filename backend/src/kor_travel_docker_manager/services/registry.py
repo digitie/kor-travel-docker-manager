@@ -464,6 +464,17 @@ def root_env_value(name: str) -> str:
     return _root_env_file_value(name, root=root, trusted=trusted, operating=operating)
 
 
+def root_env_operating() -> bool:
+    """운영 모드(trusted 설치본 또는 release 표식이 있는 project root)인가 — `root_env_value`와 같은 판정."""
+    from kor_travel_docker_manager.services.trusted_install import (
+        running_from_trusted_install_root,
+    )
+
+    if running_from_trusted_install_root():
+        return True
+    return os.path.lexists(Path(get_project_root()) / ".ktdm-source-revision") or False
+
+
 def current_host(config: Mapping[str, Any] | None = None) -> str:
     """자기 호스트 이름. release(운영 모드)에서는 선언 필수, 캐시하지 않는다.
 

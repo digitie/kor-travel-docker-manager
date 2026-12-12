@@ -243,16 +243,14 @@ def ticket_secret_findings(
 
     errors: list[str] = []
     warnings: list[str] = []
+    empty: list[str] = []
     keys_by_source: dict[str, list[str]] = {}
     for item in items:
         source = ticket_secret_source(item)
         keys = split_ticket_keys(str(read(source) or ""))
         keys_by_source[source] = keys
         if not keys:
-            warnings.append(
-                f"warning: root .env {source} is empty — {item.app} ops live channel stays off (polling fallback) "
-                "(docs/ops-console-prerequisites.md §4.3)"
-            )
+            empty.append(source)
             continue
         for index, key in enumerate(keys, start=1):
             size = len(key.encode("utf-8"))
@@ -262,6 +260,11 @@ def ticket_secret_findings(
                 errors.append(
                     f"root .env {source} key #{index} is {size} bytes — needs at least {MIN_TICKET_SECRET_BYTES} (§4.3)"
                 )
+    if empty:
+        warnings.append(
+            f"warning: root .env {', '.join(empty)} empty — those ops live channels stay off (polling fallback) "
+            "(docs/ops-console-prerequisites.md §4.3)"
+        )
     sources = list(keys_by_source)
     for i, left in enumerate(sources):
         for right in sources[i + 1:]:

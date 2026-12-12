@@ -330,7 +330,9 @@ def test_the_ticket_secret_reaches_only_the_declared_services() -> None:
     for name in ("kor-travel-concierge-mcp", "kor-travel-concierge-dagster-code-server"):
         environment = services[name]["environment"]
         assert environment["KT_OPS_LIVE_TICKET_SECRET"] == "" and environment["KTC_OPS_LIVE_TICKET_SECRET"] == "", name
-    assert services["kor-travel-concierge-api"]["environment"]["KTC_OPS_LIVE_TICKET_SECRET"] == ""
+    # 이행 별칭: concierge API·UI는 옛 이름에도 같은 root 값(concierge가 정본 이름을 읽는 PR 뒤 지운다).
+    for name in ("kor-travel-concierge-api", "kor-travel-concierge-ui"):
+        assert services[name]["environment"]["KTC_OPS_LIVE_TICKET_SECRET"] == "${KT_OPS_LIVE_TICKET_SECRET_CONCIERGE:-}"
     # 앱 하나의 키가 다른 앱 서비스로 새지 않는다(앱마다 하나).
     for item in ops_console.apps(config):
         source = ops_console.ticket_secret_source(item)
@@ -372,7 +374,8 @@ def _findings(values: dict[str, str], apps: tuple[str, ...] = ("map", "pinvi"),
 def test_a_missing_ticket_secret_is_a_warning_not_an_error() -> None:
     errors, warnings = _findings({"KT_OPS_LIVE_TICKET_SECRET_MAP": _GOOD})
     assert errors == []
-    assert len(warnings) == 1 and "KT_OPS_LIVE_TICKET_SECRET_PINVI is empty" in warnings[0]
+    assert warnings == ["warning: root .env KT_OPS_LIVE_TICKET_SECRET_PINVI empty — those ops live channels stay off "
+                        "(polling fallback) (docs/ops-console-prerequisites.md §4.3)"]
     assert "polling" in warnings[0]
 
 
@@ -441,7 +444,8 @@ def test_the_cli_checks_only_this_hosts_apps_and_reads_compose_neighbours(monkey
     errors, warnings = cli._ops_ticket_secret_findings(_registry())
     assert errors == ["root .env KT_OPS_LIVE_TICKET_SECRET_MAP reuses the value of KOR_TRAVEL_MAP_UI_SESSION_SECRET — "
                       "the ticket key must be its own secret (§4.3)"]  # geo(odroid)의 짧은 값은 이 호스트 몫이 아니다
-    assert sorted(w.split()[3] for w in warnings) == ["KT_OPS_LIVE_TICKET_SECRET_CONCIERGE", "KT_OPS_LIVE_TICKET_SECRET_PINVI"]
+    assert len(warnings) == 1  # 한 줄 요약
+    assert "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE" in warnings[0] and "KT_OPS_LIVE_TICKET_SECRET_PINVI" in warnings[0]
 
 
 def test_ops_console_env_cli_renders_set_or_empty(monkeypatch: pytest.MonkeyPatch,
@@ -469,12 +473,15 @@ def test_concierge_uses_the_canonical_ticket_names_and_the_old_key_is_warned() -
 
     concierge = _app("concierge")
     assert ops_console.ticket_secret_source(concierge) == "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE"
-    # activate-concierge의 정확 allowlist가 같은 정본 이름을 본다(별칭 없음).
+    # activate-concierge의 정확 allowlist가 같은 정본 이름 + 이행 별칭 하나를 본다(root 키는 하나).
     assert c6c_deployment._CONCIERGE_UI_OPS_LIVE_TICKET_SECRET_ENV == ops_console.ENV_TICKET_SECRET
+    assert c6c_deployment._CONCIERGE_TICKET_SECRET_ENVS == {ops_console.ENV_TICKET_SECRET, "KTC_OPS_LIVE_TICKET_SECRET"}
     assert c6c_deployment._CONCIERGE_ROOT_OPS_LIVE_TICKET_SECRET_ENV == ops_console.ticket_secret_source(concierge)
-    # 옛 컨테이너 이름은 빈 값 가림으로만 남는다(값을 싣는 서비스가 없다).
-    for service in _compose()["services"].values():
-        assert (service.get("environment") or {}).get("KTC_OPS_LIVE_TICKET_SECRET", "") == ""
+    # 옛 이름에 값을 싣는 것은 concierge 발급자·검증자뿐이고, 원천은 정본 root 키다.
+    holders = {name: (service.get("environment") or {}).get("KTC_OPS_LIVE_TICKET_SECRET")
+               for name, service in _compose()["services"].items()
+               if (service.get("environment") or {}).get("KTC_OPS_LIVE_TICKET_SECRET")}
+    assert holders == {name: "${KT_OPS_LIVE_TICKET_SECRET_CONCIERGE:-}" for name in concierge.ticket_services}
     old = {"KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET": _GOOD}
     warnings = ops_console.telegram_migration_warnings(lambda name: old.get(name, ""))
     assert len(warnings) == 1 and "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE is empty" in warnings[0] and _GOOD not in warnings[0]

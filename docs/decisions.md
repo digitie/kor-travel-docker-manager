@@ -1427,8 +1427,10 @@ common ADR-022·023). 설계 §7.1·§8·§12·§13 P3·§13.1 11·12가 Manager
 - 결정 1의 "ticket 비밀은 앱 소유라 Manager env에 없다"를 바꾼다: ticket 발급자(관리자 세션을 가진 BFF 또는 API)와 검증자(WS를 여는 API)가 같은
   32바이트 이상 비밀을 가져야 하고, 두 컨테이너 모두 Manager compose가 만든다 — 같은 값을 두 곳에 손으로 맞추게 두면 갈라진다. registry
   `ops_console`에 `ticket_issuers`·`ticket_verifiers`를 더하고, root `.env`의 앱별 키 `KT_OPS_LIVE_TICKET_SECRET_<APP>` 하나를 그 서비스들에만
-  컨테이너 이름 `KT_OPS_LIVE_TICKET_SECRET`(여섯 앱 공통)으로 싣는다. 앱마다 다른 키 — 한 앱 키가 새도 다른 앱 WS는 열리지 않는다.
-- concierge(#693)의 앱 전용 이름(`KTC_OPS_LIVE_TICKET_SECRET`·`KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`)은 별칭 없이 정본 이름으로 옮긴다
-  (concierge 앱이 새 이름을 읽는 PR이 필요 — 그 전에는 채널이 꺼진 채, fail closed).
+  컨테이너 이름 `KT_OPS_LIVE_TICKET_SECRET`(여섯 앱 공통)으로 싣는다. 이 이름은 common이 아니라 **이 플랫폼의 Manager 정본**이다(common ADR-022
+  결정 8은 비밀을 앱 소유로 둔다) — 각 앱 채택 PR이 이 이름과 읽는 규칙(쉼표 분리·32바이트·자리표시자 거부)을 따르는 것이 채택 항목이다.
+  앱마다 다른 키 — 한 앱 키가 새도 다른 앱 WS는 열리지 않는다.
+- concierge(#693)의 root 키 `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`은 정본 `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE`로 옮긴다. 컨테이너에는
+  concierge가 새 이름을 읽을 때까지 이행 별칭 `KTC_OPS_LIVE_TICKET_SECRET`(같은 root 값)을 함께 싣고, concierge PR 배포 뒤 지운다.
 - `targets validate`가 이 호스트 앱의 값을 본다: 비면 경고(polling), 키 하나라도 32바이트 미만·자리표시자·compose가 넘기는 다른 비밀(다른 앱 것 포함)과
   같음·앱 간 공유면 오류. 값은 출력하지 않는다. 교체·생성 절차는 `docs/ops-console-prerequisites.md` §4.3.

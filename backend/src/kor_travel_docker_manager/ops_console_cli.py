@@ -113,8 +113,11 @@ def _cmd_env(args: argparse.Namespace) -> int:
         where = (f"compose 서비스 `{item.api_service}`(Manager compose가 이미 싣는다)" if item.api_service
                  else "형제 저장소 배포 env")
         print(f"# {item.app} 운영 콘솔 env — 대상: {where}")
-        print(f"# {ops_console.ENV_TICKET_SECRET}: 발급자({', '.join(item.ticket_issuers)})와 "
-              f"검증자({', '.join(item.ticket_verifiers)})에 같은 값 — root .env {ops_console.ticket_secret_source(item)}")
+        services = item.ticket_services
+        print(f"# {ops_console.ENV_TICKET_SECRET}: 서비스 {len(services)}개 모두 같은 값이 필요하다 — 발급자"
+              f"({', '.join(item.ticket_issuers)})·검증자({', '.join(item.ticket_verifiers)}). 원천 root .env "
+              f"{ops_console.ticket_secret_source(item)}. Manager compose 밖(odroid 호스트 compose·형제 저장소)이면 "
+              "그 둘의 env에 손으로 넣는다")
         print("\n".join(lines))
     return 0
 

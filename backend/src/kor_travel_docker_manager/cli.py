@@ -361,13 +361,25 @@ def _cmd_targets_validate(args: argparse.Namespace) -> int:
         return 1
     # ADR-73 / common ADR-022: 이 호스트에 도는 운영 콘솔 앱의 ticket 서명 비밀. 비면 경고(실시간 채널 꺼짐·polling), 짧거나
     # 자리표시자거나 다른 비밀과 같으면 오류 — 앱 검증기가 조용히 거부해 채널이 꺼지거나 키 분리가 무너진다. 값은 내지 않는다.
+    # 빈 키 경고는 운영 모드에서만 낸다(개발 checkout·CI의 validate는 root `.env`가 없는 게 정상이다). root `.env`를 읽지
+    # 못하면(비-root 계정) 판정을 건너뛴다고 알리고 종료 코드는 바꾸지 않는다 — 선택 기능이 다른 검증을 막지 않게.
+    from kor_travel_docker_manager.services.registry import (
+        RootEnvUnreadableError,
+        root_env_operating,
+    )
+
+    ticket_errors: list[str] = []
+    ticket_warnings: list[str] = []
     try:
         ticket_errors, ticket_warnings = _ops_ticket_secret_findings(config)
+    except RootEnvUnreadableError as exc:
+        print(f"warning: ops ticket secret check skipped — {_targets_config_error_text(exc)}", file=sys.stderr)
     except (*TARGETS_CONFIG_ERRORS, ValueError) as exc:
         print(f"ops ticket secret check: {_targets_config_error_text(exc)}", file=sys.stderr)
         return 1
-    for line in ticket_warnings:
-        print(line, file=sys.stderr)
+    if root_env_operating():
+        for line in ticket_warnings:
+            print(line, file=sys.stderr)
     if ticket_errors:
         # 옛 키 이전 경고(아래)가 오류에 가려지지 않게 먼저 낸다.
         try:

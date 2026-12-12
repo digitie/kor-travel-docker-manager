@@ -184,24 +184,30 @@ common ADR-022 결정 2: 관리자 세션을 가진 쪽이 30초 1회용 `kt1.` 
 | weather | `kor-travel-weather-web`(BFF) | `kor-travel-weather-api` | `KT_OPS_LIVE_TICKET_SECRET_WEATHER`(odroid) |
 | transport | `frontend`(BFF, 형제 compose) | `backend`(형제 compose) | `KT_OPS_LIVE_TICKET_SECRET_TRANSPORT`(odroid) |
 
-- **컨테이너 env 이름은 여섯 앱 모두 `KT_OPS_LIVE_TICKET_SECRET`이다**(앱 접두 없음 — 읽는 규칙은 아래 "앱 채택 요건"). compose는 발급자·검증자에만
+- **컨테이너 env 이름은 여섯 앱 모두 `KT_OPS_LIVE_TICKET_SECRET`이다** — 이 플랫폼의 **Manager 정본 이름**이다. common ADR-022 결정 8은 비밀을
+  앱 소유로 두고 이름을 정하지 않는다. 그래서 각 앱 채택 PR이 이 이름을 읽는 것이 채택 항목이다(아래 "앱 채택 요건"). compose는 발급자·검증자에만
   `KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_<APP>:-}`를 싣는다(`ops_console.ticket_environment`, 시험이 다른 서비스로 새는 것을 막는다).
   compose 밖 앱(transport, Manager 설치 전 odroid 호스트 compose의 geo·weather)은 `ktdctl ops-console env <target>`가 발급자·검증자 이름과 키
   설정 여부(`set`/`EMPTY`)만 보인다 — 값은 root `.env`에서 직접 옮긴다.
-- **concierge 이전**: #693의 `KTC_OPS_LIVE_TICKET_SECRET`(컨테이너)·`KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`(root)는 이 정본 이름으로 바뀌었다
-  (별칭 없음 — activate-concierge 정확 allowlist도 새 이름). concierge 앱이 `KT_OPS_LIVE_TICKET_SECRET`을 읽게 하는 concierge PR이 필요하다 — 그 전에는
-  concierge 실시간 채널이 꺼진 채다(fail closed, polling). 옛 root 키에 값이 있는데 새 키가 비면 `targets validate`가 경고한다.
+- **concierge 이전**: root 키는 #693의 `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`에서 정본 `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE`로 바뀌었다(옛 root
+  키는 읽지 않는다 — 값이 남아 있고 새 키가 비면 `targets validate` 경고). 컨테이너에는 정본 `KT_OPS_LIVE_TICKET_SECRET`과 **이행 별칭**
+  `KTC_OPS_LIVE_TICKET_SECRET`(같은 root 값)을 함께 싣는다 — concierge가 오늘 옛 이름만 읽기 때문이다. concierge가 정본 이름을 읽는 PR이 배포되면
+  별칭을 지운다(compose·activate-concierge `_CONCIERGE_LEGACY_OPS_LIVE_TICKET_SECRET_ENV`·시험). 같은 repo `.env`를 읽는 MCP·code server는 두 이름을
+  빈 값으로 가린다.
 - **값 규칙**(common `ops.ticket.MIN_KEY_BYTES`·concierge `ticket_keys`와 같다 — 아래 "앱 채택 요건"): 쉼표로 여럿 → 첫째로 서명, 모두로 검증. 키 하나하나가 32바이트 이상,
   `<`로 시작하는 자리표시자 금지, compose가 어느 서비스에든 넘기는 다른 비밀(관리자 proxy·세션 비밀·JWT·API key·bot token 등 — 같은 호스트 다른 앱 것 포함)과 다른 값, 앱끼리 다른 값.
-- **`ktdctl targets validate`**: 이 호스트에 도는 앱만 본다. 비었으면 경고(`… is empty — … polling fallback`, 종료 0), 32바이트 미만·자리표시자·다른
-  비밀과 같음·앱 간 공유는 오류(종료 1). 메시지에는 키 이름과 바이트 수만 있고 값은 없다.
+- **`ktdctl targets validate`**: 이 호스트에 도는 앱만, **Manager root `.env` 파일**의 값을 본다(프로세스 env가 아니다 — R2 재정의 검사와 같은 규칙).
+  비었으면 운영 모드(설치본·release 표식)에서만 한 줄 요약 경고(종료 0), 32바이트 미만·자리표시자·compose가 넘기는 다른 비밀과 같음·앱 간 공유는
+  오류(종료 1). root `.env`를 읽지 못하면 `ticket check skipped` 경고만 내고 종료 코드는 그대로다. 메시지에는 키 이름과 바이트 수만 있다.
+  **odroid 주의**: geo·weather는 오늘 `/opt/kor-travel-odroid` 호스트 compose, transport는 형제 저장소 compose에서 돈다 — validate가 보는 것은
+  Manager root `.env` **사본**뿐이고, 실제 컨테이너 env는 그 compose의 발급자·검증자 **둘 다**에 손으로 같은 값을 넣어야 한다.
 
 **만들기·교체 스크립트(값을 화면·셸 기록·명령줄에 내지 않는다)** — 그 앱이 도는 호스트에서. 마지막 줄의 키 이름과 mode만 바꾼다
 (`new` = 비었을 때만 생성, `stage` = 새 키를 뒤에 붙임 `old,new`, `promote` = 앞뒤를 바꿈 `new,old`, `drop` = 첫 키만 남김):
 
 ```bash
 sudo sh -ec 'umask 077; f=${F:-/opt/kor-travel-docker-manager/.env}; k=$1; mode=$2
-  cur=$(sed -n "s/^$k=//p" "$f" | tail -n 1)
+  cur=$(sed -n "s/^$k=//p" "$f" | tail -n 1 | sed "s/^\"\(.*\)\"\$//")
   case "$mode" in
     new)     [ -z "$cur" ] || { echo "$k: already has a value (kept)"; exit 0; }; v=$(openssl rand -base64 48 | tr -d "\n") ;;
     stage)   [ -n "$cur" ] && [ "${cur#*,}" = "$cur" ] || { echo "$k: need exactly one key to stage" >&2; exit 1; }
@@ -289,7 +295,10 @@ Map 채택 PR이 이 env로 바꿔야 키 분리가 성립한다.
    `sudo ktdctl ops-console env <target>` 줄을 붙인다(token은 root `.env`에서 직접 옮긴다).
 6a. **ticket 서명 비밀(§4.3)**: 각 호스트에서 그 호스트 앱 키를 §4.3 스니펫으로 만든다(n150 `MAP`·`PINVI`·`CONCIERGE`, odroid `GEO`·`WEATHER`·
    `TRANSPORT`). 앱이 아직 읽지 않으면 비어 있어도 된다(`targets validate` 경고만). concierge에 옛 `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`이
-   있으면 값을 새 키로 옮기고 옛 줄을 지운다. 발급자·검증자 컨테이너는 위 6과 같이 다음 정상 재생성에서 함께 받는다.
+   있으면 값을 새 키로 옮기고 옛 줄을 지운다. n150 발급자·검증자(Map UI·API, PinVi API, concierge UI·API)는 Manager compose라 다음 정상
+   재생성/activate에서 함께 받는다. **odroid는 Manager compose 밖**이다 — `sudo ktdctl ops-console env <geo|weather|transport>`가 가리키는 두 서비스
+   (geo-ui·geo-api, weather-web·weather-api, transport frontend·backend) **모두**의 env에 root `.env` 값을 손으로(값을 화면에 내지 않고) 넣고 둘을 함께
+   재생성한다. validate 결과는 Manager 사본만 본 것이다.
 7. **HAProxy**(소유자·OPNsense): 다섯 앱 API backend의 `timeout tunnel` ≥ 60초 확인(§4.2) — 앱 WS 채택 전에.
 
 ### 5.2 확인
