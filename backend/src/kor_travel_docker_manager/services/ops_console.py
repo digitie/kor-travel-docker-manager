@@ -49,10 +49,11 @@ ENV_KEYS: Final = (ENV_APP, ENV_ALLOWED_ORIGINS, ENV_PROMETHEUS_URL, ENV_TELEGRA
 SECRET_KEYS: Final = frozenset({ENV_TELEGRAM_BOT_TOKEN})
 
 #: 옛 재사용 키 → 정본 키(ADR-73). 옛 키에 값이 있는데 정본이 비면 이전을 빠뜨린 것이다(`targets validate` 경고).
-TELEGRAM_MIGRATION: Final = (
-    ("PINVI_TELEGRAM_BOT_TOKEN_DEFAULT", ENV_TELEGRAM_BOT_TOKEN),
-    ("KTDM_ALERT_TELEGRAM_CHAT_ID", ENV_TELEGRAM_CHAT_ID),
-)
+#: PinVi token은 PinVi 사용자 알림이 계속 쓰는 살아 있는 키라 남는다 — 그 값이 있는 호스트에서 정본 token이 비면 빠뜨린 것이다.
+TELEGRAM_MIGRATION: Final = (("PINVI_TELEGRAM_BOT_TOKEN_DEFAULT", ENV_TELEGRAM_BOT_TOKEN),)
+#: 퇴역한 키 → 그것을 대체한 정본 키. 읽는 코드가 없다(2026-12-12 — `KT_OPS_TELEGRAM_*`가 두 호스트에서 살아 있다). root `.env`에
+#: 값이 남아 있으면 지우라고 경고한다 — 경고 기간이다(종료 코드 0). 두 값이 다르면 어느 쪽이 운영 그룹인지 사람이 헷갈린다.
+RETIRED_TELEGRAM_KEYS: Final = (("KTDM_ALERT_TELEGRAM_CHAT_ID", ENV_TELEGRAM_CHAT_ID),)
 
 _APP_NAME: Final = re.compile(r"[a-z][a-z0-9-]{0,31}")
 #: PostgreSQL 식별자 중 따옴표 없이도 같은 이름인 것만 받는다 — SQL에 넣을 때 따옴표를 치지만, 대소문자·특수문자
@@ -216,7 +217,7 @@ def render_dotenv(item: OpsConsoleApp, config: Mapping[str, Any], root_env: Mapp
 
 
 def telegram_migration_warnings(read: Any) -> list[str]:
-    """`read(name) -> str`(root `.env` 값)로 이전 누락을 찾는다. 값은 싣지 않고 키 이름만 말한다."""
+    """`read(name) -> str`(root `.env` 값)로 이전 누락과 남은 퇴역 키를 찾는다. 값은 싣지 않고 키 이름만 말한다."""
 
     warnings: list[str] = []
     for old, new in TELEGRAM_MIGRATION:
@@ -224,5 +225,12 @@ def telegram_migration_warnings(read: Any) -> list[str]:
             warnings.append(
                 f"warning: root .env has {old} but {new} is empty — ops alerts (apps + plane watchdog) are off "
                 "until it is set (ADR-73, docs/ops-console-prerequisites.md §5.1)"
+            )
+    for retired, canonical in RETIRED_TELEGRAM_KEYS:
+        if str(read(retired) or "").strip():
+            state = "set" if str(read(canonical) or "").strip() else "EMPTY — ops alerts are off until it is set"
+            warnings.append(
+                f"warning: root .env still has retired {retired} — nothing reads it; {canonical} is canonical ({state}). "
+                "Remove the line (ADR-73, docs/ops-console-prerequisites.md §5.1)"
             )
     return warnings

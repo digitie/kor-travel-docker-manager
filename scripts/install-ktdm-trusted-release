@@ -425,9 +425,9 @@ for _ in $(seq 60); do
 done
 echo "ktdm-backend did not become healthy on ${SHA} (systemctl status ktdm-backend);" >&2
 # 롤백은 옛 sha를 **그 sha의 설치기로** 다시 설치하는 것이다 — 이 설치기의 host-identity 검사는 `targets validate --json`이
-# 없거나 `KTDM_HOST`를 모르는 옛 release를 거부한다. 그래서 source clone을 PREV로 먼저 옮기라고 안내한다(n150·odroid의
-# `~/install-mgr.sh <sha>` 래퍼가 그 순서다).
+# 없거나 `KTDM_HOST`를 모르는 옛 release를 거부한다. 그래서 source clone을 PREV로 먼저 옮기라고 안내한다(정본 절차는
+# `docs/prod-deployment.md` §3 — 홈 래퍼는 정본이 아니다).
 echo "roll back by reinstalling the previous release with its own installer:" >&2
-echo "  git -C ${SRC} checkout --detach ${PREV#ktdm-release-} && sudo ${SRC}/scripts/install-ktdm-trusted-release --expected-source-revision ${PREV#ktdm-release-} --wheelhouse ${WHEELHOUSE} ${SRC}" >&2
-echo "  (host wrapper: ~/install-mgr.sh ${PREV#ktdm-release-})" >&2
+echo "  git -C ${SRC} checkout --detach ${PREV#ktdm-release-} && sudo ${SRC}/scripts/install-ktdm-trusted-release --expected-source-revision ${PREV#ktdm-release-} --wheelhouse <wheelhouse published for that release> ${SRC}" >&2
+echo "  (wheelhouse is per release — ${WHEELHOUSE} may lack the previous release's pinned wheels; docs/prod-deployment.md §3)" >&2
 exit 1

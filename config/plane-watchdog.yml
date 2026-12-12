@@ -202,7 +202,7 @@ auto_restart:
 notifiers:
   # Telegram 봇(소유자 결정 2026-11-24). 2026-12-12 ADR-73부터 다섯 앱 공용 운영 bot·그룹(kor-travel-common ops-console Q4)의
   # 정본 이름 `KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID`를 읽는다 — 앱 API가 받는 것과 같은 root `.env` 두 키다
-  # (옛 `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`·`KTDM_ALERT_TELEGRAM_CHAT_ID` 재사용을 대체). Manager root `.env`의 변수를
+  # (옛 PinVi token·Manager 전용 chat 키 재사용을 대체 — 옛 chat 키는 2026-12-12 퇴역). Manager root `.env`의 변수를
   # 읽기만 한다(복사·출력하지 않는다). 둘 중 하나라도 비면 보내지 않는다(경보 패널에 이유가 보인다).
   # 위험은 바로, 주의는 매일 digest_hour_kst 시 요약, 같은 경보는 repeat_suppress_minutes 안에 다시 보내지 않고, 바로
   # 알린 위험 경보가 풀리면 해소를 한 번 보낸다. 대시보드 링크는 dashboard_url_env(비면 KTDM_FRONTEND_ORIGINS의 첫 https).

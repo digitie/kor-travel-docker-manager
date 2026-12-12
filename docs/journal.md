@@ -1,3 +1,14 @@
+## 2026-12-12 — 옛 Telegram chat 키 퇴역(경고 기간)·설치 정본 경로 하나로
+
+- 읽기 전용 실측(값 길이만): 두 호스트 root `.env`에 `KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID`가 들어 있다(ADR-73 정본, 살아 있음).
+  n150에는 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`가 아직 남아 있고 odroid에는 없다. 코드에서 그 키를 읽는 곳은 이전 경고 목록뿐이었다.
+- `ops_console.TELEGRAM_MIGRATION`에서 chat 키를 빼고 `RETIRED_TELEGRAM_KEYS`로 옮겼다 — `ktdctl targets validate`는 그 키에 값이 남아
+  있으면 `warning: root .env still has retired KTDM_ALERT_TELEGRAM_CHAT_ID …`(정본이 비었으면 그 사실도 같은 줄)을 stderr에 낸다. 종료
+  코드는 0(경고 기간 — 거부로 올리는 것은 후속). PinVi token 이전 경고는 남는다(`PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`는 PinVi 사용자 알림이
+  계속 쓰는 살아 있는 키). 회귀 시험은 퇴역 키를 읽는 코드·설정이 다시 생기면 빨갛다. frontend 고정값도 정본 키 이름으로.
+- 설치: n150 `~/install-mgr.sh`의 기본 `WH=…/wheelhouse-9cb7e972b9db`에 `pip==26.3`이 없다. 래퍼를 고치지 않고(호스트 파일) 문서가
+  가리키는 설치 경로를 `prod-deployment.md` §3 블록 하나로 했다 — 그 래퍼를 가리키던 runbook 다섯 곳과 installer 롤백 안내 줄을 고쳤다.
+
 ## 2026-12-12 — 공용 PostgreSQL 접속 예산(문서)
 
 - 운영 콘솔이 앱 API 프로세스마다 연결을 더 열기 전에 두 호스트 공용 instance를 읽기 전용으로 쟀다: PostgreSQL 18.6, `max_connections` 100(`postgresql.conf`),
