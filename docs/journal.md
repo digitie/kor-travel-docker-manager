@@ -1,3 +1,7 @@
+## 2026-12-13 — Map·PinVi 운영 콘솔 배포 환경 전달
+
+- Map API에 Dagster 브리지 활성화 값을 전달하고, Map 로그 및 요청 타임라인 전용 자격을 Map·PinVi API에 전달한다. 다른 서비스에는 전달하지 않는다.
+
 ## 2026-12-13 — WSL 빌드 backend wheel을 Manager 신뢰 설치기에 전달
 
 - 운영 호스트에서 Manager backend를 빌드하지 않는 설치 경로를 추가했다. 오프라인 의존성 wheelhouse와 함께 WSL에서 만든 backend wheel을 받으며, root 소유 경로·SHA-256·release archive 대비 설치 소스를 검사한다. 기존 설치 경로도 검증했다.
