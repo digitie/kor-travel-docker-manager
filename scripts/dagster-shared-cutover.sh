@@ -172,6 +172,12 @@ def words(s):
         v = s.get(key)
         out += v if isinstance(v, list) else (shlex.split(v) if isinstance(v, str) else [])
     return out
+def code_words(s):
+    # H1: heartbeat 래퍼(`python -m kortravelcommon.heartbeat run ... --`) 뒤가 code-server 명령행이다(`-m`·`-p`가 섞이지 않게).
+    argv = [str(w) for w in words(s)]
+    if argv[:1] and [argv[0].rsplit("/", 1)[-1], *argv[1:3]] == ["python", "-m", "kortravelcommon.heartbeat"] and "--" in argv:
+        return argv[argv.index("--") + 1:]
+    return argv
 def runs(s, program): return program in " ".join(words(s))
 def deps(s): return set((s.get("depends_on") or {}).keys())
 def flag(argv, *names):
@@ -202,7 +208,7 @@ web = [n for n, s in dependents.items() if runs(s, "dagster-webserver")]
 dae = [n for n, s in dependents.items() if runs(s, "dagster-daemon")]
 if len(web) != 1 or len(dae) != 1: sys.exit("expected one old webserver and daemon, got %s %s" % (web, dae))
 gws = sorted(n for n, s in tservices.items() if n not in (web[0], dae[0]) and deps(s) & {web[0], dae[0]} and not shared_workspace(s))
-argv = words(tservices[code])
+argv = code_words(tservices[code])
 location = flag(argv, "--location-name", "-l") or flag(argv, "-m", "--module-name")
 webport = flag(words(tservices[web[0]]), "-p", "--port")
 consumers = sorted(block.get("consumers") or {})
@@ -223,24 +229,31 @@ if external is not None:
         sys.exit("the %s Dagster services set container_name (Manager expects the compose default names): %s" % (target, named))
     # 공용 plane 모양(공용 URL을 받은 code-server)이면 Manager의 공용 plane code-server와 같은 규칙을 지킨다 — 이
     # 저장소의 규칙 테스트가 그 compose를 볼 수 없으므로 여기서 효과로 본다: `code-server start`(reload가 정의를 다시
-    # 읽는다), Manager의 공용 probe(`x-dagster-code-server-probe`) 원문 그대로 exec 형식, 같은 proxy heartbeat, init.
+    # 읽는다), 공용 probe(H1: Common heartbeat 래퍼 + `find` 신선도 — Manager 공용 code-server와 같은 argv), 같은 proxy
+    # heartbeat TTL, init.
     tcode = tservices[code]
     if "KOR_TRAVEL_DAGSTER_SHARED_PG_URL" in (tcode.get("environment") or {}):
         if not any(argv[i:i + 2] == ["code-server", "start"] for i in range(len(argv))):
             sys.exit("the %s code-server on the shared plane does not run `dagster code-server start`" % target)
         proxies = [s for s in services.values() if any(words(s)[i:i + 2] == ["code-server", "start"] for i in range(len(words(s))))]
-        # Common live CLI를 채택한 로컬 서비스는 legacy sibling probe의 정본이 아니다.
-        # 다른 argv는 여전히 집합에 남아 잘못된 probe를 숨기지 않는다.
-        legacy = [s for s in proxies if (s.get("healthcheck") or {}).get("test") !=
-                  ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health",
-                   flag(words(s), "-p", "--port"), "--check", "live"]]
-        probes = {str((((s.get("healthcheck") or {}).get("test") or []) + [None] * 5)[4]) for s in legacy}
+        hb_file = "/tmp/kt-heartbeat"
+        hb_run = ["python", "-m", "kortravelcommon.heartbeat", "run", "--file", hb_file]
+        hb_probe = ["--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--"]
+        def heartbeat_wrapped(argv_, port_):
+            rest = argv_[len(hb_run):]
+            head = [argv_[0].rsplit("/", 1)[-1], *argv_[1:len(hb_run)]] if argv_ else []
+            return head == hb_run and (rest[:3] == hb_probe or rest[:3] == ["--grpc-port", port_, "--"])
+        tests = {json.dumps(((s.get("healthcheck") or {}).get("test") or [])) for s in proxies}
         ttls = {str((s.get("environment") or {}).get("DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS")) for s in proxies}
-        if len(probes) != 1 or len(ttls) != 1:
-            sys.exit("the Manager shared code-servers do not share one probe and heartbeat (%d, %d)" % (len(probes), len(ttls)))
+        unwrapped = [s for s in proxies if not heartbeat_wrapped([str(w) for w in words(s)], flag(code_words(s), "-p", "--port"))]
+        if len(tests) != 1 or len(ttls) != 1 or unwrapped:
+            sys.exit("the Manager shared code-servers do not share one probe and heartbeat (%d, %d, %d unwrapped)" % (len(tests), len(ttls), len(unwrapped)))
         test = [str(w) for w in ((tcode.get("healthcheck") or {}).get("test") or [])]
-        if test[:4] != ["CMD", "python", "-I", "-c"] or len(test) != 6 or test[4] != next(iter(probes)) or test[5] != port:
-            sys.exit("the %s code-server healthcheck is not the shared probe (exec form, Manager x-dagster-code-server-probe, port %s)" % (target, port))
+        if not heartbeat_wrapped([str(w) for w in words(tcode)], port) or json.dumps(test) != next(iter(tests)) \
+                or test != ["CMD", "find", hb_file, "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+"]:
+            sys.exit("the %s code-server healthcheck is not the shared probe (Common heartbeat wrapper + find, port %s)" % (target, port))
         if str((tcode.get("environment") or {}).get("DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS")) != next(iter(ttls)):
             sys.exit("the %s code-server DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS differs from the shared code-servers (%s)" % (target, next(iter(ttls))))
         if tcode.get("init") is not True:
