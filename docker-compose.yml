@@ -2910,8 +2910,12 @@ services:
     # 이미지에 구운 `dagster_home/dagster.yaml`(옛 전용 metadata DB) 대신 공용 instance 정의를 붙인다.
     - ${KTDM_DAGSTER_INSTANCE_CONFIG:-./config/dagster-shared/dagster.yaml}:/opt/dagster/dagster_home/dagster.yaml:ro
     healthcheck:
-      # 읽기 전용 live 확인만 수행한다. PID 종료·DB reaper는 healthcheck 책임이 아니다. H1: 판정(`DagsterApi` SERVING)은
-      # command의 heartbeat 래퍼(`--grpc-port`)가 프로세스 안에서 하고 여기서는 파일 신선도만 본다(Common 0.1.0.dev6+ 이미지).
+      # H1: 판정(`DagsterApi` SERVING)은 command의 heartbeat 래퍼(`--grpc-port`)가 프로세스 안에서 하고, 여기서는 파일
+      # 신선도만 본다(Common 0.1.0.dev7+ 이미지). DB reaper는 여전히 healthcheck 책임이 아니다. **행동 변화(의도)**: 예전
+      # 읽기 전용 probe는 멈춘 code server를 unhealthy로만 두었다(Docker는 unhealthy를 재시작하지 않아 손으로 살려야 했다).
+      # 이제 파일이 10분 넘게 낡으면(첫 healthy 전 30분) check가 writer를 SIGKILL해 init이 끝나고 `restart`가 다시
+      # 띄운다 — Map·PinVi·Concierge·Transport code server와 같은 자동 복구다. run worker가 돌고 있으면 낡은 뒤 2시간
+      # (`--escalate-ceiling 7200`)까지 기다린다. 앞 컨테이너 실행이 남긴 파일로는 죽이지 않는다(dev7).
       test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 90s
       timeout: 10s
@@ -3358,7 +3362,7 @@ services:
     - *weather-export-artifact-volume
     tmpfs:
     - /var/run/kor-travel-weather-metrics
-    # batch code-server다 — run worker(2시간짜리 `kma_short_forecast_job` 등)가 이 컨테이너 안에서 돈다. 옛
+    # batch code-server다 — run worker(`kma_short_forecast_job` 등 — 2026-12 odroid 단기예보 약 46분)가 이 컨테이너 안에서 돈다. 옛
     # `cpu_shares: 4096`(n150 시절 "이 컨테이너를 지킨다")은 공용 plane 합류 뒤 이유가 뒤집혀 기본 비중(1024,
     # 생략)으로 둔다 — 지켜야 할 것은 schedule을 tick하는 공용 daemon(2048)이다. CPU 상한(`cpus:`)은 두지 않는다:
     # weather batch는 I/O·DB 대기 위주(단기예보 평균 약 0.34코어)라 상한이 CPU를 아끼지 못하고, run이 슬롯을 더
@@ -3372,8 +3376,13 @@ services:
     oom_score_adj: -500
     pids_limit: 2048
     healthcheck:
-      # 읽기 전용 live 확인만 수행한다. PID 종료·DB reaper는 healthcheck 책임이 아니다. H1: 판정(`DagsterApi` SERVING)은
-      # command의 heartbeat 래퍼(`--grpc-port`)가 프로세스 안에서 하고 여기서는 파일 신선도만 본다(Common 0.1.0.dev6+ 이미지).
+      # H1: 판정(`DagsterApi` SERVING)은 command의 heartbeat 래퍼(`--grpc-port`)가 프로세스 안에서 하고, 여기서는 파일
+      # 신선도만 본다(Common 0.1.0.dev7+ 이미지). DB reaper는 여전히 healthcheck 책임이 아니다. **행동 변화(의도)**: 예전
+      # 읽기 전용 probe는 멈춘 code server를 unhealthy로만 두었다. 이제 파일이 10분 넘게 낡으면(첫 healthy 전 30분) check가
+      # writer를 SIGKILL해 `restart`가 다시 띄운다. run worker가 있으면 **낡은 시점부터** 2시간(`--escalate-ceiling 7200`)까지
+      # 기다린다 — 가장 긴 weather run(단기예보, 2026-12 odroid 약 46분)의 2.5배 넘는 여유라 정상 run을 끊지 않는다. 그
+      # 2시간 동안 gRPC가 한 번도 응답하지 않았다면 daemon도 이 location에 run을 띄우지 못하는 상태이고, 끊긴 run은
+      # run monitoring·run_retries가 다시 띄운다. 앞 컨테이너 실행이 남긴 파일로는 죽이지 않는다(dev7).
       test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 90s
       timeout: 10s
