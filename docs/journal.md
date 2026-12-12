@@ -1,3 +1,16 @@
+## 2026-12-12 — memswap = 상한 + 1m(ADR-58 8ⅳ 정정, T-MGR-MEMSWAP-SYSTEMD) + odroid 13개 무재생성 적용
+
+- 원인: systemd cgroup driver에서 runc가 swap 0(`memswap == mem`)을 "설정 안 함"으로 보고 scope `MemorySwapMax`를 `infinity`로 남긴다 —
+  cgroup에 직접 쓴 0이 systemd 재적용(`daemon-reload`)에 `max`로 돌아간다. 일회용 재현 10개: `mem + 1m`만 재적용에도 1 MiB로 남고,
+  `docker update --memory-swap <m+1m>`도 cgroup·scope 속성을 함께 바꾼다. `docs/memswap-systemd.md`.
+- 저장소: compose 호스트별 상한 다섯에 `KTDM_*_MEMSWAP_LIMIT` 쌍(기본 `0`/`0`·`4g`/`4097m`·`1g`/`1025m`), concierge cs `2049m`·map valkey
+  `1537m`, 렌더 문서 검사(`memswap_policy.py` — 어긋나면 해석 단계 거부), 시험·`.env.example`·ADR-58 8ⅳ 정정. n150·odroid Manager `.env`는
+  해당 변수를 주지 않는다(기본값).
+- odroid(03:44 UTC, 재생성 없음): 호스트 `compose.yml`·`compose-mon.yml` 백업 뒤 여덟 서비스 memswap `+1m`, 실행 중 13개(공용 PG·rustfs·geo API/UI·
+  weather valkey/cs·cAdvisor·node-exporter·transport 다섯) `docker update` → 모두 `memory.swap.max`·`MemorySwapMax` = 1 MiB, 재시작 0.
+  이미 나간 swap(13개 합 약 341 MiB, 호스트 1,239 MiB)은 남는다. transport 저장소 compose·시험은 transport PR 몫. n150은 swap 장치가 없어
+  live 변경 없음(설치 때 새 compose로 같은 규칙).
+
 ## 2026-12-12 — odroid cAdvisor label 제거·scrape 30초, memswap·buildx 재실측(I1)
 
 - odroid `kor-travel-cadvisor` 62.6%는 `docker stats` 순간값이었다. 평균은 한 코어의 6.98%(cgroup 5초×60)·Prometheus 30분·6시간 0.070코어.

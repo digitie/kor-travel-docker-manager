@@ -1427,12 +1427,16 @@ cutover는 root 환경을 별도 파싱하지 않고 기존 frozen/resolved moun
    = n150 현재 상태와 **효과 동일** — "없음"을 기본값으로 표현하는 형태는 T-MGR-03이 정한다)이고 odroid root `.env`가 값을 준다.
    (ⅲ) **OOM 희생자 정책(리터럴, 두 호스트 동일)**: `oom_score_adj` PG **-800**, plane daemon/webserver **-600**, weather cs
    -500 유지, geo cs·transport cs 0 — 호스트 OOM이 PG backend보다 run worker를 먼저 고르게 한다(backend 하나가 죽어도 postmaster가 전
-   backend를 재시작해 세 API·세 code-server·plane이 동시에 끊긴다). (ⅳ) **memswap 정책(리터럴 규칙, 두 호스트 동일)**: odroid는 cgroup v1
-   swap accounting이 켜져 있어 Docker 기본 `--memory-swap`(= `mem_limit` 2배)이 실제로 적용된다 → **`mem_limit`가 있는 서비스마다
-   `memswap_limit == mem_limit`**(같은 변수/값; PG·geo cs는 odroid에서만 limit이 생기고, weather cs는 n150 4g/odroid 1.5g 각각);
-   n150(cgroup v2)에서는 `memory.swap.max=0`과 같은 뜻. 이것이 없으면 "limit 초과 = OOM = run FAILURE"가 성립하지 않고 swap을 먼저
-   먹는다. (ⅴ) **transport code-server는 transport 저장소 compose의 서비스**(`docker-compose.shared.yml`; Manager compose에는 없다 —
-   `config/docker-targets.yml:671-`의 외부 project)이므로 그 `mem_limit 1.0g`·`oom_score_adj 0`·`memswap_limit == mem_limit`는
+   backend를 재시작해 세 API·세 code-server·plane이 동시에 끊긴다). (ⅳ) **memswap 정책(리터럴 규칙, 두 호스트 동일)**: Docker 기본 `--memory-swap`(= `mem_limit` 2배)이 실제로 적용된다 →
+   **`mem_limit`가 있는 서비스마다 `memswap_limit = mem_limit + 1m`**(swap 1 MiB; 상한 없음이면 둘 다 `0`). **2026-12-12 정정**(I1
+   적대 리뷰 P1·T-MGR-MEMSWAP-SYSTEMD): 처음 규칙 `memswap_limit == mem_limit`(swap 0)는 두 호스트(cgroup v2·systemd cgroup driver —
+   odroid "cgroup v1"은 잘못 적은 것)에서 swap을 끄지 못한다. runc가 swap 0을 "설정 안 함"으로 보고 scope 속성 `MemorySwapMax`를
+   `infinity`로 남겨, `systemctl daemon-reload` 같은 systemd 재적용 뒤 `memory.swap.max=max`(무제한)가 됐다. 1 MiB는 속성으로 실려 남는다
+   (일회용 재현·실측 `docs/memswap-systemd.md`). compose 보간은 더하기를 못 해서 호스트별 상한은 `KTDM_*_MEM_LIMIT`·
+   `KTDM_*_MEMSWAP_LIMIT` 한 쌍이고, Manager가 렌더한 문서에서 관계를 검사해 어긋나면 거부한다(`services/memswap_policy.py`). PG·geo cs는
+   odroid에서만 limit이 생기고, weather cs는 n150 4g/odroid 2560m 각각. 이것이 없으면 "limit 초과 = OOM = run FAILURE"가 성립하지 않고
+   swap을 먼저 먹는다. (ⅴ) **transport code-server는 transport 저장소 compose의 서비스**(`docker-compose.shared.yml`; Manager compose에는 없다 —
+   `config/docker-targets.yml:671-`의 외부 project)이므로 그 `mem_limit 1.0g`·`oom_score_adj 0`·`memswap_limit = mem_limit + 1m`는
    transport ADR-014의 몫이다 — Manager T-MGR-03은 PG·geo cs·weather cs(+ 같은 규칙에 걸리는 Manager compose의 다른 `mem_limit`
    서비스)만 다룬다. Manager systemd `MemoryMax=300M`. (ⅵ) swapfile
    4 GB `/mnt/media/kor-travel/swapfile`(NVMe, `dd`, `vm.swappiness=10`)만 — zram 없음; memswap 정책 때문에 swapfile은 limit 없는

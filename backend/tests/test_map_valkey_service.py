@@ -18,6 +18,10 @@ from urllib.parse import urlsplit
 import pytest
 from test_dagster_shared_workspace_is_derived import _resolve
 
+from kor_travel_docker_manager.services.memswap_policy import (
+    MEMSWAP_HEADROOM_BYTES,
+    parse_memory_bytes,
+)
 from kor_travel_docker_manager.services.runtime_topology import (
     derive_pinned_infrastructure,
     runtime_topology,
@@ -112,8 +116,8 @@ def test_the_server_keeps_state_without_eviction() -> None:
     document = load_yaml_rejecting_duplicate_keys((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     assert isinstance(document, dict)
     assert document["volumes"][volume.split(":", 1)[0]] == {}
-    # swap으로 새지 않는다(상한을 넘기면 swap이 아니라 OOM).
-    assert valkey["memswap_limit"] == valkey["mem_limit"]
+    # swap으로 새지 않는다(상한을 넘기면 swap이 아니라 OOM) — memswap = 상한 + 1m(ADR-58 결정 8 ⅳ).
+    assert parse_memory_bytes(valkey["memswap_limit"]) == parse_memory_bytes(valkey["mem_limit"]) + MEMSWAP_HEADROOM_BYTES
 
 
 #: 스냅샷 사이 최소 간격(초). n150은 SATA SSD 한 장에 공용 PG·test gate가 같이 있어 Valkey 쓰기가 디스크
