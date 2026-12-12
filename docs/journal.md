@@ -14,6 +14,7 @@
 - 수집 경보 Telegram도 `KT_OPS_TELEGRAM_*`를 읽는다(옛 `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`·`KTDM_ALERT_TELEGRAM_CHAT_ID` 재사용 대체) — 설치 전에
   두 호스트 `.env`에 넣어야 한다.
 - `decisions.md`가 256 KB라 분리 규칙대로 ADR-51~57을 `decisions-archive-03.md`로 byte 그대로 옮겼다(제목 집합 대조).
+- 적대 리뷰(APPROVE) 반영: gateway `proxy_pass` 명시 URI + 인코딩·`..` 경로 시험, gateway 컨테이너 read-only·tmpfs·cap_drop ALL·no-new-privileges, verify smoke가 `db_statements(1)`도 호출, 쿼리 텍스트 가림 낱말 확대(secret·token·api key·bearer·pgcrypto 등), Telegram 이전 스크립트가 빈 원천 값이면 멈추고 값 유무로 판단 + `targets validate` 이전 누락 경고, 문서(node_exporter LAN 노출 절충·token 교체 시 다섯 앱 재생성·앱의 `pg_stat_statements` 금지 규칙·rate bucket 공유·query 상한), `12102` 노출·lifecycle 정리를 우선 후속으로.
 
 ## 2026-12-12 — memswap = 상한 + 1m(ADR-58 8ⅳ 정정, T-MGR-MEMSWAP-SYSTEMD) + odroid 13개 무재생성 적용
 

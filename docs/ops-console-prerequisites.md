@@ -27,6 +27,9 @@ DB 활동(`ops_monitor`), 실패 경보(공용 Telegram)를 읽거나 보낸다.
   odroid `192.168.1.13:12106`, `host` label.
 - Manager compose에 넣지 않는 이유: 호스트 `/` bind가 C6c 후보 계약 bind 경계의 예외라서(2026-10-16 T-MGR-04 판단, `ports.md` node_exporter).
 - odroid의 지금 호스트 파일(`/opt/kor-travel-odroid/compose-mon.yml`, cAdvisor 블록 포함)은 이 PR이 바꾸지 않는다 — T-OPS-01b에서 정본으로 수렴.
+- **노출은 의도한 절충이다**: 두 호스트 모두 `0.0.0.0:12106`(인증 없음, 읽기 전용 호스트 지표)이다. odroid는 n150 Prometheus가 LAN으로 긁어야
+  하고, 한 정본 파일로 두 호스트를 같게 두려고 n150도 같은 값을 쓴다(n150 cAdvisor `12103`과 같은 노출 수준). 지표에는 비밀이 없지만 마운트
+  경로·커널·디스크 구성이 LAN에 보인다. 좁히려면 odroid 방화벽 exporter 집합(`ports.md`, n150 addr만)과 n150 호스트별 listen 주소를 함께 정한다(후속).
 
 앱이 쓸 PromQL 예(고정 목록은 앱 몫, host label로 고른다):
 
@@ -45,8 +48,11 @@ node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpo
 | 앱이 부를 주소 | 앱 API env `KT_OPS_PROMETHEUS_URL` — n150 앱 `http://127.0.0.1:12107`, odroid 앱 `http://192.168.1.14:12107`(registry `prom.consumer_origin`의 R1 렌더) |
 | 넘기는 경로 | `GET`·`POST` `/api/v1/query`, `/api/v1/query_range` → `127.0.0.1:12102`. 그 밖의 경로 404, 그 밖의 메서드 403 |
 | 출발지 | `127.0.0.1` + 운영 콘솔 앱이 도는 다른 호스트의 addr(오늘 odroid `192.168.1.13`) — 밖은 403. compose `KT_PROM_QUERY_ALLOWED_SOURCES` 리터럴이 registry 파생물 |
-| 상한 | 본문 16 KiB, 주소당 초당 20회(순간 40, 넘으면 429), upstream 연결 3초·응답 30초 |
+| 상한 | 본문 16 KiB, 주소당 초당 20회(순간 40, 넘으면 429), upstream 연결 3초·응답 30초. bucket은 출발지 주소별이라 n150의 Map·PinVi(둘 다 `127.0.0.1`)가 하나를, odroid의 셋이 하나를 나눠 쓴다 |
+| upstream URI | `proxy_pass …/api/v1/query`처럼 경로를 **명시**한다 — upstream은 클라이언트가 보낸 원래 URI(인코딩·`..`)가 아니라 정해진 경로 + query string만 받는다 |
+| 컨테이너 | uid 101, 읽기 전용 루트, tmpfs `/tmp`(8 MiB), `cap_drop: ALL`, no-new-privileges, docker-init |
 | 상태 확인 | `GET /health` → 204(upstream을 부르지 않는다 — gateway 장애와 Prometheus 장애를 가른다) |
+| 질의 비용 | gateway는 PromQL을 고르지 못한다 — 비싼 질의 상한은 Prometheus 자체 `--query.timeout`(기본 2분)·`--query.max-samples`(기본 5천만)다. 고정 PromQL만 쓰는 지금은 그대로 두고, 앱이 붙은 뒤 실측해 낮출지 정한다(후속) |
 | 인증 | 없음(ADR-73 근거: 지표는 비밀이 아니고 쓰기 경로가 없다. 출발지 + 읽기 전용이 경계) |
 | 공개 host | 없음 — HAProxy에 붙이지 않는다 |
 
@@ -75,11 +81,18 @@ node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpo
 | 함수 | 반환 열 | 경계 |
 |---|---|---|
 | `contract_version() → integer` | `1` | — |
-| `db_activity()` | `pid`, `usename`, `application_name`, `backend_type`, `state`, `wait_event_type`, `wait_event`, `backend_start`, `xact_start`, `query_start`, `state_change`, `backend_xid_age`, `backend_xmin_age`, `query_id`, `query_excerpt`, `blocked_by integer[]`, `other_db_blocker_count` | `pg_stat_activity` 중 `datid` = 현재 DB만. `blocked_by`는 `pg_blocking_pids`에서 **현재 DB의 pid만** 남기고, 다른 DB의 차단자는 수(`other_db_blocker_count`)만 준다. `query_excerpt`는 300자, superuser 세션이거나 `passw`가 든 문장이면 `NULL` |
+| `db_activity()` | `pid`, `usename`, `application_name`, `backend_type`, `state`, `wait_event_type`, `wait_event`, `backend_start`, `xact_start`, `query_start`, `state_change`, `backend_xid_age`, `backend_xmin_age`, `query_id`, `query_excerpt`, `blocked_by integer[]`, `other_db_blocker_count` | `pg_stat_activity` 중 `datid` = 현재 DB만. `blocked_by`는 `pg_blocking_pids`에서 **현재 DB의 pid만** 남기고, 다른 DB의 차단자는 수(`other_db_blocker_count`)만 준다. `query_excerpt`는 300자, superuser 세션이거나 비밀 낱말(아래)이 든 문장이면 `NULL` |
 | `db_locks()` | `blocked_pid`, `blocking_pid`, `locktype`, `mode`, `relation`, `wait_start` | 현재 DB 세션의 미획득 lock → 현재 DB 안의 차단자 쌍. `relation`은 현재 DB 관계일 때만 `schema.table` |
-| `db_statements(p_limit integer DEFAULT 50)` | `query_id`, `toplevel`, `calls`, `total_exec_time_ms`, `mean_exec_time_ms`, `max_exec_time_ms`, `rows`, `shared_blks_hit`, `shared_blks_read`, `temp_blks_written`, `query_normalized` | `pg_stat_statements`의 `dbid` = 현재 DB만, `total_exec_time` 내림차순, `p_limit`은 1~500. 정규화 문 1000자, superuser 문장·`passw` 문장은 `NULL`. **확장이 앱 소유 스키마에 있으면 이 함수는 없다**(`verify`: `statements unavailable`) |
+| `db_statements(p_limit integer DEFAULT 50)` | `query_id`, `toplevel`, `calls`, `total_exec_time_ms`, `mean_exec_time_ms`, `max_exec_time_ms`, `rows`, `shared_blks_hit`, `shared_blks_read`, `temp_blks_written`, `query_normalized` | `pg_stat_statements`의 `dbid` = 현재 DB만, `total_exec_time` 내림차순, `p_limit`은 1~500. 정규화 문 1000자, superuser 문장·비밀 낱말 문장은 `NULL`. **확장이 앱 소유 스키마에 있으면 이 함수는 없다**(`verify`: `statements unavailable`) |
 
-앱은 함수가 없으면(아직 provision 전) 자원 화면 DB 항목을 `unavailable`로 둔다(설계 §7.1). 브리지 leader의 전용 세션(advisory lock)은
+비밀 낱말 = password·secret·token·api key·private key·credential·bearer·authoriz·pgcrypto `pgp_`·encrypt/decrypt·`crypt(`·hmac·`digest(`
+(`ops_monitor.SECRET_TEXT_PATTERN`, 대소문자 무시). 앱 쪽 가림(common §10)은 그 위에 한 번 더 건다.
+
+앱은 함수가 없으면(아직 provision 전) 자원 화면 DB 항목을 `unavailable`로 둔다(설계 §7.1).
+
+**앱 쪽 규칙**: 앱 migration은 `CREATE EXTENSION pg_stat_statements`를 하지 않고(이미 `ops_monitor_ext` 등에 있다 — 다른 스키마로 다시
+만들려 하면 실패하거나 앱 소유 스키마로 옮겨 `db_statements`가 사라진다), 앱 코드는 `pg_stat_statements`를 스키마 없이 참조하지 않는다
+(그 스키마에 USAGE가 없다). 문장 통계는 `ops_monitor.db_statements()`로만 읽는다. `ops_monitor`·`ops_monitor_ext`에 객체를 만들지 않는다. 브리지 leader의 전용 세션(advisory lock)은
 pooler를 거치지 않는다 — 공용 instance는 pooler가 없고 앱 DSN이 그대로 직접 연결이다(`127.0.0.1:11000`).
 
 ### 3.3 명령
@@ -98,7 +111,8 @@ sudo ktdctl ops-monitor verify [--target map] [--json]
   어긋난 ACL·모니터 역할 구성원은 되돌린다.
 - `verify` 종료 코드: 0 = 위반 없음(`unavailable` 포함), 1 = 위반·오류·DB 없음, 2 = 컨테이너·daemon을 볼 수 없음. 검사: 모니터 역할 속성·
   구성원 0, runtime 역할(존재·비superuser·`kt_ops_monitor`/`pg_read_all_stats`/`pg_monitor` 비구성원), DB 소유자 비구성원, 두 스키마 소유·ACL,
-  함수 집합·소유·`SECURITY DEFINER`·search_path·ACL, 다른 객체 없음, runtime 역할로 실제 호출(smoke).
+  함수 집합·소유·`SECURITY DEFINER`·search_path·ACL, 다른 객체 없음, runtime 역할로 실제 호출(smoke — 문장 함수가 있으면 `db_statements(1)`까지
+불러 `shared_preload_libraries`에 확장이 빠진 instance를 잡는다).
 
 ### 3.4 시험
 
@@ -160,15 +174,26 @@ ticket 서명 비밀(설계 §5.2 2, BFF ↔ API 공유 32바이트)은 **앱 �
    옮긴다(n150: chat = `KTDM_ALERT_TELEGRAM_CHAT_ID` = 운영 그룹 `-5132489958`, token = `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`; odroid: tasks.md
    2026-11-24 절차로 같은 값):
    ```bash
-   sudo sh -ec 'f=/opt/kor-travel-docker-manager/.env; cp -p "$f" "$f.bak-ops-$(date +%Y%m%dT%H%M%S)"
+   sudo sh -ec 'umask 077; f=/opt/kor-travel-docker-manager/.env; cp -p "$f" "$f.bak-ops-$(date +%Y%m%dT%H%M%S)"
      get() { sed -n "s/^$1=//p" "$f" | tail -n 1; }
      t=$(get PINVI_TELEGRAM_BOT_TOKEN_DEFAULT); c=$(get KTDM_ALERT_TELEGRAM_CHAT_ID)
-     grep -q "^KT_OPS_TELEGRAM_BOT_TOKEN=" "$f" || printf "KT_OPS_TELEGRAM_BOT_TOKEN=%s\n" "$t" >> "$f"
-     grep -q "^KT_OPS_TELEGRAM_CHAT_ID=" "$f" || printf "KT_OPS_TELEGRAM_CHAT_ID=%s\n" "$c" >> "$f"
-     for k in KT_OPS_TELEGRAM_BOT_TOKEN KT_OPS_TELEGRAM_CHAT_ID; do printf "%s=%s\n" "$k" "$(get $k | wc -c | tr -d " ")B"; done'
+     [ -n "$t" ] && [ -n "$c" ] || { echo "source value empty — stop (nothing written)" >&2; exit 1; }
+     put() { if [ -n "$(get "$1")" ]; then echo "$1: already has a value (kept)"; return; fi
+             grep -v "^$1=" "$f" > "$f.tmp"; printf "%s=%s\n" "$1" "$2" >> "$f.tmp"; cat "$f.tmp" > "$f"; rm -f "$f.tmp"; }
+     put KT_OPS_TELEGRAM_BOT_TOKEN "$t"; put KT_OPS_TELEGRAM_CHAT_ID "$c"
+     for k in KT_OPS_TELEGRAM_BOT_TOKEN KT_OPS_TELEGRAM_CHAT_ID; do printf "%s=%sB\n" "$k" "$(get $k | tr -d "\n" | wc -c | tr -d " ")"; done'
    ```
-   (마지막 줄은 길이만 찍는다. 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`는 설치 확인 뒤 지운다 — 남아도 읽는 곳이 없다.)
-2. **두 호스트 Manager 설치**(이 PR의 merge commit, 평소 설치 절차). 설치 뒤 `ktdctl targets validate`.
+   - 옛 값이 비어 있으면 아무것도 쓰지 않고 멈춘다. 새 키는 **값이 있는지**로 판단한다(빈 `KEY=` 줄은 지우고 다시 쓴다). 소유·권한은
+     `cat >`로 원래 파일에 쓰므로 그대로다. 마지막 줄은 값 길이만 찍는다 — 두 호스트의 길이가 같아야 한다(`bindings.md` U-4).
+   - 설치 뒤 `ktdctl targets validate`는 옛 키에 값이 있는데 새 키가 비면 `warning: root .env has … but … is empty`를 stderr에 낸다
+     (종료 코드는 그대로 0 — 설정 오류가 아니라 경보가 꺼진 상태다).
+   - 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`는 설치 확인 뒤 지운다(남아도 읽는 곳이 없다). `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`는 PinVi 사용자 알림이 계속 쓴다.
+   - **token 교체**: `KT_OPS_TELEGRAM_BOT_TOKEN`을 바꾸면 그 키를 읽는 프로세스를 모두 다시 띄워야 한다 — Manager backend(수집 경보)와
+     다섯 앱 API(compose env는 컨테이너 생성 때 고정된다 → Map·PinVi는 재구축/재생성, geo·weather·transport는 각 호스트 compose·배포 env 갱신 뒤
+     재생성). 하나라도 빠지면 그 앱만 옛 token으로 401을 받는다.
+2. **두 호스트 Manager 설치**(이 PR의 merge commit, 평소 설치 절차). 설치 뒤 `ktdctl targets validate`(경고 없음 확인).
+   - 설치 직후 n150 Manager는 `node`(node_exporter) 컨테이너를 등록만 하고 아직 없다고 본다 — 상태 화면에 offline으로 보일 뿐 **경보는
+     없다**(수집 경보에 컨테이너 부재 규칙이 없고, 중앙 Prometheus 규칙은 weather job만 고른다 — 2026-12-12 확인). 그래서 3이 설치 뒤여도 된다.
 3. **n150 node_exporter**:
    ```bash
    sudo install -D -m 0644 /opt/kor-travel-docker-manager/deploy/host-monitoring/compose-mon.yml /opt/kor-travel-host-monitoring/compose-mon.yml
@@ -198,6 +223,8 @@ curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:12107/health        
 curl -fsS 'http://127.0.0.1:12107/api/v1/query?query=vector(1)'                       # status success
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:12107/api/v1/targets        # 404
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE http://127.0.0.1:12107/api/v1/query # 403
+curl -s -o /dev/null -w '%{http_code}\n' --path-as-is 'http://127.0.0.1:12107/api/v1/query/../targets' # 404
+docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}}' kor-travel-prometheus-query-gateway # true [ALL]
 # odroid → n150
 curl -fsS 'http://192.168.1.14:12107/api/v1/query?query=vector(1)'                    # status success
 # 다른 LAN 장비(운영자 PC) → n150

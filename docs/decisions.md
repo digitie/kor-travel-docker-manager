@@ -1417,5 +1417,7 @@ common ADR-022·023). 설계 §7.1·§8·§12·§13 P3·§13.1 11·12가 Manager
 ### 후속
 
 - (open) n150·odroid 배포(Codex) — `docs/ops-console-prerequisites.md` §5.
-- (open) `12102`를 loopback으로 좁히고 `--web.enable-lifecycle`을 뺄지(공개 host `KTDM_PROD_URL_PROMETHEUS`·Grafana·수집 경보가 무엇을 쓰는지 확인 뒤).
+- (open, **우선** — 적대 리뷰 #691) `12102`를 loopback으로 좁히고 `--web.enable-lifecycle`을 뺀다(공개 host `KTDM_PROD_URL_PROMETHEUS`의 backend·
+  운영자 PC가 무엇을 쓰는지 확인 뒤). gateway가 생겼으니 LAN 질의는 `12107`로 옮길 수 있다.
+- (open) node_exporter `0.0.0.0:12106` 노출(의도한 절충 — 한 정본 파일·odroid 수집) 축소, Prometheus `--query.timeout`·`--query.max-samples` 실측 조정.
 - (open) odroid 호스트 compose-mon.yml을 정본으로 수렴(T-OPS-01b — cAdvisor 회수와 같은 창).

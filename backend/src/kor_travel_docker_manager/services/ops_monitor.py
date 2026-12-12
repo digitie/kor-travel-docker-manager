@@ -18,7 +18,8 @@
   EXECUTE 없음, 앱 runtime 역할에 EXECUTE만):
   `contract_version()`, `db_activity()`(현재 DB의 `pg_stat_activity`, `pg_blocking_pids`에서 다른 DB pid를 지우고 그 수만
   센다), `db_locks()`(현재 DB 안의 대기→차단 쌍), `db_statements(p_limit)`(`pg_stat_statements`를 `dbid` = 현재 DB로 거름).
-  쿼리 텍스트는 superuser 세션·`password` 낱말이 든 문장이면 `NULL`이고, 활동은 300자, 문장은 정규화 문 1000자로 자른다.
+  쿼리 텍스트는 superuser 세션이거나 비밀을 실을 만한 낱말(`SECRET_TEXT_PATTERN` — password·secret·token·api key·
+  credential·bearer·authorization·pgcrypto 함수 등)이 든 문장이면 `NULL`이고, 활동은 300자, 문장은 정규화 문 1000자로 자른다.
 - **`pg_stat_statements`는 앱이 소유하지 않는 스키마에 있어야 한다.** 스키마 소유자는 그 안의 남의 함수도 지울 수 있다 —
   앱이 확장 함수를 지우고 같은 이름으로 자기 함수를 두면 `SECURITY DEFINER`가 그것을 모니터 권한으로 부른다. 확장이 없으면
   superuser 소유 `ops_monitor_ext`(앱 USAGE 없음)에 만든다. 이미 superuser가 아닌 소유자의 스키마(PG15+ `public`은 DB 소유자
@@ -64,6 +65,11 @@ FUNCTIONS: Final = {
 #: 이 호스트의 공용 PostgreSQL(registry 컨테이너 id).
 SHARED_POSTGRES_CONTAINER: Final = "kor-travel-shared-postgresql"
 SEARCH_PATH: Final = "search_path=pg_catalog, pg_temp"
+#: 이 낱말이 든 쿼리 텍스트는 돌려주지 않는다(대소문자 무시 POSIX regex). 앱 쪽 가림(common §10)이 한 번 더 걸지만, 공용
+#: instance에서 원문이 함수 밖으로 나가는 것 자체를 줄인다. 작은따옴표·`$`·`%`는 넣지 않는다(SQL·format 문자열 안에 들어간다).
+SECRET_TEXT_PATTERN: Final = (
+    r"passw|secret|token|api_?key|private_?key|credential|bearer|authoriz|pgp_|encrypt|decrypt|crypt\(|hmac|digest\("
+)
 
 _PSQL_TIMEOUT_SECONDS: Final = 60.0
 _FIELD_SEPARATOR: Final = "|"
@@ -269,7 +275,7 @@ AS $f$
          a.wait_event_type, a.wait_event, a.backend_start, a.xact_start,
          a.query_start, a.state_change, pg_catalog.age(a.backend_xid), pg_catalog.age(a.backend_xmin),
          a.query_id,
-         CASE WHEN r.rolsuper IS DISTINCT FROM false OR a.query OPERATOR(pg_catalog.~*) 'passw' THEN NULL
+         CASE WHEN r.rolsuper IS DISTINCT FROM false OR a.query OPERATOR(pg_catalog.~*) '{SECRET_TEXT_PATTERN}' THEN NULL
               ELSE pg_catalog.left(a.query, 300) END,
          ARRAY(SELECT x FROM pg_catalog.unnest(b.pids) AS x WHERE x IN (SELECT pid FROM act) ORDER BY x),
          (SELECT pg_catalog.count(*) FROM pg_catalog.unnest(b.pids) AS x WHERE x NOT IN (SELECT pid FROM act))::integer
@@ -336,7 +342,7 @@ BEGIN
     AS $body$
       SELECT s.queryid, s.toplevel, s.calls, s.total_exec_time, s.mean_exec_time, s.max_exec_time, s.rows,
              s.shared_blks_hit, s.shared_blks_read, s.temp_blks_written,
-             CASE WHEN r.rolsuper IS DISTINCT FROM false OR s.query OPERATOR(pg_catalog.~*) 'passw' THEN NULL
+             CASE WHEN r.rolsuper IS DISTINCT FROM false OR s.query OPERATOR(pg_catalog.~*) '{SECRET_TEXT_PATTERN}' THEN NULL
                   ELSE pg_catalog.left(s.query, 1000) END
       FROM %I.pg_stat_statements(true) AS s
       LEFT JOIN pg_catalog.pg_roles r ON r.oid = s.userid
@@ -480,10 +486,15 @@ def _literal_signature(signature: str) -> str:
     return "'" + signature.replace("'", "") + "'"
 
 
-def smoke_sql(runtime_role: str) -> str:
-    """runtime 역할로 함수를 실제로 불러 본다(transaction 안 `SET LOCAL ROLE`, 끝나면 rollback)."""
+def smoke_sql(runtime_role: str, *, statements: bool = False) -> str:
+    """runtime 역할로 함수를 실제로 불러 본다(transaction 안 `SET LOCAL ROLE`, 끝나면 rollback). `statements`면
+    `db_statements(1)`도 부른다 — 함수가 있어도 `shared_preload_libraries`에 확장이 없으면 여기서 실패한다."""
 
     role = _ident(runtime_role)
+    statement_line = (
+        f"SELECT 'smoke_statements', 'ok', 'rows=' || pg_catalog.count(*) FROM {SCHEMA}.db_statements(1);\n"
+        if statements else ""
+    )
     return f"""
 BEGIN;
 SET LOCAL ROLE {role};
@@ -492,7 +503,7 @@ FROM {SCHEMA}.db_activity();
 SELECT 'smoke_locks', 'ok', 'rows=' || pg_catalog.count(*) FROM {SCHEMA}.db_locks();
 SELECT 'smoke_contract', CASE WHEN {SCHEMA}.contract_version() = {CONTRACT_VERSION} THEN 'ok' ELSE 'violation' END,
        'v' || {SCHEMA}.contract_version();
-ROLLBACK;
+{statement_line}ROLLBACK;
 """
 
 
@@ -660,8 +671,10 @@ def verify(apps: Sequence[ops_console.OpsConsoleApp], instance: Instance) -> tup
         if all(check["state"] != "violation" for check in checks) and any(
             c["check"] == "functions" and c["state"] == "ok" for c in checks
         ):
+            statements = any(c["check"] == "statements" and c["state"] == "ok" for c in checks)
             for role in item.runtime_roles:
-                code, smoke_out, err = run_psql(instance, item.database, smoke_sql(role), single_transaction=False)
+                code, smoke_out, err = run_psql(instance, item.database, smoke_sql(role, statements=statements),
+                                                single_transaction=False)
                 if code != 0:
                     checks.append({"check": f"smoke:{role}", "state": "violation", "detail": _scrub(err)})
                 else:

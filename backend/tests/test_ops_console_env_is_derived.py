@@ -236,3 +236,27 @@ def test_ops_monitor_rejects_identifiers_it_would_have_to_escape(name: str) -> N
         ops_monitor.provision_sql(name, ["role"])
     with pytest.raises(ops_monitor.OpsMonitorError):
         ops_monitor.provision_sql("db", [name])
+
+
+def test_a_half_done_telegram_migration_is_warned_without_values() -> None:
+    old_set = {"PINVI_TELEGRAM_BOT_TOKEN_DEFAULT": "123:secret", "KTDM_ALERT_TELEGRAM_CHAT_ID": "-1"}
+    warnings = ops_console.telegram_migration_warnings(lambda name: old_set.get(name, ""))
+    assert len(warnings) == 2
+    assert all("123:secret" not in line and "-1 " not in line for line in warnings)
+    done = {**old_set, ops_console.ENV_TELEGRAM_BOT_TOKEN: "x", ops_console.ENV_TELEGRAM_CHAT_ID: "y"}
+    assert ops_console.telegram_migration_warnings(lambda name: done.get(name, "")) == []
+    assert ops_console.telegram_migration_warnings(lambda name: "") == []
+
+
+def test_the_gateway_container_is_hardened() -> None:
+    service = _compose()["services"][ops_console.QUERY_GATEWAY_SERVICE]
+    assert service["read_only"] is True
+    assert service["cap_drop"] == ["ALL"]
+    assert "no-new-privileges:true" in service["security_opt"]
+    assert any(str(mount).startswith("/tmp") for mount in service["tmpfs"])
+    assert service["user"] == "101:101"
+    text = _GATEWAY_CONF.read_text(encoding="utf-8")
+    assert re.findall(r"proxy_pass (\S+);", text) == [
+        "http://127.0.0.1:${PROMETHEUS_PORT}/api/v1/query",
+        "http://127.0.0.1:${PROMETHEUS_PORT}/api/v1/query_range",
+    ]

@@ -146,6 +146,9 @@ def test_verify_is_green_after_provisioning(provisioned: str) -> None:
     assert by_db["db_c"].state == "unavailable"
     assert _check(by_db["db_c"], "statements") == "unavailable"
     assert _check(by_db["db_a"], "smoke_activity:app_a") == "ok"
+    # 문장 함수가 있으면 runtime 역할로 실제로 부른다(확장이 preload되지 않았으면 여기서 빨갛다).
+    assert _check(by_db["db_a"], "smoke_statements:app_a") == "ok"
+    assert not any(c["check"].startswith("smoke_statements") for c in by_db["db_c"].checks)
 
 
 def test_app_sees_only_its_own_database_activity(provisioned: str) -> None:
@@ -204,6 +207,17 @@ def test_statements_are_filtered_to_the_current_database(provisioned: str) -> No
     assert out.returncode == 0, out.stderr
     assert "marker_stmt_a" in out.stdout
     assert "marker_stmt_b" not in out.stdout
+
+
+@pytest.mark.parametrize("word", ["api_token", "client_secret", "Bearer", "pgp_sym_encrypt", "PASSWORD"])
+def test_query_text_with_secret_words_is_withheld(provisioned: str, word: str) -> None:
+    # 상수는 pg_stat_statements가 `$n`으로 정규화하므로 낱말을 식별자(열 별칭)로 싣는다.
+    marker = f"marker_{uuid.uuid4().hex[:8]}"
+    assert _as(provisioned, "app_a", "db_a", f'SELECT 1 AS {marker}, 2 AS "{word}";').returncode == 0
+    out = _as(provisioned, "app_a", "db_a",
+              f"SELECT count(*) FILTER (WHERE query_normalized LIKE '%{marker}%'), count(*) FROM ops_monitor.db_statements(500);")
+    hidden, total = out.stdout.strip().split("|")
+    assert hidden == "0" and int(total) > 0, (word, out.stdout)
 
 
 @pytest.mark.parametrize(

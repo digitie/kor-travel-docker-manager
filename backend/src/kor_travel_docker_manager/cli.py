@@ -342,6 +342,15 @@ def _cmd_targets_validate(args: argparse.Namespace) -> int:
         for line in edge_violations:
             print(line, file=sys.stderr)
         return 1
+    # ADR-73: 공용 운영 Telegram 정본 키 이전 누락은 경고만 한다(설정 오류가 아니라 경보가 꺼진 상태다).
+    try:
+        from kor_travel_docker_manager.services.ops_console import telegram_migration_warnings
+        from kor_travel_docker_manager.services.registry import root_env_value
+
+        for line in telegram_migration_warnings(root_env_value):
+            print(line, file=sys.stderr)
+    except (*TARGETS_CONFIG_ERRORS, OSError, ValueError):
+        pass
 
     if not getattr(args, "check_coordinates", False):
         emit_validated()

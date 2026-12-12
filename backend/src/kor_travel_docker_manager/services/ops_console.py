@@ -48,6 +48,12 @@ ENV_KEYS: Final = (ENV_APP, ENV_ALLOWED_ORIGINS, ENV_PROMETHEUS_URL, ENV_TELEGRA
 #: 값이 비밀인 키 — 렌더할 때 값이 아니라 root `.env`의 키 이름을 가리킨다.
 SECRET_KEYS: Final = frozenset({ENV_TELEGRAM_BOT_TOKEN})
 
+#: 옛 재사용 키 → 정본 키(ADR-73). 옛 키에 값이 있는데 정본이 비면 이전을 빠뜨린 것이다(`targets validate` 경고).
+TELEGRAM_MIGRATION: Final = (
+    ("PINVI_TELEGRAM_BOT_TOKEN_DEFAULT", ENV_TELEGRAM_BOT_TOKEN),
+    ("KTDM_ALERT_TELEGRAM_CHAT_ID", ENV_TELEGRAM_CHAT_ID),
+)
+
 _APP_NAME: Final = re.compile(r"[a-z][a-z0-9-]{0,31}")
 #: PostgreSQL 식별자 중 따옴표 없이도 같은 이름인 것만 받는다 — SQL에 넣을 때 따옴표를 치지만, 대소문자·특수문자
 #: 이름은 db-init(소문자 리터럴)과 어긋날 여지만 만든다.
@@ -207,3 +213,16 @@ def render_dotenv(item: OpsConsoleApp, config: Mapping[str, Any], root_env: Mapp
         resolved = (root_env.get(source, "") if source else "") or fallback
         lines.append(f"{key}={resolved}")
     return lines
+
+
+def telegram_migration_warnings(read: Any) -> list[str]:
+    """`read(name) -> str`(root `.env` 값)로 이전 누락을 찾는다. 값은 싣지 않고 키 이름만 말한다."""
+
+    warnings: list[str] = []
+    for old, new in TELEGRAM_MIGRATION:
+        if str(read(old) or "").strip() and not str(read(new) or "").strip():
+            warnings.append(
+                f"warning: root .env has {old} but {new} is empty — ops alerts (apps + plane watchdog) are off "
+                "until it is set (ADR-73, docs/ops-console-prerequisites.md §5.1)"
+            )
+    return warnings
