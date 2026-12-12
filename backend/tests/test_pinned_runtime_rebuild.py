@@ -4586,6 +4586,76 @@ def test_a_failing_infrastructure_up_stops_nothing_and_writes_no_deploy_record(
     assert after == before
     harness.mocks.reset.assert_not_called()
 
+@pytest.mark.parametrize(
+    ("map_image_present", "stale_services", "stage"),
+    [
+        (False, (), "application_builder"),
+        (True, ("pinvi-web",), "candidate_compose_build"),
+    ],
+)
+def test_prebuilt_only_fails_before_runtime_mutation(
+    monkeypatch, tmp_path, map_image_present, stale_services, stage
+):
+    harness = _forward_harness(monkeypatch, tmp_path)
+    monkeypatch.setattr(compose_service_module, "_local_image_present", lambda _: map_image_present)
+    monkeypatch.setattr(
+        compose_service_module, "_stale_candidate_build_services", lambda *_: stale_services
+    )
+
+    def unexpected_build(*_args, **_kwargs):
+        pytest.fail("prebuilt-only attempted an image build")
+
+    monkeypatch.setattr(
+        compose_service_module, "_ensure_map_application_300_python_base_images", unexpected_build
+    )
+    monkeypatch.setattr(compose_service_module, "_build_map_application_300_images", unexpected_build)
+
+    with pytest.raises(DeploymentContractError, match="prebuilt") as error:
+        harness.service.rebuild_pinned_runtime(prebuilt_only=True)
+
+    assert compose_service_module.rebuild_failure_stage(error.value) == stage
+    assert not harness.operations
+    assert not harness.status_path.exists()
+
+
+@pytest.mark.parametrize("mismatched", ["Map API", "Map Dagster"])
+def test_prebuilt_map_image_requires_pinned_revision_before_static_probe(
+    monkeypatch, tmp_path, mismatched
+):
+    config = tmp_path / "docker" / "dagster.yaml"
+    config.parent.mkdir()
+    config.write_text("{}", encoding="utf-8")
+    source = SimpleNamespace(revision="a" * 40, root=tmp_path)
+    sources = SimpleNamespace(source_for=lambda _: source)
+    monkeypatch.setattr(compose_service_module, "_inspect_local_image_id", lambda image: image)
+    monkeypatch.setattr(
+        compose_service_module,
+        "inspect_c6c_image_source_revision",
+        lambda _id, *, label, cwd: ("b" if label == mismatched else "a") * 40,
+    )
+    static_probe = Mock()
+    monkeypatch.setattr(compose_service_module, "_run_pinned_runtime_static_command", static_probe)
+
+    with pytest.raises(DeploymentContractError, match=f"{mismatched} prebuilt image revision"):
+        compose_service_module._load_application_300_candidate(
+            sources=sources,
+            api_image="sha256:" + "1" * 64,
+            dagster_image="sha256:" + "2" * 64,
+            verify_image_revisions=True,
+        )
+
+    static_probe.assert_not_called()
+
+
+def test_prebuilt_only_with_matching_images_deploys(monkeypatch, tmp_path):
+    harness = _forward_harness(monkeypatch, tmp_path)
+
+    result = harness.service.rebuild_pinned_runtime(prebuilt_only=True)
+
+    assert result["outcome"] == "deployed"
+    assert not any(operation[0] == "build" for operation in harness.operations)
+
+
 def test_rebuild_three_capture_stages_request_same_pinned_scope(tmp_path, monkeypatch):
     harness = _forward_harness(monkeypatch, tmp_path)
     captures = []

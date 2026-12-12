@@ -338,6 +338,14 @@ def test_a_valid_adopt_reason_reaches_the_lock(tmp_path: Path) -> None:
     assert not output.exists()
 
 
+def test_prebuilt_only_reaches_the_lock(tmp_path: Path) -> None:
+    completed, marker, output = _run_until_the_lock(tmp_path, "--prebuilt-only")
+
+    assert completed.returncode == 97, completed.stderr
+    assert marker.exists()
+    assert not output.exists()
+
+
 @pytest.mark.parametrize(
     "arguments",
     [

@@ -953,6 +953,11 @@ pinned 재구축은 기존 중지된 daemon을 보존하고 webserver와 필요�
 이 절의 managed mutation은 `rebuild-pinned` 하나와, 그 안의 공용 Dagster plane 수렴만 따로 도는
 `dagster-plane converge`(§8.2 — generation·pin을 바꾸지 않고 같은 G 아래에서 plane daemon·webserver만 다시 만든다) 둘이다.
 
+빌드가 금지된 운영 호스트에는 WSL에서 만든 pair 후보 이미지를 먼저 옮긴다.
+`scripts/run-pinned-rebuild-once <Manager SHA> <새 결과 경로> --prebuilt-only`는 Map API·Dagster
+이미지 태그가 빠졌거나 Compose 후보 이미지의 입력이 현재 설정과 다를 때 런타임 교체와
+DB 마이그레이션 전에 종료한다. 준비된 이미지가 일치하면 기존 소스 검증과 배포를 진행한다.
+
 ### 8.1 비운영 pinned runtime 배포
 
 실제 운영 환경에는 이 절을 적용하지 않는다. typed 환경 pair
