@@ -81,7 +81,7 @@ _CURL_TAIL = ["--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/n
     ],
 )
 def test_http_probes_are_exec_form_curl_and_apps_run_under_init(service_name: str, seconds: str, url: str) -> None:
-    """H1: 점검마다 Python/Node/셸을 띄우지 않는다 — curl exec(strict 2xx·redirect 비추종·1MiB·시간 상한)·init."""
+    """H1: 점검마다 Python/Node/셸을 띄우지 않는다 — curl exec(strict 2xx·redirect 비추종·1MiB(Content-Length 있을 때)·시간 상한)·init."""
     service = load_yaml_rejecting_duplicate_keys(
         (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     )["services"][service_name]

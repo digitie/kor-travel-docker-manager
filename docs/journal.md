@@ -25,10 +25,18 @@
   `--dry-run`으로 대상 둘만인지 확인한다. 프로젝트 컨테이너 좀비는 H1 몫.
 ## 2026-12-12 — HTTP healthcheck curl exec·앱 컨테이너 init(H1 1단계, `claude/h1-http-probes`)
 
+- 적대 리뷰 P1 반영: 이미지 능력 사전 점검을 문서에서 **강제**로 옮겼다 — `services/h1_preflight.py`를 compose mutation의 두 낮은 경계
+  (`ComposeService._run_unlocked`, `service_release_compose._run_mutation`)가 compose에 넘길 바로 그 stdin 렌더로 부르고, 모자라면
+  mutation 전에 멈춘다. CMD-SHELL curl, 인터프리터 플래그가 붙은 `python -I -m kortravelcommon.heartbeat`(healthcheck·command, 절대 경로
+  포함), escalation은 py 0.1.0.dev7, heartbeat command는 entrypoint 스크립트가 래퍼를 아는지(Map 봉인), 없는 이미지는 "찾을 수 없다".
+  `scripts/h1-image-capability-preflight.py`는 같은 판정의 얇은 CLI(호스트 compose 손 편집용).
+- pinvi-web healthcheck 전환형(curl 있으면 curl, 없으면 Node) — 배포 순서 교착 해소. odroid 호스트 compose(geo-api·geo-ui·weather-api)
+  손 편집 절차와 원자 배포 순서를 `docs/health-cadence.md`에 적었다. curl 7.88의 `--max-filesize`는 Content-Length가 있을 때만이라 주석을 고쳤다.
+
 - odroid 읽기 전용 `docker inspect`(23개): 점검마다 Python 분당 약 7.5회·Node 약 6.7회 spawn, 부하 때 probe timeout이 건강한 서비스를
   unhealthy로 만든다. n150: map-api·concierge-api Python, map-ui Node, 좀비 map-api 3·map-ui 6·pinvi-web 4·pinvi-api 1.
 - HTTP 전용 7개(geo-api·geo-ui·concierge-api·map-api·map-ui·pinvi-api·weather-api)를 같은 curl exec argv로, 그 서비스와 pinvi-web에
-  `init: true`. 판정·주기는 그대로(strict 2xx·redirect 비추종·1MiB·시간 상한). 상세·배포 순서는 `docs/health-cadence.md` 끝 절.
+  `init: true`. 판정·주기는 그대로(strict 2xx·redirect 비추종·1MiB(Content-Length 있을 때)·시간 상한). 상세·배포 순서는 `docs/health-cadence.md` 끝 절.
 - 2단계(code-server → Common heartbeat 파일)는 별도 PR(Common #111 의존).
 
 ## 2026-12-11 — 공용 Dagster 큐 확인 15초·launch thread 2 + odroid 메모리·상태 점검 감사

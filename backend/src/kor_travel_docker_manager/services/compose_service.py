@@ -27,6 +27,7 @@ import httpx
 import yaml
 from dotenv import dotenv_values
 
+from kor_travel_docker_manager.services import h1_preflight
 from kor_travel_docker_manager.services.build_context_export import (
     COMPOSE_BUILD_INPUT_LABEL,
     compose_build_input_sha256,
@@ -3824,6 +3825,18 @@ class ComposeService:
                     ensure_ascii=False,
                     separators=(",", ":"),
                 )
+                # H1 이미지 능력 사전 점검(적대 리뷰 P1): compose에 넘길 **바로 이 렌더**로, 만들 컨테이너의
+                # 새 healthcheck(curl·CMD-SHELL·heartbeat check)과 heartbeat 래퍼 command를 그 이미지가 실행할
+                # 수 있는지 본다. 모자라면 mutation 전에 멈춘다 — ensure·pinned rebuild·converge·rotate가 모두
+                # 이 경계를 지난다(release candidate는 `service_release_compose._run_mutation`).
+                try:
+                    h1_preflight.assert_render_capabilities(
+                        command,
+                        transport_compose,
+                        env=process_environment,
+                    )
+                except h1_preflight.H1PreflightError as exc:
+                    raise DeploymentContractError(str(exc)) from exc
             working_directory = get_project_root()
             if external is not None:
                 # **`-f`는 `--project-directory`가 아니라 cwd 기준이다.** Manager 루트에서

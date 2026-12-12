@@ -17,8 +17,13 @@
   storage 준비 단계에서 할지 결정).
 ## 2026-12-12 — H1 healthcheck 인터프리터 제거
 
-- [ ] **배포 게이트(Codex)**: 1단계(HTTP curl·init) 적용 전에 geo·weather·map·concierge H1 A 이미지(curl 포함)가 각 호스트에 배포됐는지
-  `docker exec <c> command -v curl`로 확인. 2단계(code-server heartbeat)는 Common #111 병합·태그 → 각 프로젝트 이미지 재핀·배포 뒤.
+- [ ] **배포 순서(Codex)**: 1단계(HTTP curl·init)는 geo·weather·map·concierge H1 A 이미지(curl 포함) 배포 → 이 compose. Manager 경로의
+  compose mutation은 `services/h1_preflight.py`가 자동으로 막으므로 순서가 틀리면 Docker를 건드리기 전에 멈춘다. pinvi-web은 전환형이라
+  pinvi #866 이미지와 순서 무관(단 #866 이미지를 이 compose 없이 먼저 올리지 않는다). 2단계(code-server heartbeat)는 Common
+  `py-v0.1.0.dev7` 핀 이미지 배포 뒤(게이트가 escalation healthcheck에 dev7을 요구한다). 원자 순서는 `docs/health-cadence.md` H1 절.
+- [ ] **odroid 호스트 compose(Codex, 저장소 밖)**: `/opt/kor-travel-odroid/compose.yml`의 geo-api(지금 가능)·geo-ui(geo #665 뒤)·
+  weather-api(weather #349 뒤)를 같은 curl exec·`init: true`로, shared-postgres·rustfs·weather-valkey 10초 → 30초. 편집 전
+  `docker compose config --format json | python3 scripts/h1-image-capability-preflight.py <서비스>`로 확인(`docs/health-cadence.md`).
 - [ ] **T-H1-PINVI-WEB-EXEC**: pinvi-web healthcheck은 배포 순서 교착(H1 리뷰 P1)을 피하려고 전환형(curl 있으면 curl, 없으면
   Node fetch, CMD-SHELL)이다. n150 pinvi-web이 pinvi H1 A 이미지(curl)로 바뀐 것을 `docker exec <c> command -v curl`로 확인한 뒤
   다른 서비스와 같은 curl exec 형식으로 줄인다(점검마다 sh 하나를 덜 띄운다).

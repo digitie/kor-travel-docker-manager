@@ -14,7 +14,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from kor_travel_docker_manager.services import service_release
+from kor_travel_docker_manager.services import h1_preflight, service_release
 from kor_travel_docker_manager.services.compose_service import (
     _EXTERNAL_PROJECT_PASSTHROUGH_ENV,
     _escape_materialized_compose_environment_values,
@@ -89,7 +89,18 @@ def _mutation_lock_fd() -> int:
 
 
 def _run_mutation(command: list[str], *, additional_fds: tuple[int, ...] = (), **kwargs: Any) -> tuple[Any, list[str]]:
-    """자식 종료 전 G 해제를 막고, 부모만 강제 종료돼도 자식이 G를 보유한다."""
+    """자식 종료 전 G 해제를 막고, 부모만 강제 종료돼도 자식이 G를 보유한다.
+
+    ``docker [--host H] compose … -f - <up|create|run>``이면 먼저 H1 이미지 능력 사전 점검을 stdin 렌더(그대로
+    compose에 갈 문서)로 돌린다 — release candidate·current recreate 경로가 모두 여기를 지난다. 모자라면
+    ``ServiceReleaseError``로 자식을 띄우기 전에 멈춘다.
+    """
+    try:
+        h1_preflight.assert_render_capabilities(
+            command, kwargs.get("input"), env=kwargs.get("env")
+        )
+    except h1_preflight.H1PreflightError as exc:
+        raise ServiceReleaseError(str(exc)) from exc
     interrupted: list[str] = []
     previous = {}
     def defer(signum: int, frame: Any) -> None:
