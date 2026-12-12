@@ -60,6 +60,7 @@ def test_registry_resolves_application_targets_to_shared_services():
         "grafana",
         "cadvisor",
         "prometheus",
+        "kor-travel-prometheus-query-gateway",
         "kor-travel-shared-postgres",
         "kor-travel-shared-db-init-geo",
         "kor-travel-geo-api",
@@ -87,6 +88,7 @@ def test_registry_resolves_application_targets_to_shared_services():
         "grafana",
         "cadvisor",
         "prometheus",
+        "kor-travel-prometheus-query-gateway",
         "kor-travel-geo-api",
         "kor-travel-geo-ui",
         "kor-travel-geo-dagster-code-server",
@@ -159,13 +161,15 @@ def test_short_aliases_resolve_dependency_order():
         "grafana",
         "cadvisor",
         "prometheus",
+        "kor-travel-prometheus-query-gateway",
         "kor-travel-shared-postgres",
         "kor-travel-shared-db-init-geo",
         "kor-travel-geo-api",
         "kor-travel-geo-ui",
         "kor-travel-geo-dagster-code-server",
     ]
-    assert services_for_target("prom")[-3:] == ["grafana", "cadvisor", "prometheus"]
+    assert services_for_target("prom")[-4:] == [
+        "grafana", "cadvisor", "prometheus", "kor-travel-prometheus-query-gateway"]
 
 
 def test_env_redaction_masks_sensitive_values():
@@ -354,6 +358,7 @@ def test_compose_ensure_build_command(
         "grafana",
         "cadvisor",
         "prometheus",
+        "kor-travel-prometheus-query-gateway",
         "kor-travel-shared-postgres",
         "kor-travel-shared-db-init-concierge",
         "kor-travel-concierge-api",
@@ -2701,11 +2706,17 @@ def test_targets_validate_can_check_coordinates_on_request(capsys, monkeypatch, 
 
 
 def test_targets_validate_does_not_check_coordinates_of_another_hosts_targets(capsys, monkeypatch):
-    """R5 — 다른 호스트 target의 좌표가 이 호스트에 없는 것은 정상이다(default 호스트에는 외부 target이 없다)."""
+    """R5 — 다른 호스트 target의 좌표가 이 호스트에 없는 것은 정상이다. default 호스트(n150)의 외부 target은 모든 호스트에
+    있는 호스트 측 node_exporter stack(`node`, ADR-73) 하나뿐이라 그 좌표만 본다 — odroid 외부 target(transport·fuel)은 보지 않는다."""
 
     from pathlib import Path as _Path
 
-    monkeypatch.setattr(_Path, "is_dir", lambda self: False)
+    monkeypatch.setattr(_Path, "is_dir", lambda self: str(self) == "/opt/kor-travel-host-monitoring")
+    real_is_file = _Path.is_file
+    monkeypatch.setattr(
+        _Path, "is_file",
+        lambda self: str(self) == "/opt/kor-travel-host-monitoring/compose-mon.yml" or real_is_file(self),
+    )
     monkeypatch.delenv("KTDM_HOST", raising=False)
     assert main(["targets", "validate", "--check-coordinates"]) == 0
     assert capsys.readouterr().out.strip() == "OK"

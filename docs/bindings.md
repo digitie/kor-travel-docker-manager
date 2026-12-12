@@ -180,6 +180,28 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
   공용 서비스를 C6c 검사기 자체에 통과시키고(목록을 테스트에 다시 적지 않는다), 허용 목록 밖의 GUC 하나를 더한 대조군이
   거부되는지 함께 본다. compose에만 이름을 더하면 빨강(2026-10-13 `max_locks_per_transaction`으로 확인). 2026-10-16(T-MGR-03) 서버 기본값 6키(`max_parallel_workers`·`_per_gather`·`effective_io_concurrency`·`checkpoint_timeout`·`wal_compression`·`autovacuum_max_workers`)를 더했고, 같은 검사기의 최상위 키 허용 목록(`_POSTGRES_ALLOWED_SERVICE_KEYS`)에 `mem_limit`·`memswap_limit`·`oom_score_adj`를 더했다(CI가 빨강으로 잡았다). 2026-11-18(T-READ-MGR-01) 질의 관측 5키(`log_min_duration_statement`·`log_parameter_max_length`·`track_io_timing`·`log_lock_waits`·`log_temp_files`)를 더했다. 2026-11-24 `idle_in_transaction_session_timeout`(수집 실패 감사 §4 16)을 더했다. 2026-12-12 `wal_buffers`·`jit`(n150 실측, `shared-postgres-onboarding.md` §16)를 더했다
 
+### B-11. 공용 운영 콘솔 앱 API env(2026-12-12 ADR-73)
+
+- **사실**: 앱 하나의 운영 콘솔 env — `KT_OPS_APP`·`KT_OPS_LIVE_ALLOWED_ORIGINS`·`KT_OPS_PROMETHEUS_URL`·`KT_OPS_TELEGRAM_BOT_TOKEN`·
+  `KT_OPS_TELEGRAM_CHAT_ID` — 와 그 앱의 `ops_monitor` 대상 DB·runtime 역할
+- **정본**: registry target의 `ops_console` 블록 + `prom.consumer_origin`(`services/ops_console.py`가 파생)
+- **사본**: `docker-compose.yml`의 각 `api_service` environment(map-api·pinvi-api·geo-api·weather-api), 앱 db-init의 DB·역할 기본값과 Map
+  `.env.example`(이쪽이 원래 정본인 이름이라 블록이 그것을 다시 적는다), `config/plane-watchdog.yml`의 Telegram 두 키
+- **사본이 필요한 이유**: compose는 registry를 읽지 못한다. db-init 이름은 그 one-shot이 쓰는 정본이고 블록은 provisioning 대상으로 다시 적는다
+- **결박**: `backend/tests/test_ops_console_env_is_derived.py` — `test_every_app_api_carries_exactly_the_derived_ops_env`(값 하나라도 손으로 고치면
+  빨강), `test_ops_secrets_reach_only_the_app_apis`(토큰이 다른 서비스로 새면 빨강), `test_db_names_and_roles_match_the_app_db_init`,
+  `test_the_watchdog_reads_the_same_two_telegram_keys`. R2 쪽은 `test_consumer_origin_defaults.py` 하한에 `KT_OPS_PROMETHEUS_URL` 넷
+
+### B-12. Prometheus 질의 gateway의 출발지 허용 목록·포트·설정 digest(2026-12-12 ADR-73)
+
+- **사실**: gateway가 받아 줄 출발지 주소(loopback + 운영 콘솔 앱이 도는 다른 호스트의 addr), 듣는 포트, 붙인 nginx 설정의 내용
+- **정본**: registry(`hosts`·`ops_console` 앱 호스트·gateway 컨테이너 connection 포트) / `config/prometheus/query-gateway.conf`
+- **사본**: compose `kor-travel-prometheus-query-gateway`의 `KT_PROM_QUERY_ALLOWED_SOURCES` 리터럴·`PROM_QUERY_GATEWAY_PORT`·`ports`·healthcheck·
+  `PROM_QUERY_GATEWAY_CONF_DIGEST`, `prom.consumer_origin`의 포트
+- **사본이 필요한 이유**: nginx·compose는 registry를 읽지 못한다. digest는 설치본 symlink bind라 내용만 바뀌면 재생성되지 않는 문제를 막는다
+- **결박**: `test_the_gateway_allow_list_is_the_registry_derivation`(앱 호스트를 옮기면 기대값이 바뀐다), `test_the_gateway_port_is_one_fact`,
+  `test_the_gateway_config_digest_follows_the_file`, `test_the_gateway_forwards_only_the_two_query_paths`
+
 ---
 
 ## 결박할 수 없어 남겨 둔 것
@@ -229,6 +251,14 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
   commit이 있는지(`test_weather_rule_copy_names_its_source_commit`), CI promtool이 운영 이미지로 구문을 본다. 어긋남은 효과로 보인다:
   사본이 앞서면 `absent()` 규칙이 울리고(수집 경보 패널), 뒤처지면 새 경보가 없다. 갱신 절차는 `docs/weather-alerting.md` §4
 
+
+### U-4. 공용 운영 Telegram 두 키(두 호스트 `.env`, ADR-73)
+
+- **사실**: `KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID` — n150(Map·PinVi·수집 경보)과 odroid(geo·weather·transport·수집 경보)의 root
+  `.env`가 같은 값을 가져야 한다(설계 Q4 — 다섯 앱 공용 bot 하나·그룹 하나)
+- **왜 결박할 수 없나**: U-2와 같다 — 두 파일은 저장소 밖·호스트가 다르고 Manager 간 SSH가 없다
+- **완화**: 효과로 드러난다 — 틀린 token은 Telegram 401, 틀린 chat은 403/400이 각 앱의 경보 전달 기록(`ops_alert_delivery.failed`)과 수집 경보
+  패널에 보인다. 배포 노트(`ops-console-prerequisites.md` §5.1)는 두 호스트 모두 같은 옛 키에서 옮기고 길이만 찍어 대조한다
 
 ## Transport 기존 project lease와 새 core 후보
 

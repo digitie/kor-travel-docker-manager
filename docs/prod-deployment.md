@@ -241,12 +241,18 @@ CLONE=/var/lib/kor-travel-docker-manager/src          # root 소유 clone (상�
 sudo test -d "$CLONE/.git" || sudo git clone -q --no-checkout \
   https://github.com/digitie/kor-travel-docker-manager.git "$CLONE"
 sudo git -C "$CLONE" fetch -q origin && sudo git -C "$CLONE" checkout -q -f "$SHA"
-sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$SHA" "$CLONE"
+WHEELHOUSE=<this-release's-root-owned-offline-wheelhouse>   # 예: /var/lib/kor-travel-docker-manager/manager627-offline-<sha12>-<host>/wheelhouse
+sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$SHA" --wheelhouse "$WHEELHOUSE" "$CLONE"
 ```
 
 실행되는 installer는 clone 작업 트리의 것이다 — 설치할 commit을 checkout한 뒤 그 installer를
-돌린다. installer는 `cd /`로 시작하므로 어디서 실행해도 현재 디렉터리의 파일을 읽지 않는다. 기본 wheelhouse는 `/var/lib/kor-travel-docker-manager/wheelhouse`이고, 다른 경로는
-`--wheelhouse`로 준다. root 소유가 아니거나 group/other 쓰기가 가능한 항목이 하나라도 있으면
+돌린다. installer는 `cd /`로 시작하므로 어디서 실행해도 현재 디렉터리의 파일을 읽지 않는다. **`--wheelhouse`는 필수다**(또는 env
+`KTDM_TRUSTED_RELEASE_WHEELHOUSE`) — 기본값은 없다. 옛 기본 `/var/lib/kor-travel-docker-manager/wheelhouse`는 n150에서
+2026-07-31에 멈춘 사본이라 `backend/constraints.txt`가 고정한 `pip==26.3` wheel이 없고(Manager bc569771 설치가 그 기본값으로
+돌다 venv bootstrap에서 멈췄다), odroid에는 그 경로가 아예 없다. 지금 운영의 wheelhouse는 release마다 발행한 root 소유
+디렉터리다(예: `manager627-offline-db78d1a869c6-<host>/wheelhouse` — pip 26.3 포함). installer는 새 release를 만들기 전에
+그 commit의 constraints가 고정한 pip wheel(`pip-<pin>-*.whl`)이 wheelhouse에 있는지 보고, 없으면 아무것도 지우지 않고 멈춘다.
+constraints의 pip 고정을 올리는 PR은 그 pip wheel을 담은 새 wheelhouse를 두 호스트에 발행해야 설치된다. root 소유가 아니거나 group/other 쓰기가 가능한 항목이 하나라도 있으면
 거부한다. `--restart-backend`·`--allow-live`는 받되 무시한다(백엔드는 항상 재기동한다).
 `--env-file`은 없어졌다.
 
@@ -284,7 +290,7 @@ sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl pin verify; echo $?
 다시 설치한다. 실행 레지스트리도 옛 revision으로 다시 묶는다.
 
 ```bash
-sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$OLD_SHA" "$CLONE"
+sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$OLD_SHA" --wheelhouse "$WHEELHOUSE" "$CLONE"
 sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl pin rebind-execution \
   --expected-manager-revision "$OLD_SHA" --reason "manager rollback to $OLD_SHA" --confirm
 sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl pin verify; echo $?   # 0

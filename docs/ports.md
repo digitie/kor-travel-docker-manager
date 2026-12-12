@@ -36,7 +36,7 @@
 | 대상 | 대역 | 현재 사용 포트 | 관리 대상 |
 |---|---:|---|---|
 | — | `12000-12099` | 없음 | 비어 있다. 폐지된 통합 instance(ADR-37)와, 그 뒤 geo 전용 instance만 가리키던 `db` target(2026-09-28 폐지)의 자리였다. |
-| `storage` | `12100-12199` | S3 API `12101`, console `12105`, **Prometheus `12102`, cAdvisor `12103`, Grafana `12104`, node_exporter `12106`**(ADR-48, 대역 예외 — 아래 참고; node_exporter는 아래 절) | RustFS |
+| `storage` | `12100-12199` | S3 API `12101`, console `12105`, **Prometheus `12102`, cAdvisor `12103`, Grafana `12104`, node_exporter `12106`, Prometheus 질의 gateway `12107`**(ADR-48, 대역 예외 — 아래 참고; node_exporter·질의 gateway는 아래 절) | RustFS |
 | `gra` | `12200-12299` | Web UI `12104`(ADR-48로 `storage` 대역 안으로 재배치, 아래 참고). 대역 안의 `12205`는 **weather Web**이 쓴다(ADR-57, 아래 참고) | Grafana |
 | `cadv` | `12300-12399` | Exporter `12103`(ADR-48로 `storage` 대역 안으로 재배치, 아래 참고) | cAdvisor |
 | `prom` | `12400-12499` | HTTP `12102`(ADR-48로 `storage` 대역 안으로 재배치, 아래 참고) | Prometheus |
@@ -223,11 +223,17 @@ ADR-58은 geo·weather·transport와 그들의 PostgreSQL·Dagster plane을 odro
   `cadvisor`·`kor-travel-node-exporter`, 호스트는 `host` label). **odroid 방화벽은 아직 없다**
   (INPUT ACCEPT — `prod-deployment.md` §9.1 단계 7 미실시): exporter 집합의 "n150 addr만" 경계(아래 표)는 그 단계 전까지
   성립하지 않는다. cAdvisor의 노출 수준은 n150과 같고(`0.0.0.0:12103`, privileged), node_exporter는 새 표면이다(읽기 전용).
-- n150: **두지 않는다(2026-10-16 T-MGR-04 판단)**. 디스크 여유를 보려면 호스트 `/`를 읽기 전용으로 마운트해야 하는데
-  Manager compose에 넣으면 C6c 후보 계약의 bind 경계(금지 source `/etc`·`/proc`·`/sys`… 의 상위)에 새 예외가 필요하다 —
-  단순성 기준으로 넣지 않는다. odroid의 호스트 측 stack은 registry `node` target(외부 프로젝트
-  `kor-travel-host-monitoring`, `host: odroid`)으로 등록했고 중앙 Prometheus 타깃은 그 등록에서 파생한다(B-8). n150에도
-  같은 호스트 측 stack을 두면 `node`의 `host:`만 넓힌다.
+- n150: **2026-12-12 ADR-73부터 둔다**(공용 운영 콘솔의 호스트 PSI·디스크 원천, kor-travel-common ops-console Q3). 2026-10-16
+  T-MGR-04 판단(Manager compose에 넣지 않는다 — 호스트 `/` bind가 C6c 후보 계약 bind 경계의 예외)은 그대로이고, odroid와 같은
+  **호스트 측 stack**으로 둔다: 정본 파일은 저장소 `deploy/host-monitoring/compose-mon.yml`, registry `node` target `host: all`, 중앙
+  Prometheus 타깃은 그 등록에서 파생한다(B-8 — n150은 `127.0.0.1:12106`). 노출은 odroid와 같은 `0.0.0.0:12106`(읽기 전용).
+
+### Prometheus 질의 gateway `12107`(ADR-73)
+
+n150의 읽기 전용 nginx(`kor-travel-prometheus-query-gateway`, `prom` target). 앱 API(운영 콘솔 leader)가 호스트·컨테이너 지표를 고정
+PromQL로 읽는 유일한 경로다 — `/api/v1/query`·`/api/v1/query_range`만 `127.0.0.1:12102`로 넘기고, 출발지는 loopback + 운영 콘솔 앱이 도는
+다른 호스트의 addr(오늘 odroid `192.168.1.13`, registry 파생)만 허용한다. 공개 host 없음. 계약은 `docs/ops-console-prerequisites.md` §2.
+odroid 방화벽(아래 집합)은 이 포트와 무관하다(n150 쪽 포트이고, 경계는 gateway의 출발지 허용 목록이다).
 
 ### plane별 공개 host (계획)
 

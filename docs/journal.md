@@ -14,6 +14,23 @@
 - host 이미지 tag `059c2c24e91e78ce` → `7062ebd51c8b4ec4`(내용 해시, Linux coreutils 재현). **daemon·webserver·storage-migrate가 재생성된다** —
   `scripts/dagster_host_image.py build` → `load --ssh <host>` 뒤 plane 수렴.
 
+## 2026-12-12 — 공용 운영 콘솔: concierge `ops_console` 블록(여섯 번째 채택 앱)
+
+- 소유자 결정으로 concierge가 common 운영 콘솔 P1에 들어왔다(common PR #121 §13.2, concierge T-221). registry `conc`에 `ops_console`(app `concierge`, API `kor-travel-concierge-api`, origin `KTDM_PROD_URL_CONCIERGE`, DB `kor_travel_concierge`, runtime `kor_travel_concierge_app` — 역할 하나), API compose env는 그 파생물(KT_OPS_* 다섯).
+- concierge는 세션이 Next BFF에 있어 ticket을 BFF가 발급한다 — UI도 `KT_OPS_LIVE_ALLOWED_ORIGINS`, ticket 비밀(root `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`, API와 같은 값), 브라우저 WS URL(`KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`)을 받는다. 비면 실시간 채널은 꺼진 채다.
+- 시험: `test_ops_console_env_is_derived`(앱 집합·DB/역할 = concierge db-init), `test_compose_references`(ticket 비밀은 API·UI만 — MCP·code server 미수신). 로컬 대상 357 통과(`test_validate_accepts_unset_empty_or_equal_overrides` 3건은 로컬 Dagster host 설정 파일이 없어 실패 — CI 판정).
+## 2026-12-12 — ops_console PinVi runtime 역할 정정·installer wheelhouse 필수화
+
+- bc569771(#691) 배포 뒤 `ktdctl ops-monitor provision`이 pinvi에서 `runtime role(s) pinvi_app do not exist on this instance`로 멈췄다.
+  registry `ops_console.runtime_roles`를 compose db-init 기본값(`pinvi_app`, 개발 placeholder)에 결박한 탓이다. 운영 API 컨테이너의
+  DSN 사용자를 읽기 전용으로 실측했다(사용자 이름만): n150 map `ktm_feature_service`·pinvi `pinvi_application_runtime`, odroid geo
+  `kor_travel_geo_app`·weather `kor_travel_weather_app`·transport `kor_travel_transport_app`. 틀린 것은 pinvi 하나 — registry·
+  `docs/ops-console-prerequisites.md` §3.1을 고치고, 시험은 PinVi 줄을 운영값에 결박(개발 기본값과 다름도 고정)하고 §3.1 줄 전체를 registry와 대조한다.
+- installer 기본 wheelhouse(`/var/lib/kor-travel-docker-manager/wheelhouse`, n150 2026-07-31 사본, odroid 없음)는 constraints의 `pip==26.3`이
+  없어 기본값 설치가 venv bootstrap에서 멈춘다. 기본값을 없애 `--wheelhouse`(또는 `KTDM_TRUSTED_RELEASE_WHEELHOUSE`)를 필수로 하고, 새 release를
+  만들기 전에 그 commit의 pip 고정 wheel이 있는지 본다. 호스트 래퍼 `~/install-mgr.sh`(n150)의 `WH` 기본값도 pip 없는 옛 사본이다 —
+  호스트 작업(래퍼 기본값을 release별 `manager627-offline-…/wheelhouse`로)으로 남긴다.
+
 ## 2026-12-12 — H1 사전 점검 재리뷰 반영(#685)
 
 - P1-1: Concierge 활성화(`concierge_activation._activate_canonical_concierge_locked`)의 재생성이 사전 점검을 거치지 않았다 — 해석한 같은 문서로
@@ -24,6 +41,25 @@
 - P2: `--build`는 `build:` 서비스를 건너뛴다(옛 로컬 tag 판정 방지), docker 시간 초과·실행 불가는 "docker 오류"로 보고하고 캐시하지 않는다,
   entrypoint 휴리스틱의 한계를 `docs/health-cadence.md`에 적었다. CLI `--may-build`.
 - 시험: 새 시험(Concierge 2·컷오버 1·후보 5경로×plan/execute·`--build`·일시 오류 3·CLI 1)과 관련 묶음 514개 통과, ruff 깨끗.
+
+## 2026-12-12 — 공용 운영 콘솔 Manager 외부 선행 구현(ADR-73, PR #691)
+
+- kor-travel-common ops-console §7.1·§8·§12·§13의 Manager 몫 다섯을 구현했다(호스트는 건드리지 않음 — 적용은 Codex,
+  `docs/ops-console-prerequisites.md` §5).
+- registry target `ops_console` 블록(map·pinvi·geo·weather·transport)이 단일 사실이고, 앱 API compose env `KT_OPS_APP`·`KT_OPS_LIVE_ALLOWED_ORIGINS`
+  (관리자 화면 `KTDM_PROD_URL_*`)·`KT_OPS_PROMETHEUS_URL`(R2)·`KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID`가 그 파생물이다. compose 밖
+  앱은 `ktdctl ops-console env <target>`(token 비출력).
+- 질의 경로: 호스트별 Prometheus 대신 n150 중앙 하나 + 읽기 전용 nginx gateway `12107`(query·query_range만, 출발지 허용 목록 = registry 파생,
+  16 KiB·20 r/s·30초). node_exporter: 정본 `deploy/host-monitoring/compose-mon.yml`, `node` `host: all`, `prometheus.yml`에 n150 static_config.
+- `ktdctl ops-monitor provision|verify`: `kt_ops_monitor`(NOLOGIN·`pg_read_all_stats`·구성원 0) 소유 `ops_monitor` 함수 넷(`SECURITY DEFINER`·
+  `search_path = pg_catalog, pg_temp`), runtime 역할 EXECUTE만, `pg_stat_statements`는 superuser 소유 스키마일 때만. PG18 일회용 컨테이너 시험
+  18건 통과(다른 DB 차단자 제거는 공유 catalog lock으로 재현, 어긋남 넷 탐지·복구, 앱 선점 스키마 거부). WSL Docker bridge가 깨져 있어
+  시험 컨테이너는 `--network none`.
+- 수집 경보 Telegram도 `KT_OPS_TELEGRAM_*`를 읽는다(옛 `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`·`KTDM_ALERT_TELEGRAM_CHAT_ID` 재사용 대체) — 설치 전에
+  두 호스트 `.env`에 넣어야 한다.
+- `decisions.md`가 256 KB라 분리 규칙대로 ADR-51~57을 `decisions-archive-03.md`로 byte 그대로 옮겼다(제목 집합 대조).
+- 적대 리뷰(APPROVE) 반영: gateway `proxy_pass` 명시 URI + 인코딩·`..` 경로 시험, gateway 컨테이너 read-only·tmpfs·cap_drop ALL·no-new-privileges, verify smoke가 `db_statements(1)`도 호출, 쿼리 텍스트 가림 낱말 확대(secret·token·api key·bearer·pgcrypto 등), Telegram 이전 스크립트가 빈 원천 값이면 멈추고 값 유무로 판단 + `targets validate` 이전 누락 경고, 문서(node_exporter LAN 노출 절충·token 교체 시 다섯 앱 재생성·앱의 `pg_stat_statements` 금지 규칙·rate bucket 공유·query 상한), `12102` 노출·lifecycle 정리를 우선 후속으로.
+
 
 ## 2026-12-12 — memswap = 상한 + 1m(ADR-58 8ⅳ 정정, T-MGR-MEMSWAP-SYSTEMD) + odroid 13개 무재생성 적용
 

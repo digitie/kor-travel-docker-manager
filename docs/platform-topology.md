@@ -742,6 +742,18 @@ geo·map·transport·weather·pinvi 다섯 앱이 각자 관리자 화면 안에
 30초 1회용 ticket), 원천은 앱 DB마다 있는 이벤트 원장 `ops_event`(같은 transaction, commit 순서 seq), Dagster 변화는 앱마다 leader 하나가
 공용 webserver를 polling해 원장에 낸다. 단계: common P0 → Map·PinVi P1(진행 중) → geo·transport·weather P2(나중, 다른 에이전트) → 지표 P3.
 
+> **concierge 추가(2026-12-12, 소유자 결정 — common ops-console §13 "P1 Concierge"·§13.2)**: 여섯 번째 채택 앱이다. Manager 몫은 다른
+> 앱과 같다 — registry `conc` target의 `ops_console` 블록(`app: concierge`, API `kor-travel-concierge-api`, 관리자 origin
+> `KTDM_PROD_URL_CONCIERGE`, DB `kor_travel_concierge`, runtime 역할 `kor_travel_concierge_app`)과 n150 `ops-monitor provision`.
+> 다른 점 둘: (1) DB 역할이 하나(소유자 = runtime)라 그 역할이 `ops_monitor` EXECUTE를 받는다(모니터 역할 구성원은 아니다). (2) 관리자 세션이
+> Next BFF에 있어 ticket을 BFF가 발급한다 — UI 컨테이너도 `KT_OPS_LIVE_ALLOWED_ORIGINS`와 ticket 비밀
+> (root `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`, API와 같은 값)·브라우저 WS URL(`KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`)을 받는다.
+
+> **구현(2026-12-12, ADR-73)**: 아래 다섯은 저장소에 구현됐다 — 계약·명령·배포 노트는 [`ops-console-prerequisites.md`](ops-console-prerequisites.md).
+> 요약: ① 정본 `deploy/host-monitoring/compose-mon.yml` + `node` target `host: all` ② 읽기 전용 질의 gateway `12107`(앱 env `KT_OPS_PROMETHEUS_URL`)
+> ③ `ktdctl ops-monitor provision|verify`(`kt_ops_monitor`·`ops_monitor` v1) ④ root `.env` `KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID`
+> ⑤ registry target `ops_console` → 앱 API env `KT_OPS_*`·`ktdctl ops-console env <target>`. 운영 적용은 Codex(그 문서 §5).
+
 **Manager가 소유하는 외부 선행**(앱은 이것을 만들지 않고 존재만 확인한다 — 설계 §7.1·§12·§13 P3·§13.1 11·12):
 
 1. **n150 node-exporter**. 지금 node-exporter는 odroid만 있다. 이것이 없으면 콘솔의 n150 호스트 PSI·디스크가 `unavailable`이고 CPU·메모리만

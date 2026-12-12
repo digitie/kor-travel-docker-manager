@@ -1,0 +1,228 @@
+"""공용 운영 콘솔(kor-travel-common ops console)의 Manager 몫 파생(ADR-73, `docs/ops-console-prerequisites.md`).
+
+registry target의 `ops_console` 블록 하나가 앱 하나의 사실이다 — `app`·`api_service`·`admin_origin_env`·`database`·
+`runtime_roles`. 여기서 두 가지를 파생한다.
+
+1. **앱 API env**(`derived_environment`): 다섯 앱이 같은 이름으로 읽는다(common `kortravelcommon.ops` 설정이 한 번만
+   정의하도록 — 앱 접두를 붙이지 않는다).
+
+   | env | 값 | 출처 |
+   |---|---|---|
+   | `KT_OPS_APP` | `map` 등 | `ops_console.app`(경보 첫 줄 `[map]`) |
+   | `KT_OPS_LIVE_ALLOWED_ORIGINS` | `${KTDM_PROD_URL_MAP:-}` | `admin_origin_env`(R6 — 브라우저 origin의 정본은 root `.env`) |
+   | `KT_OPS_PROMETHEUS_URL` | `${KT_OPS_PROMETHEUS_URL:-http://127.0.0.1:12107}` 등 | `prom.consumer_origin`의 R1 렌더(R2 소비자 env) |
+   | `KT_OPS_TELEGRAM_BOT_TOKEN` | `${KT_OPS_TELEGRAM_BOT_TOKEN:-}` | root `.env` — 다섯 앱 공용 운영 bot(설계 Q4) |
+   | `KT_OPS_TELEGRAM_CHAT_ID` | `${KT_OPS_TELEGRAM_CHAT_ID:-}` | root `.env` — 공용 운영 그룹 |
+
+   compose의 `api_service` environment는 이것의 **커밋된 파생물**이다(`test_ops_console_env_is_derived.py`가 대조).
+   `api_service`가 없는 target(형제 저장소가 compose를 가진 transport)은 `ktdctl ops-console env <target>`가 그 배포 env에
+   붙일 줄을 렌더한다 — 비밀 값은 렌더하지 않고 root `.env`의 키 이름만 가리킨다.
+
+2. **질의 gateway 출발지 허용 목록**(`query_gateway_allowed_sources`): loopback + 운영 콘솔 앱이 도는 호스트 중
+   Prometheus 호스트가 아닌 것의 addr. compose `kor-travel-prometheus-query-gateway`의 `KT_PROM_QUERY_ALLOWED_SOURCES`
+   리터럴이 그 파생물이다.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Final
+
+from kor_travel_docker_manager.services import registry
+
+#: 질의 gateway를 소비자 origin으로 가진 target(registry `consumer_origin`).
+PROMETHEUS_TARGET: Final = "prom"
+#: 질의 gateway의 compose 서비스.
+QUERY_GATEWAY_SERVICE: Final = "kor-travel-prometheus-query-gateway"
+QUERY_GATEWAY_SOURCES_ENV: Final = "KT_PROM_QUERY_ALLOWED_SOURCES"
+
+ENV_APP: Final = "KT_OPS_APP"
+ENV_ALLOWED_ORIGINS: Final = "KT_OPS_LIVE_ALLOWED_ORIGINS"
+ENV_PROMETHEUS_URL: Final = "KT_OPS_PROMETHEUS_URL"
+ENV_TELEGRAM_BOT_TOKEN: Final = "KT_OPS_TELEGRAM_BOT_TOKEN"
+ENV_TELEGRAM_CHAT_ID: Final = "KT_OPS_TELEGRAM_CHAT_ID"
+#: 앱 API가 받는 운영 콘솔 env 전부(순서 = 렌더 순서).
+ENV_KEYS: Final = (ENV_APP, ENV_ALLOWED_ORIGINS, ENV_PROMETHEUS_URL, ENV_TELEGRAM_BOT_TOKEN, ENV_TELEGRAM_CHAT_ID)
+#: 값이 비밀인 키 — 렌더할 때 값이 아니라 root `.env`의 키 이름을 가리킨다.
+SECRET_KEYS: Final = frozenset({ENV_TELEGRAM_BOT_TOKEN})
+
+#: 옛 재사용 키 → 정본 키(ADR-73). 옛 키에 값이 있는데 정본이 비면 이전을 빠뜨린 것이다(`targets validate` 경고).
+TELEGRAM_MIGRATION: Final = (
+    ("PINVI_TELEGRAM_BOT_TOKEN_DEFAULT", ENV_TELEGRAM_BOT_TOKEN),
+    ("KTDM_ALERT_TELEGRAM_CHAT_ID", ENV_TELEGRAM_CHAT_ID),
+)
+
+_APP_NAME: Final = re.compile(r"[a-z][a-z0-9-]{0,31}")
+#: PostgreSQL 식별자 중 따옴표 없이도 같은 이름인 것만 받는다 — SQL에 넣을 때 따옴표를 치지만, 대소문자·특수문자
+#: 이름은 db-init(소문자 리터럴)과 어긋날 여지만 만든다.
+SQL_IDENTIFIER: Final = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+_ENV_NAME: Final = re.compile(r"[A-Z_][A-Z0-9_]*")
+_OPS_FIELDS: Final = frozenset({"app", "api_service", "admin_origin_env", "database", "runtime_roles"})
+
+
+@dataclass(frozen=True)
+class OpsConsoleApp:
+    target: str
+    app: str
+    api_service: str | None
+    admin_origin_env: str
+    database: str
+    runtime_roles: tuple[str, ...]
+
+
+def validate_ops_console_field(config: Mapping[str, Any], target_id: str, *, label: str) -> None:
+    """registry 로더가 부른다 — 오타가 조용히 무시되지 않게 fail-close한다."""
+
+    spec = config["targets"][target_id]
+    block = spec.get("ops_console")
+    if block is None:
+        return
+    where = f"{label} targets.{target_id}.ops_console"
+    if not isinstance(block, dict):
+        raise registry.TargetsConfigError(f"{where}: must be a mapping")
+    unknown = sorted(set(block) - _OPS_FIELDS)
+    if unknown:
+        raise registry.TargetsConfigError(f"{where}: unknown field {', '.join(unknown)}")
+    app = block.get("app")
+    if not isinstance(app, str) or _APP_NAME.fullmatch(app) is None:
+        raise registry.TargetsConfigError(f"{where}.app: must be a short lowercase name")
+    api_service = block.get("api_service")
+    if api_service is not None:
+        services = spec.get("services") or []
+        if not isinstance(api_service, str) or api_service not in services:
+            raise registry.TargetsConfigError(f"{where}.api_service: must be one of the target's services")
+    origin_env = block.get("admin_origin_env")
+    known_public_envs = {
+        str(config["containers"][c].get("prod_url_env"))
+        for c in spec.get("containers") or []
+        if c in config["containers"] and config["containers"][c].get("prod_url_env")
+    } | set((config.get("observed_public_url_envs") or {}).values())
+    if not isinstance(origin_env, str) or origin_env not in known_public_envs:
+        raise registry.TargetsConfigError(
+            f"{where}.admin_origin_env: must be a prod_url_env of the target's containers or an observed public URL env"
+        )
+    database = block.get("database")
+    if not isinstance(database, str) or SQL_IDENTIFIER.fullmatch(database) is None:
+        raise registry.TargetsConfigError(f"{where}.database: must be a lowercase SQL identifier")
+    roles = block.get("runtime_roles")
+    if (
+        not isinstance(roles, list)
+        or not roles
+        or not all(isinstance(role, str) and SQL_IDENTIFIER.fullmatch(role) for role in roles)
+        or len(set(roles)) != len(roles)
+    ):
+        raise registry.TargetsConfigError(f"{where}.runtime_roles: must be a non-empty list of distinct lowercase roles")
+
+
+def apps(config: Mapping[str, Any] | None = None) -> list[OpsConsoleApp]:
+    """`ops_console`이 있는 target 전부(registry 순서)."""
+
+    config = registry.load_targets_config() if config is None else config
+    found: list[OpsConsoleApp] = []
+    for target, spec in config["targets"].items():
+        block = spec.get("ops_console")
+        if not block:
+            continue
+        found.append(
+            OpsConsoleApp(
+                target=target,
+                app=str(block["app"]),
+                api_service=block.get("api_service"),
+                admin_origin_env=str(block["admin_origin_env"]),
+                database=str(block["database"]),
+                runtime_roles=tuple(block["runtime_roles"]),
+            )
+        )
+    names = [item.app for item in found]
+    if len(names) != len(set(names)):
+        raise registry.TargetsConfigError(f"ops_console.app must be unique (found {sorted(names)})")
+    return found
+
+
+def app_host(item: OpsConsoleApp, config: Mapping[str, Any]) -> str:
+    hosts = registry.target_hosts(item.target, config)
+    if len(hosts) != 1:
+        raise registry.TargetsConfigError(f"targets.{item.target}: an ops console app must run on exactly one host")
+    return next(iter(hosts))
+
+
+def apps_on_host(host: str, config: Mapping[str, Any] | None = None) -> list[OpsConsoleApp]:
+    config = registry.load_targets_config() if config is None else config
+    return [item for item in apps(config) if app_host(item, config) == host]
+
+
+def derived_environment(item: OpsConsoleApp, config: Mapping[str, Any]) -> dict[str, str]:
+    """앱 API compose environment에 들어갈 값(compose 보간 문자열 그대로)."""
+
+    prometheus = registry.consumer_origin(PROMETHEUS_TARGET, app_host(item, config), config)
+    if prometheus is None:
+        raise registry.TargetsConfigError(
+            f"targets.{PROMETHEUS_TARGET}.consumer_origin must resolve to one address for ops console apps"
+        )
+    return {
+        ENV_APP: item.app,
+        ENV_ALLOWED_ORIGINS: f"${{{item.admin_origin_env}:-}}",
+        # R2 소비자 env 꼴(`${VAR:-<R1 기본값>}`) — root `.env`로 재정의할 수 있고 `targets validate`가 그 값을 대조한다.
+        ENV_PROMETHEUS_URL: f"${{{ENV_PROMETHEUS_URL}:-{prometheus}}}",
+        ENV_TELEGRAM_BOT_TOKEN: f"${{{ENV_TELEGRAM_BOT_TOKEN}:-}}",
+        ENV_TELEGRAM_CHAT_ID: f"${{{ENV_TELEGRAM_CHAT_ID}:-}}",
+    }
+
+
+def query_gateway_allowed_sources(config: Mapping[str, Any]) -> list[str]:
+    """질의 gateway의 출발지 허용 목록 — loopback, 그리고 Prometheus 호스트가 아닌 앱 호스트의 addr(`hosts:` 순서)."""
+
+    home = registry.target_hosts(PROMETHEUS_TARGET, config)
+    remote = {app_host(item, config) for item in apps(config)} - set(home)
+    hosts = config["hosts"]
+    return ["127.0.0.1", *(str(hosts[name]["addr"]) for name in hosts if name in remote)]
+
+
+_REFERENCE: Final = re.compile(r"\$\{([A-Z_][A-Z0-9_]*):-(.*)\}")
+
+
+def source_variables(item: OpsConsoleApp, config: Mapping[str, Any]) -> list[str]:
+    """derived env가 참조하는 root `.env` 변수 이름들(렌더할 때 읽을 것)."""
+
+    names: list[str] = []
+    for value in derived_environment(item, config).values():
+        match = _REFERENCE.fullmatch(value)
+        if match and match.group(1) not in names:
+            names.append(match.group(1))
+    return names
+
+
+def render_dotenv(item: OpsConsoleApp, config: Mapping[str, Any], root_env: Mapping[str, str]) -> list[str]:
+    """외부 project(또는 Manager compose 밖의 호스트 compose)에 붙일 `KEY=value` 줄.
+
+    compose 보간(`${VAR:-기본값}`)을 root `.env`(`root_env`)로 compose와 같은 규칙(비었으면 기본값)으로 푼다. 비밀
+    (`SECRET_KEYS`)은 **값을 싣지 않고** 주석 줄로 원천 키와 설정 여부만 가리킨다 — 화면·로그·셸 기록에 토큰이 남지 않는다.
+    운영자는 그 키를 root `.env`에서 직접 옮긴다.
+    """
+
+    lines: list[str] = []
+    for key, value in derived_environment(item, config).items():
+        match = _REFERENCE.fullmatch(value)
+        source, fallback = (match.group(1), match.group(2)) if match else (None, value)
+        if key in SECRET_KEYS:
+            state = "set" if source and root_env.get(source, "").strip() else "EMPTY"
+            lines.append(f"# {key}=<root .env {source}: {state} — 값은 출력하지 않는다>")
+            continue
+        resolved = (root_env.get(source, "") if source else "") or fallback
+        lines.append(f"{key}={resolved}")
+    return lines
+
+
+def telegram_migration_warnings(read: Any) -> list[str]:
+    """`read(name) -> str`(root `.env` 값)로 이전 누락을 찾는다. 값은 싣지 않고 키 이름만 말한다."""
+
+    warnings: list[str] = []
+    for old, new in TELEGRAM_MIGRATION:
+        if str(read(old) or "").strip() and not str(read(new) or "").strip():
+            warnings.append(
+                f"warning: root .env has {old} but {new} is empty — ops alerts (apps + plane watchdog) are off "
+                "until it is set (ADR-73, docs/ops-console-prerequisites.md §5.1)"
+            )
+    return warnings

@@ -88,8 +88,8 @@ class Probes:
 
 @pytest.fixture
 def telegram_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PINVI_TELEGRAM_BOT_TOKEN_DEFAULT", "123:TOKEN")
-    monkeypatch.setenv("KTDM_ALERT_TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setenv("KT_OPS_TELEGRAM_BOT_TOKEN", "123:TOKEN")
+    monkeypatch.setenv("KT_OPS_TELEGRAM_CHAT_ID", "42")
 
 
 def _watchdog(config, probes: Probes, tmp_path: Path, sent: list[str] | None = None) -> wd.PlaneWatchdog:

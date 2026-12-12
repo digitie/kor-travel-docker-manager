@@ -2,13 +2,19 @@
 
 - [ ] common 운영 콘솔(common PR #112, `docs/architecture/ops-console.md`·ADR-022·023)의 Manager 소유 외부 선행 — 요약
   [platform-topology.md](platform-topology.md) §11. 앱 단계: Map·PinVi P1(진행 중, common P0 먼저), geo·transport·weather P2(나중, 다른 에이전트).
-  - [ ] n150 node-exporter 추가 + Prometheus scrape(지금 odroid만).
-  - [ ] odroid 앱(geo·weather·transport) → n150 Prometheus 질의 경로(고정 PromQL만), `ports.md` 정본.
-  - [ ] 앱 DB마다 `ops_monitor` 스키마·모니터 역할 소유 `SECURITY DEFINER` 함수(`search_path = pg_catalog, pg_temp`, `datname = current_database()`,
-    `pg_stat_statements`는 `dbid` 거름, `pg_blocking_pids`에서 다른 DB pid 제거), 앱 runtime 역할은 EXECUTE만, 앱 역할은 모니터 역할 구성원 아님,
-    앱 역할 `ops_monitor` CREATE 없음. 브리지 leader 세션용 pooler 우회 DSN.
-  - [ ] 공용 Telegram 운영 bot·그룹 하나 — token·chat id 비밀을 다섯 앱 모두에 주입.
-  - [ ] 앱 관리자 origin(WS `Origin` 허용 목록)·공개 API origin·앞단 proxy WS upgrade/idle ≥ 60초를 registry 파생 설정으로.
+  - [x] 저장소 구현(2026-12-12, ADR-73 — [ops-console-prerequisites.md](ops-console-prerequisites.md)): n150 node_exporter(정본
+    `deploy/host-monitoring/compose-mon.yml`, `node` `host: all`, scrape 파생) · 읽기 전용 Prometheus 질의 gateway `12107`(odroid 앱 경로) ·
+    `ktdctl ops-monitor provision|verify`(`kt_ops_monitor`·`ops_monitor` v1, PG18 실컨테이너 시험) · `KT_OPS_TELEGRAM_*` 정본 두 키(다섯 앱 API +
+    수집 경보) · registry `ops_console` → 앱 API env `KT_OPS_*`·`ktdctl ops-console env`. 브리지 leader 세션: 공용 instance에 pooler가 없어 앱 DSN이
+    곧 직접 연결이다(별도 DSN 불필요).
+  - [ ] 운영 적용(Codex) — 그 문서 §5: 두 호스트 `.env`에 `KT_OPS_TELEGRAM_*` → 설치 → n150 node_exporter → n150 `prometheus`·gateway 재생성 →
+    두 호스트 `ops-monitor provision`·`verify` → 확인(§5.2).
+  - [ ] 소유자(OPNsense): 다섯 앱 API backend `timeout tunnel` ≥ 60초 확인(§4.2) — 앱 WS 채택 전.
+  - [ ] **우선(보안, 적대 리뷰 #691)**: n150 Prometheus `12102`의 LAN 노출과 `--web.enable-lifecycle`(인증 없는 `/-/quit`·`/-/reload`)을 닫는다 —
+    `12102`를 `127.0.0.1`로 묶고 lifecycle을 뺀다. 그 전에 `12102`를 LAN으로 부르는 쪽(공개 host `KTDM_PROD_URL_PROMETHEUS`의 HAProxy backend,
+    운영자 PC)을 확인해 질의 gateway(`12107`) 또는 SSH 터널로 옮긴다. Grafana·수집 경보·Prometheus 자기 수집은 이미 loopback이다.
+  - [ ] 후속: odroid compose-mon.yml 정본 수렴(T-OPS-01b), node_exporter `0.0.0.0:12106` 노출 축소 여부(odroid 방화벽 exporter 집합과 함께),
+    앱 채택 뒤 Prometheus `--query.timeout`·`--query.max-samples` 실측 조정, geo·weather·transport 콘솔 채택 때 `ktdctl ops-console env` 줄 반영(앱 P2).
 
 ## 2026-12-12 — n150 공용 Dagster storage·공용 PG·좀비(M2, #686)
 
