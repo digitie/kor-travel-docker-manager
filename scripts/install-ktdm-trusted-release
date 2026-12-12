@@ -14,7 +14,10 @@
 # 롤백은 옛 sha를 다시 설치하는 것이다. 손으로 symlink를 넘기지 않는다 — 옛 release의 `.env`
 # 사본에는 옛 비밀·관리자 해시가 들어 있다.
 #
-# usage: install-ktdm-trusted-release --expected-source-revision SHA [--wheelhouse DIR] [--cli-only] [SOURCE_CLONE]
+# usage: install-ktdm-trusted-release --expected-source-revision SHA --wheelhouse DIR [--cli-only] [SOURCE_CLONE]
+#   --wheelhouse(또는 env KTDM_TRUSTED_RELEASE_WHEELHOUSE)는 필수다 — 기본값이 없다. wheelhouse는 release마다 발행하는
+#   root 소유 디렉터리(예: /var/lib/kor-travel-docker-manager/manager627-offline-<sha12>-<host>/wheelhouse)이고, 그 commit의
+#   backend/constraints.txt가 고정한 pip wheel을 가져야 한다(docs/prod-deployment.md §3·§3.1).
 #   SOURCE_CLONE은 root 소유 clone이다(기본값은 현재 디렉터리). --restart-backend·--allow-live는
 #   받되 무시한다(기본 모드는 백엔드를 재기동한다).
 #   --cli-only는 이미 중지된 Manager의 CLI만 갱신하며 서비스 파일/시작 상태를 바꾸지 않는다.
@@ -28,7 +31,9 @@ STATE_ROOT=/var/lib/kor-travel-docker-manager
 REQUEST_ROOT=/var/lib/kor-travel-docker-manager-requests
 LOCK_DIR=/run/lock/kor-travel-docker-manager
 LOCK="${LOCK_DIR}/global-mutation.lock"
-WHEELHOUSE="${KTDM_TRUSTED_RELEASE_WHEELHOUSE:-/var/lib/kor-travel-docker-manager/wheelhouse}"
+# 기본 wheelhouse는 두지 않는다. 옛 기본 `/var/lib/kor-travel-docker-manager/wheelhouse`는 n150에서 2026-07-31에 멈춘 사본이라
+# constraints의 pip를 갖지 않고(bc569771 설치가 거기서 멈췄다) odroid에는 아예 없다 — 조용히 낡은 입력을 고르게 하지 않는다.
+WHEELHOUSE="${KTDM_TRUSTED_RELEASE_WHEELHOUSE:-}"
 SHA=""
 SRC=""
 CLI_ONLY=false
@@ -47,6 +52,7 @@ while [[ "$#" -gt 0 ]]; do
   shift
 done
 [[ "${SHA}" =~ ^[0-9a-f]{40}$ ]] || die "--expected-source-revision must be a full 40-hex revision"
+[[ -n "${WHEELHOUSE}" ]] || die "--wheelhouse DIR is required (the release's offline wheelhouse; docs/prod-deployment.md §3)"
 [[ "$(id -u)" == "0" ]] || die "trusted release install must run as root"
 SRC="$(cd -- "${SRC:-${PWD}}" 2>/dev/null && pwd -P)" || die "source clone is missing"
 # 아래는 cwd에 의존하지 않는다 — root python이 운영자 디렉터리의 모듈을 import하지 않게 한다.
@@ -190,6 +196,10 @@ PY
 
 if [[ "$(cat "${REL}/.ktdm-source-revision" 2>/dev/null)" != "${SHA}" ]]; then
   [[ "${PREV}" != "${NAME}" ]] || die "the active release has no revision marker: ${REL}"
+  # 이 commit의 constraints가 고정한 pip wheel이 wheelhouse에 없으면 venv bootstrap이 중간에 죽는다 — 무엇을 지우기 전에 말한다.
+  PIP_PIN="$(git_src show "${SHA}:backend/constraints.txt" | sed -n -E 's/^pip==([0-9][0-9A-Za-z.]*)[[:space:]]*$//p')"
+  [[ -n "${PIP_PIN}" ]] || die "backend/constraints.txt at ${SHA} does not pin pip"
+  compgen -G "${WHEELHOUSE}/pip-${PIP_PIN}-*.whl" > /dev/null     || die "offline wheelhouse has no pip ${PIP_PIN} wheel (pinned by backend/constraints.txt): ${WHEELHOUSE} — pass the release's wheelhouse with --wheelhouse"
   rm -rf -- "${REL}"
   install -d -o root -g root -m 0755 "${REL}"
   # >>> extract
@@ -418,6 +428,6 @@ echo "ktdm-backend did not become healthy on ${SHA} (systemctl status ktdm-backe
 # 없거나 `KTDM_HOST`를 모르는 옛 release를 거부한다. 그래서 source clone을 PREV로 먼저 옮기라고 안내한다(n150·odroid의
 # `~/install-mgr.sh <sha>` 래퍼가 그 순서다).
 echo "roll back by reinstalling the previous release with its own installer:" >&2
-echo "  git -C ${SRC} checkout --detach ${PREV#ktdm-release-} && sudo ${SRC}/scripts/install-ktdm-trusted-release --expected-source-revision ${PREV#ktdm-release-} ${SRC}" >&2
+echo "  git -C ${SRC} checkout --detach ${PREV#ktdm-release-} && sudo ${SRC}/scripts/install-ktdm-trusted-release --expected-source-revision ${PREV#ktdm-release-} --wheelhouse ${WHEELHOUSE} ${SRC}" >&2
 echo "  (host wrapper: ~/install-mgr.sh ${PREV#ktdm-release-})" >&2
 exit 1
