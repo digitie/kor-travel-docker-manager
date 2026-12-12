@@ -1,8 +1,8 @@
 ## 2026-12-12 — n150 Prometheus loopback 전용·lifecycle API 제거(ADR-73 후속, 보안 우선)
 
 - 읽기 전용 실측: `12102`는 `*:12102`로 LAN에 열려 있었고 수립된 연결은 loopback(Grafana 등)뿐이었다. 공개 host
-  `prometheus.digitie.mywire.org`(OPNsense HAProxy → n150 `12102`)는 **인증 없이 인터넷에서** `/api/v1/status/buildinfo` 200,
-  `GET /-/quit` 405(lifecycle 켜짐 — POST 한 번이면 Prometheus가 내려간다)였다.
+  `prometheus.digitie.mywire.org`(OPNsense HAProxy → n150 `12102`)는 **인증 없이 인터넷에서** `/api/v1/status/buildinfo` 200이었고,
+  command에 `--web.enable-lifecycle`이 있었다(POST `/-/quit` 한 번이면 Prometheus가 내려간다; GET 405는 lifecycle 여부와 무관한 응답이라 증거가 아니다).
 - compose `prometheus`: `--web.listen-address=127.0.0.1:${PROMETHEUS_PORT}`, `--web.enable-lifecycle` 제거, `ports:`도 `127.0.0.1:`(host
   network라 문서일 뿐). Grafana·수집 경보·자기 수집·질의 gateway(`12107`)는 원래 loopback이다. 설정·규칙 변경은 원래 정본인
   `up -d --no-deps --force-recreate prometheus`(reload는 release symlink 때문에 옛 경로를 다시 읽었다 — `weather-alerting.md` §3).

@@ -310,8 +310,8 @@ containers:
     expected_ports:
       - "12103:12103"
   # 호스트 메트릭(swap·메모리·디스크 여유·시계 — ADR-58 핵심 위험). Manager compose 밖의 호스트 측 stack이다(`node` target).
-  # 앱 운영 콘솔이 호스트 지표를 읽는 읽기 전용 Prometheus 질의 gateway(ADR-73). Prometheus 자체(`12102`)는 UI·lifecycle·전체
-  # API를 가진다 — 앱(특히 odroid의 geo·weather·transport)에는 고정 PromQL을 보낼 두 경로만 연다.
+  # 앱 운영 콘솔이 호스트 지표를 읽는 읽기 전용 Prometheus 질의 gateway(ADR-73). Prometheus 자체(`12102`)는 UI·전체 API를 가진
+  # loopback 전용이다(ADR-73 후속) — 앱(특히 odroid의 geo·weather·transport)에는 고정 PromQL을 보낼 두 경로만 연다.
   kor-travel-prometheus-query-gateway:
     name: kor-travel-prometheus-query-gateway
     compose_service: kor-travel-prometheus-query-gateway

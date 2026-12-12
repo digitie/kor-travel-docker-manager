@@ -126,12 +126,18 @@ def test_prometheus_listens_on_loopback_only_without_the_lifecycle_api() -> None
 
     host network라 `ports:`는 문서일 뿐이고 실제 경계는 `--web.listen-address`다 — 둘 다 loopback이어야 한다.
     """
-    service = _compose_prometheus()["services"]["prometheus"]
-    command = [str(arg) for arg in service["command"]]
-    assert not any(arg.startswith("--web.enable-lifecycle") for arg in command), command
-    assert not any(arg.startswith("--web.enable-admin-api") for arg in command), command
-    listen = [arg for arg in command if arg.startswith("--web.listen-address=")]
-    assert listen == ["--web.listen-address=127.0.0.1:${PROMETHEUS_PORT:-12102}"], listen
+    services = _compose_prometheus()["services"]
+    # 이름이 아니라 이미지로 고른다 — 다른 이름의 Prometheus(옛 weather Prometheus처럼)가 다시 붙어도 같은 경계를 지킨다.
+    prometheuses = {name: spec for name, spec in services.items() if "prom/prometheus" in str(spec.get("image", ""))}
+    assert "prometheus" in prometheuses, sorted(prometheuses)
+    for name, service in prometheuses.items():
+        command = [str(arg) for arg in service.get("command") or []]
+        assert not any(arg.startswith("--web.enable-lifecycle") for arg in command), (name, command)
+        assert not any(arg.startswith("--web.enable-admin-api") for arg in command), (name, command)
+        listen = [arg for arg in command if arg.startswith("--web.listen-address=")]
+        assert len(listen) == 1 and listen[0].startswith("--web.listen-address=127.0.0.1:"), (name, listen)
+        assert all(str(port).startswith("127.0.0.1:") for port in service.get("ports") or []), (name, service.get("ports"))
+    service = prometheuses["prometheus"]
     assert [str(port) for port in service["ports"]] == ["127.0.0.1:${PROMETHEUS_PORT:-12102}:${PROMETHEUS_PORT:-12102}"]
 
 

@@ -1420,7 +1420,7 @@ common ADR-022·023). 설계 §7.1·§8·§12·§13 P3·§13.1 11·12가 Manager
 - (open) n150·odroid 배포(Codex) — `docs/ops-console-prerequisites.md` §5.
 - (done 2026-12-12 저장소, 적용은 n150 재생성) `12102`를 `127.0.0.1`로 묶고 `--web.enable-lifecycle`을 뺐다. 실측(읽기 전용): `12102`의
   수립된 연결은 loopback뿐이었고, 공개 host `prometheus.digitie.mywire.org`(OPNsense HAProxy → `192.168.1.14:12102`)가 **인증 없이
-  인터넷에서** `/api/v1/*`·`/-/quit`(GET 405 = lifecycle 켜짐)에 닿았다. LAN 질의는 gateway `12107`, 사람은 Grafana·SSH 터널. 설정 변경은
+  인터넷에서** `/api/v1/*`에 닿았고 command에 `--web.enable-lifecycle`이 있었다(= POST `/-/quit`·`/-/reload`가 열려 있었다). LAN 질의는 gateway `12107`, 사람은 Grafana·SSH 터널. 설정 변경은
   `--force-recreate`(reload는 release symlink 때문에 원래도 옛 경로를 읽었다). registry `prometheus`는 HTTP connection·`prod_url_env`를
   버리고 `metrics_port`를 정본으로 한다(다른 호스트 Manager의 원격 관측이 `unreachable`을 띄우지 않게). **잃는 것**: 공개 Prometheus UI
   링크(대시보드 카드의 공개 URL)와 odroid 대시보드의 n150 Prometheus 원격 HTTP 관측(`remote`로 보인다).
