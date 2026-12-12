@@ -1,3 +1,7 @@
+## 2026-12-13 — WSL 빌드 backend wheel을 Manager 신뢰 설치기에 전달
+
+- 운영 호스트에서 Manager backend를 빌드하지 않는 설치 경로를 추가했다. 오프라인 의존성 wheelhouse와 함께 WSL에서 만든 backend wheel을 받으며, root 소유 경로·SHA-256·release archive 대비 설치 소스를 검사한다. 기존 설치 경로도 검증했다.
+
 ## 2026-12-12 — 운영 콘솔 실시간 채널 ticket 서명 비밀(ADR-73 보강)
 
 - common ADR-022의 `kt1.` ticket은 발급자(관리자 세션 쪽 BFF/API)와 검증자(WS API)가 같은 32바이트+ 비밀을 가져야 하는데 Manager가 주입하지
