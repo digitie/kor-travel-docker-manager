@@ -46,7 +46,8 @@ def _env_example() -> dict[str, str]:
 def test_the_registry_with_ops_console_blocks_loads() -> None:
     config = _registry()
     registry._validate_targets_config(config, label="test")
-    assert {item.app for item in ops_console.apps(config)} == {"map", "pinvi", "geo", "weather", "transport"}
+    assert {item.app for item in ops_console.apps(config)} == {
+        "map", "pinvi", "geo", "weather", "transport", "concierge"}
 
 
 def test_every_app_api_carries_exactly_the_derived_ops_env() -> None:
@@ -147,6 +148,10 @@ def test_db_names_and_roles_match_the_app_db_init() -> None:
                                                    "KOR_TRAVEL_TRANSPORT_SHARED_APP_DB")
     assert by_app["transport"].runtime_roles == (
         default("kor-travel-shared-db-init-transport", "KOR_TRAVEL_TRANSPORT_SHARED_APP_USER"),)
+    assert by_app["concierge"].database == default("kor-travel-shared-db-init-concierge",
+                                                   "KOR_TRAVEL_CONCIERGE_SHARED_DB")
+    assert by_app["concierge"].runtime_roles == (
+        default("kor-travel-shared-db-init-concierge", "KOR_TRAVEL_CONCIERGE_SHARED_APP_USER"),)
     assert by_app["map"].database == example["KOR_TRAVEL_MAP_POSTGRES_DB"]
     dsn_user = re.match(r"postgresql\+asyncpg://([^:]+):", example["KOR_TRAVEL_MAP_PG_DSN"]).group(1)
     assert by_app["map"].runtime_roles == (dsn_user,)

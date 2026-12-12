@@ -73,7 +73,8 @@ node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpo
 | 함수(아래) | `kt_ops_monitor` | `SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`, 객체 스키마 한정, PUBLIC EXECUTE 없음, 앱 runtime 역할 EXECUTE만 |
 
 앱별 DB·runtime 역할은 registry `ops_console`이 정본이다: map `kor_travel_map`/`ktm_feature_service`, pinvi `pinvi`/`pinvi_application_runtime`, geo
-`kor_travel_geo`/`kor_travel_geo_app`, weather `kor_travel_weather`/`kor_travel_weather_app`, transport `kor_travel_transport`/`kor_travel_transport_app`
+`kor_travel_geo`/`kor_travel_geo_app`, weather `kor_travel_weather`/`kor_travel_weather_app`, transport `kor_travel_transport`/`kor_travel_transport_app`,
+concierge `kor_travel_concierge`/`kor_travel_concierge_app`(역할 하나 = DB 소유자 = runtime — EXECUTE를 받는다; db-init 기본값이며 운영 DSN 사용자와의 일치는 배포 전 실측으로 확인)
 (앱 db-init·Map `.env.example`과 시험으로 결박 — 이 줄도 registry와 시험으로 결박). runtime 역할은 **운영 앱 API가 실제로 붙는 DSN 사용자**다
 (2026-12-12 n150 map·pinvi, odroid geo·weather·transport API 컨테이너 env에서 실측해 일치 확인). PinVi만 예외적으로 compose
 db-init·`.env.example`의 기본값(`pinvi_app`)이 개발 placeholder이고 운영값은 root `.env`의 `PINVI_APP_DB_USER`
@@ -150,6 +151,7 @@ sudo ktdctl ops-monitor verify [--target map] [--json]
 | geo | Manager compose `kor-travel-geo-api` — **오늘 odroid는 호스트 compose**(`/opt/kor-travel-odroid/compose.yml`)라 `ktdctl ops-console env geo` 줄을 붙인다 | `KTDM_PROD_URL_GEO` |
 | weather | Manager compose `kor-travel-weather-api` — 위와 같다 | `KTDM_PROD_URL_WEATHER` |
 | transport | 형제 저장소 배포 env — `ktdctl ops-console env transport` | `KTDM_PROD_URL_TRANSPORT`(관찰 컨테이너 공개 링크) |
+| concierge | Manager compose `kor-travel-concierge-api`(2026-12-12 P1 추가). UI(`kor-travel-concierge-ui`)도 ticket 발급에 같은 `KT_OPS_LIVE_ALLOWED_ORIGINS`·`KTC_OPS_LIVE_TICKET_SECRET`(root `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`)과 `KTC_OPS_LIVE_URL`을 받는다 — 세션이 BFF에 있어 BFF가 발급한다 | `KTDM_PROD_URL_CONCIERGE` |
 
 `ktdctl ops-console env <target> [--format json]`은 그 호스트 root `.env`로 compose와 같은 규칙(비었으면 기본값)으로 값을 풀어 `KEY=value`
 줄을 낸다. **bot token은 값을 내지 않고** `# KT_OPS_TELEGRAM_BOT_TOKEN=<root .env KT_OPS_TELEGRAM_BOT_TOKEN: set — …>`처럼 설정 여부만 보인다
