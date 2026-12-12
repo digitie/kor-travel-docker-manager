@@ -61,7 +61,7 @@ def _no_real_telegram_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
     `main` import가 root `.env`를 `os.environ`에 올린다 — 운영 체크아웃 옆에서 pytest를 돌리면 PinVi 봇 토큰과
     받는 chat이 실려 시험의 위험 경보가 실제로 발송될 수 있다. 발송을 시험하는 곳은 값을 직접 넣는다.
     """
-    for name in ("PINVI_TELEGRAM_BOT_TOKEN_DEFAULT", "KTDM_ALERT_TELEGRAM_CHAT_ID"):
+    for name in ("KT_OPS_TELEGRAM_BOT_TOKEN", "KT_OPS_TELEGRAM_CHAT_ID"):
         monkeypatch.delenv(name, raising=False)
 
 

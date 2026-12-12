@@ -565,8 +565,10 @@ def test_third_virtual_host_derives_without_code_changes(config, monkeypatch):
     for name in moved_containers:
         new = str(after["mars"]["connections"][name])
         assert "://" not in new or "://127.0.0.1:" in new, (name, new)
-    # mars의 all = 모든 호스트에 있는 infra + 옮긴 target.
-    everywhere = {t for t, spec in config["targets"].items() if spec.get("host") == "all" and not spec.get("include")}
+    # mars의 all = 모든 호스트에 있는 infra + 옮긴 target. 외부 project(호스트 측 node_exporter stack `node` — ADR-73부터
+    # `host: all`)는 Manager compose의 `all`에 들지 않는다.
+    everywhere = {t for t, spec in config["targets"].items()
+                  if spec.get("host") == "all" and not spec.get("include") and not spec.get("external_project")}
     assert set(after["mars"]["all"]) == {*everywhere, moved}
 
 

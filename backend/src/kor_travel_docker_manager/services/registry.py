@@ -909,6 +909,10 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
         _validate_external_project(spec, target_id=target_id, label=label)
         _validate_dagster_field(spec, target_id=target_id, label=label)
         _validate_consumer_origin_field(spec, target_id=target_id, label=label)
+        # 공용 운영 콘솔 블록(ADR-73). 모듈이 registry를 import하므로 여기서 늦게 부른다.
+        from kor_travel_docker_manager.services.ops_console import validate_ops_console_field
+
+        validate_ops_console_field(config, target_id, label=label)
 
         aliases = _require_list_field(spec, "aliases", target_id=target_id, label=label)
         for alias in [target_id, *aliases]:
@@ -1127,6 +1131,8 @@ _ALLOWED_TARGET_FIELDS: Final = frozenset(
         "host",
         "include",
         "init_steps",
+        # 공용 운영 콘솔(ADR-73) — `services/ops_console.py`가 내용을 검사한다.
+        "ops_console",
         "port_band",
         "runtime_services",
         "services",

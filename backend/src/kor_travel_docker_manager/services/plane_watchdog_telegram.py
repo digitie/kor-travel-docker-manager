@@ -13,7 +13,7 @@
   `retry_after`) 그동안 보내지 않는다. 한 평가에 ``_MAX_POSTS_PER_ROUND``통까지만 보낸다(평가 루프를 오래 붙잡지 않는다).
 - 메시지: 호스트·규칙·대상(location)·제목(값)·대시보드 링크. 일반 텍스트(parse_mode 없음).
 
-비밀: 토큰은 Manager root `.env`의 변수(기본 PinVi 시스템 봇 `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`)에서 **읽기만** 한다 — 파일·화면·
+비밀: 토큰은 Manager root `.env`의 변수(기본 공용 운영 bot `KT_OPS_TELEGRAM_BOT_TOKEN`, ADR-73)에서 **읽기만** 한다 — 파일·화면·
 로그·상태 API에 내지 않는다. 토큰이 URL 경로에 들어가므로 예외 문구는 남기지 않고 종류만 남기며, httpx가 INFO로 남기는 요청
 URL은 아래 filter가 가린다. chat id가 비어 있으면 보내지 않는다(소유자가 넣는다).
 

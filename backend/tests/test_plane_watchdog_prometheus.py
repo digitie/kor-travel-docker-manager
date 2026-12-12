@@ -162,8 +162,8 @@ def test_prometheus_restart_does_not_resolve_or_quiet_a_real_outage(config, tmp_
     """재시작 시나리오: 위험 경보 발송 → Prometheus 재시작(첫 평가 전 빈 목록 → `for` 재계산 중 pending, 5~10분)
     → 다시 firing. 그동안 해소도, 해소 통지도, 6시간 억제도 없다. 유예가 끝난 뒤에 풀리면 그때 해소한다."""
 
-    monkeypatch.setenv("PINVI_TELEGRAM_BOT_TOKEN_DEFAULT", "123:TOKEN")
-    monkeypatch.setenv("KTDM_ALERT_TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setenv("KT_OPS_TELEGRAM_BOT_TOKEN", "123:TOKEN")
+    monkeypatch.setenv("KT_OPS_TELEGRAM_CHAT_ID", "42")
     sent: list[str] = []
     probes = FakeProbes()
     probes.now = 1_000_000.0
@@ -220,8 +220,8 @@ def test_combined_restart_keeps_a_long_for_alert_that_is_still_pending(config, t
     보다 길어 유예 창이 끝난 뒤에도 pending이다(outage tolerance를 넘겨 `for` 상태가 되살아나지 않은 경우). 넘긴 경보가 없으면
     그 pending을 몰라보고 해소로 읽어 거짓 "[해소]"와 6시간 억제를 보냈다."""
 
-    monkeypatch.setenv("PINVI_TELEGRAM_BOT_TOKEN_DEFAULT", "123:TOKEN")
-    monkeypatch.setenv("KTDM_ALERT_TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setenv("KT_OPS_TELEGRAM_BOT_TOKEN", "123:TOKEN")
+    monkeypatch.setenv("KT_OPS_TELEGRAM_CHAT_ID", "42")
     sent: list[str] = []
     probes = FakeProbes()
     probes.now = 1_000_000.0
@@ -386,8 +386,8 @@ def test_read_failures_keep_alerts_and_escalate_after_the_limit(config):
 def test_watchdog_restart_does_not_falsely_resolve_unreachable(config, tmp_path, monkeypatch):
     """Telegram이 안다고 기록한(상태 파일) `prometheus_unreachable`은 Manager 재시작 뒤 첫 실패(1회 < 한도)로 해소되지 않는다."""
 
-    monkeypatch.setenv("PINVI_TELEGRAM_BOT_TOKEN_DEFAULT", "123:TOKEN")
-    monkeypatch.setenv("KTDM_ALERT_TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setenv("KT_OPS_TELEGRAM_BOT_TOKEN", "123:TOKEN")
+    monkeypatch.setenv("KT_OPS_TELEGRAM_CHAT_ID", "42")
     sent: list[str] = []
     state = tmp_path / "telegram.json"
 

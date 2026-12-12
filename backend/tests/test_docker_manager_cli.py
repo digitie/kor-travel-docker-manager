@@ -60,6 +60,7 @@ def test_registry_resolves_application_targets_to_shared_services():
         "grafana",
         "cadvisor",
         "prometheus",
+        "kor-travel-prometheus-query-gateway",
         "kor-travel-shared-postgres",
         "kor-travel-shared-db-init-geo",
         "kor-travel-geo-api",
@@ -87,6 +88,7 @@ def test_registry_resolves_application_targets_to_shared_services():
         "grafana",
         "cadvisor",
         "prometheus",
+        "kor-travel-prometheus-query-gateway",
         "kor-travel-geo-api",
         "kor-travel-geo-ui",
         "kor-travel-geo-dagster-code-server",
@@ -159,13 +161,15 @@ def test_short_aliases_resolve_dependency_order():
         "grafana",
         "cadvisor",
         "prometheus",
+        "kor-travel-prometheus-query-gateway",
         "kor-travel-shared-postgres",
         "kor-travel-shared-db-init-geo",
         "kor-travel-geo-api",
         "kor-travel-geo-ui",
         "kor-travel-geo-dagster-code-server",
     ]
-    assert services_for_target("prom")[-3:] == ["grafana", "cadvisor", "prometheus"]
+    assert services_for_target("prom")[-4:] == [
+        "grafana", "cadvisor", "prometheus", "kor-travel-prometheus-query-gateway"]
 
 
 def test_env_redaction_masks_sensitive_values():
@@ -354,6 +358,7 @@ def test_compose_ensure_build_command(
         "grafana",
         "cadvisor",
         "prometheus",
+        "kor-travel-prometheus-query-gateway",
         "kor-travel-shared-postgres",
         "kor-travel-shared-db-init-concierge",
         "kor-travel-concierge-api",
