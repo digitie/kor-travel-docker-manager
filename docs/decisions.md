@@ -1413,12 +1413,17 @@ common ADR-022·023). 설계 §7.1·§8·§12·§13 P3·§13.1 11·12가 Manager
 - `ops_monitor`·`ops_monitor_ext`는 앱 DB 안의 Manager 소유 객체다 — 앱 자체 백업을 비-superuser로 복원하면 두 스키마는 실패한다. 복원
   절차는 두 스키마를 빼고 복원한 뒤 `ktdctl ops-monitor provision`을 다시 돌린다(`docs/ops-console-prerequisites.md` §3.5).
 - n150 Prometheus `12102`의 LAN 노출·lifecycle API는 그대로다(이 결정은 새 표면을 좁게 만들 뿐 기존 표면을 닫지 않는다 — 후속).
+  → 2026-12-12 후속에서 닫았다(아래 후속 둘째 줄).
 - odroid의 geo·weather·transport는 Manager compose 밖에서 돈다 — env는 렌더한 줄을 호스트 compose·형제 배포 env에 붙이는 손 단계다.
 
 ### 후속
 
 - (open) n150·odroid 배포(Codex) — `docs/ops-console-prerequisites.md` §5.
-- (open, **우선** — 적대 리뷰 #691) `12102`를 loopback으로 좁히고 `--web.enable-lifecycle`을 뺀다(공개 host `KTDM_PROD_URL_PROMETHEUS`의 backend·
-  운영자 PC가 무엇을 쓰는지 확인 뒤). gateway가 생겼으니 LAN 질의는 `12107`로 옮길 수 있다.
+- (done 2026-12-12 저장소, 적용은 n150 재생성) `12102`를 `127.0.0.1`로 묶고 `--web.enable-lifecycle`을 뺐다. 실측(읽기 전용): `12102`의
+  수립된 연결은 loopback뿐이었고, 공개 host `prometheus.digitie.mywire.org`(OPNsense HAProxy → `192.168.1.14:12102`)가 **인증 없이
+  인터넷에서** `/api/v1/*`에 닿았고 command에 `--web.enable-lifecycle`이 있었다(= POST `/-/quit`·`/-/reload`가 열려 있었다). LAN 질의는 gateway `12107`, 사람은 Grafana·SSH 터널. 설정 변경은
+  `--force-recreate`(reload는 release symlink 때문에 원래도 옛 경로를 읽었다). registry `prometheus`는 HTTP connection·`prod_url_env`를
+  버리고 `metrics_port`를 정본으로 한다(다른 호스트 Manager의 원격 관측이 `unreachable`을 띄우지 않게). **잃는 것**: 공개 Prometheus UI
+  링크(대시보드 카드의 공개 URL)와 odroid 대시보드의 n150 Prometheus 원격 HTTP 관측(`remote`로 보인다).
 - (open) node_exporter `0.0.0.0:12106` 노출(의도한 절충 — 한 정본 파일·odroid 수집) 축소, Prometheus `--query.timeout`·`--query.max-samples` 실측 조정.
 - (open) odroid 호스트 compose-mon.yml을 정본으로 수렴(T-OPS-01b — cAdvisor 회수와 같은 창).

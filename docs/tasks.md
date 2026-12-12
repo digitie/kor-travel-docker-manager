@@ -19,7 +19,11 @@
   - [ ] 운영 적용(Codex) — 그 문서 §5: 두 호스트 `.env`에 `KT_OPS_TELEGRAM_*` → 설치 → n150 node_exporter → n150 `prometheus`·gateway 재생성 →
     두 호스트 `ops-monitor provision`·`verify` → 확인(§5.2).
   - [ ] 소유자(OPNsense): 다섯 앱 API backend `timeout tunnel` ≥ 60초 확인(§4.2) — 앱 WS 채택 전.
-  - [ ] **우선(보안, 적대 리뷰 #691)**: n150 Prometheus `12102`의 LAN 노출과 `--web.enable-lifecycle`(인증 없는 `/-/quit`·`/-/reload`)을 닫는다 —
+  - [x] **우선(보안, 적대 리뷰 #691)** 저장소(2026-12-12): `12102` loopback·lifecycle 제거·registry `metrics_port`·공개 host 제거
+    ([ADR-73 후속](decisions.md)). 실측: 공개 host가 인증 없이 인터넷에서 닿았고 lifecycle이 켜져 있었다.
+  - [ ] 적용: n150 `prometheus` 재생성(Claude) → 소유자 OPNsense HAProxy의 `prometheus.digitie.mywire.org` backend 제거 → n150 root `.env`
+    `KTDM_PROD_URL_PROMETHEUS` 삭제. 아래 원문은 기록이다.
+  - 원문: n150 Prometheus `12102`의 LAN 노출과 `--web.enable-lifecycle`(인증 없는 `/-/quit`·`/-/reload`)을 닫는다 —
     `12102`를 `127.0.0.1`로 묶고 lifecycle을 뺀다. 그 전에 `12102`를 LAN으로 부르는 쪽(공개 host `KTDM_PROD_URL_PROMETHEUS`의 HAProxy backend,
     운영자 PC)을 확인해 질의 gateway(`12107`) 또는 SSH 터널로 옮긴다. Grafana·수집 경보·Prometheus 자기 수집은 이미 loopback이다.
   - [x] 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID` 퇴역(2026-12-12 저장소) — `targets validate` 경고 기간. [ ] 적용: n150 root `.env`에서 그 줄 삭제(Claude,
