@@ -323,10 +323,14 @@ def test_the_ticket_secret_reaches_only_the_declared_services() -> None:
     declared = {s for item in ops_console.apps(config) if item.api_service for s in item.ticket_services}
     holders = {
         name for name, service in services.items()
-        if ops_console.ENV_TICKET_SECRET in str(service.get("environment") or {})
-        or ops_console.ENV_TICKET_SECRET in str(service.get("env_file") or "")
+        if any(ops_console.ENV_TICKET_SECRET in str(value) for value in (service.get("environment") or {}).values())
     }
     assert holders == declared
+    # 같은 repo `.env`(env_file)를 읽는 concierge MCP·code server는 두 이름(정본·옛 concierge 이름)을 빈 값으로 가린다.
+    for name in ("kor-travel-concierge-mcp", "kor-travel-concierge-dagster-code-server"):
+        environment = services[name]["environment"]
+        assert environment["KT_OPS_LIVE_TICKET_SECRET"] == "" and environment["KTC_OPS_LIVE_TICKET_SECRET"] == "", name
+    assert services["kor-travel-concierge-api"]["environment"]["KTC_OPS_LIVE_TICKET_SECRET"] == ""
     # 앱 하나의 키가 다른 앱 서비스로 새지 않는다(앱마다 하나).
     for item in ops_console.apps(config):
         source = ops_console.ticket_secret_source(item)
@@ -406,11 +410,11 @@ def test_a_ticket_secret_reusing_a_neighbour_secret_is_an_error() -> None:
     assert _GOOD not in errors[0]
 
 
-def test_neighbour_secrets_are_the_secret_refs_of_the_issuer_and_verifier() -> None:
-    config, services = _registry(), _compose()["services"]
-    names = ops_console.neighbour_secret_names(_app("map", config), services)
-    assert {"KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET", "KOR_TRAVEL_MAP_UI_SESSION_SECRET",
-            "KT_OPS_TELEGRAM_BOT_TOKEN"} <= set(names)
+def test_neighbour_secrets_are_every_secret_ref_in_the_compose() -> None:
+    services = _compose()["services"]
+    names = ops_console.neighbour_secret_names(services)
+    assert {"KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET", "KOR_TRAVEL_MAP_UI_SESSION_SECRET", "KT_OPS_TELEGRAM_BOT_TOKEN",
+            "KOR_TRAVEL_CONCIERGE_API_KEYS", "PINVI_JWT_SECRET_KEY"} <= set(names)
     assert not any(name.startswith(ops_console.ENV_TICKET_SECRET) for name in names)
     assert "KTDM_PROD_URL_MAP" not in names and "KT_OPS_APP" not in names
 
@@ -468,7 +472,9 @@ def test_concierge_uses_the_canonical_ticket_names_and_the_old_key_is_warned() -
     # activate-concierge의 정확 allowlist가 같은 정본 이름을 본다(별칭 없음).
     assert c6c_deployment._CONCIERGE_UI_OPS_LIVE_TICKET_SECRET_ENV == ops_console.ENV_TICKET_SECRET
     assert c6c_deployment._CONCIERGE_ROOT_OPS_LIVE_TICKET_SECRET_ENV == ops_console.ticket_secret_source(concierge)
-    assert "KTC_OPS_LIVE_TICKET_SECRET" not in (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    # 옛 컨테이너 이름은 빈 값 가림으로만 남는다(값을 싣는 서비스가 없다).
+    for service in _compose()["services"].values():
+        assert (service.get("environment") or {}).get("KTC_OPS_LIVE_TICKET_SECRET", "") == ""
     old = {"KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET": _GOOD}
     warnings = ops_console.telegram_migration_warnings(lambda name: old.get(name, ""))
     assert len(warnings) == 1 and "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE is empty" in warnings[0] and _GOOD not in warnings[0]
@@ -479,7 +485,7 @@ def test_concierge_uses_the_canonical_ticket_names_and_the_old_key_is_warned() -
 def test_concierge_ticket_secret_equal_to_its_admin_proxy_secret_is_an_error() -> None:
     config, services = _registry(), _compose()["services"]
     concierge = _app("concierge", config)
-    neighbours = {"concierge": ops_console.neighbour_secret_names(concierge, services)}
+    neighbours = {"concierge": ops_console.neighbour_secret_names(services)}
     assert "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET" in neighbours["concierge"]
     values = {"KT_OPS_LIVE_TICKET_SECRET_CONCIERGE": _GOOD, "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET": _GOOD}
     errors, _ = ops_console.ticket_secret_findings([concierge], lambda name: values.get(name, ""), neighbours)

@@ -220,7 +220,8 @@ def _ops_ticket_secret_findings(config: dict[str, Any]) -> tuple[list[str], list
     if compose_path.is_file():
         compose = load_yaml_rejecting_duplicate_keys(compose_path.read_text(encoding="utf-8")) or {}
         services = compose.get("services") or {}
-    neighbours = {item.app: ops_console.neighbour_secret_names(item, services) for item in items}
+    names = ops_console.neighbour_secret_names(services)
+    neighbours = {item.app: names for item in items}
     return ops_console.ticket_secret_findings(items, root_env_value, neighbours)
 
 
@@ -368,6 +369,15 @@ def _cmd_targets_validate(args: argparse.Namespace) -> int:
     for line in ticket_warnings:
         print(line, file=sys.stderr)
     if ticket_errors:
+        # 옛 키 이전 경고(아래)가 오류에 가려지지 않게 먼저 낸다.
+        try:
+            from kor_travel_docker_manager.services.ops_console import telegram_migration_warnings
+            from kor_travel_docker_manager.services.registry import root_env_value
+
+            for line in telegram_migration_warnings(root_env_value):
+                print(line, file=sys.stderr)
+        except (*TARGETS_CONFIG_ERRORS, OSError, ValueError):
+            pass
         for line in ticket_errors:
             print(line, file=sys.stderr)
         return 1

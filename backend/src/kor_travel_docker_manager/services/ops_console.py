@@ -73,7 +73,7 @@ _OPS_FIELDS: Final = frozenset(
     {"app", "api_service", "admin_origin_env", "database", "runtime_roles", "ticket_issuers", "ticket_verifiers"}
 )
 #: ticket 비밀과 같은 값이면 안 되는 이웃 비밀 — 발급자·검증자 compose env가 참조하는 root `.env` 변수 중 이름이 이것과 맞는 것.
-_SECRET_NAME: Final = re.compile(r"SECRET|TOKEN|PASSWORD|PASSWD|_KEY$|_KEY_|APIKEY|DSN")
+_SECRET_NAME: Final = re.compile(r"SECRET|TOKEN|PASSWORD|PASSWD|_KEYS?$|_KEYS?_|APIKEY|DSN|HASH")
 
 
 @dataclass(frozen=True)
@@ -281,11 +281,14 @@ def ticket_secret_findings(
     return errors, warnings
 
 
-def neighbour_secret_names(item: OpsConsoleApp, compose_services: Mapping[str, Any]) -> list[str]:
-    """그 앱의 ticket 발급자·검증자 compose env가 참조하는 비밀 같은 root `.env` 변수 이름(ticket 키 제외)."""
+def neighbour_secret_names(compose_services: Mapping[str, Any]) -> list[str]:
+    """compose 서비스 env 전체가 참조하는 비밀 같은 root `.env` 변수 이름(ticket 키 제외).
+
+    그 앱 발급자·검증자의 비밀(관리자 proxy·세션)만이 아니라 같은 호스트 다른 앱의 비밀과도 같으면 안 된다 — 전체를 본다.
+    """
 
     names: list[str] = []
-    for service in item.ticket_services:
+    for service in compose_services:
         environment = (compose_services.get(service) or {}).get("environment") or {}
         values = environment.values() if isinstance(environment, dict) else environment
         for value in values:

@@ -1430,5 +1430,5 @@ common ADR-022·023). 설계 §7.1·§8·§12·§13 P3·§13.1 11·12가 Manager
   컨테이너 이름 `KT_OPS_LIVE_TICKET_SECRET`(여섯 앱 공통)으로 싣는다. 앱마다 다른 키 — 한 앱 키가 새도 다른 앱 WS는 열리지 않는다.
 - concierge(#693)의 앱 전용 이름(`KTC_OPS_LIVE_TICKET_SECRET`·`KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`)은 별칭 없이 정본 이름으로 옮긴다
   (concierge 앱이 새 이름을 읽는 PR이 필요 — 그 전에는 채널이 꺼진 채, fail closed).
-- `targets validate`가 이 호스트 앱의 값을 본다: 비면 경고(polling), 키 하나라도 32바이트 미만·자리표시자·같은 앱 발급자·검증자의 다른 비밀과 같음·
-  앱 간 공유면 오류. 값은 출력하지 않는다. 교체·생성 절차는 `docs/ops-console-prerequisites.md` §4.3.
+- `targets validate`가 이 호스트 앱의 값을 본다: 비면 경고(polling), 키 하나라도 32바이트 미만·자리표시자·compose가 넘기는 다른 비밀(다른 앱 것 포함)과
+  같음·앱 간 공유면 오류. 값은 출력하지 않는다. 교체·생성 절차는 `docs/ops-console-prerequisites.md` §4.3.

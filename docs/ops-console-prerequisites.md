@@ -184,44 +184,61 @@ common ADR-022 결정 2: 관리자 세션을 가진 쪽이 30초 1회용 `kt1.` 
 | weather | `kor-travel-weather-web`(BFF) | `kor-travel-weather-api` | `KT_OPS_LIVE_TICKET_SECRET_WEATHER`(odroid) |
 | transport | `frontend`(BFF, 형제 compose) | `backend`(형제 compose) | `KT_OPS_LIVE_TICKET_SECRET_TRANSPORT`(odroid) |
 
-- **컨테이너 env 이름은 여섯 앱 모두 `KT_OPS_LIVE_TICKET_SECRET`이다**(앱 접두 없음 — common 설정이 한 번만 정의). compose는 발급자·검증자에만
+- **컨테이너 env 이름은 여섯 앱 모두 `KT_OPS_LIVE_TICKET_SECRET`이다**(앱 접두 없음 — 읽는 규칙은 아래 "앱 채택 요건"). compose는 발급자·검증자에만
   `KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_<APP>:-}`를 싣는다(`ops_console.ticket_environment`, 시험이 다른 서비스로 새는 것을 막는다).
   compose 밖 앱(transport, Manager 설치 전 odroid 호스트 compose의 geo·weather)은 `ktdctl ops-console env <target>`가 발급자·검증자 이름과 키
   설정 여부(`set`/`EMPTY`)만 보인다 — 값은 root `.env`에서 직접 옮긴다.
 - **concierge 이전**: #693의 `KTC_OPS_LIVE_TICKET_SECRET`(컨테이너)·`KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`(root)는 이 정본 이름으로 바뀌었다
   (별칭 없음 — activate-concierge 정확 allowlist도 새 이름). concierge 앱이 `KT_OPS_LIVE_TICKET_SECRET`을 읽게 하는 concierge PR이 필요하다 — 그 전에는
   concierge 실시간 채널이 꺼진 채다(fail closed, polling). 옛 root 키에 값이 있는데 새 키가 비면 `targets validate`가 경고한다.
-- **값 규칙**(common `ops.ticket.MIN_KEY_BYTES`·concierge `ticket_keys`와 같다): 쉼표로 여럿 → 첫째로 서명, 모두로 검증. 키 하나하나가 32바이트 이상,
-  `<`로 시작하는 자리표시자 금지, 같은 앱 발급자·검증자가 받는 다른 비밀(관리자 proxy·세션 비밀·bot token 등)과 다른 값, 앱끼리 다른 값.
+- **값 규칙**(common `ops.ticket.MIN_KEY_BYTES`·concierge `ticket_keys`와 같다 — 아래 "앱 채택 요건"): 쉼표로 여럿 → 첫째로 서명, 모두로 검증. 키 하나하나가 32바이트 이상,
+  `<`로 시작하는 자리표시자 금지, compose가 어느 서비스에든 넘기는 다른 비밀(관리자 proxy·세션 비밀·JWT·API key·bot token 등 — 같은 호스트 다른 앱 것 포함)과 다른 값, 앱끼리 다른 값.
 - **`ktdctl targets validate`**: 이 호스트에 도는 앱만 본다. 비었으면 경고(`… is empty — … polling fallback`, 종료 0), 32바이트 미만·자리표시자·다른
   비밀과 같음·앱 간 공유는 오류(종료 1). 메시지에는 키 이름과 바이트 수만 있고 값은 없다.
 
-**만들기(값을 화면·셸 기록에 내지 않는다)** — 그 앱이 도는 호스트에서, 키가 비어 있을 때만 쓴다:
+**만들기·교체 스크립트(값을 화면·셸 기록·명령줄에 내지 않는다)** — 그 앱이 도는 호스트에서. 마지막 줄의 키 이름과 mode만 바꾼다
+(`new` = 비었을 때만 생성, `stage` = 새 키를 뒤에 붙임 `old,new`, `promote` = 앞뒤를 바꿈 `new,old`, `drop` = 첫 키만 남김):
 
 ```bash
-sudo sh -ec 'umask 077; f=/opt/kor-travel-docker-manager/.env; k=KT_OPS_LIVE_TICKET_SECRET_MAP
-  cp -p "$f" "$f.bak-ticket-$(date +%Y%m%dT%H%M%S)"
-  if [ -n "$(sed -n "s/^$k=//p" "$f" | tail -n 1)" ]; then echo "$k: already has a value (kept)"; exit 0; fi
-  grep -v "^$k=" "$f" > "$f.tmp"; printf "%s=%s
-" "$k" "$(openssl rand -base64 48 | tr -d "
-")" >> "$f.tmp"
-  cat "$f.tmp" > "$f"; rm -f "$f.tmp"; printf "%s=%sB
-" "$k" "$(sed -n "s/^$k=//p" "$f" | tail -n 1 | tr -d "
-" | wc -c | tr -d " ")"'
+sudo sh -ec 'umask 077; f=${F:-/opt/kor-travel-docker-manager/.env}; k=$1; mode=$2
+  cur=$(sed -n "s/^$k=//p" "$f" | tail -n 1)
+  case "$mode" in
+    new)     [ -z "$cur" ] || { echo "$k: already has a value (kept)"; exit 0; }; v=$(openssl rand -base64 48 | tr -d "\n") ;;
+    stage)   [ -n "$cur" ] && [ "${cur#*,}" = "$cur" ] || { echo "$k: need exactly one key to stage" >&2; exit 1; }
+             v="$cur,$(openssl rand -base64 48 | tr -d "\n")" ;;
+    promote) [ "${cur#*,}" != "$cur" ] || { echo "$k: nothing staged" >&2; exit 1; }; v="${cur#*,},${cur%%,*}" ;;
+    drop)    v="${cur%%,*}" ;;
+    *)       echo "mode?" >&2; exit 1 ;;
+  esac
+  cp -p "$f" "$f.bak-ticket-$(date +%Y%m%dT%H%M%S)-$$"
+  grep -v "^$k=" "$f" > "$f.tmp"; printf "%s=%s\n" "$k" "$v" >> "$f.tmp"; cat "$f.tmp" > "$f"; rm -f "$f.tmp"
+  sed -n "s/^$k=//p" "$f" | tail -n 1 | tr "," "\n" | awk -v k="$k" "{ printf \"%s key#%d=%dB\n\", k, NR, length(\$0) }"' \
+  _ KT_OPS_LIVE_TICKET_SECRET_MAP new
 ```
 
-(`k=`만 바꿔 앱마다. 마지막 줄은 길이만 찍는다 — 64B. base64에는 쉼표·`$`가 없어 compose 보간·쉼표 분리에 안전하다.)
+- 값은 `printf`(셸 내장)로만 파일에 들어간다 — 명령줄(`ps`)·화면에 나오지 않고, 마지막 줄은 키별 길이만 찍는다(생성 키 64B). base64에는
+  쉼표·`$`가 없어 compose 보간·쉼표 분리에 안전하다. `cat >`로 원래 파일에 써서 소유·권한(root 0600)을 유지한다.
+- 백업(`.bak-ticket-*`)은 쓸 때만 생긴다. 키가 **샌 뒤의 교체**라면 옛 키가 든 백업을 교체 확인 뒤 지운다.
+- 두 호스트의 키는 각자 만든다(앱마다 다르고, 호스트 사이에 복사할 일이 없다 — 앱은 한 호스트에서만 돈다).
 
-**교체** — 두 길이 있다.
+**교체** — 발급자(서명)와 검증자가 **같은 시각에 바뀌지 않는다**는 전제로 세 단계(각 단계 = 값 변경 + 발급자·검증자 **둘 다** 재생성):
 
-1. **겹치는 교체(무중단, 권장)**: 새 키를 앞에 붙인다(`KEY=<new>,<old>` — 위 스니펫의 `printf` 값을 `"$(openssl …),$old"`로). 발급자·검증자를 함께 재생성하면
-   새 키로 서명하고 두 키로 검증한다. 30초(ticket TTL) + 재생성 시간이 지나면 옛 키를 지우고 다시 함께 재생성한다.
-2. **한 번에 교체**: 값을 바꾸고 **발급자와 검증자를 같이** 재생성한다(compose env는 컨테이너 생성 때 고정된다 — Map·PinVi·concierge는 다음 정상
-   재구축/activate, odroid 셋은 호스트 compose·형제 배포 env 갱신 뒤 재생성). 하나만 다시 띄우면 그 사이 발급된 ticket이 `4401`로 거절된다
-   (클라이언트는 새 ticket으로 한 번 재시도한 뒤 `unauthorized` — 서버 로그 `LIVE_AUTH_MISCONFIGURED`).
+1. `stage` → `old,new`: 여전히 옛 키로 서명하고 두 키로 검증한다. 어느 쪽이 먼저 재생성돼도 거절이 없다.
+2. 둘 다 새 값을 받은 뒤 `promote` → `new,old`: 새 키로 서명, 두 키로 검증. 역시 순서 무관.
+3. **65초 이상**(ticket 최대 수명 60초 + 시계 오차 5초 — Map은 60초 ticket, common은 30초 기본) 뒤 `drop` → `new`.
 
-어느 쪽이든 **이미 열린 WS는 끊기지 않는다** — ticket은 연결할 때만 쓰고 연결은 lease(15분) 끝에 새 ticket으로 다시 붙는다. 그래서 키가 샌 경우
-옛 키를 지운 뒤에도 최대 15분은 옛 키로 연 연결이 남는다(즉시 끊으려면 검증자 API를 재시작한다).
+단계를 건너뛰고 값을 한 번에 바꾸면 발급자·검증자 재생성 사이에 발급된 ticket이 `4401`로 거절된다(클라이언트는 새 ticket으로 한 번 재시도 후
+`unauthorized`, 서버 로그 `LIVE_AUTH_MISCONFIGURED`). 재생성은 compose env가 컨테이너 생성 때 고정되기 때문이다 — Map·PinVi·concierge는 정상
+재구축/activate, odroid 셋은 호스트 compose·형제 배포 env 갱신 뒤 재생성.
+
+**이미 열린 WS는 끊기지 않는다** — ticket은 연결할 때만 쓰고 연결은 lease(15분) 끝에 새 ticket으로 다시 붙는다. 그래서 키가 샌 경우 옛 키를
+지운 뒤에도 최대 15분은 옛 키로 연 연결이 남는다(즉시 끊으려면 검증자 API를 재시작한다). 키가 새면 `stage` → `promote` → `drop`을 잇따라 적용해(옛 키를 즉시
+버린다) 발급자·검증자를 함께 재시작한다 — 짧은 `4401`을 감수한다.
+
+**앱 채택 요건**(common은 키를 인자로 받을 뿐 env 이름·쉼표 분리를 정의하지 않는다): 앱 발급자·검증자는 이 env를 **같은 규칙**으로 읽는다 —
+쉼표로 나눠 앞뒤 공백 제거, 빈 조각 무시, 첫째로 서명·모두로 검증, 하나라도 32바이트 미만이거나 `<`로 시작하면 실시간 채널을 끈다(concierge
+`ticket_keys`가 그 예). 발급자가 쉼표를 나누지 않으면 `old,new` 단계에서 서명이 깨진다. **Map 현행 BFF는 ticket을 관리자 proxy 비밀로 서명한다** —
+Map 채택 PR이 이 env로 바꿔야 키 분리가 성립한다.
 
 ## 5. 배포 노트(Codex — 이 PR은 호스트를 건드리지 않았다)
 

@@ -1477,6 +1477,8 @@ services:
       API_KEYS: ${KOR_TRAVEL_CONCIERGE_API_KEYS:-}
       # 실시간 채널 ticket 서명 비밀(common ADR-022) — registry `ops_console.ticket_issuers`·`ticket_verifiers` 파생, 앱마다 하나인 root `.env` 키.
       KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_CONCIERGE:-}
+      # 옛 concierge 전용 이름(#693) — env_file에 남은 값이 정본 키와 갈라지지 않게 비운다(concierge가 새 이름을 읽는 PR 전에는 채널 꺼짐).
+      KTC_OPS_LIVE_TICKET_SECRET: ""
       # 공용 운영 콘솔(ADR-73) — registry `ops_console`의 커밋된 파생물(`services/ops_console.py`, 손으로 고치지 않는다).
       # `KT_OPS_LIVE_ALLOWED_ORIGINS`는 WS `{ops}/live`의 `Origin` 허용 목록(관리자 화면 공개 origin), `KT_OPS_PROMETHEUS_URL`은
       # 읽기 전용 질의 gateway, Telegram 둘은 다섯 앱 공용 운영 bot·그룹(빈 값 = 경보 꺼짐).
@@ -1522,6 +1524,9 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: ${KOR_TRAVEL_CONCIERGE_DOCKER_DATABASE_URL:?KOR_TRAVEL_CONCIERGE_DOCKER_DATABASE_URL must be explicitly set}
+      # ticket 서명 비밀은 발급자·검증자만(registry `ops_console.ticket_*`) — 같은 repo `.env`(env_file)에 적혀 있어도 여기서 비운다.
+      KT_OPS_LIVE_TICKET_SECRET: ""
+      KTC_OPS_LIVE_TICKET_SECRET: ""
       RUSTFS_ENABLED: 'true'
       RUSTFS_ENDPOINT: http://127.0.0.1:${RUSTFS_API_CONTAINER_PORT:-12101}
       RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?RUSTFS_ACCESS_KEY must be explicitly set}
@@ -1578,6 +1583,9 @@ services:
       DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS: "600"
       KOR_TRAVEL_DAGSTER_INSTANCE_DIGEST: *dagster-instance-digest
       DATABASE_URL: ${KOR_TRAVEL_CONCIERGE_DOCKER_DATABASE_URL:?KOR_TRAVEL_CONCIERGE_DOCKER_DATABASE_URL must be explicitly set}
+      # ticket 서명 비밀은 발급자·검증자만(registry `ops_console.ticket_*`) — 같은 repo `.env`(env_file)에 적혀 있어도 여기서 비운다.
+      KT_OPS_LIVE_TICKET_SECRET: ""
+      KTC_OPS_LIVE_TICKET_SECRET: ""
       RUSTFS_ENABLED: 'true'
       RUSTFS_ENDPOINT: http://127.0.0.1:${RUSTFS_API_CONTAINER_PORT:-12101}
       RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?RUSTFS_ACCESS_KEY must be explicitly set}
