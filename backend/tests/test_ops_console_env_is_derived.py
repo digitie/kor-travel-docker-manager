@@ -387,9 +387,8 @@ def test_the_ticket_secret_reaches_only_the_declared_services() -> None:
     for name in ("kor-travel-concierge-mcp", "kor-travel-concierge-dagster-code-server"):
         environment = services[name]["environment"]
         assert environment["KT_OPS_LIVE_TICKET_SECRET"] == "" and environment["KTC_OPS_LIVE_TICKET_SECRET"] == "", name
-    # 이행 별칭: concierge API·UI는 옛 이름에도 같은 root 값(concierge가 정본 이름을 읽는 PR 뒤 지운다).
     for name in ("kor-travel-concierge-api", "kor-travel-concierge-ui"):
-        assert services[name]["environment"]["KTC_OPS_LIVE_TICKET_SECRET"] == "${KT_OPS_LIVE_TICKET_SECRET_CONCIERGE:-}"
+        assert "KTC_OPS_LIVE_TICKET_SECRET" not in services[name]["environment"]
     # 앱 하나의 키가 다른 앱 서비스로 새지 않는다(앱마다 하나).
     for item in ops_console.apps(config):
         source = ops_console.ticket_secret_source(item)
@@ -530,15 +529,10 @@ def test_concierge_uses_the_canonical_ticket_names_and_the_old_key_is_warned() -
 
     concierge = _app("concierge")
     assert ops_console.ticket_secret_source(concierge) == "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE"
-    # activate-concierge의 정확 allowlist가 같은 정본 이름 + 이행 별칭 하나를 본다(root 키는 하나).
+    # activate-concierge는 정본 이름을 검증한다.
     assert c6c_deployment._CONCIERGE_UI_OPS_LIVE_TICKET_SECRET_ENV == ops_console.ENV_TICKET_SECRET
-    assert c6c_deployment._CONCIERGE_TICKET_SECRET_ENVS == {ops_console.ENV_TICKET_SECRET, "KTC_OPS_LIVE_TICKET_SECRET"}
+    assert c6c_deployment._CONCIERGE_TICKET_SECRET_ENVS == {ops_console.ENV_TICKET_SECRET}
     assert c6c_deployment._CONCIERGE_ROOT_OPS_LIVE_TICKET_SECRET_ENV == ops_console.ticket_secret_source(concierge)
-    # 옛 이름에 값을 싣는 것은 concierge 발급자·검증자뿐이고, 원천은 정본 root 키다.
-    holders = {name: (service.get("environment") or {}).get("KTC_OPS_LIVE_TICKET_SECRET")
-               for name, service in _compose()["services"].items()
-               if (service.get("environment") or {}).get("KTC_OPS_LIVE_TICKET_SECRET")}
-    assert holders == {name: "${KT_OPS_LIVE_TICKET_SECRET_CONCIERGE:-}" for name in concierge.ticket_services}
     old = {"KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET": _GOOD}
     warnings = ops_console.telegram_migration_warnings(lambda name: old.get(name, ""))
     assert len(warnings) == 1 and "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE is empty" in warnings[0] and _GOOD not in warnings[0]

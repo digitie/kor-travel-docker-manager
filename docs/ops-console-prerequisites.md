@@ -208,11 +208,9 @@ common ADR-022 결정 2: 관리자 세션을 가진 쪽이 30초 1회용 `kt1.` 
   `KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_<APP>:-}`를 싣는다(`ops_console.ticket_environment`, 시험이 다른 서비스로 새는 것을 막는다).
   compose 밖 앱(transport, Manager 설치 전 odroid 호스트 compose의 geo·weather)은 `ktdctl ops-console env <target>`가 발급자·검증자 이름과 키
   설정 여부(`set`/`EMPTY`)만 보인다 — 값은 root `.env`에서 직접 옮긴다.
-- **concierge 이전**: root 키는 #693의 `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`에서 정본 `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE`로 바뀌었다(옛 root
-  키는 읽지 않는다 — 값이 남아 있고 새 키가 비면 `targets validate` 경고). 컨테이너에는 정본 `KT_OPS_LIVE_TICKET_SECRET`과 **이행 별칭**
-  `KTC_OPS_LIVE_TICKET_SECRET`(같은 root 값)을 함께 싣는다 — concierge가 오늘 옛 이름만 읽기 때문이다. concierge가 정본 이름을 읽는 PR이 배포되면
-  별칭을 지운다(compose·activate-concierge `_CONCIERGE_LEGACY_OPS_LIVE_TICKET_SECRET_ENV`·시험). 같은 repo `.env`를 읽는 MCP·code server는 두 이름을
-  빈 값으로 가린다.
+- **concierge 이전**: #694 배포 뒤 정본 root 키 `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE` 하나를 API·UI의
+  `KT_OPS_LIVE_TICKET_SECRET`에 주입한다. 옛 root 키 `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`을 지운다.
+  같은 repo `.env`를 읽는 MCP·code server는 이전 변수까지 빈 값으로 가린다.
 - **값 규칙**(common `ops.ticket.MIN_KEY_BYTES`·concierge `ticket_keys`와 같다 — 아래 "앱 채택 요건"): 쉼표로 여럿 → 첫째로 서명, 모두로 검증. 키 하나하나가 32바이트 이상,
   `<`로 시작하는 자리표시자 금지, compose가 어느 서비스에든 넘기는 다른 비밀(관리자 proxy·세션 비밀·JWT·API key·bot token 등 — 같은 호스트 다른 앱 것 포함)과 다른 값, 앱끼리 다른 값.
 - **`ktdctl targets validate`**: 이 호스트에 도는 앱만, **Manager root `.env` 파일**의 값을 본다(프로세스 env가 아니다 — R2 재정의 검사와 같은 규칙).
