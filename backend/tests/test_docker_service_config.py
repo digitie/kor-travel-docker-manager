@@ -3210,6 +3210,18 @@ def test_cadvisor_runs_light_and_keeps_the_basic_metrics() -> None:
     assert not {"cpu", "memory", "network"} & set(disabled)
 
 
+def test_cadvisor_does_not_export_every_docker_label() -> None:
+    """2026-12-12 I1 — Docker label 전부가 `container_label_*`로 모든 series에 붙어 odroid `/metrics`가 3.68 MB였다.
+
+    label 저장을 끄고 묶음용 compose project·service 둘만 허용 목록으로 남긴다.
+    """
+    compose = load_yaml_rejecting_duplicate_keys((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    command = compose["services"]["cadvisor"]["command"]
+    assert "--store_container_labels=false" in command
+    allowed = next(arg for arg in command if arg.startswith("--whitelisted_container_labels=")).split("=", 1)[1]
+    assert allowed.split(",") == ["com.docker.compose.project", "com.docker.compose.service"]
+
+
 
 @pytest.mark.parametrize(
     ("action", "method", "kwargs"),
