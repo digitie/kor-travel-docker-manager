@@ -20,7 +20,7 @@
     두 호스트 `ops-monitor provision`·`verify` → 확인(§5.2).
   - [ ] 소유자(OPNsense): 다섯 앱 API backend `timeout tunnel` ≥ 60초 확인(§4.2) — 앱 WS 채택 전.
   - [x] **우선(보안, 적대 리뷰 #691)** 저장소(2026-12-12): `12102` loopback·lifecycle 제거·registry `metrics_port`·공개 host 제거
-    ([ADR-73 후속](decisions.md)). 실측: 공개 host가 인증 없이 인터넷에서 `/-/quit`까지 닿았다.
+    ([ADR-73 후속](decisions.md)). 실측: 공개 host가 인증 없이 인터넷에서 닿았고 lifecycle이 켜져 있었다.
   - [ ] 적용: n150 `prometheus` 재생성(Claude) → 소유자 OPNsense HAProxy의 `prometheus.digitie.mywire.org` backend 제거 → n150 root `.env`
     `KTDM_PROD_URL_PROMETHEUS` 삭제. 아래 원문은 기록이다.
   - 원문: n150 Prometheus `12102`의 LAN 노출과 `--web.enable-lifecycle`(인증 없는 `/-/quit`·`/-/reload`)을 닫는다 —
