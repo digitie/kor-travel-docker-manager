@@ -99,6 +99,8 @@ db-init·`.env.example`의 기본값(`pinvi_app`)이 개발 placeholder이고 �
 만들려 하면 실패하거나 앱 소유 스키마로 옮겨 `db_statements`가 사라진다), 앱 코드는 `pg_stat_statements`를 스키마 없이 참조하지 않는다
 (그 스키마에 USAGE가 없다). 문장 통계는 `ops_monitor.db_statements()`로만 읽는다. `ops_monitor`·`ops_monitor_ext`에 객체를 만들지 않는다. 브리지 leader의 전용 세션(advisory lock)은
 pooler를 거치지 않는다 — 공용 instance는 pooler가 없고 앱 DSN이 그대로 직접 연결이다(`127.0.0.1:11000`).
+운영 콘솔 연결 예산: API 프로세스당 **5**(운영 엔진 하나 2+2 + leader 1)를 권장한다 — 엔진을 여럿 두면(geo `main` 15) odroid가 자리 97을
+넘는다([pg-connection-budget.md](pg-connection-budget.md) §4.1).
 
 ### 3.3 명령
 
