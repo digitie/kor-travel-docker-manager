@@ -247,8 +247,11 @@ sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$
 
 **이 블록이 유일한 정본 설치 경로다**(두 호스트 같음). 홈 디렉터리 래퍼(n150 `~/install-mgr.sh` 등)는 정본이 아니고 문서도 그것을
 가리키지 않는다 — 래퍼는 wheelhouse 경로를 기본값으로 박아 두기 쉬워, release마다 바뀌는 wheelhouse를 놓친다(2026-12-12 n150 사본의
-기본값 `wheelhouse-9cb7e972b9db`에는 constraints의 `pip==26.3`이 없었다). 손으로 줄이고 싶으면 `SHA`·`WHEELHOUSE` 두 값만 바꿔
-위 블록을 그대로 붙인다.
+기본값 `wheelhouse-9cb7e972b9db`에는 constraints의 `pip==26.3`이 없었다). 한 설치는 **위 블록 + 아래 "설치 뒤 확인과 실행 레지스트리
+반영" 블록(rebind·verify)이 한 묶음**이다 — `SHA`·`WHEELHOUSE` 두 값만 바꿔 둘을 그대로 붙인다. `WHEELHOUSE`는 그 release용으로 발행한
+root 소유 디렉터리이고, constraints가 고정한 pip wheel이 있는지로 고른다:
+`pin=$(sed -n 's/^pip==//p' "$CLONE/backend/constraints.txt"); ls "$WHEELHOUSE"/pip-"$pin"-*.whl`(없으면 그 wheelhouse가 아니다 —
+installer도 같은 이유로 멈춘다, §3.1).
 
 실행되는 installer는 clone 작업 트리의 것이다 — 설치할 commit을 checkout한 뒤 그 installer를
 돌린다. installer는 `cd /`로 시작하므로 어디서 실행해도 현재 디렉터리의 파일을 읽지 않는다. **`--wheelhouse`는 필수다**(또는 env

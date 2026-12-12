@@ -428,5 +428,6 @@ echo "ktdm-backend did not become healthy on ${SHA} (systemctl status ktdm-backe
 # 없거나 `KTDM_HOST`를 모르는 옛 release를 거부한다. 그래서 source clone을 PREV로 먼저 옮기라고 안내한다(정본 절차는
 # `docs/prod-deployment.md` §3 — 홈 래퍼는 정본이 아니다).
 echo "roll back by reinstalling the previous release with its own installer:" >&2
-echo "  git -C ${SRC} checkout --detach ${PREV#ktdm-release-} && sudo ${SRC}/scripts/install-ktdm-trusted-release --expected-source-revision ${PREV#ktdm-release-} --wheelhouse ${WHEELHOUSE} ${SRC}" >&2
+echo "  git -C ${SRC} checkout --detach ${PREV#ktdm-release-} && sudo ${SRC}/scripts/install-ktdm-trusted-release --expected-source-revision ${PREV#ktdm-release-} --wheelhouse <wheelhouse published for that release> ${SRC}" >&2
+echo "  (wheelhouse is per release — ${WHEELHOUSE} may lack the previous release's pinned wheels; docs/prod-deployment.md §3)" >&2
 exit 1

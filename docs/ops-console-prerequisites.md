@@ -176,7 +176,8 @@ ticket 서명 비밀(설계 §5.2 2, BFF ↔ API 공유 32바이트)은 **앱 �
 
 ### 5.1 순서
 
-1. **두 호스트 root `.env`에 Telegram 정본 두 키를 먼저 넣는다**(Manager 설치 전 — 아니면 수집 경보 Telegram이 꺼진다). 값은 옛 키에서
+1. **(완료 2026-12-12, 두 호스트 — 재실행하지 않는다. 옛 chat 키가 없으면 아래 스크립트는 "source value empty"로 멈춘다; 기록용)**
+   **두 호스트 root `.env`에 Telegram 정본 두 키를 먼저 넣는다**(Manager 설치 전 — 아니면 수집 경보 Telegram이 꺼진다). 값은 옛 키에서
    옮긴다(n150: chat = `KTDM_ALERT_TELEGRAM_CHAT_ID` = 운영 그룹 `-5132489958`, token = `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`; odroid: tasks.md
    2026-11-24 절차로 같은 값):
    ```bash
@@ -195,6 +196,17 @@ ticket 서명 비밀(설계 §5.2 2, BFF ↔ API 공유 32바이트)은 **앱 �
      (종료 코드는 그대로 0 — 설정 오류가 아니라 경보가 꺼진 상태다).
    - 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`는 설치 확인 뒤 지운다(읽는 곳이 없다). 2026-12-12부터 값이 남아 있으면 `ktdctl targets validate`가
      `warning: root .env still has retired KTDM_ALERT_TELEGRAM_CHAT_ID …`를 낸다(종료 코드 0 — 경고 기간; 거부로 올리는 것은 후속).
+     **지우기 전 확인**: 지금 release와 남은 직전 release가 둘 다 `bc569771`(#691, 정본 키로 바꾼 release) 이후여야 한다 — 그보다 옛 release로
+     롤백하면 그 release는 옛 키를 읽으므로, 그때는 줄을 먼저 되살린다. 저장소 밖 호스트 스크립트가 읽지 않는지도 본다
+     (`grep -l KTDM_ALERT_TELEGRAM_CHAT_ID ~/*.sh /etc/systemd/system/*ktdm* 2>/dev/null` → 빈 출력). 지우기(G 아래, 백업은 release 밖 root 0700):
+     ```bash
+     sudo bash -ec 'R=/opt/kor-travel-docker-manager; f=$R/.env; for s in "$(readlink "$R")" $(ls -d /opt/ktdm-release-* | xargs -n1 basename); do
+         git -C /var/lib/kor-travel-docker-manager/src merge-base --is-ancestor bc569771b4f89b4cc112a3013c4628523cd5bb3b "${s#ktdm-release-}"            || { echo "release $s predates bc569771 — keep the line" >&2; exit 1; }; done
+       umask 077; exec 9>>/run/lock/kor-travel-docker-manager/global-mutation.lock; flock -n 9
+       b=/var/lib/kor-travel-docker-manager/env-backups; install -d -m 0700 "$b"; cp -p "$f" "$b/env.$(date +%Y%m%dT%H%M%S)"
+       grep -v "^KTDM_ALERT_TELEGRAM_CHAT_ID=" "$f" > "$f.tmp"; cat "$f.tmp" > "$f"; rm -f "$f.tmp"'
+     sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl targets validate >/dev/null   # stderr에 retired 경고가 없어야 한다
+     ```
      `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`는 PinVi 사용자 알림이 계속 쓴다.
    - **token 교체**: `KT_OPS_TELEGRAM_BOT_TOKEN`을 바꾸면 그 키를 읽는 프로세스를 모두 다시 띄워야 한다 — Manager backend(수집 경보)와
      다섯 앱 API(compose env는 컨테이너 생성 때 고정된다 → Map·PinVi는 재구축/재생성, geo·weather·transport는 각 호스트 compose·배포 env 갱신 뒤
