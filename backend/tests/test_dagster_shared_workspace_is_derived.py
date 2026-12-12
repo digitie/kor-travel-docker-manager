@@ -564,7 +564,13 @@ def _contract_violations(
                 if not port.isdigit():
                     violations.append(f"(a) `{name}`: `-p {port}`는 literal 포트여야 한다 — workspace가 그 값을 싣는다")
                 # healthcheck가 포트를 따로 들면 `-p`와 같은 literal이다 — env override가 probe만 옮기면 healthy가 거짓이다.
-                probe_ports = [str(w) for w in _health_argv(service) if _PORT_WORD.fullmatch(str(w))]
+                health = [str(w) for w in _health_argv(service)]
+                # H1 heartbeat check의 시간 인자(`--max-age 120`·`--escalate-* 600`)는 포트가 아니다.
+                probe_ports = [
+                    w for i, w in enumerate(health)
+                    if _PORT_WORD.fullmatch(w)
+                    and not (i and health[i - 1].startswith("--") and health[i - 1] != "--port")
+                ]
                 if any(w != port for w in probe_ports):
                     violations.append(f"(a) `{name}`: healthcheck가 `-p {port}`와 다른 포트 {probe_ports}를 부른다")
             elif carries or mount in volumes:
