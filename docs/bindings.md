@@ -209,8 +209,8 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
 - **사본**: registry `ops_console.runtime_roles`(둘째 항목 — `ops-monitor provision`의 EXECUTE 대상), one-shot의 `APP_DB`·`OWNER_ROLE`(db-init과 같은
   재정의 변수), `.env.example`의 비밀번호 키, 앱 저장소 migration의 GRANT 대상(교차 저장소 — 결박 불가, `docs/runtime-db-roles.md` §6이 이름을 적는다)
 - **사본이 필요한 이유**: registry는 compose를, compose는 registry를 읽지 못한다. 앱 migration은 다른 저장소다
-- **결박**: `backend/tests/test_runtime_db_roles.py` — `test_one_shot_names_match_the_registry_and_the_app_db_init`(이름·DB·소유 역할·secret env),
-  `test_only_the_one_shots_receive_the_runtime_password_secrets`, `test_env_example_declares_the_passwords_empty`. 앱 migration 쪽은 결박 없음(이름이
+- **결박**: `backend/tests/test_runtime_db_roles.py` — `test_one_shot_names_match_the_registry_and_the_app_db_init`(이름·DB·소유 역할·비밀번호 env 이름),
+  `test_the_runtime_passwords_are_not_a_compose_reference_anywhere`, `test_env_example_declares_the_passwords_empty`. 앱 migration 쪽은 결박 없음(이름이
   틀리면 앱 migration이 "role does not exist"로 멈춘다 — 조용히 갈라지지 않는다)
 
 ---

@@ -4,7 +4,8 @@
   ([runtime-db-roles.md](runtime-db-roles.md)).
 - [ ] 적용: n150 concierge(Claude) §7.1 · odroid geo(Codex) §7.2 — `.env` 비밀번호 → one-shot → `ops-monitor provision`·`verify`.
 - [ ] 앱 전환(geo·concierge 에이전트) §6 — migration 권한 → runtime smoke → DSN 전환. 전환 7일 뒤 registry에서 소유 역할 제거(Manager PR).
-- [ ] 후속: weather·transport·pinvi는 원장 채택 때 one-shot 추가 · n150 `pinvi` DB PUBLIC CONNECT 미회수 확인.
+- [ ] 후속: weather·transport·pinvi는 원장 채택 때 one-shot 추가 · n150 `pinvi` DB PUBLIC CONNECT 미회수 확인 · `ops-monitor verify`에 소유자 구성원
+  드리프트 검사 · concierge migration one-shot · 기존 db-init `ALTER ROLE … PASSWORD` 통계·로그 끄기(그 문서 §9).
 
 ## 2026-12-12 — 공용 운영 콘솔 외부 선행(kor-travel-common ops console)
 

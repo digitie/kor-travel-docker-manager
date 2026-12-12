@@ -1447,7 +1447,8 @@ ADR-46은 같은 이유로 PinVi의 다중 역할 모델(M05)을 geo 패턴으�
    runtime 역할은 `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, **어느 역할의 구성원도 아니고 아무것도 소유하지 않으며**,
    앱 DB 하나에 CONNECT(+ geo는 admin 소유 `x_extension` USAGE)만 Manager에게서 받는다.
 2. **Manager는 역할·비밀번호까지만 만든다**: 앱별 one-shot `kor-travel-shared-db-init-<app>-runtime`(본문 하나 `x-runtime-role-command`)이 root `.env`
-   `KOR_TRAVEL_<APP>_SHARED_RUNTIME_PASSWORD`를 compose secret으로 받아 멱등하게 맞춘다(재실행 = 회전, 구성원 관계는 떼어 내고, 무엇이든 소유하면 거부).
+   `KOR_TRAVEL_<APP>_SHARED_RUNTIME_PASSWORD` 값을 운영자가 **stdin으로 파이프**해 멱등하게 맞춘다(재실행 = 회전, 구성원 관계는 떼어 내고, 무엇이든
+   소유하면 거부, `ALTER ROLE … PASSWORD` transaction에서 문장 통계·로그를 끈다). compose는 이 비밀번호를 secret·보간 어디로도 참조하지 않는다.
    이 one-shot은 **어느 target에도 속하지 않는 profile 뒤 서비스**라 `ensure`·`up`·설치가 돌리지 않는다 — 운영자가 앱 DB 호스트에서 손으로 한 번 run한다.
 3. **앱 객체 권한(원장·표·시퀀스·기본 권한)은 앱 migration이 소유 역할로 준다**(common §13.1 2). Manager는 앱 표를 모르고 같은 GRANT를 나눠 갖지 않는다.
 4. registry `ops_console.runtime_roles`에 runtime 역할을 둘째로 더한다(첫째 = 오늘 DSN 사용자). 앱 전환 뒤 첫째를 뺀다.
@@ -1466,8 +1467,10 @@ ADR-46은 같은 이유로 PinVi의 다중 역할 모델(M05)을 geo 패턴으�
   멈추고 다른 명령·배포를 막지 않으며, 셋 다 "분리가 무의미해지는 상태에서 비밀번호를 바꾸지 않는다"를 위한 것이다.
 - **`SET ROLE` 모양(Map ADR-100)을 택하지 않았다** — 같은 LOGIN이 소유자가 될 수 있으면 탈취된 세션·버그가 경계를 넘는다(권한 경계가 기본값일 뿐 강제가
   아니다). 또 구성원 관계는 `ops_monitor`의 "구성원 0" 불변 조건(ADR-73)과 같은 이유로 늘 드리프트 대상이다.
-- **one-shot을 target 밖에 둔 이유** — 앱 db-init에 넣으면 `ensure geo`가 root `.env`에 새 비밀번호가 없는 호스트에서 멈춘다(compose는 secret을 쓰는
-  서비스를 만들 때 변수가 없으면 거부한다). 전역 전제를 새로 만들지 않는 것이 ADR-50·onboarding §6.5의 규칙이다. 대가: 자동 수렴이 없다(손 실행).
+- **one-shot을 target 밖에 두고 비밀번호를 stdin으로 받는 이유** — 앱 db-init에 넣으면 `ensure geo`가 새 비밀번호가 없는 호스트에서 멈추고, 최상위
+  compose secret으로 받으면 Manager의 compose 변경 검사(`_validate_candidate_external_resource_references`)가 문서 전체의 secret을 풀어 보므로 그 앱 DB가
+  없는 호스트에도 키가 있어야 한다(적대 리뷰 #700이 잡았다 — #318 weather token 사고와 같은 모양). 전역 전제를 새로 만들지 않는 것이 ADR-50·onboarding
+  §6.5의 규칙이다. stdin이면 키는 그 앱 DB 호스트의 root `.env`에만 있으면 된다. 대가: 자동 수렴이 없다(손 실행, 파이프 한 줄).
 
 ### 결과(긍정)
 
@@ -1478,8 +1481,9 @@ ADR-46은 같은 이유로 PinVi의 다중 역할 모델(M05)을 geo 패턴으�
 
 - **새 실패 모드**(자세히 `docs/runtime-db-roles.md` §5): DSN 전환 직후 권한 누락 42501(F1), 다음 migration의 새 객체 권한 누락(F2 — 기본 권한으로
   막음), 소유자 전용 동작(DDL·`TRUNCATE`·`REFRESH MATERIALIZED VIEW` — F3, PG17+ `MAINTAIN`이나 `SECURITY DEFINER` 감싸기), 소유 DSN이 다시 긴 수명
-  컨테이너로 새면 경계가 조용히 장식이 된다(F4), 비밀번호 둘의 회전(F5), one-shot 전 `ops-monitor provision/verify` 그 DB 빨강(F6), 다른 instance로
-  복원할 때 역할 먼저(F7).
+  컨테이너로 새면 경계가 조용히 장식이 된다(F4), 비밀번호 둘의 회전 — one-shot부터 DSN 교체까지 새 연결 실패(F5), one-shot 전 `ops-monitor
+  provision/verify` 그 DB 빨강(F6), 다른 instance로 복원할 때 역할 먼저(F7), runtime 세션의 TEMP 표가 있으면 회전이 거부된다(F9).
+- **강제하지 않는 것**: 다른 DB의 PUBLIC CONNECT(그 DB db-init 몫 — one-shot은 경고만), 소유자 구성원 드리프트의 상시 감시(one-shot 재실행이 고친다).
 - **잃는 것**: "앱 하나 = DSN 하나"의 단순함, 앱 컨테이너 안에서 바로 DDL·데이터 수선을 하던 경로(이제 소유 DSN one-shot), Manager의 자동 수렴(이
   역할은 손 실행 one-shot이다).
 - **되돌리기**: 앱 DSN을 소유 역할로 되돌리고 재생성하면 끝이다(역할·권한은 두어도 무해). 역할 삭제는 앱 migration이 그 이름을 참조하지 않게 된 뒤에만
@@ -1491,3 +1495,5 @@ ADR-46은 같은 이유로 PinVi의 다중 역할 모델(M05)을 geo 패턴으�
 - (open) geo·concierge 앱 전환(각 에이전트) — 같은 문서 §6. 전환 7일 뒤 registry에서 소유 역할 제거(Manager PR).
 - (open) weather·transport·pinvi는 원장 채택 때 one-shot 추가. Map의 `SET ROLE` 모양은 Map 저장소 결정.
 - (open, 곁가지) n150 `pinvi` DB의 PUBLIC CONNECT가 회수되지 않았다(`datacl` NULL) — pinvi db-init과 운영 ACL 대조.
+- (open) `ops-monitor verify`에 "runtime 역할이 DB 소유자의 구성원이면 위반" 검사, concierge migration one-shot(소유 DSN만, profile 뒤), 기존 앱
+  db-init `ALTER ROLE … PASSWORD`에도 문장 통계·로그 끄기(`docs/runtime-db-roles.md` §9).

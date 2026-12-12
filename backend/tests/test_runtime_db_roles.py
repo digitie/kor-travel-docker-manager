@@ -40,7 +40,6 @@ ONE_SHOTS = {
                   "KOR_TRAVEL_CONCIERGE_SHARED_DB", "KOR_TRAVEL_CONCIERGE_SHARED_APP_USER",
                   "KOR_TRAVEL_CONCIERGE_SHARED_RUNTIME_PASSWORD"),
 }
-SECRET_TARGET = "/run/secrets/runtime-role-password"
 
 
 def _compose() -> dict[str, Any]:
@@ -89,10 +88,9 @@ def test_one_shot_names_match_the_registry_and_the_app_db_init(app: str) -> None
         assert env[key] == db_init["environment"][key]
     assert one_shot["image"] == db_init["image"]
 
-    secrets = {entry["source"]: entry["target"] for entry in one_shot["secrets"]}
-    assert secrets["kor-travel-shared-postgres-password"] == "/run/secrets/kor-travel-shared-postgres-password"
-    runtime_secret = next(source for source, target in secrets.items() if target == SECRET_TARGET)
-    assert _compose()["secrets"][runtime_secret] == {"environment": password_env}
+    # 관리 비밀번호 secret 하나만 받는다. runtime 비밀번호는 stdin이다(최상위 secret이면 모든 호스트 `.env`의 전역 전제가 된다).
+    assert one_shot["secrets"] == db_init["secrets"][:1] == [
+        {"source": "kor-travel-shared-postgres-password", "target": "/run/secrets/kor-travel-shared-postgres-password"}]
     assert one_shot["command"] == _compose()["x-runtime-role-command"]
 
 
@@ -106,18 +104,12 @@ def test_one_shot_is_outside_every_target_so_ensure_never_runs_it(app: str) -> N
     assert one_shot_name in _targets()["unowned_services"]
 
 
-def test_only_the_one_shots_receive_the_runtime_password_secrets() -> None:
+def test_the_runtime_passwords_are_not_a_compose_reference_anywhere() -> None:
+    # 리뷰(#700 F-1): 최상위 secret은 Manager compose 변경 검사가 문서 전체에서 풀어 보므로(`environment is unresolved`), 그 앱 DB가
+    # 없는 호스트에도 키를 요구하게 된다. 그래서 compose는 이 비밀번호를 어떤 형태로도 참조하지 않는다 — stdin으로만 받는다.
     document = _compose()
-    runtime_secrets = {name for name, spec in document["secrets"].items()
-                       if str(spec.get("environment", "")).endswith("_SHARED_RUNTIME_PASSWORD")}
-    assert runtime_secrets == {"kor-travel-geo-shared-runtime-password", "kor-travel-concierge-shared-runtime-password"}
-    holders = {
-        name for name, spec in document["services"].items()
-        for entry in spec.get("secrets") or []
-        if (entry["source"] if isinstance(entry, dict) else entry) in runtime_secrets
-    }
-    assert holders == {ONE_SHOTS[app][0] for app in ONE_SHOTS}
-    # 비밀번호 env 이름이 compose 보간(`${…}`)으로 어떤 서비스 env·URL에도 들어가지 않는다 — 앱 DSN은 운영자가 옮긴다.
+    assert not any(str(spec.get("environment", "")).endswith("_SHARED_RUNTIME_PASSWORD")
+                   for spec in document["secrets"].values())
     text = COMPOSE.read_text(encoding="utf-8")
     assert "${KOR_TRAVEL_GEO_SHARED_RUNTIME_PASSWORD" not in text
     assert "${KOR_TRAVEL_CONCIERGE_SHARED_RUNTIME_PASSWORD" not in text
@@ -137,13 +129,19 @@ def test_the_script_grants_only_connect_and_extension_usage_and_never_puts_the_p
     assert sorted(grants) == sorted(['GRANT CONNECT ON DATABASE :"db" TO :"rt"',
                                      'GRANT USAGE ON SCHEMA :"sch" TO :"rt"'])
     # 비밀번호는 psql이 파일에서 읽는다(`\set rp `cat …``) — psql `-v`·`-c` 인자나 env로 넘기지 않는다.
-    assert "\\set rp `cat /run/secrets/runtime-role-password`" in script
+    assert "\\set rp `cat /tmp/runtime-role-password`" in script
+    assert 'pw="$$(cat)"' in script and "umask 077" in script
     assert "PASSWORD :'rp'" in script
     assert not re.search(r"-v\s+\w*p\w*=\"?\$\$pw", script)
     assert "PGPASSWORD=\"$$pw" not in script and "PASSWORD '$$" not in script
     # 속성: 로그인만 — superuser·DB/역할 생성·복제·RLS 우회 없음. 구성원 관계는 모두 떼어 낸다.
     assert "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" in script
     assert "REVOKE %I FROM %I GRANTED BY %I" in script
+    # 리뷰(#700 보안 1): ALTER ROLE … PASSWORD 앞에서 pg_stat_statements·로그 경로를 끈다(문장 평문이 PGDATA·로그에 남지 않게).
+    before = script.split("ALTER ROLE")[0]
+    for line in ("SET LOCAL pg_stat_statements.track_utility = off;", "SET LOCAL log_min_duration_statement = -1;",
+                 "SET LOCAL log_lock_waits = off;", "SET LOCAL log_min_error_statement = panic;"):
+        assert line in before, line
 
 
 def test_the_ops_monitor_doc_line_still_names_the_current_dsn_user_first() -> None:
@@ -215,14 +213,14 @@ def _one_shot(container: str, app: str, password: str | None, **override: str) -
     env = {key: compose_default(value) for key, value in service["environment"].items()}
     env.update({"PGHOST": "127.0.0.1", "PGPORT": "5432", "PGUSER": ADMIN, "PGDATABASE": "postgres"}, **override)
     _write_secret(container, "/run/secrets/kor-travel-shared-postgres-password", ADMIN_PASSWORD)
-    if password is None:
-        subprocess.run(["docker", "exec", container, "rm", "-f", SECRET_TARGET], check=True, capture_output=True)
-    else:
-        _write_secret(container, SECRET_TARGET, password)
     script = _script().replace("$$", "$")
     exec_env = [item for key, value in env.items() for item in ("-e", f"{key}={value}")]
-    done = subprocess.run(["docker", "exec", *exec_env, container, "sh", "-ec", script],
-                          capture_output=True, text=True, timeout=120, check=False)
+    # 운영 절차처럼 root `.env` 한 줄 값을 stdin으로(`sed … | docker compose run -T`, 끝 줄바꿈 포함). None = 빈 stdin.
+    stdin = "" if password is None else password + "\n"
+    done = subprocess.run(["docker", "exec", "-i", *exec_env, container, "sh", "-ec", script],
+                          input=stdin, capture_output=True, text=True, timeout=120, check=False)
+    subprocess.run(["docker", "exec", container, "rm", "-f", "/tmp/runtime-role-password"], check=True,
+                   capture_output=True, timeout=30)
     for secret in (FIRST, SECOND, password or FIRST):
         assert secret not in done.stdout + done.stderr  # 비밀번호가 출력에 새지 않는다
     return done
@@ -236,7 +234,8 @@ def pg18() -> Iterator[str]:
          "-e", f"POSTGRES_PASSWORD={ADMIN_PASSWORD}", "-e", "POSTGRES_DB=postgres",
          # 공용 instance처럼 TCP는 비밀번호(scram)로만 — 이미지 기본 hba는 127.0.0.1을 trust로 열어 비밀번호 회전을 못 본다.
          "-e", "POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --auth-local=trust", IMAGE,
-         "postgres", "-c", "shared_preload_libraries=pg_stat_statements"],
+         "postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all",
+         "-c", "log_min_duration_statement=0"],
         check=True, capture_output=True, timeout=300,
     )
     try:
@@ -254,6 +253,7 @@ def pg18() -> Iterator[str]:
                       f"CREATE DATABASE {database} OWNER {owner};",
                       f"REVOKE CONNECT ON DATABASE {database} FROM PUBLIC;",
                       f"GRANT CONNECT ON DATABASE {database} TO {owner};"]
+        setup.append("CREATE EXTENSION pg_stat_statements;")
         _admin(name, "postgres", "\n".join(setup))
         _admin(name, "kor_travel_geo", "CREATE SCHEMA x_extension; CREATE FUNCTION x_extension.ext_probe() RETURNS int "
                                        "LANGUAGE sql AS 'SELECT 7'; GRANT USAGE ON SCHEMA x_extension TO kor_travel_geo_app;")
@@ -374,3 +374,26 @@ def test_ops_monitor_provisions_and_verifies_both_registry_roles(pg18: str) -> N
     assert ok, results
     called = _login(pg18, "kor_travel_geo_runtime", FIRST, item.database, "SELECT ops_monitor.contract_version();")
     assert called.returncode == 0 and called.stdout.strip() == str(ops_monitor.CONTRACT_VERSION), called.stderr
+
+
+@needs_docker
+def test_the_password_does_not_land_in_pg_stat_statements_or_the_server_log(pg18: str) -> None:
+    # 공용 instance처럼 track=all + 모든 문장 로그(`log_min_duration_statement=0`) — 그래도 ALTER ROLE의 평문이 남지 않는다.
+    marker = "leakcheck" + "c" * 30
+    assert _one_shot(pg18, "concierge", marker).returncode == 0
+    texts = _admin(pg18, "postgres", "SELECT coalesce(string_agg(query, ' '), '') FROM pg_stat_statements")
+    assert marker not in texts
+    logs = subprocess.run(["docker", "logs", pg18], capture_output=True, text=True, timeout=60, check=False)
+    assert marker not in logs.stdout + logs.stderr
+    assert _login(pg18, "kor_travel_concierge_runtime", marker, "kor_travel_concierge", "SELECT 1;").returncode == 0
+
+
+@needs_docker
+def test_other_connectable_databases_are_reported(pg18: str) -> None:
+    _admin(pg18, "postgres", "CREATE DATABASE open_to_public;")  # PUBLIC CONNECT 기본값(n150 pinvi와 같은 모양)
+    try:
+        done = _one_shot(pg18, "geo", FIRST)
+        assert done.returncode == 0, done.stderr
+        assert "can also CONNECT to: open_to_public" in done.stderr
+    finally:
+        _admin(pg18, "postgres", "DROP DATABASE open_to_public;")
