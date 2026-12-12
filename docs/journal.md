@@ -5,7 +5,7 @@
   import하지 않는다). daemon·webserver·plugin 모듈은 byte 같다. 잠금 해시·Dockerfile·`common-source.json`(package 42·RECORD 47)·README·시험 갱신.
 - host 이미지 tag `7062ebd51c8b4ec4` → `88b34d8f0cdcc43c`(내용 해시, Linux coreutils 재현). Manager #685 H1 사전 점검은 escalation healthcheck에
   dev7(`check_heartbeat(pid1_started=…)`)을 요구하므로 code-server 이미지도 dev7 핀이어야 한다.
-- policy·guard ref는 dev7 릴리스 기록 병합 커밋.
+- Python policy checkout ref는 dev7 릴리스 기록 병합 커밋(`d564519c`), frontend consumer guard ref는 dev6 릴리스 기록(`e6f3d50f`) — Common main의 ui 0.2.10 권장값은 미발행(Common T-320a).
 
 ## 2026-12-12 — 공용 Dagster 호스트 이미지 Common dev3 → dev6(H1 B PR)
 
