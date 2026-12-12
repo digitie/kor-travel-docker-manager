@@ -245,6 +245,13 @@ WHEELHOUSE=<this-release's-root-owned-offline-wheelhouse>   # 예: /var/lib/kor-
 sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$SHA" --wheelhouse "$WHEELHOUSE" "$CLONE"
 ```
 
+배포 호스트에서 backend 빌드가 금지된 경우에도 같은 설치기를 사용한다. 깨끗한 WSL ext4에서
+동일한 병합 revision을 archive로 풀어, 저장소 루트 기준 `python -m pip wheel --no-deps ./backend`로
+`kor_travel_docker_manager_backend-…-py3-none-any.whl`을 만든다. SHA-256을 확인하고 운영 호스트의
+root 소유·group/other 쓰기 금지 경로로 전달한 뒤 위 명령에
+`--backend-wheel <절대 경로> --expected-backend-wheel-sha256 <SHA-256>`을 추가한다.
+설치기는 digest와 archive 대비 설치한 backend 소스를 확인하고, wheelhouse의 바이너리만 설치한다.
+
 **이 블록이 유일한 정본 설치 경로다**(두 호스트 같음). 홈 디렉터리 래퍼(n150 `~/install-mgr.sh` 등)는 정본이 아니고 문서도 그것을
 가리키지 않는다 — 래퍼는 wheelhouse 경로를 기본값으로 박아 두기 쉬워, release마다 바뀌는 wheelhouse를 놓친다(2026-12-12 n150 사본의
 기본값 `wheelhouse-9cb7e972b9db`에는 constraints의 `pip==26.3`이 없었다). 한 설치는 **위 블록 + 아래 "설치 뒤 확인과 실행 레지스트리

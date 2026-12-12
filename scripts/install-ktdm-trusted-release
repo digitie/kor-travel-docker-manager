@@ -20,6 +20,8 @@
 #   backend/constraints.txt가 고정한 pip wheel을 가져야 한다(docs/prod-deployment.md §3·§3.1).
 #   SOURCE_CLONE은 root 소유 clone이다(기본값은 현재 디렉터리). --restart-backend·--allow-live는
 #   받되 무시한다(기본 모드는 백엔드를 재기동한다).
+#   --backend-wheel FILE --expected-backend-wheel-sha256 SHA256: 같은 revision을 다른 호스트에서
+#   미리 빌드한 backend wheel을 설치한다. 오프라인 wheelhouse는 그대로 필요하다.
 #   --cli-only는 이미 중지된 Manager의 CLI만 갱신하며 서비스 파일/시작 상태를 바꾸지 않는다.
 set -euo pipefail
 umask 022
@@ -36,6 +38,8 @@ LOCK="${LOCK_DIR}/global-mutation.lock"
 WHEELHOUSE="${KTDM_TRUSTED_RELEASE_WHEELHOUSE:-}"
 SHA=""
 SRC=""
+BACKEND_WHEEL=""
+BACKEND_WHEEL_SHA256=""
 CLI_ONLY=false
 die() { echo "$1" >&2; exit 126; }
 
@@ -43,6 +47,8 @@ while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --expected-source-revision) [[ "$#" -ge 2 ]] || die "$1 requires a value"; SHA="$2"; shift ;;
     --wheelhouse) [[ "$#" -ge 2 ]] || die "$1 requires a value"; WHEELHOUSE="$2"; shift ;;
+    --backend-wheel) [[ "$#" -ge 2 ]] || die "$1 requires a value"; BACKEND_WHEEL="$2"; shift ;;
+    --expected-backend-wheel-sha256) [[ "$#" -ge 2 ]] || die "$1 requires a value"; BACKEND_WHEEL_SHA256="$2"; shift ;;
     --cli-only) CLI_ONLY=true ;;
     --restart-backend|--allow-live) ;;
     -h|--help) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"; exit 0 ;;
@@ -53,6 +59,10 @@ while [[ "$#" -gt 0 ]]; do
 done
 [[ "${SHA}" =~ ^[0-9a-f]{40}$ ]] || die "--expected-source-revision must be a full 40-hex revision"
 [[ -n "${WHEELHOUSE}" ]] || die "--wheelhouse DIR is required (the release's offline wheelhouse; docs/prod-deployment.md §3)"
+if [[ -n "${BACKEND_WHEEL}" || -n "${BACKEND_WHEEL_SHA256}" ]]; then
+  [[ -n "${BACKEND_WHEEL}" && "${BACKEND_WHEEL_SHA256}" =~ ^[0-9a-f]{64}$ ]] \
+    || die "--backend-wheel and its full --expected-backend-wheel-sha256 are required together"
+fi
 [[ "$(id -u)" == "0" ]] || die "trusted release install must run as root"
 SRC="$(cd -- "${SRC:-${PWD}}" 2>/dev/null && pwd -P)" || die "source clone is missing"
 # 아래는 cwd에 의존하지 않는다 — root python이 운영자 디렉터리의 모듈을 import하지 않게 한다.
@@ -143,6 +153,19 @@ trusted_dir_chain "${RELEASE_ROOT}" \
 trusted_dir_chain "$(dirname -- "${APP}")" \
   || die "install root directory must be a root-owned directory chain without group/other write or symlinks: $(dirname -- "${APP}")"
 # <<< release-root
+if [[ -n "${BACKEND_WHEEL}" ]]; then
+  [[ "$(realpath -e -- "${BACKEND_WHEEL}" 2>/dev/null)" == "${BACKEND_WHEEL}" &&
+     -f "${BACKEND_WHEEL}" && ! -L "${BACKEND_WHEEL}" &&
+     "$(basename -- "${BACKEND_WHEEL}")" =~ ^kor_travel_docker_manager_backend-[A-Za-z0-9.]+-py3-none-any\.whl$ ]] \
+    || die "backend wheel must be a canonical Manager pure-Python wheel path"
+  trusted_dir_chain "$(dirname -- "${BACKEND_WHEEL}")" \
+    || die "backend wheel directory is not trusted"
+  [[ "$(stat -c '%u:%h' -- "${BACKEND_WHEEL}")" == "0:1" ]] &&
+    (( (8#$(stat -c '%a' -- "${BACKEND_WHEEL}") & 022) == 0 )) \
+    || die "backend wheel must be root owned and not writable by others"
+  actual="$(sha256sum -- "${BACKEND_WHEEL}" | cut -d ' ' -f 1)"
+  [[ "${actual}" == "${BACKEND_WHEEL_SHA256}" ]] || die "backend wheel SHA-256 mismatch"
+fi
 REL="${RELEASE_ROOT}/${NAME}"
 # basename — 손으로 만든 절대 symlink여도 아래 비교·GC가 같은 이름을 본다.
 PREV="$(basename -- "${CURRENT_TARGET}")"
@@ -211,8 +234,18 @@ if [[ "$(cat "${REL}/.ktdm-source-revision" 2>/dev/null)" != "${SHA}" ]]; then
   # 오프라인 wheelhouse의 같은 constraints로 bootstrap pip도 고정한다.
   "${REL}/backend/.venv/bin/python" -I -m pip install -q --no-index \
     --find-links "${WHEELHOUSE}" --constraint "${REL}/backend/constraints.txt" --upgrade pip
+  if [[ -n "${BACKEND_WHEEL}" ]]; then
+    "${REL}/backend/.venv/bin/python" -I -m pip install -q --no-index --only-binary :all: \
+      --find-links "${WHEELHOUSE}" --constraint "${REL}/backend/constraints.txt" "${BACKEND_WHEEL}"
+    # release archive와 설치한 backend 소스가 모두 맞아야 revision 표식을 쓴다.
+    installed_backend="$("${REL}/backend/.venv/bin/python" -I -c \
+      'from importlib.metadata import distribution; print(distribution("kor-travel-docker-manager-backend").locate_file("kor_travel_docker_manager"))')"
+    diff -qr --exclude __pycache__ "${REL}/backend/src/kor_travel_docker_manager" "${installed_backend}" \
+      || die "backend wheel source differs from the requested release"
+  else
   "${REL}/backend/.venv/bin/python" -I -m pip install -q --no-index \
     --find-links "${WHEELHOUSE}" --constraint "${REL}/backend/constraints.txt" "${REL}/backend"
+  fi
   # ktdctl은 설치 root 경로로 돈다 — sys.prefix와 project root가 release 경로로 풀리면
   # 레지스트리·요청 파일이 트리 안으로 떨어진다.
   cat > "${REL}/backend/.venv/bin/ktdctl" <<EOF
