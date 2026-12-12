@@ -492,3 +492,21 @@ def test_other_code_servers_use_the_heartbeat_code_server_probe_and_transport_is
     assert not any("transport" in name and "code-server" in name for name in document["services"])
     targets = yaml.safe_load(_TARGETS.read_text())
     assert targets["targets"]["transport"]["external_project"]
+
+
+def test_every_tup_recreate_is_guarded_by_the_h1_preflight_on_the_same_render() -> None:
+    """재리뷰 P1-1: 컷오버의 `tup`(compose up -d --no-deps)은 Manager compose 경계를 지나지 않는다 — 같은 compose
+    파일·env로 렌더한 문서를 설치본 H1 CLI에 넣어 막고, 펜스·되돌리기 재생성 **전**에도 한 번 본다."""
+    text = _SCRIPT.read_text(encoding="utf-8")
+    tup = text.split("\ntup() {", 1)[1].split("\n}", 1)[0]
+    assert tup.lstrip().startswith("#") and tup.splitlines()[1].strip() == 'h1_guard "$@"'
+    guard = text.split("\nh1_guard() {", 1)[1].split("\n}", 1)[0]
+    assert 'scripts/h1-image-capability-preflight.py' in guard and '<<<"$render"' in guard
+    assert "tcompose --profile legacy-dagster config --format json" in guard
+    assert "compose --profile legacy-dagster config --format json" in guard
+    assert "|| fail" in guard and "--may-build" in guard
+    forward_fence = text.index('PHASE="b-drain"')
+    assert text.rindex('h1_guard "$CODE" $CONSUMERS', 0, forward_fence) > text.index('PHASE="a-precheck"')
+    rollback = text.index('PHASE="f-precheck"')
+    assert rollback < text.index('h1_guard "$CODE" "$OLD_WEBSERVER"') < text.index('PHASE="f-plane"')
+

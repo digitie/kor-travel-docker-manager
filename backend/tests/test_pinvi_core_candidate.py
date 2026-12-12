@@ -620,3 +620,22 @@ def test_missing_core_tag_does_not_hide_pair_live_drift(pinvi_case):
     assert not s.mutations
     assert release.read_current_release("pinvi", root=s.root) == s.current
     assert s.pair_path.read_bytes() == s.pair_before
+
+
+def _refuse_h1(seen):
+    def refuse(prefix, render, names, *, env=None):
+        seen.append((list(prefix), sorted(names)))
+        raise ServiceReleaseError("H1 이미지 능력 사전 점검 실패 — 이미지에 curl이 없다")
+    return refuse
+
+
+@pytest.mark.parametrize("execute", [False, True])
+def test_pinvi_h1_capability_gap_refused_before_any_recreate(pinvi_case, monkeypatch, execute):
+    s = pinvi_case
+    seen = []
+    monkeypatch.setattr(pinvi.frozen, "preflight_capabilities", _refuse_h1(seen))
+    with pytest.raises(ServiceReleaseError, match="H1"):
+        apply_pinvi(s, execute=execute)
+    assert seen and seen[0][1] == sorted(pinvi.RUNTIME)
+    assert not s.mutations
+    assert release.read_current_release("pinvi", root=s.root) == s.current

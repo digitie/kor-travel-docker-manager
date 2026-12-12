@@ -756,3 +756,19 @@ def test_late_publication_guards_return_full_failure_context(scenario, name, fla
     assert flag in result["postcondition_errors"]
     assert "fixture$secret" not in json.dumps(result)
     assert release.read_current_release("map", root=s.root) == s.current
+
+
+@pytest.mark.parametrize("execute", [False, True])
+def test_ui_h1_capability_gap_is_reported_in_plan_and_never_recreates(scenario, monkeypatch, execute):
+    """재리뷰 P1-2: plan 모드도 H1 능력 부족을 보고한다(실행 때는 `_run_mutation`이 한 번 더 본다)."""
+    s = scenario
+    m = prepare(s)
+
+    def refuse(prefix, render, names, *, env=None):
+        raise release.ServiceReleaseError("H1 이미지 능력 사전 점검 실패")
+
+    monkeypatch.setattr(m.frozen, "preflight_capabilities", refuse)
+    with pytest.raises(release.ServiceReleaseError, match="H1"):
+        apply(s, execute=execute)
+    assert not any("up" in c[0] for c in s.calls if isinstance(c, tuple))
+    assert release.read_current_release("map", root=s.root) == s.current

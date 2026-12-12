@@ -14,6 +14,17 @@
 - host 이미지 tag `059c2c24e91e78ce` → `7062ebd51c8b4ec4`(내용 해시, Linux coreutils 재현). **daemon·webserver·storage-migrate가 재생성된다** —
   `scripts/dagster_host_image.py build` → `load --ssh <host>` 뒤 plane 수렴.
 
+## 2026-12-12 — H1 사전 점검 재리뷰 반영(#685)
+
+- P1-1: Concierge 활성화(`concierge_activation._activate_canonical_concierge_locked`)의 재생성이 사전 점검을 거치지 않았다 — 해석한 같은 문서로
+  `assert_render_capabilities`, 모자라면 `ConciergeActivationError`(재생성 전). 컷오버 `tup`은 `h1_guard`(같은 compose 렌더 → 설치본 CLI,
+  Manager target은 `--may-build`)를 거치고, 펜스 전·되돌리기 재생성 전에도 한 번 본다.
+- P1-2: release 후보의 점검이 너무 늦었다(Weather는 정지·backup·migration 뒤 `up --no-start`). `service_release_compose.preflight_capabilities`를
+  Weather·Transport core·Geo·PinVi·UI의 admission(plan 모드 포함, 멈춤·snapshot·첫 재생성 전)에서 부른다.
+- P2: `--build`는 `build:` 서비스를 건너뛴다(옛 로컬 tag 판정 방지), docker 시간 초과·실행 불가는 "docker 오류"로 보고하고 캐시하지 않는다,
+  entrypoint 휴리스틱의 한계를 `docs/health-cadence.md`에 적었다. CLI `--may-build`.
+- 시험: 새 시험(Concierge 2·컷오버 1·후보 5경로×plan/execute·`--build`·일시 오류 3·CLI 1)과 관련 묶음 514개 통과, ruff 깨끗.
+
 ## 2026-12-12 — memswap = 상한 + 1m(ADR-58 8ⅳ 정정, T-MGR-MEMSWAP-SYSTEMD) + odroid 13개 무재생성 적용
 
 - 원인: systemd cgroup driver에서 runc가 swap 0(`memswap == mem`)을 "설정 안 함"으로 보고 scope `MemorySwapMax`를 `infinity`로 남긴다 —
@@ -95,6 +106,22 @@
   Geo·Weather는 `--grpc-port`(옛 `grpc_health --check live`). healthcheck은 `find /tmp/kt-heartbeat -mmin +2 -exec false {} +`.
   주기·timeout·retries·start_period는 그대로. anchor를 지웠고 `dagster-shared-cutover.sh`의 형제 대조를 래퍼 + find argv로 바꿨다.
 - 이미지에 Common py 0.1.0.dev6(#111) 이상이 있어야 한다 — 각 프로젝트 재핀 PR 배포 뒤 적용(transport #373, weather·geo·map·pinvi·concierge H1 B).
+
+## 2026-12-12 — HTTP healthcheck curl exec·앱 컨테이너 init(H1 1단계, `claude/h1-http-probes`)
+
+- 적대 리뷰 P1 반영: 이미지 능력 사전 점검을 문서에서 **강제**로 옮겼다 — `services/h1_preflight.py`를 compose mutation의 두 낮은 경계
+  (`ComposeService._run_unlocked`, `service_release_compose._run_mutation`)가 compose에 넘길 바로 그 stdin 렌더로 부르고, 모자라면
+  mutation 전에 멈춘다. CMD-SHELL curl, 인터프리터 플래그가 붙은 `python -I -m kortravelcommon.heartbeat`(healthcheck·command, 절대 경로
+  포함), escalation은 py 0.1.0.dev7, heartbeat command는 entrypoint 스크립트가 래퍼를 아는지(Map 봉인), 없는 이미지는 "찾을 수 없다".
+  `scripts/h1-image-capability-preflight.py`는 같은 판정의 얇은 CLI(호스트 compose 손 편집용).
+- pinvi-web healthcheck 전환형(curl 있으면 curl, 없으면 Node) — 배포 순서 교착 해소. odroid 호스트 compose(geo-api·geo-ui·weather-api)
+  손 편집 절차와 원자 배포 순서를 `docs/health-cadence.md`에 적었다. curl 7.88의 `--max-filesize`는 Content-Length가 있을 때만이라 주석을 고쳤다.
+
+- odroid 읽기 전용 `docker inspect`(23개): 점검마다 Python 분당 약 7.5회·Node 약 6.7회 spawn, 부하 때 probe timeout이 건강한 서비스를
+  unhealthy로 만든다. n150: map-api·concierge-api Python, map-ui Node, 좀비 map-api 3·map-ui 6·pinvi-web 4·pinvi-api 1.
+- HTTP 전용 7개(geo-api·geo-ui·concierge-api·map-api·map-ui·pinvi-api·weather-api)를 같은 curl exec argv로, 그 서비스와 pinvi-web에
+  `init: true`. 판정·주기는 그대로(strict 2xx·redirect 비추종·1MiB(Content-Length 있을 때)·시간 상한). 상세·배포 순서는 `docs/health-cadence.md` 끝 절.
+- 2단계(code-server → Common heartbeat 파일)는 별도 PR(Common #111 의존).
 
 ## 2026-12-11 — 공용 Dagster 큐 확인 15초·launch thread 2 + odroid 메모리·상태 점검 감사
 
