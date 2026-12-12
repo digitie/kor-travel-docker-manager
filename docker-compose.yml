@@ -1471,6 +1471,17 @@ services:
       APP_ENV: ${KOR_TRAVEL_CONCIERGE_APP_ENV:-local}
       API_AUTH_ENABLED: ${KOR_TRAVEL_CONCIERGE_API_AUTH_ENABLED:-false}
       API_KEYS: ${KOR_TRAVEL_CONCIERGE_API_KEYS:-}
+      # 운영 콘솔 실시간 채널 ticket 서명 비밀 — UI BFF(발급)와 같은 root 값(32바이트 이상, admin proxy 비밀과 다른 값).
+      # 비면 실시간 채널이 꺼진 채다(concierge T-221).
+      KTC_OPS_LIVE_TICKET_SECRET: ${KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET:-}
+      # 공용 운영 콘솔(ADR-73) — registry `ops_console`의 커밋된 파생물(`services/ops_console.py`, 손으로 고치지 않는다).
+      # `KT_OPS_LIVE_ALLOWED_ORIGINS`는 WS `{ops}/live`의 `Origin` 허용 목록(관리자 화면 공개 origin), `KT_OPS_PROMETHEUS_URL`은
+      # 읽기 전용 질의 gateway, Telegram 둘은 다섯 앱 공용 운영 bot·그룹(빈 값 = 경보 꺼짐).
+      KT_OPS_APP: concierge
+      KT_OPS_LIVE_ALLOWED_ORIGINS: ${KTDM_PROD_URL_CONCIERGE:-}
+      KT_OPS_PROMETHEUS_URL: ${KT_OPS_PROMETHEUS_URL:-http://127.0.0.1:12107}
+      KT_OPS_TELEGRAM_BOT_TOKEN: ${KT_OPS_TELEGRAM_BOT_TOKEN:-}
+      KT_OPS_TELEGRAM_CHAT_ID: ${KT_OPS_TELEGRAM_CHAT_ID:-}
     ports:
     - ${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}:${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}
     extra_hosts:
@@ -1625,6 +1636,11 @@ services:
       KTC_UI_TRUST_FORWARDED_IPS: ${KOR_TRAVEL_CONCIERGE_UI_TRUST_FORWARDED_IPS:-false}
       KTC_UI_PUBLIC_ORIGINS: ${KOR_TRAVEL_CONCIERGE_UI_PUBLIC_ORIGINS:-}
       NEXT_PUBLIC_API_BASE_URL: ${KOR_TRAVEL_CONCIERGE_UI_PUBLIC_API_BASE_URL:-}
+      # 운영 콘솔 실시간 채널(concierge T-221): BFF가 1회용 ticket을 발급한다(API와 같은 비밀·같은 허용 origin).
+      # `KTC_OPS_LIVE_URL`은 브라우저가 직접 붙는 API origin의 `wss://…/api/v1/admin/ops/live`. 셋 중 하나라도 비면 꺼진 채다.
+      KTC_OPS_LIVE_TICKET_SECRET: ${KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET:-}
+      KT_OPS_LIVE_ALLOWED_ORIGINS: ${KTDM_PROD_URL_CONCIERGE:-}
+      KTC_OPS_LIVE_URL: ${KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL:-}
     ports:
     - ${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}:${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}
   # Map의 weather·transport 현재·예보 상태 저장소(Map ADR-114, Manager ADR-59). Map Dagster run worker(code-server의

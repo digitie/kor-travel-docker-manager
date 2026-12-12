@@ -677,6 +677,15 @@ targets:
       - kor-travel-concierge-dagster-code-server
       - kor-travel-concierge-ui
     init_steps: []
+    # 공용 운영 콘솔(필드 설명은 geo target). concierge는 2026-12-12 소유자 결정으로 P1 채택 앱(common ops-console §13.2).
+    # DB 역할이 하나(소유자 = runtime)라 runtime 역할도 그 하나다 — `ops-monitor provision`은 EXECUTE만 준다.
+    # 관리자 화면 origin은 UI 공개 링크(`KTDM_PROD_URL_CONCIERGE`)다.
+    ops_console:
+      app: concierge
+      api_service: kor-travel-concierge-api
+      admin_origin_env: KTDM_PROD_URL_CONCIERGE
+      database: kor_travel_concierge
+      runtime_roles: [kor_travel_concierge_app]
     dagster:
       control_plane: shared
       consumers:
