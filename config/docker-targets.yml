@@ -299,6 +299,9 @@ containers:
     display_name: cAdvisor 컨테이너 메트릭 Exporter
     connection: http://{host}:12103
     metrics_path: /metrics
+    # odroid housekeeping이 30초라 전역 15초 scrape는 같은 값을 두 번 읽는다 — 매번 scrape가 /metrics 전체를
+    # 직렬화한다(2026-12-12 I1 실측 평균 1.26초). housekeeping 주기에 맞춘다.
+    metrics_interval: 30s
     prod_url_env: KTDM_PROD_URL_CADVISOR
     prod_url_path: /containers/
     expected_ports:

@@ -1,3 +1,19 @@
+## 2026-12-12 — odroid cAdvisor label 제거·scrape 30초, memswap·buildx 재실측(I1)
+
+- odroid `kor-travel-cadvisor` 62.6%는 `docker stats` 순간값이었다. 평균은 한 코어의 6.98%(cgroup 5초×60)·Prometheus 30분·6시간 0.070코어.
+  원인은 scrape 하나의 무게: cAdvisor 기본값이 Docker label 전부를 `container_label_*`로 붙여 `/metrics` 3.68 MB(1,445 sample, series당
+  label 44개), 직렬화 1.01초·중앙 scrape 1.26~1.73초. housekeeping(30초·`docker_only`·끄는 목록 14개)은 원인이 아니었다.
+- `--store_container_labels=false` + compose project·service 허용 목록(Manager compose, 시험 추가)과 registry `metrics_interval: 30s`(파생
+  `prometheus.yml` cadvisor job). label·cAdvisor 메트릭을 읽는 rule·대시보드·watchdog 질의는 없다.
+- odroid 호스트 파일 `compose-mon.yml`에 같은 flag를 넣고 cadvisor만 재생성(02:24 UTC, 백업·`--dry-run`·`--no-deps`): `/metrics` −84.6%
+  (0.57 MB), 응답 0.19초, 중앙 scrape 0.23초, CPU 평균 6.98→1.64%(−76.5%, p90 20.2→4.07%, 같은 창 load 12.4→15.1). 30초 scrape는 n150
+  Prometheus 재생성 뒤에 붙는다(Codex). `docs/cadvisor-observer-budget.md` 2026-12-12.
+- 메모리: odroid는 cgroup v2이고 감사의 여섯 컨테이너는 이미 `memory.swap.max=0`(호스트 compose 두 파일이 오늘 반영됨) — 조치 없음. 상한
+  축소는 메모리를 늘리지 않아 유지를 권했다. 압박원은 상한 없는 geo code-server(peak 2.09 GiB·swap 최대 424 MiB). transport 컨테이너 다섯은
+  `HostConfig.MemorySwap == Memory`인데 `swap.max=max`(transport 몫). buildx 컨테이너는 이미 없었고, 남은 builder 메타데이터 셋·고아 state
+  volume 둘(334 MB)을 지웠다(백업 `/home/digitie/buildx-backup-i1-20261212T022508Z/`). `docs/reports/2026-12-11-odroid-memory-probe-audit.md` 후속.
+- n150 cAdvisor는 `/var/lib/docker` mount가 없어 컨테이너 series를 못 낸다(sample 360) — C6c system bind 경계라 별도 task.
+
 ## 2026-12-12 — n150 공용 Dagster storage 보존·tick 정리·공용 PG 튜닝·rustfs/cAdvisor 좀비(M2, #686)
 
 - n150 읽기 전용 실측(2026-12-11): `dagster_shared` runs 99,889행(09-30부터, 90일 창이라 run 삭제 0건 — 보존 timer는 설치·활성, tick만

@@ -99,3 +99,40 @@ Python 점검은 합쳐 분당 약 7.5회다(30초 2개 = 4회, 90초 5개 = 3.3
 3. weather(`/opt/kor-travel-odroid/compose.yml`): API·code-server 모두 90초다. 이미지에 wget·curl이 없어 바꿀 만한 것이 없다.
 4. 호스트 compose의 10초 점검(공용 PG `pg_isready`, RustFS `curl`, weather Valkey `valkey-cli`)은 Python은 아니지만 분당 18회 exec다 —
    Manager 정본은 PG·RustFS 30초다([health-cadence.md](../health-cadence.md) 2026-12-03, 배포 담당 몫).
+
+## 2026-12-12 후속 — memswap·buildx 재실측(I1)
+
+02:05~02:30 UTC 재실측. odroid는 **cgroup v2**다(위 표의 "memswap"은 Docker `HostConfig.MemorySwap` 값이었다 — 실제 효과는
+`memory.swap.max`). 호스트 RAM 7,675 MiB: used 4,945 / buff·cache 3,545 / available 2,729, swap 866 / 4,095 MiB(어제 2,033).
+
+**memswap — 이미 맞춰져 있다(조치 없음).** 감사의 여섯 컨테이너는 모두 `memswap_limit == mem_limit`이고 cgroup `memory.swap.max=0`이다.
+호스트 파일 `compose.yml`(01:49 수정, geo API `1536m/1536m`·geo UI `512m/512m`·rustfs `512m/512m`·weather cs `2560m/2560m`)과
+`compose-mon.yml`(00:52 수정, cAdvisor `256m/256m`·node-exporter `128m/128m`)이 그렇다(Codex 2026-12-12 반영으로 보인다). geo API·geo UI는
+stdin 렌더(config_files `-`)지만 실행 중 값이 같다. 전에 swap으로 나간 페이지는 남는다(geo API 117 MiB·geo UI 39 MiB) — swap.max=0은
+이미 나간 페이지를 되돌리지 않는다.
+
+| 컨테이너 | 상한(mem = memswap) | 현재 | cgroup peak | anon | 제안 |
+| --- | --- | --- | --- | --- | --- |
+| weather code-server | 2560m | 824 MiB | 1,255 MiB(23:17 시작 뒤, `kma_short_forecast_job` 실행 중) | 721 MiB | 유지 — peak 대비 2배 미만이고 run worker가 같은 컨테이너라 줄이면 OOM이 run FAILURE다 |
+| geo API | 1536m | 156 MiB | 197 MiB | 134 MiB | 유지(512m까지 줄일 수 있으나 상한은 예약이 아니라 메모리가 늘지 않는다) |
+| geo UI | 512m | 78 MiB | 160 MiB | 57 MiB | 유지 |
+| rustfs | 512m | 41 MiB | 89 MiB | 17 MiB | 유지 |
+| cAdvisor | 256m | 34 MiB | 50 MiB | 23 MiB | 유지(label 제거 뒤 더 작다) |
+| node-exporter | 128m | 15 MiB | 19 MiB | 9 MiB | 유지 |
+
+상한을 더 깎아도 실제 메모리는 늘지 않는다(cgroup 상한은 예약이 아니다). 압박은 **상한이 없는** 컨테이너에서 온다: geo code-server
+(peak 2,086 MiB·swap 최대 424 MiB, `max/max`), weather API(396 MiB, swap 36 MiB), weather web(swap 83 MiB). ADR-58 결정 8 ⅱ의 geo cs
+`2g`는 아직 odroid 실행에 없다 — geo 배포 렌더(stdin) 몫이고 peak가 2 GiB를 넘어 그대로 걸면 geo run이 OOM될 수 있다(file cache 포함 peak라
+anon 기준 재측정 뒤 결정, geo·소유자 몫).
+
+**transport 컨테이너 불일치(transport 저장소 몫).** transport code-server·backend·frontend·fuel-web·fuel gateway는 `HostConfig.MemorySwap`이
+`Memory`와 같은데 cgroup `memory.swap.max=max`다 — 실제로는 swap이 상한 밖으로 샌다(backend 68 MiB·fuel-web 50 MiB·code-server 36 MiB가
+swap에 있다). transport ADR-014 재생성 때 확인할 일이다.
+
+**buildx — 컨테이너는 이미 없었다.** 감사의 `buildx_buildkit_*` 두 컨테이너는 00:51 UTC 무렵 지워져 있었다. 남은 것은 builder 메타데이터
+셋(digitie `codex-transport104-bounded`·`codex-vadahub-bounded`, root `kt-ops-20261024` — 모두 컨테이너 없음)과 고아 state volume 둘(99 MB·235 MB,
+사용 컨테이너 0)이었다. 빌드 프로세스·buildkit 컨테이너 0을 확인한 뒤 02:25 UTC에 지웠다: 메타데이터 백업
+`/home/digitie/buildx-backup-i1-20261212T022508Z/` → `docker buildx rm` 셋 → `docker volume rm` 둘. `default`(docker driver) builder만 남고,
+그 build cache 63.76 GB(reclaimable)는 Codex 빌드가 쓰므로 건드리지 않았다. digitie의 `~/.docker/buildx/activity/`에 root 소유 파일이 있어
+`docker buildx ls`가 permission denied였다 — `chown digitie`로 고쳤다(sudo로 `HOME`을 넘긴 buildx 실행이 남긴 것으로 보인다). 되돌리기:
+메타데이터는 백업 파일을 `instances/`로 복사, volume은 build cache라 다시 빌드하면 생긴다.

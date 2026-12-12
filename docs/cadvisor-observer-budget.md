@@ -58,3 +58,47 @@ frontend검증은 재실행하지 않았고 frontend tree는 기준main과 같�
 다른 변경과 합칠 때 housekeeping_interval과 disable_metrics는 각각 한 번만
 선언한다. 뒤쪽에 이전 15초/10개 옵션이 남으면 실행 시 앞의 30초/14개를 덮는다.
 기존 중복 옵션 회귀는 그대로 유지한다. 최신 main #517은 수집 주기 env를 소비하며 기본값은 15초다. 앞의 env 예시 제거는 #515 당시 이력이다.
+
+## 2026-12-12 — 컨테이너 label 제거·cAdvisor scrape 30초(I1)
+
+odroid에서 `kor-travel-cadvisor` 62.6%라는 `docker stats` 한 장이 보고됐다(4코어, load 7~17). 읽기 전용 실측과 적용 결과다.
+
+**원인.** 62.6%는 순간값이다. 평균은 한 코어의 약 7%(호스트의 1.75%)다 — cgroup `cpu.stat` 5초 간격 307초 6.98%,
+중앙 Prometheus `rate(container_cpu_usage_seconds_total[30m])` 0.070·`[6h]` 0.070코어. 5초 창 p50 1.26%·p90 20.2%로, 15초 scrape마다
+1초쯤 한 코어를 쓰는 모양이다. scrape 하나가 무거웠다: `/metrics` **3.68 MB**, sample은 1,445개뿐(series당 약 2.5 KB) —
+cAdvisor 기본값(`--store_container_labels=true`)이 Docker label **전부**를 `container_label_*`로 모든 series에 붙인다. series당 label
+44개(compose config hash·image digest·`depends_on`·config_files 경로·OCI 설명문 410자 등). 직렬화 1.01초, 중앙 scrape 평균 1.26초(1시간)·
+최근 1.73초. housekeeping은 이미 30초·`docker_only`·끄는 목록 14개였고 cgroup은 101개라 housekeeping 쪽이 원인이 아니다.
+
+**변경.** (1) `--store_container_labels=false` + `--whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service` —
+`name`·`image`·`id` label과 묶음용 compose 두 label만 남는다. (2) registry `cadvisor.metrics_interval: 30s` → 파생 Prometheus job
+`scrape_interval: 30s`. odroid housekeeping이 30초라 15초 scrape는 같은 값을 두 번 직렬화했다. n150 기본 housekeeping은 소유자 지시대로
+15초 그대로 둔다(scrape만 30초).
+
+**소비자 확인.** `container_label_*`나 cAdvisor 메트릭을 읽는 rule·대시보드·plane watchdog 질의가 없다 — `config/prometheus/rules/`는
+weather 규칙뿐(`container_` 0건), Grafana에는 datasource만 있고 Manager UI의 컨테이너 수치는 Docker stats API에서 온다(중앙 Prometheus
+`/api/v1/rules`에도 `container_` 질의 없음). 메트릭 family·sample 수는 그대로다(1,445).
+
+| odroid (2026-12-12 UTC) | 전 | 후 | 변화 |
+| --- | --- | --- | --- |
+| `/metrics` 크기 | 3,677,807 B | 567,961 B | −84.6% |
+| `/metrics` 응답(호스트에서 curl) | 1.010초 | 0.189초 | −81% |
+| 중앙 scrape 소요(`scrape_duration_seconds`) | 1.73초(1시간 평균 1.26) | 0.23초 | −82% |
+| cAdvisor CPU 평균(cgroup, 5초×60) | 6.98% | 1.64% | −76.5% |
+| 5초 창 p50 / p90 / 최대 | 1.26 / 20.2 / 21.6% | 0.86 / 4.07 / 4.81% | |
+| 같은 창 load average 평균 | 12.4 | 15.1(부하는 더 높았다) | |
+
+scrape 30초(n150 Prometheus 재생성 뒤)는 위 "후"에서 scrape 횟수를 다시 반으로 줄인다 — 아직 적용 전이다(아래).
+
+**적용 위치.** odroid cAdvisor는 Manager compose가 아니라 호스트 파일 `/opt/kor-travel-odroid/compose-mon.yml`(project
+`kor-travel-odroid-monitoring`, T-OPS-01b가 회수할 임시 stack)이다. 2026-12-12 02:24 UTC에 그 파일에 같은 두 flag를 넣고 cadvisor만
+재생성했다(백업 `compose-mon.yml.bak-i1-cadvlabels-20261212T022406Z`, `config -q` 통과, `--dry-run`이 cadvisor 하나만 Recreate,
+`up -d --no-deps --pull never cadvisor`; node-exporter StartedAt 불변, healthy). 되돌리기:
+`sudo cp -p /opt/kor-travel-odroid/compose-mon.yml.bak-i1-cadvlabels-20261212T022406Z /opt/kor-travel-odroid/compose-mon.yml &&
+sudo docker compose -p kor-travel-odroid-monitoring -f /opt/kor-travel-odroid/compose-mon.yml up -d --no-deps --pull never cadvisor`.
+n150 cAdvisor와 중앙 Prometheus는 Manager compose다 — 이 PR 머지 뒤 Manager release를 설치하고 `cadvisor`·`prometheus` 두 서비스만
+재생성한다(Codex 몫; n150은 이 작업에서 읽기 전용).
+
+**함께 본 것(고치지 않음).** n150 cAdvisor는 컨테이너 series를 내지 못한다(sample 360, root·machine뿐) — `/var/lib/docker` mount를 뺀
+뒤(`docker-management.md`) housekeeping마다 컨테이너별 `failed to identify the read-write layer ID` 오류다. 넣으면 C6c system bind 허용 목록
+(`_CANDIDATE_ALLOWED_SYSTEM_BINDS`)과 금지 목록을 함께 바꿔야 하는 보안 경계라 별도 task로 남긴다 — 지금 소비자가 없어 기능 손실은 없다.
