@@ -4596,3 +4596,48 @@ def test_rebuild_three_capture_stages_request_same_pinned_scope(tmp_path, monkey
     assert result["outcome"] == "deployed"
     assert len(captures) == 3
     assert all(kwargs["pinned_runtime_scope"] is True for kwargs in captures)
+
+
+@pytest.mark.parametrize(
+    ("swap", "rejected"),
+    [("3221225472", True), (None, True), ("3222274048", False)],
+)
+def test_frozen_compose_resolution_rejects_memswap_without_one_mebibyte_headroom(
+    monkeypatch: pytest.MonkeyPatch, swap: str | None, rejected: bool,
+) -> None:
+    """ADR-58 결정 8 ⅳ — 렌더된 문서에서 memswap ≠ 상한 + 1m면 거부한다(`.env`가 `KTDM_*_MEMSWAP_LIMIT`를 빠뜨린 경우).
+
+    `memswap == mem`은 systemd cgroup driver에서 swap 무제한이 되고, memswap이 없으면 Docker 기본(상한 2배)이다.
+    """
+    service = ComposeService()
+    pg = {"image": "postgis/postgis:18-3.6", "mem_limit": "3221225472"}
+    if swap is not None:
+        pg["memswap_limit"] = swap
+    candidate = {"services": {"kor-travel-shared-postgres": pg}}
+    monkeypatch.setattr(
+        compose_service_module, "_revalidate_compose_external_input_snapshot", lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        compose_service_module, "_materialize_external_inputs_with_memfd", lambda c, _inputs: (c, ()),
+    )
+    monkeypatch.setattr(compose_service_module, "revalidate_candidate_system_bind_snapshots", lambda _s: None)
+    monkeypatch.setattr(
+        subprocess, "run",
+        lambda command, **_k: subprocess.CompletedProcess(command, 0, stdout=json.dumps(candidate), stderr=""),
+    )
+
+    def resolve() -> Any:
+        return service._resolve_compose_candidate_unlocked(
+            candidate,
+            environment={},
+            expected_system_bind_snapshots=(),
+            environment_snapshot=cast(Any, SimpleNamespace(compose_path="/tmp/compose.yml")),
+            environment_override=None,
+            external_input_snapshot=cast(Any, object()),
+        )
+
+    if rejected:
+        with pytest.raises(ComposeCandidateContractError, match="kor-travel-shared-postgres"):
+            resolve()
+    else:
+        assert resolve() == candidate

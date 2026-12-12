@@ -25,7 +25,13 @@ def _command() -> list[str]:
 
 def test_collection_budget_preserves_original_args_and_has_no_conflicting_flags() -> None:
     command = _command()
-    additions = ["--housekeeping_interval=${CADVISOR_HOUSEKEEPING_INTERVAL:-15s}", "--disable_metrics=" + _DISABLED]
+    additions = [
+        "--housekeeping_interval=${CADVISOR_HOUSEKEEPING_INTERVAL:-15s}",
+        "--disable_metrics=" + _DISABLED,
+        # 2026-12-12 I1: Docker label 전부를 series label로 싣지 않는다(odroid /metrics 3.68 MB → 0.57 MB).
+        "--store_container_labels=false",
+        "--whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service",
+    ]
     assert all(command.count(argument) == 1 for argument in additions)
     assert [argument for argument in command if argument not in additions] == [
         "--logtostderr",

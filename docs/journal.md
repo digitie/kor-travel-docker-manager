@@ -1,3 +1,49 @@
+## 2026-12-12 — memswap = 상한 + 1m(ADR-58 8ⅳ 정정, T-MGR-MEMSWAP-SYSTEMD) + odroid 13개 무재생성 적용
+
+- 원인: systemd cgroup driver에서 runc가 swap 0(`memswap == mem`)을 "설정 안 함"으로 보고 scope `MemorySwapMax`를 `infinity`로 남긴다 —
+  cgroup에 직접 쓴 0이 systemd 재적용(`daemon-reload`)에 `max`로 돌아간다. 일회용 재현 10개: `mem + 1m`만 재적용에도 1 MiB로 남고,
+  `docker update --memory-swap <m+1m>`도 cgroup·scope 속성을 함께 바꾼다. `docs/memswap-systemd.md`.
+- 저장소: compose 호스트별 상한 다섯에 `KTDM_*_MEMSWAP_LIMIT` 쌍(기본 `0`/`0`·`4g`/`4097m`·`1g`/`1025m`), concierge cs `2049m`·map valkey
+  `1537m`, 렌더 문서 검사(`memswap_policy.py` — 어긋나면 해석 단계 거부), 시험·`.env.example`·ADR-58 8ⅳ 정정. n150·odroid Manager `.env`는
+  해당 변수를 주지 않는다(기본값).
+- odroid(03:44 UTC, 재생성 없음): 호스트 `compose.yml`·`compose-mon.yml` 백업 뒤 여덟 서비스 memswap `+1m`, 실행 중 13개(공용 PG·rustfs·geo API/UI·
+  weather valkey/cs·cAdvisor·node-exporter·transport 다섯) `docker update` → 모두 `memory.swap.max`·`MemorySwapMax` = 1 MiB, 재시작 0.
+  이미 나간 swap(13개 합 약 341 MiB, 호스트 1,239 MiB)은 남는다. transport 저장소 compose·시험은 transport PR 몫. n150은 swap 장치가 없어
+  live 변경 없음(설치 때 새 compose로 같은 규칙).
+
+## 2026-12-12 — odroid cAdvisor label 제거·scrape 30초, memswap·buildx 재실측(I1)
+
+- odroid `kor-travel-cadvisor` 62.6%는 `docker stats` 순간값이었다. 평균은 한 코어의 6.98%(cgroup 5초×60)·Prometheus 30분·6시간 0.070코어.
+  원인은 scrape 하나의 무게: cAdvisor 기본값이 Docker label 전부를 `container_label_*`로 붙여 `/metrics` 3.68 MB(1,445 sample, series당
+  label 44개), 직렬화 1.01초·중앙 scrape 1.26~1.73초. housekeeping(30초·`docker_only`·끄는 목록 14개)은 원인이 아니었다.
+- `--store_container_labels=false` + compose project·service 허용 목록(Manager compose, 시험 추가)과 registry `metrics_interval: 30s`(파생
+  `prometheus.yml` cadvisor job). label·cAdvisor 메트릭을 읽는 rule·대시보드·watchdog 질의는 없다.
+- odroid 호스트 파일 `compose-mon.yml`에 같은 flag를 넣고 cadvisor만 재생성(02:24 UTC, 백업·`--dry-run`·`--no-deps`): `/metrics` −84.6%
+  (0.57 MB), 응답 0.19초, 중앙 scrape 평균 1.36→0.42초(−69%, p50 1.28→0.36초; 적용 직후 단일 표본 0.23초로 −82%라 적은 첫 판은 리뷰로
+  정정), CPU 평균 6.98→1.64%(−76.5%, p90 20.2→4.07%, 같은 창 load 12.4→15.1). 30초 scrape는 n150 Prometheus 재생성 뒤에 붙는다(Codex).
+  `docs/cadvisor-observer-budget.md` 2026-12-12.
+- 메모리(정정 — 첫 판의 "여섯 모두 `memory.swap.max=0`, 조치 없음"은 틀렸다, 적대 리뷰 P1): **이 호스트에서 `memswap_limit == mem_limit`는
+  swap을 끄지 못한다.** 2배 swap으로 만든 옛 컨테이너(node-exporter·rustfs·geo API·geo UI·weather cs)는 HostConfig가 `== mem`으로 바뀌었어도
+  `swap.max = mem`(geo API swap 117 MiB), 처음부터 `== mem`으로 만든 것(I1의 cAdvisor·공용 PG·weather valkey·transport 다섯)은 `swap.max=max`.
+  원인을 일회용 컨테이너로 재현: runc systemd driver가 swap 0을 "설정 안 함"으로 보고 scope `MemorySwapMax`를 `infinity`로 남겨,
+  cgroup에 직접 쓴 0이 systemd 재적용(02:54 UTC `manager-maintenance-686`의 `daemon-reload` 두 번)에 `max`로 돌아간다. `docker update`도 같다.
+  `--memory-swap = mem + 1m`은 속성으로 실려 재적용에도 1 MiB로 남는다(`docker update`로도 재생성 없이 고정). n150(runc 1.3.6)도 같다.
+  처방은 T-MGR-MEMSWAP-SYSTEMD(규칙 `mem + 1m`, ADR-58 8ⅳ 정정) — 실행 컨테이너는 바꾸지 않았다. 상한 크기는 유지 권고(상한 ≠ 예약),
+  압박원은 상한 없는 geo code-server(peak 2.09 GiB·swap 최대 424 MiB). buildx 컨테이너는 이미 없었고, 남은 builder 메타데이터 셋·고아 state
+  volume 둘(334 MB)을 지웠다(백업 `/home/digitie/buildx-backup-i1-20261212T022508Z/`). `docs/reports/2026-12-11-odroid-memory-probe-audit.md` 후속.
+- n150 cAdvisor는 `/var/lib/docker` mount가 없어 컨테이너 series를 못 내고(sample 360) read-write layer 오류를 10분에 230~257건 남긴다 —
+  C6c system bind 경계라 별도 task.
+
+## 2026-12-12 — 공용 운영 콘솔(kor-travel-common ops console) Manager 외부 선행 기록(문서만)
+
+- kor-travel-common이 운영 콘솔 설계를 accepted로 머지했다(common PR #112 — `docs/architecture/ops-console.md`, ADR-022 WS 실시간 채널·
+  이벤트 원장·fan-out, ADR-023 운영 telemetry 공통화). 다섯 앱이 각자 콘솔을 두고, 앱 API WS `{ops}/live`·앱 DB 이벤트 원장·앱별 Dagster
+  브리지 leader로 돈다.
+- `platform-topology.md` §11에 Manager가 소유하는 외부 선행을 적었다: n150 node-exporter, odroid 앱 → n150 Prometheus 질의 경로, 앱 DB마다
+  `ops_monitor` 스키마·`SECURITY DEFINER` 함수(앱 역할은 모니터 역할 구성원 아님, `pg_stat_statements` `dbid` 거름, 다른 DB pid 제거, 앱
+  `ops_monitor` CREATE 없음), 공용 Telegram 운영 bot·그룹 비밀 주입, registry 파생 origin·proxy 설정. `tasks.md`에 같은 체크리스트를 열었다.
+- 다음: common P0·Map P1 진행에 맞춰 n150 node-exporter와 map·pinvi DB `ops_monitor`부터.
+
 ## 2026-12-12 — n150 공용 Dagster storage 보존·tick 정리·공용 PG 튜닝·rustfs/cAdvisor 좀비(M2, #686)
 
 - n150 읽기 전용 실측(2026-12-11): `dagster_shared` runs 99,889행(09-30부터, 90일 창이라 run 삭제 0건 — 보존 timer는 설치·활성, tick만
