@@ -181,6 +181,23 @@ sudo KEY=<KEY> flock /run/lock/kor-travel-docker-manager/global-mutation.lock sh
 
 되돌리기: 7.1과 같다(`--target geo`, `kor_travel_geo` DB, `kor_travel_geo_runtime`).
 
+## Concierge 운영 관측 보존 역할
+
+`kor-travel-shared-db-init-concierge-ops-maintenance`는 runtime 역할과 같은 방식으로
+`kor_travel_concierge_ops_maintenance` 로그인과 Concierge DB CONNECT를 만든다. root `.env`의
+`KOR_TRAVEL_CONCIERGE_OPS_MAINTENANCE_PASSWORD`를 표준 입력으로 전달한다. 앱 0036이 부여하는
+정비 권한으로 보존 작업을 실행한다.
+
+n150에서 앱 접속을 runtime으로 전환하기 전에 운영 이미지와 정비 DB 접속을 정비 서비스 전용으로 설정한다.
+`/etc/kor-travel-docker-manager/concierge-ops-retention.env`는 root 소유 0600으로 만들고
+`KTC_OPS_RETENTION_IMAGE`에 0036을 포함한 로컬 API 이미지 ID, `DATABASE_URL`에 정비 역할 접속 값을 둔다.
+`deploy/systemd/ktdm-concierge-ops-retention.service`와 `.timer`를 설치한다.
+`systemctl start ktdm-concierge-ops-retention.service`가 성공하는지 확인하고 타이머를 활성화한다.
+타이머는 KST 06시를 제외하고 매시 08분에 한 번 실행된다.
+
+Manager root `.env`에서 `KOR_TRAVEL_CONCIERGE_OPS_PURGE_INTERVAL_SECONDS=0`으로 API의 자체 보존 작업을 끈 뒤
+§6의 앱 접속 전환을 마친다. 접속을 되돌릴 때 타이머를 끄고 이전 접속과 보존 주기를 함께 복구한다.
+
 ## 8. 시험
 
 `backend/tests/test_runtime_db_roles.py`:
