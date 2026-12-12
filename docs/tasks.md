@@ -19,6 +19,9 @@
 
 - [ ] **배포 게이트(Codex)**: 1단계(HTTP curl·init) 적용 전에 geo·weather·map·concierge H1 A 이미지(curl 포함)가 각 호스트에 배포됐는지
   `docker exec <c> command -v curl`로 확인. 2단계(code-server heartbeat)는 Common #111 병합·태그 → 각 프로젝트 이미지 재핀·배포 뒤.
+- [ ] **T-H1-PINVI-WEB-EXEC**: pinvi-web healthcheck은 배포 순서 교착(H1 리뷰 P1)을 피하려고 전환형(curl 있으면 curl, 없으면
+  Node fetch, CMD-SHELL)이다. n150 pinvi-web이 pinvi H1 A 이미지(curl)로 바뀐 것을 `docker exec <c> command -v curl`로 확인한 뒤
+  다른 서비스와 같은 curl exec 형식으로 줄인다(점검마다 sh 하나를 덜 띄운다).
 - [ ] 적용 뒤 확인: `docker inspect` Health 로그가 curl/find 한 줄, unhealthy 0, 호스트 fork율(odroid 41/s 기준) 비교.
 - [ ] 후속(H1 범위 밖): 공용 daemon(360초)·webserver(90초) probe는 아직 `python -I -c`다(분당 약 0.83회). digest 대조를 Manager 감시로
   옮기거나 dagster-host 이미지에 Common heartbeat를 넣는 방안.

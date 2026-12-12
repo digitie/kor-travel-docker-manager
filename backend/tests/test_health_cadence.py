@@ -77,7 +77,6 @@ _CURL_TAIL = ["--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/n
         ("kor-travel-map-api", "4", "http://127.0.0.1:${KOR_TRAVEL_MAP_API_CONTAINER_PORT:-12701}/health"),
         ("kor-travel-map-ui", "4", "http://127.0.0.1:${KOR_TRAVEL_MAP_UI_CONTAINER_PORT:-12705}/login"),
         ("pinvi-api", "4", "http://127.0.0.1:${PINVI_API_PORT:-12801}/health"),
-        ("pinvi-web", "4", "http://127.0.0.1:${PINVI_WEB_PORT:-12805}/"),
         ("kor-travel-weather-api", "3", "http://127.0.0.1:${KOR_TRAVEL_WEATHER_API_PORT:-14101}/health"),
     ],
 )
@@ -89,4 +88,24 @@ def test_http_probes_are_exec_form_curl_and_apps_run_under_init(service_name: st
     assert service["healthcheck"]["test"] == [*_CURL, seconds, *_CURL_TAIL, url]
     timeout = int(service["healthcheck"]["timeout"][:-1])
     assert int(seconds) < timeout
+    assert service["init"] is True
+
+
+def test_pinvi_web_probe_is_transitional_curl_or_node_until_the_curl_image_rolls() -> None:
+    """H1 리뷰 P1(배포 순서 교착): n150의 지금 pinvi-web 이미지엔 curl이 없고, curl 이미지는 compose healthcheck이
+    없으면 자기 HEALTHCHECK(포트 3000)으로 unhealthy다. 그래서 pinvi-web만 curl이 있으면 curl, 없으면 Node fetch다
+    — 어느 쪽을 먼저 배포해도 healthy. 두 갈래 모두 같은 포트·strict 2xx·redirect 비추종·4초 상한이다."""
+    service = load_yaml_rejecting_duplicate_keys(
+        (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    )["services"]["pinvi-web"]
+    test = service["healthcheck"]["test"]
+    assert test[0] == "CMD-SHELL" and len(test) == 2
+    script = test[1]
+    url = "http://127.0.0.1:${PINVI_WEB_PORT:-12805}/"
+    assert script.startswith("if command -v curl >/dev/null 2>&1; then exec curl ")
+    curl_branch, node_branch = script.split("; else ", 1)
+    assert " ".join([*_CURL[1:], "4", *_CURL_TAIL]).replace("*", "'*'") + f" {url}" in curl_branch
+    assert node_branch.startswith('exec node -e "fetch(' + "'" + url + "', {redirect: 'manual',")
+    assert "AbortSignal.timeout(4000)" in node_branch and node_branch.endswith('; fi')
+    assert int(service["healthcheck"]["timeout"][:-1]) > 4
     assert service["init"] is True
