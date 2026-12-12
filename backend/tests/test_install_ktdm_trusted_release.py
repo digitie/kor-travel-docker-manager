@@ -51,6 +51,14 @@ def test_an_option_without_its_value_is_refused() -> None:
     assert "--expected-source-revision requires a value" in completed.stderr
 
 
+def test_prebuilt_backend_options_require_both_inputs() -> None:
+    base = ("--expected-source-revision", "f" * 40, "--wheelhouse", "/tmp")
+    for supplied in (("--backend-wheel", "/tmp/pkg.whl"), ("--expected-backend-wheel-sha256", "a" * 64)):
+        result = _run(*base, *supplied)
+        assert result.returncode == 126
+        assert "are required together" in result.stderr
+
+
 def test_retired_options_are_refused() -> None:
     completed = _run("--env-file", "/opt/kor-travel-docker-manager/.env")
 

@@ -1,3 +1,7 @@
+## 2026-12-13 — WSL 빌드 backend wheel을 Manager 신뢰 설치기에 전달
+
+- 운영 호스트에서 Manager backend를 빌드하지 않는 설치 경로를 추가했다. 오프라인 의존성 wheelhouse와 함께 WSL에서 만든 backend wheel을 받으며, root 소유 경로·SHA-256·release archive 대비 설치 소스를 검사한다. 기존 설치 경로도 검증했다.
+
 ## 2026-12-12 — 앱 runtime DB 역할 분리: geo·concierge runtime LOGIN one-shot(ADR-74)
 
 - 읽기 전용 실측(두 호스트 공용 PG — 역할·소유자·컨테이너 DSN 사용자 이름만): geo·concierge·weather·transport는 앱 프로세스가 DB 소유 역할 그대로,
