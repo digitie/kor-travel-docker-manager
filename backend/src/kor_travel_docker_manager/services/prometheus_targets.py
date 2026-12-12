@@ -76,6 +76,7 @@ def prometheus_port(config: Mapping[str, Any]) -> int:
     """그 Prometheus가 듣는 포트(경보 API를 읽는 수집 경보가 쓴다) — 파일을 마운트하는 컨테이너의 `metrics_port`, 없으면 connection 포트.
 
     loopback 전용 Prometheus(ADR-73 후속)는 HTTP connection이 없고 `metrics_port`만 있다 — 자기 수집 job과 같은 규칙이다.
+    Prometheus는 `/metrics`와 API가 한 listener라 이 컨테이너의 `metrics_port` = API 포트다(둘을 가르면 여기도 바꾼다).
     """
     services = {
         service
