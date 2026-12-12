@@ -75,6 +75,26 @@ def test_ops_secrets_reach_only_the_app_apis() -> None:
     assert example.get(ops_console.ENV_TELEGRAM_CHAT_ID) == ""
 
 
+def test_map_bridge_flag_and_logs_token_reach_only_their_consumers() -> None:
+    services = _compose()["services"]
+    bridge_key = "KOR_TRAVEL_MAP_API_OPS_BRIDGE_ENABLED"
+    token_key = "KOR_TRAVEL_MAP_API_OPS_LOGS_TOKEN"
+    expected_token = "${KOR_TRAVEL_MAP_API_OPS_LOGS_TOKEN:-}"
+    assert services["kor-travel-map-api"]["environment"][bridge_key] == (
+        "${KOR_TRAVEL_MAP_API_OPS_BRIDGE_ENABLED:-false}"
+    )
+    assert services["kor-travel-map-api"]["environment"][token_key] == expected_token
+    assert services["pinvi-api"]["environment"]["PINVI_KOR_TRAVEL_MAP_OPS_LOGS_TOKEN"] == (
+        expected_token
+    )
+    tokens = {
+        name
+        for name, service in services.items()
+        if expected_token in (service.get("environment") or {}).values()
+    }
+    assert tokens == {"kor-travel-map-api", "pinvi-api"}
+
+
 def test_the_prometheus_url_is_the_r1_rendering_of_the_gateway_origin() -> None:
     config = _registry()
     by_app = {item.app: ops_console.derived_environment(item, config)[ops_console.ENV_PROMETHEUS_URL]

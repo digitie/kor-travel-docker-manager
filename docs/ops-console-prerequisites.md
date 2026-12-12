@@ -168,6 +168,16 @@ sudo ktdctl ops-monitor verify [--target map] [--json]
 
 ticket 서명 비밀(설계 §5.2 2)은 위 표의 API 하나가 아니라 그 앱의 ticket 발급자·검증자가 받는다 — §4.3.
 
+### Map 브리지와 PinVi 로그 조회
+
+Map 운영 콘솔 P1 API를 올릴 때 root `.env`의 `KOR_TRAVEL_MAP_API_OPS_BRIDGE_ENABLED`를
+`true`로 설정한다. Map API 컨테이너에서 값이 전달됐는지 확인한다. 브리지가 이전 Dagster
+실패 sensor를 대체한다.
+
+Map의 공용 로그 경로 배포를 확인한 뒤 root `KOR_TRAVEL_MAP_API_OPS_LOGS_TOKEN`을 별도
+비밀로 설정한다. Manager는 Map API에 같은 이름으로, PinVi API에
+`PINVI_KOR_TRAVEL_MAP_OPS_LOGS_TOKEN`으로 전달한다. 읽기·취소·fixture 자격과 분리한다.
+
 ### 4.2 앞단 proxy(WS upgrade·idle ≥ 60초)
 
 브라우저는 앱 API의 **공개 origin**(`KTDM_PROD_URL_<APP>_API` — map `KTDM_PROD_URL_MAP_API`, pinvi `KTDM_PROD_URL_PINVI_API`, geo

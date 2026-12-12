@@ -50,6 +50,8 @@
 - [x] run 보존 30/90일(소유자 결정, n150·odroid — ADR-66 정정) + job별 최신 SUCCESS 보호, sensor FAILURE tick 보존 30→14일, n150 PG
   `effective_cache_size` 4GB·`wal_buffers` 64MB·`jit` off(ADR-72), rustfs·cAdvisor `init: true`+exec 형식 점검(소스·테스트·기록).
   `pg_stat_statements.max`·Dagster `idx_job_tick_timestamp`는 근거와 함께 그대로 둔다. [보존](dagster-storage-retention.md) §6·[tick](dagster-tick-index.md)·[PG](shared-postgres-onboarding.md) §16
+  - [ ] Map P1 회전 때 브리지 활성화 확인. Map 공용 로그 배포 확인 뒤 Map·PinVi API에 로그 읽기 비밀 연결.
+
 - [ ] 적용(Codex·소유자) ① 두 호스트 Manager 설치(보존은 다음 일요일 timer부터 — 첫 apply 전 각 호스트 dry-run) ② **그 뒤** n150 plane 수렴 —
   #684 큐 세 키와 sensor tick 보존이 함께 간다(daemon·webserver; odroid는 #684 게이트대로) ③ n150 공용 PG 재생성(§16, 다른 창 — 설치와
   재생성 사이 손 명령은 `--no-deps`) ④ rustfs·cAdvisor 재생성 `up -d --no-deps rustfs cadvisor`(`--dry-run` 먼저 — rustfs는 지금
