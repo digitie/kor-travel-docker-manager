@@ -9,6 +9,16 @@
 - 설치: n150 `~/install-mgr.sh`의 기본 `WH=…/wheelhouse-9cb7e972b9db`에 `pip==26.3`이 없다. 래퍼를 고치지 않고(호스트 파일) 문서가
   가리키는 설치 경로를 `prod-deployment.md` §3 블록 하나로 했다 — 그 래퍼를 가리키던 runbook 다섯 곳과 installer 롤백 안내 줄을 고쳤다.
 
+## 2026-12-12 — 공용 PostgreSQL 접속 예산(문서)
+
+- 운영 콘솔이 앱 API 프로세스마다 연결을 더 열기 전에 두 호스트 공용 instance를 읽기 전용으로 쟀다: PostgreSQL 18.6, `max_connections` 100(`postgresql.conf`),
+  자리 97, 지금 client 27(n150)·28(odroid), Manager 지표 15일 최고 59·56. 유한 한도는 공용 Dagster role(n150 60·odroid 45 — odroid는 host compose 리터럴)과
+  Map DB 55뿐.
+- 형제 저장소 `origin/main` 코드 기본값과 운영 컨테이너 env로 앱별 pool 상한을 셌다 — 상한 합 n150 140·odroid 206으로 이미 과다 약정. geo `main`의 운영
+  엔진 넷(프로세스당 15)을 다섯 앱이 따르면 odroid가 56 + 45 = 101 > 97이 된다 → 권장 프로세스당 5(2+2 + leader 1). 정리는 `docs/pg-connection-budget.md`.
+- `targets validate` 합계 검사는 넣지 않았다(ADR-50): pool 크기는 앱 저장소에 있어 registry 숫자는 실제를 결박하지 못하고, 오늘 구성으로 이미 빨강이라 거짓
+  숫자를 강요한다. 대신 instance 전체 연결 경보를 후속으로 남겼다.
+
 ## 2026-12-12 — 공용 Dagster 호스트 이미지 Common dev6 → dev7(H1 B PR 재핀)
 
 - vendored wheel을 `py-v0.1.0.dev7`(088fa94, PR115 — PR114 포함) 자산으로(SHA256 `bc1b156b…0171`, 176313B). dev6 package 파일 중 바뀐 것은
