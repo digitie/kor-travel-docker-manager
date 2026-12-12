@@ -74,3 +74,6 @@ odroid는 Python 분당 약 7.5회·Node 6.7회 spawn이었다(읽기 전용 `do
 
 **배포 순서**: 각 이미지에 curl이 들어간 프로젝트 PR이 먼저 배포돼야 한다 — geo-ui(geo H1 A), weather-api(weather H1 A), map-api·map-ui(map H1 A),
 concierge-api(concierge H1 A), pinvi-web(pinvi H1 A). geo-api·pinvi-api 이미지에는 이미 curl이 있다. curl 없는 옛 이미지에 이 compose가 붙으면 unhealthy다.
+
+**배포 게이트(강제, 적대 리뷰 P1).** `docker compose config --format json | python3 scripts/h1-image-capability-preflight.py [서비스...]`가
+0이어야 `up`한다 — curl healthcheck을 받은 서비스마다 이미지에 curl이 있는지 일회성 컨테이너(`--network none`)로 확인하고 모자라면 1.
