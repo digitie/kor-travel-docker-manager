@@ -4586,6 +4586,47 @@ def test_a_failing_infrastructure_up_stops_nothing_and_writes_no_deploy_record(
     assert after == before
     harness.mocks.reset.assert_not_called()
 
+@pytest.mark.parametrize(
+    ("map_image_present", "stale_services", "stage"),
+    [
+        (False, (), "application_builder"),
+        (True, ("pinvi-web",), "candidate_compose_build"),
+    ],
+)
+def test_prebuilt_only_fails_before_runtime_mutation(
+    monkeypatch, tmp_path, map_image_present, stale_services, stage
+):
+    harness = _forward_harness(monkeypatch, tmp_path)
+    monkeypatch.setattr(compose_service_module, "_local_image_present", lambda _: map_image_present)
+    monkeypatch.setattr(
+        compose_service_module, "_stale_candidate_build_services", lambda *_: stale_services
+    )
+
+    def unexpected_build(*_args, **_kwargs):
+        pytest.fail("prebuilt-only attempted an image build")
+
+    monkeypatch.setattr(
+        compose_service_module, "_ensure_map_application_300_python_base_images", unexpected_build
+    )
+    monkeypatch.setattr(compose_service_module, "_build_map_application_300_images", unexpected_build)
+
+    with pytest.raises(DeploymentContractError, match="prebuilt") as error:
+        harness.service.rebuild_pinned_runtime(prebuilt_only=True)
+
+    assert compose_service_module.rebuild_failure_stage(error.value) == stage
+    assert not harness.operations
+    assert not harness.status_path.exists()
+
+
+def test_prebuilt_only_with_matching_images_deploys(monkeypatch, tmp_path):
+    harness = _forward_harness(monkeypatch, tmp_path)
+
+    result = harness.service.rebuild_pinned_runtime(prebuilt_only=True)
+
+    assert result["outcome"] == "deployed"
+    assert not any(operation[0] == "build" for operation in harness.operations)
+
+
 def test_rebuild_three_capture_stages_request_same_pinned_scope(tmp_path, monkeypatch):
     harness = _forward_harness(monkeypatch, tmp_path)
     captures = []

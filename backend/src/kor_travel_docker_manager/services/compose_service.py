@@ -5346,8 +5346,11 @@ class ComposeService:
         *,
         restart_reason: str | None = None,
         adopt_reason: str | None = None,
+        prebuilt_only: bool = False,
     ) -> dict[str, Any]:
         """핀된 Map·PinVi pair를 **마이그레이션 전진**으로 배포한다(ADR-51).
+
+        prebuilt_only는 후보가 없거나 입력이 다르면 runtime 교체 전에 중단한다.
 
         DB는 배포를 넘어 보존된다. 같은 pair·같은 build 입력이면 빌드 없이 수렴만 하고, 새
         pair는 멱등 one-shot으로 head까지 올린다. DB를 지우는 길은 ``restart_reason``을
@@ -5431,13 +5434,21 @@ class ComposeService:
                 paired_build_images = map_application_300_paired_build_image_names(
                     sources, topology
                 )
-                _ensure_map_application_300_python_base_images(sources)
+                if not prebuilt_only:
+                    _ensure_map_application_300_python_base_images(sources)
             with _rebuild_stage("application_builder"):
                 # 이미지 태그는 pinset에 묶인다. 이미 있으면 같은 소스에서 나온 것이므로
                 # 다시 빌드하지 않는다 — 다시 빌드하면 재현되지 않는 digest가 나와 같은
                 # pair의 재실행이 "새 이미지"가 된다. 이 builder의 입력은 소스와 그 revision
                 # build arg뿐이다(환경을 읽지 않는다). compose가 빌드하는 네 slot은 아래에서 따로 본다.
-                if not all(_local_image_present(ref) for ref in paired_build_images.values()):
+                missing = tuple(
+                    ref for ref in paired_build_images.values() if not _local_image_present(ref)
+                )
+                if missing:
+                    if prebuilt_only:
+                        raise DeploymentContractError(
+                            "prebuilt Map images are missing: " + ", ".join(missing)
+                        )
                     _build_map_application_300_images(
                         sources=sources,
                         api_image=paired_build_images["map_api"],
@@ -5478,6 +5489,11 @@ class ComposeService:
                 # render와 같은 서비스만 재사용하고, 나머지만 다시 빌드한다.
                 stale = _stale_candidate_build_services(build, candidate_transaction.resolved)
                 if stale:
+                    if prebuilt_only:
+                        raise DeploymentContractError(
+                            "prebuilt candidate images are missing or have different build inputs: "
+                            + ", ".join(stale)
+                        )
                     self._run_pinned_runtime_rebuild_compose(
                         ["build", *stale],
                         transaction=candidate_transaction,

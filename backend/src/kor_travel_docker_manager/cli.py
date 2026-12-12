@@ -575,12 +575,11 @@ def _cmd_pinvi_pair(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        if restart:
-            result = compose_service.rebuild_pinned_runtime(restart_reason=reason)
-        elif adopt:
-            result = compose_service.rebuild_pinned_runtime(adopt_reason=reason)
-        else:
-            result = compose_service.rebuild_pinned_runtime()
+        result = compose_service.rebuild_pinned_runtime(
+            restart_reason=reason if restart else None,
+            adopt_reason=reason if adopt else None,
+            prebuilt_only=args.prebuilt_only,
+        )
         if not args.json:
             # launcher는 --json으로 경고를 받는다. 사람이 직접 돌릴 때도 보여야 한다.
             for warning in result.get("warnings", []):
@@ -2083,6 +2082,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--json",
         action="store_true",
         help="secret-free 실행 결과 metadata를 JSON으로 출력합니다.",
+    )
+    pair_rebuild.add_argument(
+        "--prebuilt-only",
+        action="store_true",
+        help="운영 호스트에서 빌드하지 않고 준비된 이미지로만 배포합니다.",
     )
     pair_rebuild.set_defaults(func=_cmd_pinvi_pair)
 
