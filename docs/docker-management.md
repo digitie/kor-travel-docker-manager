@@ -2098,7 +2098,7 @@ cron의 root를 보기 시작하면 UI "만들기"가 cron의 자리에 쓰게 �
    `docs/journal.md`의 운영 절차). 그러면 `/home/digitie/backups/transport{,_dagster}`와 그 안의
    `.backup.lock`이 digitie 소유로 생긴다. `stat -c '%U:%G %a %n'`으로 확인한다. `.env`는 아직 그대로라
    이 사이의 UI 생성은 backend의 `/root/backups`에 떨어지고 cron과 무관하다.
-3. 머지 커밋을 **`.env`를 그대로 둔 채** 설치하고 확인한다(`~/install-mgr.sh <sha>` → rebind → verify).
+3. 머지 커밋을 **`.env`를 그대로 둔 채** 설치하고 확인한다(`prod-deployment.md` §3 정본 설치 블록 → `pin rebind-execution` → verify).
    이제 가드가 떠 있고 backend는 아직 `/root/backups`를 본다.
 4. host mutation lock(G, `/run/lock/kor-travel-docker-manager/global-mutation.lock`) 아래에서 live `.env`에
    `KTDM_BACKUP_ROOT=/home/digitie/backups` 한 줄을 넣고 **같은 커밋을 다시** 설치한다. 같은 release라

@@ -376,9 +376,10 @@ cutover는 root 환경을 별도 파싱하지 않고 기존 frozen/resolved moun
     Map→transport service token 둘 — 동기화 기제 없이 효과(401/404)로 드러난다(B U-2). `offbox-sync`는 push 모델(S8) 그대로 두되
     **odroid→n150 push만**, n150 쪽 `authorized_keys`를 forced-command(`rrsync` 쓰기 전용 경로 `<backup root>/odroid/`)로 묶는다 —
     LAN에 열린 호스트가 n150(백업·pin registry의 집)에 들어가는 상시 키를 갖지 않게. n150→odroid push는 하지 않는다.
-    **호스트 래퍼 스크립트의 정본 위치**: n150 홈의 `~/install-mgr.sh`·`~/preflight.sh`·`~/guarded-rb.sh`는 저장소 밖 호스트 사본이다
+    **호스트 래퍼 스크립트의 정본 위치**(2026-12-12 정정: 설치는 래퍼가 아니라 `prod-deployment.md` §3 블록만 정본이다 — `install-mgr.sh`가
+    박은 wheelhouse 기본값이 pin된 pip를 놓쳤다): n150 홈의 `~/preflight.sh`·`~/guarded-rb.sh`(옛 `~/install-mgr.sh`는 퇴역)는 저장소 밖 호스트 사본이다
     (메모리 `manager-site-packages-lags-source`·`preflight-before-n150-mutations`). odroid에는 **같은 모델로 홈 사본**을 두는 것을
-    추천한다(최소 변경; `install-mgr.sh`는 root clone + `scripts/install-ktdm-trusted-release` 호출이라 호스트 무관, `preflight.sh`는
+    추천한다(최소 변경; `preflight.sh`는
     n150 특유의 검사(공용 plane·Map/PinVi)를 빼고 §9.5의 odroid 효과 검사로 바꾼 사본). 저장소 `scripts/`로 승격(두 호스트가 같은
     파일을 설치본에서 실행)은 대안 — 선택은 §14-30(이 ADR에서 추가). 어느 쪽이든 ADR-51대로 installer 자체에는 로직을 더하지 않는다.
 11. **관측은 (b) n150 중앙 Prometheus + 1단계 federate.** odroid에는 exporter만(cAdvisor 12103, node_exporter 신설 — 포트는
@@ -1244,13 +1245,13 @@ ADR-58 결정 11은 odroid로 옮긴 뒤 그 Prometheus를 n150이 `/federate`�
 - 경보 평가·발송이 n150 하나에 기댄다 — n150 Prometheus·Manager가 멈추면 weather 경보도 멈춘다(`prometheus_unreachable`은 Manager가 살아
   있을 때만 운다).
 - odroid weather API `/metrics`는 수집마다 DB를 읽는다 — 그래서 그 job만 `metrics_interval: 30s`(weather 자체 Prometheus와 같은 주기)다.
-- Telegram chat id(`KTDM_ALERT_TELEGRAM_CHAT_ID`)가 비거나 틀리면 화면에만 남는다 — 소유자가 넣을 값이다.
+- Telegram chat id(`KTDM_ALERT_TELEGRAM_CHAT_ID` → ADR-73부터 `KT_OPS_TELEGRAM_CHAT_ID`)가 비거나 틀리면 화면에만 남는다 — 소유자가 넣을 값이다.
 
 ### 후속
 
 - (open) n150 적용 — **weather `c4af8706`(규칙 사본의 source, #328)이 odroid에서 돈 뒤에만**: `KOR_TRAVEL_WEATHER_METRICS_TOKEN` 값 일치 확인 → Manager 설치 → `prom` 재생성 → targets·rules 확인
   ([weather-alerting.md](weather-alerting.md) §5).
-- (open) 소유자: `KTDM_ALERT_TELEGRAM_CHAT_ID`(n150 root `.env`).
+- (done 2026-12-12 — ADR-73으로 대체: `KT_OPS_TELEGRAM_CHAT_ID`, 두 호스트에 있음. 옛 키는 퇴역했고 다시 넣지 않는다) 소유자: chat id.
 - (done 2026-12-03) T-MGR-06p: registry weather target의 `kor-travel-weather-prometheus`·reload init step·compose 서비스·
   `config/kor-travel-weather/prometheus.yml`(멈춘 n150 `127.0.0.1:14101`을 긁던 사본)·C6c 특권 예외를 지웠다.
 - (done 2026-12-03) #673 리뷰 후속: for-grace-period의 `d`·`w`·`y`(Prometheus `model.Duration`) 읽기, Manager·Prometheus 동시 재시작에서
