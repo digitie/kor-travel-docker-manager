@@ -114,7 +114,7 @@ probe | grep -c '^ktw_sync_state_pairs'        # 0단계: 1 이상이어야 한�
      동안 켜지는 상태 경보다. 적용 직후에는 최근 48시간 안 마지막 run이 실패한 쌍이 `cause="unclassified"`(원인 서명이 붙기 전에 실패한
      run)로 한꺼번에 울린다 — 정상이다. `severity: warning`이라 Telegram에는 바로 가지 않고 다음 매일 요약에 묶여 오며, 그 쌍의 다음
      run이 성공하면 풀린다(`keep_firing_for: 15m`만큼 늦게).
-6. **Telegram.** `KTDM_ALERT_TELEGRAM_CHAT_ID`가 소유자 chat id로 들어가 있어야 밖으로 나간다(§6). 없으면 화면에 "chat이 비어 있어
+6. **Telegram.** `KT_OPS_TELEGRAM_CHAT_ID`(ADR-73 정본 — 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`는 퇴역)가 소유자 chat id로 들어가 있어야 밖으로 나간다(§6). 없으면 화면에 "chat이 비어 있어
    보내지 않습니다"로 보이고 경보는 패널·로그에만 남는다.
 
 **즉시 발송(위험)**: 사본의 weather 규칙은 모두 `severity: warning`이다. 사본을 고치지 않고 Manager 쪽에서 올릴 경보는
@@ -126,7 +126,7 @@ probe | grep -c '^ktw_sync_state_pairs'        # 0단계: 1 이상이어야 한�
 
 ## 6. 소유자가 넣을 것
 
-- `KTDM_ALERT_TELEGRAM_CHAT_ID`(n150 root `.env`): 경보를 받을 **사람이나 그룹의 chat id**. 봇 자신의 id(토큰 앞 숫자)를 넣으면
+- `KT_OPS_TELEGRAM_CHAT_ID`(두 호스트 root `.env`, ADR-73 — 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`는 퇴역): 경보를 받을 **사람이나 그룹의 chat id**. 봇 자신의 id(토큰 앞 숫자)를 넣으면
   Telegram이 403을 돌려주고 한 통도 가지 않는다. 봇에게 먼저 말을 건 계정·그룹의 id여야 한다.
 - 즉시 깨울 weather 경보를 더 정하려면 둘 중 하나: weather 규칙의 `severity`를 `critical`로(weather 저장소에서, §4로 사본 갱신) 또는
   Manager `critical_alertnames`에 이름 추가(release 변경).

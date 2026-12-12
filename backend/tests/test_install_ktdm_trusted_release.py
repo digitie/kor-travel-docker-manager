@@ -891,3 +891,26 @@ def test_cli_only_excludes_host_files_and_unit_mutations():
     assert "systemctl daemon-reload" in block
     assert text.index("# <<< cli-finish") < text.index("systemctl reset-failed")
     assert text.count("require_cli_services_stopped") == 3
+
+
+def test_installer_has_no_control_bytes() -> None:
+    """sed 역참조 `\1`이 편집 중 0x01로 바뀌어 pip 핀을 못 찾던 회귀(n150 설치 실패) 방지."""
+    data = _INSTALLER.read_bytes()
+    bad = sorted({b for b in data if b < 0x20 and b not in (0x09, 0x0A)})
+    assert not bad, f"제어 문자 {bad!r}가 설치기에 있다"
+
+
+def test_pip_pin_extraction_reads_backreference() -> None:
+    """설치기와 같은 sed 식으로 `pip==X`에서 X를 뽑는지 확인한다."""
+    line = next(
+        ln for ln in _INSTALLER.read_text(encoding="utf-8").splitlines() if "PIP_PIN=\"$(" in ln
+    )
+    expr = line.split("sed -n -E '", 1)[1].split("'", 1)[0]
+    out = subprocess.run(
+        ["sed", "-n", "-E", expr],
+        input="other==1\npip==26.3\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert out == "26.3"

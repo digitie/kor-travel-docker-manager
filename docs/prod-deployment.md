@@ -245,6 +245,14 @@ WHEELHOUSE=<this-release's-root-owned-offline-wheelhouse>   # 예: /var/lib/kor-
 sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$SHA" --wheelhouse "$WHEELHOUSE" "$CLONE"
 ```
 
+**이 블록이 유일한 정본 설치 경로다**(두 호스트 같음). 홈 디렉터리 래퍼(n150 `~/install-mgr.sh` 등)는 정본이 아니고 문서도 그것을
+가리키지 않는다 — 래퍼는 wheelhouse 경로를 기본값으로 박아 두기 쉬워, release마다 바뀌는 wheelhouse를 놓친다(2026-12-12 n150 사본의
+기본값 `wheelhouse-9cb7e972b9db`에는 constraints의 `pip==26.3`이 없었다). 한 설치는 **위 블록 + 아래 "설치 뒤 확인과 실행 레지스트리
+반영" 블록(rebind·verify)이 한 묶음**이다 — `SHA`·`WHEELHOUSE` 두 값만 바꿔 둘을 그대로 붙인다. `WHEELHOUSE`는 그 release용으로 발행한
+root 소유 디렉터리이고, constraints가 고정한 pip wheel이 있는지로 고른다:
+`pin=$(sed -n 's/^pip==//p' "$CLONE/backend/constraints.txt"); ls "$WHEELHOUSE"/pip-"$pin"-*.whl`(없으면 그 wheelhouse가 아니다 —
+installer도 같은 이유로 멈춘다, §3.1).
+
 실행되는 installer는 clone 작업 트리의 것이다 — 설치할 commit을 checkout한 뒤 그 installer를
 돌린다. installer는 `cd /`로 시작하므로 어디서 실행해도 현재 디렉터리의 파일을 읽지 않는다. **`--wheelhouse`는 필수다**(또는 env
 `KTDM_TRUSTED_RELEASE_WHEELHOUSE`) — 기본값은 없다. 옛 기본 `/var/lib/kor-travel-docker-manager/wheelhouse`는 n150에서
@@ -1166,8 +1174,8 @@ geo·weather·transport의 `host: odroid` 전환(registry, 2026-10-14~15)도 이
 7. **방화벽(추천 (가) — §14-28 소유자 결정; (나)면 보존 서비스 TCP+UDP 허용 행 필수, `ports.md`)**: root `nft list ruleset`·`iptables-save` 기록 → `table inet ktm`만 적용(`flush ruleset` 금지) →
    `nftables.service` enable(docker.service보다 먼저) → n150·제3 LAN 호스트에서 `nc -z` 매트릭스(열림·닫힘 둘 다) + 보존 효과
    (재부팅 전후 TCP+UDP listen 집합 동일 ∧ Plex 자동 검색 ∧ `nc -zu` 137/1900) + `iptables -t nat -S DOCKER` 존재 — **재부팅 뒤 한 번 더**.
-8. **Manager 설치**(전제 = 5의 compose·buildx): 호스트 래퍼 스크립트 사본(§14-30 — 추천: n150 홈의 `~/install-mgr.sh`·`~/preflight.sh`·
-   `~/guarded-rb.sh`와 같은 모델로 odroid 홈에 사본; `preflight.sh`는 n150 특유 검사를 §9.5의 odroid 효과 검사로 바꾼다; ADR-58 결정 10)
+8. **Manager 설치**(전제 = 5의 compose·buildx): 호스트 래퍼 스크립트 사본(§14-30 — 추천: n150 홈의 `~/preflight.sh`·
+   `~/guarded-rb.sh`와 같은 모델로 odroid 홈에 사본; 설치 자체는 래퍼가 아니라 §3 블록(2026-12-12 정정); `preflight.sh`는 n150 특유 검사를 §9.5의 odroid 효과 검사로 바꾼다; ADR-58 결정 10)
    → root clone → 현지 root 소유 wheelhouse 발행(§3.1, aarch64) → `scripts/install-ktdm-trusted-release --expected-source-revision <sha>`
    → `ktdm-backend` systemd(`MemoryMax=300M`; `After=time-sync.target` drop-in은 11에서) → `/health`. **frontend(대시보드 `12905`)는
    §14-29 결정 전 설치하지 않는다**(추천 (가) backend만). 형제 체크아웃 `/home/digitie/kor-travel-geo`·`…/kor-travel-weather`·

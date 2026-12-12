@@ -567,7 +567,7 @@ False라 daemon은 STARTED run의 worker 생사를 묻지 않고 `max_runtime`(�
      남는다. Map 이미지(`dagster-entrypoint.sh`·`runtime_preflight`·code-server)는 그 env를 읽지 않는다.
    - 회귀 방지: `backend/tests/test_old_dagster_meta_db_retired.py`.
 
-   **안전한 순서.** (1) 이 release를 설치한다(`~/install-mgr.sh <sha>` → rebind → verify). 설치 뒤 첫
+   **안전한 순서.** (1) 이 release를 설치한다(`prod-deployment.md` §3 정본 설치 블록 → `pin rebind-execution` → verify). 설치 뒤 첫
    `ensure`·재구축은 code-server 넷(Map·PinVi·geo·weather)을 **다시 만든다** — env가 바뀌었다(옛 metadata URL 제거).
    `ensure`와 재구축은 **하나씩** 돌리고, 공용 plane에 진행 중인 run이 없을 때만 돌린다. (2) 같은 pair pinned
    재구축을 한 번 돌린다. 지금 상태 파일이 `committed`면 결과는 `converged`다. **`in_progress`나 실패 뒤면**

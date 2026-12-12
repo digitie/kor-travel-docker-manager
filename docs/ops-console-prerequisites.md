@@ -56,7 +56,9 @@ node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpo
 | 인증 | 없음(ADR-73 근거: 지표는 비밀이 아니고 쓰기 경로가 없다. 출발지 + 읽기 전용이 경계) |
 | 공개 host | 없음 — HAProxy에 붙이지 않는다 |
 
-- Prometheus 자체(`12102`)는 그대로다(UI·Grafana·수집 경보가 쓴다). 앱은 `12102`를 직접 부르지 않는다.
+- Prometheus 자체(`12102`)는 **loopback 전용·lifecycle API 없음**이다(ADR-73 후속, 2026-12-12). 같은 호스트의 Grafana·수집 경보·자기 수집·이 gateway만
+  부른다. 앱은 `12102`를 직접 부르지 않는다. 사람은 Grafana나 SSH 터널(`ssh -L 12102:127.0.0.1:12102 n150`)로 본다. 설정·규칙 변경은
+  `/-/reload`가 아니라 `up -d --no-deps --force-recreate prometheus`다(`docs/weather-alerting.md` §3 4단계).
 - 설정 파일은 `envsubst`로 두 값(`PROM_QUERY_GATEWAY_PORT`·`PROMETHEUS_PORT`)만 푼다. 파일 내용이 바뀌면 compose `PROM_QUERY_GATEWAY_CONF_DIGEST`가
   바뀌어 재생성된다(공용 Dagster gateway와 같은 이유 — 설치본 symlink bind).
 - 앱 쪽 실패 처리: gateway·Prometheus 불통이면 지표만 `unavailable`(설계 §14). 429면 다음 주기까지 기다린다.
@@ -99,6 +101,8 @@ db-init·`.env.example`의 기본값(`pinvi_app`)이 개발 placeholder이고 �
 만들려 하면 실패하거나 앱 소유 스키마로 옮겨 `db_statements`가 사라진다), 앱 코드는 `pg_stat_statements`를 스키마 없이 참조하지 않는다
 (그 스키마에 USAGE가 없다). 문장 통계는 `ops_monitor.db_statements()`로만 읽는다. `ops_monitor`·`ops_monitor_ext`에 객체를 만들지 않는다. 브리지 leader의 전용 세션(advisory lock)은
 pooler를 거치지 않는다 — 공용 instance는 pooler가 없고 앱 DSN이 그대로 직접 연결이다(`127.0.0.1:11000`).
+운영 콘솔 연결 예산: API 프로세스당 **5**(운영 엔진 하나 2+2 + leader 1)를 권장한다 — 엔진을 여럿 두면(geo `main` 15) odroid가 자리 97을
+넘는다([pg-connection-budget.md](pg-connection-budget.md) §4.1).
 
 ### 3.3 명령
 
@@ -252,7 +256,8 @@ Map 채택 PR이 이 env로 바꿔야 키 분리가 성립한다.
 
 ### 5.1 순서
 
-1. **두 호스트 root `.env`에 Telegram 정본 두 키를 먼저 넣는다**(Manager 설치 전 — 아니면 수집 경보 Telegram이 꺼진다). 값은 옛 키에서
+1. **(완료 2026-12-12, 두 호스트 — 재실행하지 않는다. 옛 chat 키가 없으면 아래 스크립트는 "source value empty"로 멈춘다; 기록용)**
+   **두 호스트 root `.env`에 Telegram 정본 두 키를 먼저 넣는다**(Manager 설치 전 — 아니면 수집 경보 Telegram이 꺼진다). 값은 옛 키에서
    옮긴다(n150: chat = `KTDM_ALERT_TELEGRAM_CHAT_ID` = 운영 그룹 `-5132489958`, token = `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`; odroid: tasks.md
    2026-11-24 절차로 같은 값):
    ```bash
@@ -269,7 +274,20 @@ Map 채택 PR이 이 env로 바꿔야 키 분리가 성립한다.
      `cat >`로 원래 파일에 쓰므로 그대로다. 마지막 줄은 값 길이만 찍는다 — 두 호스트의 길이가 같아야 한다(`bindings.md` U-4).
    - 설치 뒤 `ktdctl targets validate`는 옛 키에 값이 있는데 새 키가 비면 `warning: root .env has … but … is empty`를 stderr에 낸다
      (종료 코드는 그대로 0 — 설정 오류가 아니라 경보가 꺼진 상태다).
-   - 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`는 설치 확인 뒤 지운다(남아도 읽는 곳이 없다). `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`는 PinVi 사용자 알림이 계속 쓴다.
+   - 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`는 설치 확인 뒤 지운다(읽는 곳이 없다). 2026-12-12부터 값이 남아 있으면 `ktdctl targets validate`가
+     `warning: root .env still has retired KTDM_ALERT_TELEGRAM_CHAT_ID …`를 낸다(종료 코드 0 — 경고 기간; 거부로 올리는 것은 후속).
+     **지우기 전 확인**: 지금 release와 남은 직전 release가 둘 다 `bc569771`(#691, 정본 키로 바꾼 release) 이후여야 한다 — 그보다 옛 release로
+     롤백하면 그 release는 옛 키를 읽으므로, 그때는 줄을 먼저 되살린다. 저장소 밖 호스트 스크립트가 읽지 않는지도 본다
+     (`grep -l KTDM_ALERT_TELEGRAM_CHAT_ID ~/*.sh /etc/systemd/system/*ktdm* 2>/dev/null` → 빈 출력). 지우기(G 아래, 백업은 release 밖 root 0700):
+     ```bash
+     sudo bash -ec 'R=/opt/kor-travel-docker-manager; f=$R/.env; for s in "$(readlink "$R")" $(ls -d /opt/ktdm-release-* | xargs -n1 basename); do
+         git -C /var/lib/kor-travel-docker-manager/src merge-base --is-ancestor bc569771b4f89b4cc112a3013c4628523cd5bb3b "${s#ktdm-release-}"            || { echo "release $s predates bc569771 — keep the line" >&2; exit 1; }; done
+       umask 077; exec 9>>/run/lock/kor-travel-docker-manager/global-mutation.lock; flock -n 9
+       b=/var/lib/kor-travel-docker-manager/env-backups; install -d -m 0700 "$b"; cp -p "$f" "$b/env.$(date +%Y%m%dT%H%M%S)"
+       grep -v "^KTDM_ALERT_TELEGRAM_CHAT_ID=" "$f" > "$f.tmp"; cat "$f.tmp" > "$f"; rm -f "$f.tmp"'
+     sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl targets validate >/dev/null   # stderr에 retired 경고가 없어야 한다
+     ```
+     `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`는 PinVi 사용자 알림이 계속 쓴다.
    - **token 교체**: `KT_OPS_TELEGRAM_BOT_TOKEN`을 바꾸면 그 키를 읽는 프로세스를 모두 다시 띄워야 한다 — Manager backend(수집 경보)와
      다섯 앱 API(compose env는 컨테이너 생성 때 고정된다 → Map·PinVi는 재구축/재생성, geo·weather·transport는 각 호스트 compose·배포 env 갱신 뒤
      재생성). 하나라도 빠지면 그 앱만 옛 token으로 401을 받는다.

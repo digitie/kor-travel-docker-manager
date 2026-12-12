@@ -11,6 +11,56 @@
   `ops-console-prerequisites.md` §4.3. 호스트는 건드리지 않았다.
 - 로컬 검증: WSL 불가로 Windows venv(+fcntl/grp/pwd stub, `--noconftest`)에서 `test_ops_console_env_is_derived.py` 53개 통과, ruff 깨끗. 전체는 CI.
 
+## 2026-12-12 — n150 Prometheus loopback 전용·lifecycle API 제거(ADR-73 후속, 보안 우선)
+
+- 읽기 전용 실측: `12102`는 `*:12102`로 LAN에 열려 있었고 수립된 연결은 loopback(Grafana 등)뿐이었다. 공개 host
+  `prometheus.digitie.mywire.org`(OPNsense HAProxy → n150 `12102`)는 **인증 없이 인터넷에서** `/api/v1/status/buildinfo` 200이었고,
+  command에 `--web.enable-lifecycle`이 있었다(POST `/-/quit` 한 번이면 Prometheus가 내려간다; GET 405는 lifecycle 여부와 무관한 응답이라 증거가 아니다).
+- compose `prometheus`: `--web.listen-address=127.0.0.1:${PROMETHEUS_PORT}`, `--web.enable-lifecycle` 제거, `ports:`도 `127.0.0.1:`(host
+  network라 문서일 뿐). Grafana·수집 경보·자기 수집·질의 gateway(`12107`)는 원래 loopback이다. 설정·규칙 변경은 원래 정본인
+  `up -d --no-deps --force-recreate prometheus`(reload는 release symlink 때문에 옛 경로를 다시 읽었다 — `weather-alerting.md` §3).
+- registry `prometheus`: HTTP connection·`prod_url_env`를 버리고(`expected_ports: []`) `metrics_port: 12102`(Map Valkey처럼 내부 전용 문구).
+  `prometheus_targets.prometheus_port()`는 `metrics_port`를 먼저 본다(자기 수집 job과 같은 규칙). 잃는 것: 대시보드의 공개 Prometheus 링크,
+  odroid Manager의 n150 Prometheus 원격 HTTP 관측(이제 `remote`).
+- 시험: `test_prometheus_rules.py` — loopback listen·lifecycle/admin API 없음·registry에 LAN/공개 URL 없음·`metrics_port` 우선과 connection 폴백.
+
+## 2026-12-12 — 옛 Telegram chat 키 퇴역(경고 기간)·설치 정본 경로 하나로
+
+- 읽기 전용 실측(값 길이만): 두 호스트 root `.env`에 `KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID`가 들어 있다(ADR-73 정본, 살아 있음).
+  n150에는 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`가 아직 남아 있고 odroid에는 없다. 코드에서 그 키를 읽는 곳은 이전 경고 목록뿐이었다.
+- `ops_console.TELEGRAM_MIGRATION`에서 chat 키를 빼고 `RETIRED_TELEGRAM_KEYS`로 옮겼다 — `ktdctl targets validate`는 그 키에 값이 남아
+  있으면 `warning: root .env still has retired KTDM_ALERT_TELEGRAM_CHAT_ID …`(정본이 비었으면 그 사실도 같은 줄)을 stderr에 낸다. 종료
+  코드는 0(경고 기간 — 거부로 올리는 것은 후속). PinVi token 이전 경고는 남는다(`PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`는 PinVi 사용자 알림이
+  계속 쓰는 살아 있는 키). 회귀 시험은 퇴역 키를 읽는 코드·설정이 다시 생기면 빨갛다. frontend 고정값도 정본 키 이름으로.
+- 설치: n150 `~/install-mgr.sh`의 기본 `WH=…/wheelhouse-9cb7e972b9db`에 `pip==26.3`이 없다. 래퍼를 고치지 않고(호스트 파일) 문서가
+  가리키는 설치 경로를 `prod-deployment.md` §3 블록 하나로 했다 — 그 래퍼를 가리키던 runbook 다섯 곳과 installer 롤백 안내 줄을 고쳤다.
+
+## 2026-12-12 — 공용 PostgreSQL 접속 예산(문서)
+
+- 운영 콘솔이 앱 API 프로세스마다 연결을 더 열기 전에 두 호스트 공용 instance를 읽기 전용으로 쟀다: PostgreSQL 18.6, `max_connections` 100(`postgresql.conf`),
+  자리 97, 지금 client 27(n150)·28(odroid), Manager 지표 15일 최고 59·56. 유한 한도는 공용 Dagster role(n150 60·odroid 45 — odroid는 host compose 리터럴)과
+  Map DB 55뿐.
+- 형제 저장소 `origin/main` 코드 기본값과 운영 컨테이너 env로 앱별 pool 상한을 셌다 — 상한 합 n150 140·odroid 206으로 이미 과다 약정. geo `main`의 운영
+  엔진 넷(프로세스당 15)을 다섯 앱이 따르면 odroid가 56 + 45 = 101 > 97이 된다 → 권장 프로세스당 5(2+2 + leader 1). 정리는 `docs/pg-connection-budget.md`.
+- `targets validate` 합계 검사는 넣지 않았다(ADR-50): pool 크기는 앱 저장소에 있어 registry 숫자는 실제를 결박하지 못하고, 오늘 구성으로 이미 빨강이라 거짓
+  숫자를 강요한다. 대신 instance 전체 연결 경보를 후속으로 남겼다.
+
+## 2026-12-12 — 공용 Dagster 호스트 이미지 Common dev6 → dev7(H1 B PR 재핀)
+
+- vendored wheel을 `py-v0.1.0.dev7`(088fa94, PR115 — PR114 포함) 자산으로(SHA256 `bc1b156b…0171`, 176313B). dev6 package 파일 중 바뀐 것은
+  `heartbeat.py`(앞 컨테이너 실행·앞 부팅 파일로 escalation하지 않는 수정)·`http.py`(호출 로그 인자)뿐, 추가는 `ops` 패키지 14개(이 이미지는
+  import하지 않는다). daemon·webserver·plugin 모듈은 byte 같다. 잠금 해시·Dockerfile·`common-source.json`(package 42·RECORD 47)·README·시험 갱신.
+- host 이미지 tag `7062ebd51c8b4ec4` → `88b34d8f0cdcc43c`(내용 해시, Linux coreutils 재현). Manager #685 H1 사전 점검은 escalation healthcheck에
+  dev7(`check_heartbeat(pid1_started=…)`)을 요구하므로 code-server 이미지도 dev7 핀이어야 한다.
+- Python policy checkout ref는 dev7 릴리스 기록 병합 커밋(`d564519c`), frontend consumer guard ref는 dev6 릴리스 기록(`e6f3d50f`) — Common main의 ui 0.2.10 권장값은 미발행(Common T-320a).
+
+## 2026-12-12 — 공용 Dagster 호스트 이미지 Common dev3 → dev6(H1 B PR)
+
+- vendored wheel을 `py-v0.1.0.dev6`(cda3c1a, PR111) 자산으로(SHA256 `b85e56d6…7f22`, 117231B). 잠금 해시·Dockerfile·`common-source.json`·
+  `vendor/README.md`·시험을 갱신. 이 이미지가 쓰는 dev3 package 파일 20개는 byte 같다(바뀐 dev3 파일은 미사용 `build_bytecode.py`·`reverse_address.py`).
+- host 이미지 tag `059c2c24e91e78ce` → `7062ebd51c8b4ec4`(내용 해시, Linux coreutils 재현). **daemon·webserver·storage-migrate가 재생성된다** —
+  `scripts/dagster_host_image.py build` → `load --ssh <host>` 뒤 plane 수렴.
+
 ## 2026-12-12 — 공용 운영 콘솔: concierge `ops_console` 블록(여섯 번째 채택 앱)
 
 - 소유자 결정으로 concierge가 common 운영 콘솔 P1에 들어왔다(common PR #121 §13.2, concierge T-221). registry `conc`에 `ops_console`(app `concierge`, API `kor-travel-concierge-api`, origin `KTDM_PROD_URL_CONCIERGE`, DB `kor_travel_concierge`, runtime `kor_travel_concierge_app` — 역할 하나), API compose env는 그 파생물(KT_OPS_* 다섯).
@@ -129,6 +179,17 @@
   지금 `/root/rfskey/rustfs-projection.yml`에서 만든 컨테이너라 Manager compose로 재생성하면 project 설정 출처·label이 바뀌고, 둘 다 compose
   기본 로그 상한이 새로 붙는다. `rustfs:latest`는 움직이는 tag지만 n150 로컬 이미지 = 실행 중 이미지(`fa19210a…`)라 pull하지 않으면 같다.
   `--dry-run`으로 대상 둘만인지 확인한다. 프로젝트 컨테이너 좀비는 H1 몫.
+## 2026-12-12 — code-server healthcheck을 Common heartbeat 파일로(H1 2단계, `claude/h1-code-server-heartbeat`)
+
+- 다섯 공용 plane code-server(Map·PinVi·Concierge·Geo·Weather)의 healthcheck이 점검마다 `python -I -c <inline probe>`·`python -I -m
+  kortravelcommon.grpc_health`를 띄워 grpc를 import했다(로컬 x86 import만 81.5 ms CPU, n150 Map probe 1회 0.49초).
+- command 앞에 Common 래퍼를 둔다: `python -m kortravelcommon.heartbeat run --file /tmp/kt-heartbeat <probe> -- dagster code-server start ...`
+  — 같은 프로세스에서 proxy를 실행하고, 래퍼 스레드가 30초마다 판정해 성공할 때만 파일을 갱신한다. Map·PinVi·Concierge는
+  `--probe kortravelcommon.dagster_heartbeat:code_server_probe`(옛 `x-dagster-code-server-probe`와 같은 판정·PID 1 종료·고아 run 정리),
+  Geo·Weather는 `--grpc-port`(옛 `grpc_health --check live`). healthcheck은 `find /tmp/kt-heartbeat -mmin +2 -exec false {} +`.
+  주기·timeout·retries·start_period는 그대로. anchor를 지웠고 `dagster-shared-cutover.sh`의 형제 대조를 래퍼 + find argv로 바꿨다.
+- 이미지에 Common py 0.1.0.dev6(#111) 이상이 있어야 한다 — 각 프로젝트 재핀 PR 배포 뒤 적용(transport #373, weather·geo·map·pinvi·concierge H1 B).
+
 ## 2026-12-12 — HTTP healthcheck curl exec·앱 컨테이너 init(H1 1단계, `claude/h1-http-probes`)
 
 - 적대 리뷰 P1 반영: 이미지 능력 사전 점검을 문서에서 **강제**로 옮겼다 — `services/h1_preflight.py`를 compose mutation의 두 낮은 경계

@@ -137,6 +137,22 @@ def _words(value: object) -> list[str]:
     return []
 
 
+#: H1: Common heartbeat 래퍼(`python -m kortravelcommon.heartbeat run ... -- <code-server 명령>`). 래퍼 자신의 `-m`·`--file`이
+#: code-server의 `-m`(location)·`-p`(포트)로 읽히지 않게 `--` 뒤만 code-server 명령행으로 본다. `python`은 경로여도
+#: 된다(Map 이미지 entrypoint는 `/usr/local/bin/python`처럼 절대 경로 명령만 받는다).
+HEARTBEAT_WRAPPER_PREFIX: Final = ("python", "-m", "kortravelcommon.heartbeat")
+
+
+def code_server_argv(service: Mapping[str, Any]) -> list[str]:
+    """code-server 명령행 — heartbeat 래퍼가 있으면 그 `--` 뒤(래퍼가 같은 프로세스에서 실행하는 명령)."""
+
+    argv = _words(service.get("command")) + _words(service.get("entrypoint"))
+    head = (argv[0].rsplit("/", 1)[-1], *argv[1:3]) if argv else ()
+    if head == HEARTBEAT_WRAPPER_PREFIX and "--" in argv:
+        return argv[argv.index("--") + 1 :]
+    return argv
+
+
 def _runs(service: Mapping[str, Any], program: str) -> bool:
     return program in " ".join(_words(service.get("command")) + _words(service.get("entrypoint")))
 
@@ -276,7 +292,7 @@ def code_server_location_name(service: Mapping[str, Any]) -> str:
 
     `--location-name`, 없으면 `-m` 모듈(workspace 파생과 같은 규칙)."""
 
-    argv = _words(service.get("command")) + _words(service.get("entrypoint"))
+    argv = code_server_argv(service)
     name = _flag(argv, "--location-name", "-l") or _flag(argv, "-m", "--module-name")
     if not name:
         raise DeploymentContractError("code-server command names no code location")
@@ -438,7 +454,7 @@ def derive_host_workspace(
             if len(codes) != 1:
                 raise DeploymentContractError(f"Dagster target {target} must have exactly one code-server")
             location = code_server_location_name(codes[0])
-            raw_port = _flag(_words(codes[0].get("command")) + _words(codes[0].get("entrypoint")), "-p", "--port")
+            raw_port = _flag(code_server_argv(codes[0]), "-p", "--port")
             try:
                 port = int(raw_port or "")
             except ValueError as exc:
