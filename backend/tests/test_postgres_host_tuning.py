@@ -131,8 +131,11 @@ def _host_limited(services: dict[str, Any]) -> dict[str, dict[str, Any]]:
             if _ENV_LIMIT.fullmatch(str(service.get("mem_limit", "")))}
 
 
-def _with_memory_limit(services: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {name: service for name, service in services.items() if "mem_limit" in service}
+def _with_memory_keys(services: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """`mem_limit`·`memswap_limit`·`deploy.resources.limits.memory` 중 하나라도 가진 서비스 — memswap만 있는 서비스도 잰다."""
+    return {name: service for name, service in services.items()
+            if {"mem_limit", "memswap_limit"} & set(service)
+            or (service.get("deploy") or {}).get("resources", {}).get("limits", {}).get("memory") is not None}
 
 
 def test_every_host_limited_service_pairs_a_memswap_variable():
@@ -153,11 +156,23 @@ def test_every_memory_limit_in_the_compose_keeps_swap_at_one_mebibyte():
     """상한이 있는 **모든** 서비스(리터럴 포함 — concierge cs·map valkey)가 기본값 렌더에서 memswap = 상한 + 1m.
     `memswap == mem`은 systemd cgroup driver에서 swap 무제한이 된다(`docs/memswap-systemd.md`)."""
     services = {
-        name: {key: compose_default(str(service[key])) for key in ("mem_limit", "memswap_limit") if key in service}
-        for name, service in _with_memory_limit(_compose()["services"]).items()
+        name: {key: compose_default(str(service[key])) if key != "deploy" else service[key]
+               for key in ("mem_limit", "memswap_limit", "deploy") if key in service}
+        for name, service in _with_memory_keys(_compose()["services"]).items()
     }
     assert {"kor-travel-concierge-dagster-code-server", "kor-travel-map-valkey"} <= set(services)
     assert memswap_violations(services) == []
+
+
+def test_the_real_compose_render_obeys_the_memswap_rule(tmp_path):
+    """원문 compose를 실제 `docker compose config`로 렌더한 문서(모든 profile, 기본값)에 같은 검사를 돌린다 — Manager가
+    해석 단계에서 보는 것과 같은 모양(바이트 문자열)이다. Docker가 없으면 건너뛴다."""
+    from test_compose_log_limits import _rendered_services
+
+    rendered = _rendered_services(tmp_path)
+    limited = {name for name, service in rendered.items() if service.get("mem_limit")}
+    assert {"kor-travel-map-api", "pinvi-api", "kor-travel-map-valkey"} <= limited
+    assert memswap_violations(rendered) == []
 
 
 @pytest.mark.parametrize(
@@ -167,11 +182,29 @@ def test_every_memory_limit_in_the_compose_keeps_swap_at_one_mebibyte():
         ("3g", "3g", False),  # 옛 규칙 — systemd driver에서 swap 무제한
         ("3g", None, False),  # memswap 변수를 빠뜨린 `.env` — Docker 기본 2배
         ("3g", "6g", False), ("0", "1m", False), ("3g", "lots", False),
+        (None, "1025m", False),  # `KTDM_*_MEM_LIMIT=0`만 주고 memswap 변수는 기본값 — memswap만 남는다
     ],
 )
 def test_memswap_policy_judges_resolved_values(memory, swap, ok):
     service = {key: value for key, value in (("mem_limit", memory), ("memswap_limit", swap)) if value is not None}
     assert (memswap_violations({"svc": service}) == []) is ok
+
+
+@pytest.mark.parametrize(
+    "service",
+    [
+        {"deploy": {"resources": {"limits": {"memory": "512m"}}}},
+        {"mem_limit": "512m", "memswap_limit": "513m", "deploy": {"resources": {"limits": {"memory": "512m"}}}},
+    ],
+)
+def test_memswap_policy_rejects_deploy_memory_limits(service):
+    """`deploy.resources.limits.memory`에는 memswap 짝이 없다(Docker 기본 2배) — 상한은 `mem_limit` 한 자리로만."""
+    assert memswap_violations({"svc": service}) == ["svc"]
+
+
+def test_memswap_policy_ignores_deploy_reservations():
+    service = {"mem_limit": "512m", "memswap_limit": "513m", "deploy": {"resources": {"reservations": {"memory": "256m"}}}}
+    assert memswap_violations({"svc": service}) == []
 
 
 @pytest.mark.parametrize("name", [_PG, "kor-travel-geo-dagster-code-server"])

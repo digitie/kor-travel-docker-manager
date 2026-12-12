@@ -1797,7 +1797,8 @@ services:
     # 밀려나 다음 요청이 같은 디스크에서 페이지를 다시 읽었다). `memswap_limit` = 상한 + 1m라 컨테이너의 anon 페이지는
     # swap으로 사실상 나가지 않는다(1 MiB; `== mem_limit`는 systemd driver에서 무제한이 된다 — ADR-58 결정 8 ⅳ).
     # 상한은 OOM 경계일 뿐이라 실측 최고치(2026-11-23 n150, docs/journal.md)의 몇 배로 넉넉히 둔다 — 호스트별 값은 root
-    # `.env`(`KTDM_MAP_API_MEM_LIMIT`·`KTDM_MAP_API_MEMSWAP_LIMIT` 한 쌍, `0`·`0`이면 상한·swap 차단 모두 없음).
+    # `.env`(`KTDM_MAP_API_MEM_LIMIT`·`KTDM_MAP_API_MEMSWAP_LIMIT` 한 쌍, `0`·`0`이면 상한·swap 차단 모두 없음 — `MEM_LIMIT=0`만
+    # 두면 memswap 기본값 `1025m`이 남아 Manager가 렌더 단계에서 거부한다).
     mem_limit: ${KTDM_MAP_API_MEM_LIMIT:-1g}
     memswap_limit: ${KTDM_MAP_API_MEMSWAP_LIMIT:-1025m}
     depends_on:
@@ -2323,7 +2324,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
-    # Map API와 같은 규칙(T-READ-MGR-03) — swap 차단, 상한은 실측 최고치의 몇 배(`KTDM_PINVI_API_MEM_LIMIT`).
+    # Map API와 같은 규칙(T-READ-MGR-03) — swap 차단, 상한은 실측 최고치의 몇 배(`KTDM_PINVI_API_MEM_LIMIT`·`..._MEMSWAP_LIMIT` 한 쌍).
     mem_limit: ${KTDM_PINVI_API_MEM_LIMIT:-1g}
     memswap_limit: ${KTDM_PINVI_API_MEMSWAP_LIMIT:-1025m}
     depends_on:

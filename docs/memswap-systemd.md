@@ -55,7 +55,10 @@ unit 속성을 다시 적용하면(`systemctl daemon-reload`, `systemctl set-pro
   종전에 memswap이 없었다(n150 swap 장치 없음 — 지금 효과 없음).
 - `.env.example`: 변수 쌍과 odroid 예시.
 - 시험: `test_postgres_host_tuning.py`(변수 쌍·기본값 렌더·판정 표), `test_map_valkey_service.py`, `test_pinned_runtime_rebuild.py`
-  (렌더 문서가 규칙을 어기면 해석 단계에서 거부 — memswap 누락·`== mem`).
+  (렌더 문서가 규칙을 어기면 해석 단계에서 거부 — memswap 누락·`== mem`), 실제 `docker compose config` 렌더에 같은 검사(Docker 없으면 건너뜀).
+- **이전 주의**: 예전처럼 `KTDM_*_MEM_LIMIT`만 주던 호스트는 짝 변수를 함께 준다 — 상한을 끄려고 `..._MEM_LIMIT=0`만 두면 memswap 기본값
+  (Map API·PinVi API `1025m`, weather cs `4097m`)이 남아 렌더 단계에서 거부된다(fail-close). `..._MEMSWAP_LIMIT=0`도 둔다.
+- `deploy.resources.limits.memory`는 쓰지 않는다 — memswap 짝이 없어 Docker 기본 2배가 된다. 검사가 거부한다(예약 `reservations`는 무관).
 - 운영 `.env`: 2026-12-12 현재 n150·odroid Manager root `.env` 모두 `KTDM_*_MEM(SWAP)_LIMIT`를 주지 않는다(기본값 사용). 상한을 주는 호스트는
   두 변수를 **함께** 준다 — 하나만 주면 Manager가 렌더 단계에서 거부한다.
 
@@ -82,6 +85,9 @@ unit 속성을 다시 적용하면(`systemctl daemon-reload`, `systemctl set-pro
 | transport fuel-api-gateway | 64m | max / infinity | 1m / 1m | 3.1 MiB |
 
 StartedAt·RestartCount 13개 모두 불변, unhealthy·restarting 0. 호스트 swap 1,239 MiB(적용 직후 같음 — 나간 페이지는 남는다).
+**04:12 UTC 후속**: weather code-server는 동시 진행된 weather 배포(`f20f8789`)가 새 컨테이너로 바꿨다 — 호스트 compose 편집이 살아남아 새 컨테이너도
+`HostConfig.MemorySwap` = 2561m(상한 + 1m)로 만들어졌다. 04:19 UTC 읽기에서는 컨테이너가 생성만 되고 아직 돌지 않아(scope 없음, health 없음) cgroup 값을 읽을 수 없었다. 생성 값부터 `+1m`이라
+시작하면 scope `MemorySwapMax`도 1M이어야 한다 — 그 배포가 끝난 뒤 `memory.swap.max`·`MemorySwapMax`를 한 번 더 읽는다. transport-admin 두 컨테이너는 여전히 상한이 없다(transport PR TM 몫).
 geo API·geo UI는 geo 배포 렌더(stdin)가 만든 컨테이너다 — geo 배포가 다시 렌더할 때 같은 `+1m`을 써야 한다(geo·Codex 몫).
 
 되돌리기: `sudo cp -p /opt/kor-travel-odroid/compose.yml.bak-i1-memswap-20261212T034343Z /opt/kor-travel-odroid/compose.yml`, 같은 방식으로

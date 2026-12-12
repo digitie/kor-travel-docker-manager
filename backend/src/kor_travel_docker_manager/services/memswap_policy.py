@@ -41,12 +41,26 @@ def parse_memory_bytes(value: Any) -> int | None:
     return int(match["number"]) * _UNITS[match["unit"].lower()]
 
 
+def _deploy_memory_limit(service: Mapping[str, Any]) -> Any:
+    deploy = service.get("deploy")
+    resources = deploy.get("resources") if isinstance(deploy, Mapping) else None
+    limits = resources.get("limits") if isinstance(resources, Mapping) else None
+    return limits.get("memory") if isinstance(limits, Mapping) else None
+
+
 def memswap_violations(services: Mapping[str, Any]) -> list[str]:
-    """규칙을 어긴 서비스 이름(정렬). 상한 없음은 memswap도 없어야 하고, 상한이 있으면 memswap = 상한 + 1 MiB."""
+    """규칙을 어긴 서비스 이름(정렬). 상한 없음은 memswap도 없어야 하고, 상한이 있으면 memswap = 상한 + 1 MiB.
+
+    `deploy.resources.limits.memory`는 거부한다 — 그 문법에는 memswap 짝이 없어 Docker 기본(상한 2배)이 되고, `mem_limit`와
+    함께 쓰면 어느 값이 이기는지 compose 버전에 달린다. 상한은 `mem_limit` 한 자리로만 쓴다.
+    """
 
     bad: list[str] = []
     for name, service in services.items():
         if not isinstance(service, Mapping):
+            continue
+        if parse_memory_bytes(_deploy_memory_limit(service)) != 0:
+            bad.append(str(name))
             continue
         memory = parse_memory_bytes(service.get("mem_limit"))
         swap = parse_memory_bytes(service.get("memswap_limit"))
