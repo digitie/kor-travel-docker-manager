@@ -133,7 +133,7 @@ x-dagster-code-server-rpc-env: &dagster-code-server-rpc-env
 #   남을 수 있어 그 transaction에서 넷을 끈다(SET LOCAL — admin superuser만 바꿀 수 있는 GUC). URL에 그대로 들어가므로
 #   32~256자 URI unreserved 문자만 받는다(아니면 아무것도 바꾸지 않고 끝난다). 앱 DB 밖에 CONNECT가 열린 DB가 있으면 경고만 한다.
 # - 역할은 어느 역할의 구성원도 아니다(있으면 떼어 낸다 — SET ROLE로 소유 역할이 되면 분리가 무의미하다). 무엇이든 소유하고
-#   있으면 runtime 역할이 아니므로 바꾸지 않고 거부한다. 앱 DB가 없거나 소유자가 다르면(앱 db-init 전) 거부한다.
+#   있거나 다른 역할이 runtime의 구성원이면 바꾸지 않고 거부한다. 앱 DB가 없거나 소유자가 다르면(앱 db-init 전) 거부한다.
 # - 멱등이다. 다시 돌리면 비밀번호가 stdin 값으로 바뀐다(회전).
 x-runtime-role-command: &runtime-role-command
 - sh
@@ -165,7 +165,15 @@ x-runtime-role-command: &runtime-role-command
     echo "ktdm-runtime-role: $$RUNTIME_ROLE owns $$owned object(s) - it is not a runtime role; nothing changed (docs/runtime-db-roles.md)" >&2
     exit 1
   fi
-  psql -X -v ON_ERROR_STOP=1 -q -1 -d "$$PGDATABASE" -v db="$$APP_DB" -v rt="$$RUNTIME_ROLE" -f - <<'SQL'
+  members="$$(printf '%s\n' "SELECT pg_catalog.count(*) FROM pg_catalog.pg_auth_members a JOIN pg_catalog.pg_roles r ON r.oid = a.roleid WHERE r.rolname = :'rt'" | ask)"
+  if [ "$$members" != 0 ]; then
+    echo "ktdm-runtime-role: $$RUNTIME_ROLE has $$members role membership grant(s) - revoke them first; nothing changed" >&2
+    exit 1
+  fi
+  schema="$${EXTENSION_SCHEMA:-}"
+  grant_schema=no
+  if [ -n "$$schema" ]; then grant_schema=yes; fi
+  psql -X -v ON_ERROR_STOP=1 -q -1 -d "$$APP_DB" -v db="$$APP_DB" -v rt="$$RUNTIME_ROLE" -v sch="$$schema" -v grant_schema="$$grant_schema" -f - <<'SQL'
   \set rp `cat /tmp/runtime-role-password`
   SET LOCAL pg_stat_statements.track_utility = off;
   SET LOCAL log_statement = 'none';
@@ -177,10 +185,10 @@ x-runtime-role-command: &runtime-role-command
   SELECT pg_catalog.format('REVOKE %I FROM %I GRANTED BY %I', g.rolname, m.rolname, gr.rolname) FROM pg_catalog.pg_auth_members a JOIN pg_catalog.pg_roles g ON g.oid = a.roleid JOIN pg_catalog.pg_roles m ON m.oid = a.member JOIN pg_catalog.pg_roles gr ON gr.oid = a.grantor WHERE m.rolname = :'rt' \gexec
   REVOKE CONNECT ON DATABASE :"db" FROM PUBLIC;
   GRANT CONNECT ON DATABASE :"db" TO :"rt";
+  \if :grant_schema
+  GRANT USAGE ON SCHEMA :"sch" TO :"rt";
+  \endif
   SQL
-  if [ -n "$${EXTENSION_SCHEMA:-}" ]; then
-    printf '%s\n' 'GRANT USAGE ON SCHEMA :"sch" TO :"rt";' | psql -X -v ON_ERROR_STOP=1 -q -d "$$APP_DB" -v sch="$$EXTENSION_SCHEMA" -v rt="$$RUNTIME_ROLE" -f -
-  fi
   others="$$(printf '%s\n' "SELECT pg_catalog.string_agg(datname, ' ' ORDER BY datname) FROM pg_catalog.pg_database WHERE datallowconn AND NOT datistemplate AND datname <> :'db' AND pg_catalog.has_database_privilege(:'rt', oid, 'CONNECT')" | ask)"
   if [ -n "$$others" ]; then
     echo "ktdm-runtime-role: warning - $$RUNTIME_ROLE can also CONNECT to: $$others (PUBLIC CONNECT not revoked there; that database's db-init owns it)" >&2

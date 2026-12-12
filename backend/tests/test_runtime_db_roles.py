@@ -363,6 +363,30 @@ def test_a_role_that_owns_something_is_refused(pg18: str) -> None:
 
 
 @needs_docker
+def test_runtime_role_with_members_is_refused_before_password_rotation(pg18: str) -> None:
+    rt, db = "kor_travel_geo_runtime", "kor_travel_geo"
+    assert _one_shot(pg18, "geo", FIRST).returncode == 0
+    _admin(pg18, db, f"GRANT {rt} TO kor_travel_concierge_app;")
+    try:
+        done = _one_shot(pg18, "geo", SECOND)
+        assert done.returncode != 0 and "role membership grant(s)" in done.stderr, done.stderr
+        assert _login(pg18, rt, FIRST, db, "SELECT 1;").returncode == 0
+        assert _login(pg18, rt, SECOND, db, "SELECT 1;").returncode != 0
+    finally:
+        _admin(pg18, db, f"REVOKE {rt} FROM kor_travel_concierge_app;")
+
+
+@needs_docker
+def test_unavailable_extension_schema_rolls_back_password_rotation(pg18: str) -> None:
+    rt, db = "kor_travel_geo_runtime", "kor_travel_geo"
+    assert _one_shot(pg18, "geo", FIRST).returncode == 0
+    done = _one_shot(pg18, "geo", SECOND, EXTENSION_SCHEMA="does_not_exist")
+    assert done.returncode != 0 and "does_not_exist" in done.stderr, done.stderr
+    assert _login(pg18, rt, FIRST, db, "SELECT 1;").returncode == 0
+    assert _login(pg18, rt, SECOND, db, "SELECT 1;").returncode != 0
+
+
+@needs_docker
 def test_ops_monitor_provisions_and_verifies_both_registry_roles(pg18: str) -> None:
     # registry `ops_console.runtime_roles` = [소유 역할, runtime 역할] 그대로 provision·verify가 초록이다.
     assert _one_shot(pg18, "geo", FIRST).returncode == 0
