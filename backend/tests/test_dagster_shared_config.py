@@ -139,6 +139,9 @@ def test_location_caps_cover_exactly_the_compose_code_servers() -> None:
     modules: set[str] = set()
     for service in _compose()["services"].values():
         command = [str(part) for part in service.get("command") or []]
+        # H1: Common heartbeat 래퍼(`python -m kortravelcommon.heartbeat run ... --`) 뒤가 code-server 명령행이다.
+        if command and command[0].rsplit("/", 1)[-1] == "python" and command[1:3] == ["-m", "kortravelcommon.heartbeat"]:
+            command = command[command.index("--") + 1 :]
         if any(
             command[index : index + 2] in (["api", "grpc"], ["code-server", "start"])
             for index in range(len(command))
@@ -662,7 +665,7 @@ def test_the_host_image_tag_is_the_content_hash_of_what_goes_into_it() -> None:
     hashed = sorted({"Dockerfile", *_dockerfile_copy_sources(dockerfile)})
     assert hashed == [
         "Dockerfile", "build-bytecode.py", "requirements.txt", "storage-migrate.py",
-        "vendor/kor_travel_common-0.1.0.dev3-py3-none-any.whl",
+        "vendor/kor_travel_common-0.1.0.dev7-py3-none-any.whl",
     ]
     listing = "".join(
         f"{hashlib.sha256((_HOST_IMAGE_DIR / name).read_bytes()).hexdigest()}  {name}\n"

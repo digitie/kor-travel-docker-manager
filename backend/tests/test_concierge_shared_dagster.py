@@ -31,8 +31,18 @@ def test_shared_only_family_has_no_legacy_scheduler():
     code = compose["services"][family.code_server]
     assert code["build"]["target"] == "dagster"
     assert code["mem_limit"] == "2g" and code["init"] is True
-    assert code["healthcheck"]["test"][-1] == "12603"
-    assert code["healthcheck"]["test"][-2] == compose["x-dagster-code-server-probe"]
+    # H1: heartbeat 래퍼가 같은 프로세스에서 code-server를 실행하고(포트는 `--` 뒤 `-p`), healthcheck은 파일 신선도만 본다.
+    command = [str(word) for word in code["command"]]
+    assert command[:9] == [
+        "python", "-m", "kortravelcommon.heartbeat", "run", "--file", "/tmp/kt-heartbeat",
+        "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--",
+    ]
+    assert command[command.index("-p") + 1] == "12603"
+    assert code["healthcheck"]["test"] == [
+        "CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+",
+    ]
 
 
 def test_missing_own_or_partial_legacy_family_still_fails():

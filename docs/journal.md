@@ -1,3 +1,19 @@
+## 2026-12-12 — 공용 Dagster 호스트 이미지 Common dev6 → dev7(H1 B PR 재핀)
+
+- vendored wheel을 `py-v0.1.0.dev7`(088fa94, PR115 — PR114 포함) 자산으로(SHA256 `bc1b156b…0171`, 176313B). dev6 package 파일 중 바뀐 것은
+  `heartbeat.py`(앞 컨테이너 실행·앞 부팅 파일로 escalation하지 않는 수정)·`http.py`(호출 로그 인자)뿐, 추가는 `ops` 패키지 14개(이 이미지는
+  import하지 않는다). daemon·webserver·plugin 모듈은 byte 같다. 잠금 해시·Dockerfile·`common-source.json`(package 42·RECORD 47)·README·시험 갱신.
+- host 이미지 tag `7062ebd51c8b4ec4` → `88b34d8f0cdcc43c`(내용 해시, Linux coreutils 재현). Manager #685 H1 사전 점검은 escalation healthcheck에
+  dev7(`check_heartbeat(pid1_started=…)`)을 요구하므로 code-server 이미지도 dev7 핀이어야 한다.
+- Python policy checkout ref는 dev7 릴리스 기록 병합 커밋(`d564519c`), frontend consumer guard ref는 dev6 릴리스 기록(`e6f3d50f`) — Common main의 ui 0.2.10 권장값은 미발행(Common T-320a).
+
+## 2026-12-12 — 공용 Dagster 호스트 이미지 Common dev3 → dev6(H1 B PR)
+
+- vendored wheel을 `py-v0.1.0.dev6`(cda3c1a, PR111) 자산으로(SHA256 `b85e56d6…7f22`, 117231B). 잠금 해시·Dockerfile·`common-source.json`·
+  `vendor/README.md`·시험을 갱신. 이 이미지가 쓰는 dev3 package 파일 20개는 byte 같다(바뀐 dev3 파일은 미사용 `build_bytecode.py`·`reverse_address.py`).
+- host 이미지 tag `059c2c24e91e78ce` → `7062ebd51c8b4ec4`(내용 해시, Linux coreutils 재현). **daemon·webserver·storage-migrate가 재생성된다** —
+  `scripts/dagster_host_image.py build` → `load --ssh <host>` 뒤 plane 수렴.
+
 ## 2026-12-12 — 공용 운영 콘솔: concierge `ops_console` 블록(여섯 번째 채택 앱)
 
 - 소유자 결정으로 concierge가 common 운영 콘솔 P1에 들어왔다(common PR #121 §13.2, concierge T-221). registry `conc`에 `ops_console`(app `concierge`, API `kor-travel-concierge-api`, origin `KTDM_PROD_URL_CONCIERGE`, DB `kor_travel_concierge`, runtime `kor_travel_concierge_app` — 역할 하나), API compose env는 그 파생물(KT_OPS_* 다섯).
@@ -116,6 +132,17 @@
   지금 `/root/rfskey/rustfs-projection.yml`에서 만든 컨테이너라 Manager compose로 재생성하면 project 설정 출처·label이 바뀌고, 둘 다 compose
   기본 로그 상한이 새로 붙는다. `rustfs:latest`는 움직이는 tag지만 n150 로컬 이미지 = 실행 중 이미지(`fa19210a…`)라 pull하지 않으면 같다.
   `--dry-run`으로 대상 둘만인지 확인한다. 프로젝트 컨테이너 좀비는 H1 몫.
+## 2026-12-12 — code-server healthcheck을 Common heartbeat 파일로(H1 2단계, `claude/h1-code-server-heartbeat`)
+
+- 다섯 공용 plane code-server(Map·PinVi·Concierge·Geo·Weather)의 healthcheck이 점검마다 `python -I -c <inline probe>`·`python -I -m
+  kortravelcommon.grpc_health`를 띄워 grpc를 import했다(로컬 x86 import만 81.5 ms CPU, n150 Map probe 1회 0.49초).
+- command 앞에 Common 래퍼를 둔다: `python -m kortravelcommon.heartbeat run --file /tmp/kt-heartbeat <probe> -- dagster code-server start ...`
+  — 같은 프로세스에서 proxy를 실행하고, 래퍼 스레드가 30초마다 판정해 성공할 때만 파일을 갱신한다. Map·PinVi·Concierge는
+  `--probe kortravelcommon.dagster_heartbeat:code_server_probe`(옛 `x-dagster-code-server-probe`와 같은 판정·PID 1 종료·고아 run 정리),
+  Geo·Weather는 `--grpc-port`(옛 `grpc_health --check live`). healthcheck은 `find /tmp/kt-heartbeat -mmin +2 -exec false {} +`.
+  주기·timeout·retries·start_period는 그대로. anchor를 지웠고 `dagster-shared-cutover.sh`의 형제 대조를 래퍼 + find argv로 바꿨다.
+- 이미지에 Common py 0.1.0.dev6(#111) 이상이 있어야 한다 — 각 프로젝트 재핀 PR 배포 뒤 적용(transport #373, weather·geo·map·pinvi·concierge H1 B).
+
 ## 2026-12-12 — HTTP healthcheck curl exec·앱 컨테이너 init(H1 1단계, `claude/h1-http-probes`)
 
 - 적대 리뷰 P1 반영: 이미지 능력 사전 점검을 문서에서 **강제**로 옮겼다 — `services/h1_preflight.py`를 compose mutation의 두 낮은 경계

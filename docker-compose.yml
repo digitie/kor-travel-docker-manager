@@ -52,147 +52,24 @@ x-dagster-shared-storage-guard: &dagster-shared-storage-guard |
   '
   exec "$$@"
 
-# 공용 plane code-server(`dagster code-server start`)의 healthcheck — 네 code-server가 이 하나를 쓴다(argv의 마지막은
-# 그 서비스의 `-p` 포트다). 세 가지를 한다.
+# 공용 plane code-server(`dagster code-server start`)의 healthcheck — H1(2026-12-12)부터 점검마다 Python+grpc를 띄우지
+# 않는다. Common `kortravelcommon.heartbeat` 래퍼가 **같은 프로세스에서** `dagster code-server start`(proxy)를 실행하고
+# (`python -m kortravelcommon.heartbeat run --file /tmp/kt-heartbeat <probe> -- dagster code-server start ...`), 래퍼
+# 스레드가 30초마다(첫 성공 전 5초) 판정해 성공할 때만 `/tmp/kt-heartbeat`를 원자 갱신한다. Docker healthcheck은
+# 파일이 신선하면 GNU find 한 번(인터프리터 없음)으로 0이고, 2분보다 낡았을 때만 Common `heartbeat check`(별도 프로세스)를
+# 띄워 1을 돌려준다. 그 check는 10분(첫 healthy 전 30분, run worker가 있으면 2시간 천장) 넘게 낡았으면 writer를 SIGKILL해
+# init이 끝나고 `restart`가 다시 띄우게 한다 — GIL을 쥔 채 정지한 프로세스는 스스로 PID 1을 끝내지 못한다(적대 리뷰 P1).
 #
-# 1. **proxy 생존.** dagster 자신의 gRPC health(`DagsterApi` → SERVING)를 **dagster를 import하지 않고** 부른다
-#    (`dagster api grpc-health-check`는 매 호출 dagster import — 2026-09-27 n150에서 그런 probe 47개가 load 137).
-#    이 컨테이너가 아직 한 번도 healthy가 아니면(초기 로딩 — proxy는 자식이 다 실을 때까지 listen하지 않는다) 그냥
-#    실패한다(세지도 죽이지도 않는다). 한 번 healthy였던 뒤의 health 실패(proxy 스레드 풀이 멈춘 자식에 다 묶인 경우
-#    등)는 아래 2의 실패로 센다 — 안 세면 멈춘 자식이 영영 안 죽는다(docker는 unhealthy를 재시작하지 않는다).
-# 2. **효과에 묶는다 — 자식.** proxy의 `DagsterApi`는 고정 SERVING이다. 자식 gRPC가 load error를 냈거나 죽거나
-#    멈춰도(OOM·crash·hang) proxy는 살아 있고 아무도 자식을 다시 띄우지 않는다. 그래서 자식에게 **전달되는**
-#    `ListRepositories`를 raw bytes로 부른다. 실패는 셋이다: load error(`SerializableErrorInfo`), 닿지 못함(deadline
-#    아닌 RPC 오류), 시간 초과(4초 deadline — 멈춘 자식이거나 부하). 실패한 probe가 이어지는 동안 `/tmp`에 그 수, 첫
-#    실패 시각, 그리고 지금 이어지는 닿지 못함·시간 초과 구간의 시작 시각(load error가 끼면 지운다)을 둔다 — 종류가
-#    섞여도 이어지고, **성공 한 번이 지운다**, incarnation(`boot_id` + PID 1 시작 tick)이 바뀌거나 파일이 깨졌으면
-#    처음부터다. 쓰기는 probe마다 다른 임시 파일(pid + 난수) + `os.replace`다 — 부하 때 겹친 probe끼리 임시 파일을
-#    덮지 않는다. 판정은 **시간**으로 한다 — 첫 healthy 전에는 `start_interval` 5초로 probe가 촘촘해서 횟수로는 15초
-#    만에 죽인다. 시계는 `time.monotonic()`이다(NTP step이 문턱을 늘이거나 줄이지 않는다; Linux monotonic은 시스템
-#    전역이고 키가 `boot_id`를 품는다). 벽시계로 쓴 옛 형식 파일(필드 넷)은 형식이 달라 처음부터다. PID 1(`init:
-#    true`의 tini)에 SIGTERM을 보내 `restart: unless-stopped`가 다시 띄우게 하는 때(옛 `api grpc`가 import 실패에
-#    스스로 죽던 self-heal) — 모두 3번 이상 본 뒤:
-#    - load error가 90초 이어졌다. 닿지 못함 구간이 90초다. 시간 초과 구간이 5분이다(n150 디스크 대기 급등은 4초
-#      deadline을 잠깐 넘긴다) — 이 컨테이너가 한 번도 healthy가 아니면 시간 초과 구간은 30분이다(부팅 때 디스크
-#      폭주로 느린 자식은 기다리되, 부팅부터 멈춘 자식 — `Check`는 SERVING, `ListRepositories`는 처음부터 시간 초과 —
-#      도 결국 죽인다). **그리고 run worker가 없을 때만.** reload가 실패하면 proxy는 새 자식의 load error를
-#      답하면서 옛 자식을 그 run이 끝날 때까지 남긴다 — 그때 죽이면 정상 run이 함께 죽는다. 실패한 reload 직후에는
-#      닿지 못함도 잠깐 보인다(n150 실측: 그 창에서 죽여 정상 run을 잃었다). 자식이 정말 죽었어도 run worker는 tini
-#      밑에서 run을 마저 끝내고 결과를 storage에 직접 쓴다 — 그래서 기다린다.
-#    - 천장: **닿지 못함·시간 초과 구간이** 2시간이면 run worker가 있어도 죽인다. 자식이 2시간 죽어 있거나 멈춰 있으면
-#      location이 내려가 있고 취소도 그 자식을 거치므로 그 run은 사실상 버려졌다. 시계는 그 구간에서만 돈다 — 2시간
-#      넘은 load error 뒤에 시간 초과 하나가 와도 천장이 아니다(그동안 run은 옛 자식에서 정상으로 돈다; weather 정상
-#      run은 57600초까지 간다). load error에는 천장이 없다(run이 끝나면 위 규칙이 죽인다).
-#    run worker는 자식이 multiprocessing spawn으로 띄우므로 argv 한 칸이 `from multiprocessing.spawn import
-#    spawn_main`으로 **시작**한다(n150 실측; 이 probe 자신의 `-c` 원문도 그 낱말을 품으므로 부분 문자열이 아니라 칸의
-#    시작을 본다). 판정 이유(`child load error x2`, `child timeout x4` 등)는 healthcheck 로그에 남는다.
-# 3. **orphan run 정리 — 컨테이너 incarnation마다 한 번.** run worker는 `DefaultRunLauncher`로 이 컨테이너 안에서
-#    돈다. `DefaultRunLauncher`는 `supports_check_run_worker_health`가 False라(dagster 1.13.24 소스) 공용 daemon의
-#    run monitoring은 worker가 사라진 STARTED run을 못 본다 — `max_runtime`(weather 57600초)까지 STARTED로 남아
-#    동시성 슬롯을 쥔다(2026-10-01 weather code-server 재생성 뒤 6건이 최대 14.7시간, queue 54건 적체). 컨테이너가
-#    다시 뜨면 그 전에 시작한 이 location의 worker는 **전부** 죽었다(같은 PID namespace). 그래서 healthy probe가 이
-#    incarnation에서 처음이면(`boot_id` + PID 1 시작 tick을 `/tmp` 표지와 비교 — `/tmp`는 `docker restart`를 넘어
-#    남고, tick은 호스트 재부팅 뒤 같은 값이 다시 나올 수 있다) 분리된
-#    reaper를 띄운다: 이 location(`--location-name`/`-l`, 없으면 `-m`/`--module-name`, `--x=값` 꼴도 —
-#    `runtime_topology.code_server_location_name`과 같은 규칙; 못 찾으면 한 번 로그하고 끝낸다)의 STARTED run 중 시작
-#    시각이 PID 1 시작보다 앞선 것만 실패로 만든다. 지금 incarnation에서 시작한 run(reload 뒤 옛 자식에 남은 run
-#    포함)은 건드리지 않는다 — 긴 정상 run을 죽이지 않는다. reaper는 dagster를 import하므로 시도는 5분에 한 번이고
-#    (실패하면 표지가 없어 5분 뒤 다시), flock으로 하나만 돈다. 결과는 PID 1의 stderr(컨테이너 로그)로 간다.
-#    2026-10-02 n150 실측: 재시작 전 run은 실패로, 재시작 뒤 run과 같은 incarnation의 긴 run은 STARTED로 남았다.
-#    run monitoring 쪽 경계는 `docs/platform-topology.md` §7 "code-server는 location reload를 받아야 한다".
-x-dagster-code-server-probe: &dagster-code-server-probe |-
-  import os, sys, time, subprocess
-  mark, tried, fails, passed = '/tmp/.ktdm-orphan-reap', '/tmp/.ktdm-orphan-reap.tried', '/tmp/.ktdm-probe-fails', '/tmp/.ktdm-probe-passed'
-  born = open('/proc/1/stat').read().rsplit(')', 1)[1].split()[19]
-  key = open('/proc/sys/kernel/random/boot_id').read().strip() + ':' + born
-  def write(path, text):
-      new = '%s.%d.%s' % (path, os.getpid(), os.urandom(4).hex())
-      with open(new, 'w') as f:
-          f.write(text)
-      os.replace(new, path)
-  if sys.argv[2:] == ['reap']:
-      import fcntl
-      lock = open(mark + '.lock', 'w')
-      try:
-          fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-      except OSError:
-          sys.exit(0)
-      argv = open('/proc/1/cmdline').read().split('\0')
-      def flag(*names):
-          for i, w in enumerate(argv):
-              for name in names:
-                  if w == name and i + 1 < len(argv):
-                      return argv[i + 1]
-                  if w.startswith(name + '='):
-                      return w[len(name) + 1:]
-      location = flag('--location-name', '-l') or flag('-m', '--module-name')
-      if not location:
-          print('orphan reaper: PID 1 argv names no code location; nothing to reap', flush=True)
-      else:
-          from dagster import DagsterInstance
-          from dagster._core.storage.dagster_run import DagsterRunStatus, RunsFilter
-          since = time.time() - float(open('/proc/uptime').read().split()[0]) + int(born) / os.sysconf('SC_CLK_TCK')
-          instance = DagsterInstance.get()
-          for record in instance.get_run_records(filters=RunsFilter(statuses=[DagsterRunStatus.STARTED], tags={'dagster/code_location': location})):
-              if record.start_time is not None and record.start_time < since:
-                  instance.report_run_failed(record.dagster_run, 'run worker lost: this code server container restarted after the run started')
-                  print('orphan run failed:', record.dagster_run.run_id, flush=True)
-      write(mark, key)
-      sys.exit(0)
-  import grpc
-  from grpc_health.v1 import health_pb2 as h, health_pb2_grpc as g
-  now = time.monotonic()
-  seen_healthy = os.path.exists(passed) and open(passed).read() == key
-  c = grpc.insecure_channel('127.0.0.1:' + sys.argv[1])
-  def kind_of(e):
-      return 'timeout' if e.code() == grpc.StatusCode.DEADLINE_EXCEEDED else str(e.code())
-  try:
-      r = g.HealthStub(c).Check(h.HealthCheckRequest(service='DagsterApi'), timeout=4)
-      kind = None if r.status == h.HealthCheckResponse.SERVING else 'NOT_SERVING'
-  except grpc.RpcError as e:
-      kind = kind_of(e)
-  if kind and not seen_healthy:
-      sys.exit(1)
-  if not kind:
-      try:
-          kind = 'load error' if b'SerializableErrorInfo' in c.unary_unary('/api.DagsterApi/ListRepositories')(b'', timeout=4) else None
-      except grpc.RpcError as e:
-          kind = kind_of(e)
-  if kind:
-      try:
-          k, count, first, down, clock = open(fails).read().split()
-          if k != key or clock != 'monotonic':
-              raise ValueError(k)
-          count, first = int(count) + 1, float(first)
-      except (OSError, ValueError):
-          count, first, down = 1, now, '-'
-      down = '-' if kind == 'load error' else (down if down != '-' else str(now))
-      write(fails, ' '.join((key, str(count), str(first), down, 'monotonic')))
-      print('child', kind, 'x' + str(count), file=sys.stderr)
-      def runs_in_flight():
-          for pid in os.listdir('/proc'):
-              try:
-                  if pid.isdigit() and any(arg.startswith(b'from multiprocessing.spawn import spawn_main') for arg in open('/proc/' + pid + '/cmdline', 'rb').read().split(b'\0')):
-                      return True
-              except OSError:
-                  pass
-          return False
-      down_for = now - float(down) if down != '-' else 0.0
-      if kind == 'load error':
-          due = now - first >= 90
-      elif kind == 'timeout':
-          due = down_for >= (300 if seen_healthy else 1800)
-      else:
-          due = down_for >= 90
-      if count >= 3 and due and (down_for >= 7200 or not runs_in_flight()):
-          os.kill(1, 15)
-      sys.exit(1)
-  os.path.exists(fails) and os.remove(fails)
-  seen_healthy or write(passed, key)
-  if (not os.path.exists(mark) or open(mark).read() != key) and (not os.path.exists(tried) or time.time() - os.path.getmtime(tried) >= 300):
-      open(tried, 'w').close()
-      log = open('/proc/1/fd/2', 'w')
-      subprocess.Popen([sys.executable, '-I', '-c', sys.orig_argv[sys.orig_argv.index('-c') + 1], sys.argv[1], 'reap'], start_new_session=True, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+# - Map·PinVi·Concierge: `--probe kortravelcommon.dagster_heartbeat:code_server_probe` — 옛 inline probe
+#   (`x-dagster-code-server-probe`)와 같은 판정을 프로세스 안에서 한다: proxy `Check` → 자식에 전달되는
+#   `ListRepositories`(load error·닿지 못함·시간 초과), 첫 healthy 전 proxy 실패는 세지 않음, 3회 이상 + load error
+#   90초·닿지 못함 90초·시간 초과 5분(한 번도 healthy가 아니면 30분) + run worker 없음(천장 2시간)이면 PID 1(init)에
+#   SIGTERM, 첫 healthy 뒤 이 location의 고아 STARTED run 정리(별도 스레드, 실패 시 5분 뒤). 상태는 `/tmp` 파일이 아니라
+#   프로세스 메모리다(재시작 = 새 incarnation). 근거·n150 실측은 git 이력의 옛 주석과 Common `dagster_heartbeat` 문서.
+# - Geo·Weather: `--grpc-port <port>` — 옛 `kortravelcommon.grpc_health <port> --check live`와 같은 판정.
+# - **정지 판정**: 래퍼 스레드는 자기 gRPC 포트로 serving 경로를 4초 예산으로 한 바퀴 돌아야 갱신한다 — proxy가 멈추면
+#   (worker 고갈·deadlock, SIGSTOP 실측) 파일이 낡는다. 프로세스가 죽으면 쓸 주체가 없다.
+# 이미지에 Common py 0.1.0.dev7(#115 — 앞 실행 파일로 escalation하지 않는 수정) 이상이 있어야 한다.
 
 # 상시 서비스의 Docker 로그 상한(ADR-61) — 정의는 여기 하나다. 운영 컨테이너가 모두 `json-file` driver를 상한 없이
 # 써서(호스트 `daemon.json` 기본값도 없다) 로그가 컨테이너를 지울 때까지 자랐다(2026-11 n150 공용 Dagster daemon 887 MB).
@@ -916,12 +793,12 @@ services:
   # 이미지 tag는 **내용 해시**다 — `latest-main`처럼 움직이는 이름이면 옛 이미지가 새 잠금본 행세를
   # 하고, 두 호스트가 같은 tag로 다른 내용을 가진다. 값은 build context에서 이미지에 들어가는 다섯
   # 파일의 해시이고(재현: `cd docker/dagster-host && sha256sum Dockerfile build-bytecode.py
-  # requirements.txt storage-migrate.py vendor/kor_travel_common-0.1.0.dev3-py3-none-any.whl | sha256sum | cut -c1-16`, Linux coreutils), 다섯 중 하나를 고치면 이 tag를
+  # requirements.txt storage-migrate.py vendor/kor_travel_common-0.1.0.dev7-py3-none-any.whl | sha256sum | cut -c1-16`, Linux coreutils), 다섯 중 하나를 고치면 이 tag를
   # 바꿔야 한다 — `backend/tests/test_dagster_shared_config.py`가 대조한다. 새 tag는 운영 박스에서 빌드하지 않는다
   # (ADR-67) — 개발 장비(WSL)에서 `scripts/dagster_host_image.py build`로 만들어 `... load --ssh <host>`로 옮긴다. plane 수렴은
   # 받은 이미지(내용 label·arch)만 쓴다. `build:`는 개발 환경의 `ensure dagster --build`용이다. env override는 두지 않는다(정본이 둘이 된다).
   kor-travel-dagster-storage-migrate:
-    image: kor-travel-dagster-host:059c2c24e91e78ce
+    image: kor-travel-dagster-host:88b34d8f0cdcc43c
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_STORAGE_MIGRATE_CONTAINER:-kor-travel-dagster-storage-migrate}
@@ -960,7 +837,7 @@ services:
   # 둘 다 code-server에 `depends_on`하지 않는다 — 어느 code-server가 합류했는지는 workspace가
   # 말하고, 합류한 location이 떴는지는 두 probe가 본다(아래).
   kor-travel-dagster-daemon:
-    image: kor-travel-dagster-host:059c2c24e91e78ce
+    image: kor-travel-dagster-host:88b34d8f0cdcc43c
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_DAEMON_CONTAINER:-kor-travel-dagster-daemon}
@@ -1064,7 +941,7 @@ services:
   # - gRPC를 부르지 않는다 — `locationOrLoadError`·`dagsterLibraryVersions`는 webserver가 이미 들고 있는
   #   location 상태를 읽을 뿐 code-server에 닿지 않는다. 느린 code-server가 probe를 붙잡지 못한다.
   kor-travel-dagster-webserver:
-    image: kor-travel-dagster-host:059c2c24e91e78ce
+    image: kor-travel-dagster-host:88b34d8f0cdcc43c
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_WEBSERVER_CONTAINER:-kor-travel-dagster-webserver}
@@ -1553,6 +1430,15 @@ services:
     ulimits: *dagster-nofile
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     command:
+    - python
+    - -m
+    - kortravelcommon.heartbeat
+    - run
+    - --file
+    - /tmp/kt-heartbeat
+    - --probe
+    - kortravelcommon.dagster_heartbeat:code_server_probe
+    - --
     - dagster
     - code-server
     - start
@@ -1592,13 +1478,7 @@ services:
     volumes:
     - ${KTDM_DAGSTER_INSTANCE_CONFIG:-./config/dagster-shared/dagster.yaml}:/opt/dagster/dagster_home/dagster.yaml:ro
     healthcheck:
-      test:
-      - CMD
-      - python
-      - -I
-      - -c
-      - *dagster-code-server-probe
-      - '12603'
+      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -2012,6 +1892,16 @@ services:
     # PR #1295)를 포함하는 pinned pair가 회전된 뒤에만 설치한다** — 그 전 Map 이미지는 이 argv를 기동부터 거부한다.
     # Manager는 이 결합을 검사하지 않는다(소유자 결정: 결박·preflight를 더하지 않는다).
     command:
+    # Map 이미지 entrypoint(dagster-entrypoint.sh)는 운영에서 절대 경로 명령만 받는다(Map #1643의 18-argv 모양).
+    - /usr/local/bin/python
+    - -m
+    - kortravelcommon.heartbeat
+    - run
+    - --file
+    - /tmp/kt-heartbeat
+    - --probe
+    - kortravelcommon.dagster_heartbeat:code_server_probe
+    - --
     - /usr/local/bin/dagster
     - code-server
     - start
@@ -2155,17 +2045,9 @@ services:
     # run worker는 이 컨테이너의 자식이다 — MOIS 적재·Phase A sync가 여기서 원천 SQLite를 읽고 쓴다.
     - kor-travel-map-mois-source:${KOR_TRAVEL_MAP_DOCKER_MOIS_SOURCE_DIR:-/opt/dagster/state/mois}
     healthcheck:
-      # dagster 자신의 gRPC health protocol(`DagsterApi` → SERVING)을 **dagster를 import하지 않고** 부른다.
-      # `dagster api grpc-health-check`는 같은 호출에 매번 dagster import를 치른다(유휴 2초, 부하 때 수십 초).
-      # 2026-09-27 n150에서 그런 probe 47개가 겹쳐 load 137을 만들었다. 이 probe는 0.5초다.
-      # 자식에 묶은 probe·orphan run 정리 — `x-dagster-code-server-probe`(파일 머리)의 주석.
-      test:
-      - CMD
-      - python
-      - -I
-      - -c
-      - *dagster-code-server-probe
-      - '12703'
+      # H1: 판정(자식에 묶은 probe·PID 1 종료·orphan run 정리)은 command의 heartbeat 래퍼가 프로세스 안에서 한다 —
+      # 파일 머리 "공용 plane code-server의 healthcheck" 주석. 여기서는 heartbeat 파일 신선도만 본다(find 한 번).
+      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -2662,6 +2544,15 @@ services:
     # reload 때 진행 중인 run이 있으면 옛 자식이 그 run이 끝날 때까지 새 자식과 함께 남는다 — 그동안 code import가
     # 둘이다(weather의 4g 한도는 이것까지 감안해야 한다).
     command:
+    - python
+    - -m
+    - kortravelcommon.heartbeat
+    - run
+    - --file
+    - /tmp/kt-heartbeat
+    - --probe
+    - kortravelcommon.dagster_heartbeat:code_server_probe
+    - --
     - dagster
     - code-server
     - start
@@ -2718,17 +2609,9 @@ services:
     volumes:
     - ${KTDM_DAGSTER_INSTANCE_CONFIG:-./config/dagster-shared/dagster.yaml}:/opt/pinvi/.dagster/dagster.yaml:ro
     healthcheck:
-      # dagster 자신의 gRPC health protocol(`DagsterApi` → SERVING)을 **dagster를 import하지 않고** 부른다.
-      # `dagster api grpc-health-check`는 같은 호출에 매번 dagster import를 치른다(유휴 2초, 부하 때 수십 초).
-      # 2026-09-27 n150에서 그런 probe 47개가 겹쳐 load 137을 만들었다. 이 probe는 0.5초다.
-      # 자식에 묶은 probe·orphan run 정리 — `x-dagster-code-server-probe`(파일 머리)의 주석.
-      test:
-      - CMD
-      - python
-      - -I
-      - -c
-      - *dagster-code-server-probe
-      - '12803'
+      # H1: 판정(자식에 묶은 probe·PID 1 종료·orphan run 정리)은 command의 heartbeat 래퍼가 프로세스 안에서 한다 —
+      # 파일 머리 "공용 plane code-server의 healthcheck" 주석. 여기서는 heartbeat 파일 신선도만 본다(find 한 번).
+      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -3095,6 +2978,15 @@ services:
         condition: service_completed_successfully
     # `code-server start` — location reload가 definitions를 다시 import한다(PinVi code-server의 주석).
     command:
+    - python
+    - -m
+    - kortravelcommon.heartbeat
+    - run
+    - --file
+    - /tmp/kt-heartbeat
+    - --grpc-port
+    - '12503'
+    - --
     - dagster
     - code-server
     - start
@@ -3159,9 +3051,13 @@ services:
     # 이미지에 구운 `dagster_home/dagster.yaml`(옛 전용 metadata DB) 대신 공용 instance 정의를 붙인다.
     - ${KTDM_DAGSTER_INSTANCE_CONFIG:-./config/dagster-shared/dagster.yaml}:/opt/dagster/dagster_home/dagster.yaml:ro
     healthcheck:
-      # 읽기 전용 live 확인만 수행한다. PID 종료·DB reaper는 healthcheck 책임이 아니다.
-      # consumer 이미지에 Common grpc_health CLI가 포함된 뒤 적용한다(docker-management.md).
-      test: ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health", "12503", "--check", "live"]
+      # H1: 판정(`DagsterApi` SERVING)은 command의 heartbeat 래퍼(`--grpc-port`)가 프로세스 안에서 하고, 여기서는 파일
+      # 신선도만 본다(Common 0.1.0.dev7+ 이미지). DB reaper는 여전히 healthcheck 책임이 아니다. **행동 변화(의도)**: 예전
+      # 읽기 전용 probe는 멈춘 code server를 unhealthy로만 두었다(Docker는 unhealthy를 재시작하지 않아 손으로 살려야 했다).
+      # 이제 파일이 10분 넘게 낡으면(첫 healthy 전 30분) check가 writer를 SIGKILL해 init이 끝나고 `restart`가 다시
+      # 띄운다 — Map·PinVi·Concierge·Transport code server와 같은 자동 복구다. run worker가 돌고 있으면 낡은 뒤 2시간
+      # (`--escalate-ceiling 7200`)까지 기다린다. 앞 컨테이너 실행이 남긴 파일로는 죽이지 않는다(dev7).
+      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 90s
       timeout: 10s
       retries: 5
@@ -3523,6 +3419,15 @@ services:
     # 여기서는 안전하지 않다).
     # `code-server start` — location reload가 definitions를 다시 import한다(PinVi code-server의 주석).
     command:
+    - python
+    - -m
+    - kortravelcommon.heartbeat
+    - run
+    - --file
+    - /tmp/kt-heartbeat
+    - --grpc-port
+    - '12206'
+    - --
     - dagster
     - code-server
     - start
@@ -3601,7 +3506,7 @@ services:
     - *weather-export-artifact-volume
     tmpfs:
     - /var/run/kor-travel-weather-metrics
-    # batch code-server다 — run worker(2시간짜리 `kma_short_forecast_job` 등)가 이 컨테이너 안에서 돈다. 옛
+    # batch code-server다 — run worker(`kma_short_forecast_job` 등 — 2026-12 odroid 단기예보 약 46분)가 이 컨테이너 안에서 돈다. 옛
     # `cpu_shares: 4096`(n150 시절 "이 컨테이너를 지킨다")은 공용 plane 합류 뒤 이유가 뒤집혀 기본 비중(1024,
     # 생략)으로 둔다 — 지켜야 할 것은 schedule을 tick하는 공용 daemon(2048)이다. CPU 상한(`cpus:`)은 두지 않는다:
     # weather batch는 I/O·DB 대기 위주(단기예보 평균 약 0.34코어)라 상한이 CPU를 아끼지 못하고, run이 슬롯을 더
@@ -3615,9 +3520,14 @@ services:
     oom_score_adj: -500
     pids_limit: 2048
     healthcheck:
-      # 읽기 전용 live 확인만 수행한다. PID 종료·DB reaper는 healthcheck 책임이 아니다.
-      # consumer 이미지에 Common grpc_health CLI가 포함된 뒤 적용한다(docker-management.md).
-      test: ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health", "12206", "--check", "live"]
+      # H1: 판정(`DagsterApi` SERVING)은 command의 heartbeat 래퍼(`--grpc-port`)가 프로세스 안에서 하고, 여기서는 파일
+      # 신선도만 본다(Common 0.1.0.dev7+ 이미지). DB reaper는 여전히 healthcheck 책임이 아니다. **행동 변화(의도)**: 예전
+      # 읽기 전용 probe는 멈춘 code server를 unhealthy로만 두었다. 이제 파일이 10분 넘게 낡으면(첫 healthy 전 30분) check가
+      # writer를 SIGKILL해 `restart`가 다시 띄운다. run worker가 있으면 **낡은 시점부터** 2시간(`--escalate-ceiling 7200`)까지
+      # 기다린다 — 가장 긴 weather run(단기예보, 2026-12 odroid 약 46분)의 2.5배 넘는 여유라 정상 run을 끊지 않는다. 그
+      # 2시간 동안 gRPC가 한 번도 응답하지 않았다면 daemon도 이 location에 run을 띄우지 못하는 상태이고, 끊긴 run은
+      # run monitoring·run_retries가 다시 띄운다. 앞 컨테이너 실행이 남긴 파일로는 죽이지 않는다(dev7).
+      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 90s
       timeout: 10s
       retries: 5
