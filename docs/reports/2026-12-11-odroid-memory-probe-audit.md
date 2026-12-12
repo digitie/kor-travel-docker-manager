@@ -102,16 +102,57 @@ Python 점검은 합쳐 분당 약 7.5회다(30초 2개 = 4회, 90초 5개 = 3.3
 
 ## 2026-12-12 후속 — memswap·buildx 재실측(I1)
 
-02:05~02:30 UTC 재실측. odroid는 **cgroup v2**다(위 표의 "memswap"은 Docker `HostConfig.MemorySwap` 값이었다 — 실제 효과는
-`memory.swap.max`). 호스트 RAM 7,675 MiB: used 4,945 / buff·cache 3,545 / available 2,729, swap 866 / 4,095 MiB(어제 2,033).
+02:05~03:10 UTC 재실측. odroid는 **cgroup v2**다(위 표의 "memswap"은 Docker `HostConfig.MemorySwap` 값이었다 — 실제 효과는
+`memory.swap.max`이고, 아래처럼 둘이 다를 수 있다). 호스트 RAM 7,675 MiB: used 4,945 / buff·cache 3,545 / available 2,729, swap 866 / 4,095 MiB(어제 2,033).
 
-**memswap — 이미 맞춰져 있다(조치 없음).** 감사의 여섯 컨테이너는 모두 `memswap_limit == mem_limit`이고 cgroup `memory.swap.max=0`이다.
-호스트 파일 `compose.yml`(01:49 수정, geo API `1536m/1536m`·geo UI `512m/512m`·rustfs `512m/512m`·weather cs `2560m/2560m`)과
-`compose-mon.yml`(00:52 수정, cAdvisor `256m/256m`·node-exporter `128m/128m`)이 그렇다(Codex 2026-12-12 반영으로 보인다). geo API·geo UI는
-stdin 렌더(config_files `-`)지만 실행 중 값이 같다. 전에 swap으로 나간 페이지는 남는다(geo API 117 MiB·geo UI 39 MiB) — swap.max=0은
-이미 나간 페이지를 되돌리지 않는다.
+**memswap — `memswap_limit == mem_limit`는 이 호스트에서 swap을 끄지 못한다(정정, 조치 필요 — T-MGR-MEMSWAP-SYSTEMD).**
+처음 판(02:05 읽기)은 "여섯 모두 `memory.swap.max=0`, 조치 없음"이라고 적었다. 적대 리뷰(2026-12-12)가 각 컨테이너 cgroup을 다시 읽어
+그 결론이 틀렸음을 보였고, 아래 원인을 재현했다. 03:00 UTC 읽기(`memory.max` / `memory.swap.max` / swap 사용 / OCI `config.json`의 limit·swap):
 
-| 컨테이너 | 상한(mem = memswap) | 현재 | cgroup peak | anon | 제안 |
+| 컨테이너 | 생성 | HostConfig mem/swap | `memory.swap.max` | swap 사용 | OCI swap(생성 때) |
+| --- | --- | --- | --- | --- | --- |
+| node-exporter | 10-14 | 128m/128m | **128m** | 0.6 MiB | 256m |
+| rustfs | 10-28 | 512m/512m | **512m** | 15 MiB | 1g |
+| geo UI | 12-04 | 512m/512m | **512m** | 45 MiB | 1g |
+| geo API | 12-04 | 1536m/1536m | **1536m** | 117 MiB | 3g |
+| weather code-server | 12-11 23:02 | 2560m/2560m | **2560m** | 4 MiB | 5g |
+| cAdvisor(I1 재생성) | 12-12 02:24 | 256m/256m | **max** | 0 | 256m |
+| 공용 PG | 12-12 01:49 | 3g/3g | **max** | 28 MiB | 3g |
+| weather valkey | 12-02 | 384m/384m | **max** | 13 MiB | 384m |
+| transport backend(외 transport 넷) | 12-12 02:38 | 512m/512m | **max** | 49 MiB | 512m |
+
+즉 (ⅰ) 2배 swap으로 **만든** 컨테이너는 나중에 HostConfig가 `== mem`으로 바뀌었어도 swap을 mem만큼 더 쓸 수 있고, (ⅱ) 처음부터
+`memswap == mem`으로 만든 컨테이너는 swap **무제한**이다. 어느 쪽도 ADR-58 결정 8 ⅳ("limit 초과 = OOM")가 성립하지 않는다.
+
+**원인(일회용 컨테이너로 재현, odroid Docker 29.1.3·runc 1.4.0·systemd cgroup driver·cgroup v2·kernel 7.0).** runc의 systemd driver는
+`memory.swap.max`를 systemd scope 속성 `MemorySwapMax`로도 건다. swap == memory면 cgroup v2 값이 0인데, 0을 "설정 안 함"으로 보고
+`MemorySwapMax`를 넘기지 않는다 — scope 속성은 `infinity`로 남고, cgroup 파일에만 runc가 직접 `0`을 쓴다. systemd가 unit 속성을 다시 적용하면
+(`systemctl daemon-reload`, `set-property`) cgroup 파일은 scope 속성값으로 돌아간다. odroid에서는 02:54:47·02:54:51 UTC
+`manager-maintenance-686.service`의 `systemctl daemon-reload` 두 번이 그랬다 — 그래서 02:05 읽기(0)와 03:00 읽기(max)가 다르다.
+`docker update --memory-swap X`도 같다: `== mem`이면 cgroup 파일만 0으로 바꾸고 scope 속성(생성 때 값)은 그대로다.
+
+| 일회용 `--memory 64m` + | 시작 `swap.max` | systemd `MemorySwapMax` | systemd 재적용 뒤 |
+| --- | --- | --- | --- |
+| `--memory-swap 64m`(== mem) | 0 | infinity | **max** |
+| `--memory-swap 64m --memory-swappiness 0` | 0 | infinity | (재적용은 돌리지 않음 — 속성이 infinity라 같은 결과로 본다; cgroup v2에는 swappiness가 없어 HostConfig에도 남지 않았다) |
+| 기본(swap 미지정) | 64m | 64m | 64m |
+| `--memory-swap 128m` | 64m | 64m | 64m |
+| `--memory-swap 65m`(mem + 1m) | 1m | 1m | **1m(유지)** |
+| `--memory-swap 128m`로 만든 뒤 `docker update --memory-swap 64m` | 0 | 64m | 64m로 복귀 |
+| `--memory-swap 128m`로 만든 뒤 `docker update --memory-swap 65m` | 1m | 1m | **1m(유지)** |
+
+일회용 컨테이너는 모두 지웠다(`i1-swaptest-*` 0개). n150(Docker 29.6.1·runc 1.3.6·systemd driver)도 같다 — `memswap == mem`인 map API·
+PinVi API·map valkey가 `swap.max=max`(n150은 swap 장치가 없어 지금은 효과가 없다).
+
+**권고(T-MGR-MEMSWAP-SYSTEMD, 실행 컨테이너는 이 작업에서 바꾸지 않았다).** 규칙을 "`memswap_limit = mem_limit + 1m`"로 바꾼다 — swap 1 MiB는
+사실상 0이고, 0이 아니라서 systemd 속성으로 실려 재적용에도 남는다. 실행 중 컨테이너는 재생성 없이
+`docker update --memory <mem> --memory-swap <mem+1m> <컨테이너>`로 cgroup과 scope 속성이 함께 바뀐다(위 표 마지막 줄; run을 죽이지 않는다)
+— 다만 compose 파일도 같은 값이어야 다음 재생성이 되돌리지 않는다. 대상: odroid 호스트 `compose.yml`·`compose-mon.yml`의 여섯 + 공용 PG·
+weather valkey, Manager compose의 `memswap_limit` 줄 전부(PG·map API·PinVi API·map valkey·geo/weather code-server — env 보간이라
+`+1m`을 셈할 수 없어 별도 변수 또는 리터럴 필요), transport compose(transport ADR-014). 계약 시험(`memswap_limit == mem_limit`)도 바뀐다.
+ADR-58 결정 8 ⅳ 정정이 필요하다. 이미 swap으로 나간 페이지(geo API 117 MiB 등)는 상한을 바꿔도 남는다.
+
+| 컨테이너(상한 크기 제안) | mem_limit | 현재 | cgroup peak | anon | 제안 |
 | --- | --- | --- | --- | --- | --- |
 | weather code-server | 2560m | 824 MiB | 1,255 MiB(23:17 시작 뒤, `kma_short_forecast_job` 실행 중) | 721 MiB | 유지 — peak 대비 2배 미만이고 run worker가 같은 컨테이너라 줄이면 OOM이 run FAILURE다 |
 | geo API | 1536m | 156 MiB | 197 MiB | 134 MiB | 유지(512m까지 줄일 수 있으나 상한은 예약이 아니라 메모리가 늘지 않는다) |
@@ -125,9 +166,8 @@ stdin 렌더(config_files `-`)지만 실행 중 값이 같다. 전에 swap으로
 `2g`는 아직 odroid 실행에 없다 — geo 배포 렌더(stdin) 몫이고 peak가 2 GiB를 넘어 그대로 걸면 geo run이 OOM될 수 있다(file cache 포함 peak라
 anon 기준 재측정 뒤 결정, geo·소유자 몫).
 
-**transport 컨테이너 불일치(transport 저장소 몫).** transport code-server·backend·frontend·fuel-web·fuel gateway는 `HostConfig.MemorySwap`이
-`Memory`와 같은데 cgroup `memory.swap.max=max`다 — 실제로는 swap이 상한 밖으로 샌다(backend 68 MiB·fuel-web 50 MiB·code-server 36 MiB가
-swap에 있다). transport ADR-014 재생성 때 확인할 일이다.
+**transport 컨테이너(transport 저장소 몫).** transport 다섯도 위 (ⅱ)와 같은 원인으로 `swap.max=max`다(backend 49 MiB 등 swap에 있다).
+처방은 같다(`mem + 1m`) — transport ADR-014 재생성 때.
 
 **buildx — 컨테이너는 이미 없었다.** 감사의 `buildx_buildkit_*` 두 컨테이너는 00:51 UTC 무렵 지워져 있었다. 남은 것은 builder 메타데이터
 셋(digitie `codex-transport104-bounded`·`codex-vadahub-bounded`, root `kt-ops-20261024` — 모두 컨테이너 없음)과 고아 state volume 둘(99 MB·235 MB,

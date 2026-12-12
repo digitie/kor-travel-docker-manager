@@ -2889,8 +2889,8 @@ services:
     # 기본 off 항목(memory_numa·advtcp·process·cpuset)도 적어야 한다. docker_only는 root aggregate까지 0이라는 뜻이 아니다.
     # 컨테이너 label을 Prometheus label로 싣지 않는다(2026-12-12 I1): 기본은 Docker label **전부**를 `container_label_*`로
     # 모든 series에 붙여서 odroid `/metrics`가 1,445 sample에 3.68 MB(series당 label 44개 — compose config hash·image
-    # digest·OCI 설명문), scrape 평균 1.26초였다. label을 빼면 0.39 MB다. 묶음에 쓰는 compose project·service 둘만 남긴다
-    # (`name`·`image`·`id` label은 그대로). 이 label을 읽는 rule·대시보드는 없다(`docs/cadvisor-observer-budget.md`).
+    # digest·OCI 설명문), scrape 평균 1.36초였다. 묶음에 쓰는 compose project·service 둘만 남겨 0.57 MB(평균 0.42초)다
+    # (label 전부를 빼면 0.39 MB; `name`·`image`·`id` label은 그대로). 이 label을 읽는 rule·대시보드는 없다(`docs/cadvisor-observer-budget.md`).
     command:
     - --logtostderr
     - --docker_only=true

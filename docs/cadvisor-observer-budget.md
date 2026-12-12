@@ -72,8 +72,9 @@ cAdvisor 기본값(`--store_container_labels=true`)이 Docker label **전부**�
 
 **변경.** (1) `--store_container_labels=false` + `--whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service` —
 `name`·`image`·`id` label과 묶음용 compose 두 label만 남는다. (2) registry `cadvisor.metrics_interval: 30s` → 파생 Prometheus job
-`scrape_interval: 30s`. odroid housekeeping이 30초라 15초 scrape는 같은 값을 두 번 직렬화했다. n150 기본 housekeeping은 소유자 지시대로
-15초 그대로 둔다(scrape만 30초).
+`scrape_interval: 30s`. scrape마다 `/metrics` 전체를 직렬화하므로 횟수를 반으로 줄인다 — 컨테이너 수치를 쓰는 rule·대시보드가 없어
+30초 해상도로 충분하다. housekeeping과는 따로 정한 값이다: 지금 odroid 임시 stack은 30초라 15초 scrape가 같은 값을 두 번 읽었지만,
+n150 Manager compose 기본은 소유자 지시대로 15초이고 T-OPS-01b로 odroid가 Manager cAdvisor로 넘어가면 odroid도 15초가 된다.
 
 **소비자 확인.** `container_label_*`나 cAdvisor 메트릭을 읽는 rule·대시보드·plane watchdog 질의가 없다 — `config/prometheus/rules/`는
 weather 규칙뿐(`container_` 0건), Grafana에는 datasource만 있고 Manager UI의 컨테이너 수치는 Docker stats API에서 온다(중앙 Prometheus
@@ -83,7 +84,8 @@ weather 규칙뿐(`container_` 0건), Grafana에는 datasource만 있고 Manager
 | --- | --- | --- | --- |
 | `/metrics` 크기 | 3,677,807 B | 567,961 B | −84.6% |
 | `/metrics` 응답(호스트에서 curl) | 1.010초 | 0.189초 | −81% |
-| 중앙 scrape 소요(`scrape_duration_seconds`) | 1.73초(1시간 평균 1.26) | 0.23초 | −82% |
+| 중앙 scrape 소요(`scrape_duration_seconds`) 평균 / p50 / p90 — 전: 02:24 이전 1시간, 후: 이후 45분 | 1.36 / 1.28 / 1.97초 | 0.42 / 0.36 / 0.65초 | 평균 −69%, p50 −72% |
+| 같은 지표 최대(후는 load 22 구간 포함) | — | 4.68초 | 적용 직후 단일 표본 0.19~0.23초는 대표값이 아니다 |
 | cAdvisor CPU 평균(cgroup, 5초×60) | 6.98% | 1.64% | −76.5% |
 | 5초 창 p50 / p90 / 최대 | 1.26 / 20.2 / 21.6% | 0.86 / 4.07 / 4.81% | |
 | 같은 창 load average 평균 | 12.4 | 15.1(부하는 더 높았다) | |
@@ -100,5 +102,6 @@ n150 cAdvisor와 중앙 Prometheus는 Manager compose다 — 이 PR 머지 뒤 M
 재생성한다(Codex 몫; n150은 이 작업에서 읽기 전용).
 
 **함께 본 것(고치지 않음).** n150 cAdvisor는 컨테이너 series를 내지 못한다(sample 360, root·machine뿐) — `/var/lib/docker` mount를 뺀
-뒤(`docker-management.md`) housekeeping마다 컨테이너별 `failed to identify the read-write layer ID` 오류다. 넣으면 C6c system bind 허용 목록
+뒤(`docker-management.md`) housekeeping마다 컨테이너별 `failed to identify the read-write layer ID` 오류다(03:09 UTC 기준 10분에 230건 —
+리뷰 측정 약 257건/10분; 로그 양·재시도 비용도 후속 범위). 넣으면 C6c system bind 허용 목록
 (`_CANDIDATE_ALLOWED_SYSTEM_BINDS`)과 금지 목록을 함께 바꿔야 하는 보안 경계라 별도 task로 남긴다 — 지금 소비자가 없어 기능 손실은 없다.

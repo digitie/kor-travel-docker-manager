@@ -6,13 +6,20 @@
 - `--store_container_labels=false` + compose project·service 허용 목록(Manager compose, 시험 추가)과 registry `metrics_interval: 30s`(파생
   `prometheus.yml` cadvisor job). label·cAdvisor 메트릭을 읽는 rule·대시보드·watchdog 질의는 없다.
 - odroid 호스트 파일 `compose-mon.yml`에 같은 flag를 넣고 cadvisor만 재생성(02:24 UTC, 백업·`--dry-run`·`--no-deps`): `/metrics` −84.6%
-  (0.57 MB), 응답 0.19초, 중앙 scrape 0.23초, CPU 평균 6.98→1.64%(−76.5%, p90 20.2→4.07%, 같은 창 load 12.4→15.1). 30초 scrape는 n150
-  Prometheus 재생성 뒤에 붙는다(Codex). `docs/cadvisor-observer-budget.md` 2026-12-12.
-- 메모리: odroid는 cgroup v2이고 감사의 여섯 컨테이너는 이미 `memory.swap.max=0`(호스트 compose 두 파일이 오늘 반영됨) — 조치 없음. 상한
-  축소는 메모리를 늘리지 않아 유지를 권했다. 압박원은 상한 없는 geo code-server(peak 2.09 GiB·swap 최대 424 MiB). transport 컨테이너 다섯은
-  `HostConfig.MemorySwap == Memory`인데 `swap.max=max`(transport 몫). buildx 컨테이너는 이미 없었고, 남은 builder 메타데이터 셋·고아 state
+  (0.57 MB), 응답 0.19초, 중앙 scrape 평균 1.36→0.42초(−69%, p50 1.28→0.36초; 적용 직후 단일 표본 0.23초로 −82%라 적은 첫 판은 리뷰로
+  정정), CPU 평균 6.98→1.64%(−76.5%, p90 20.2→4.07%, 같은 창 load 12.4→15.1). 30초 scrape는 n150 Prometheus 재생성 뒤에 붙는다(Codex).
+  `docs/cadvisor-observer-budget.md` 2026-12-12.
+- 메모리(정정 — 첫 판의 "여섯 모두 `memory.swap.max=0`, 조치 없음"은 틀렸다, 적대 리뷰 P1): **이 호스트에서 `memswap_limit == mem_limit`는
+  swap을 끄지 못한다.** 2배 swap으로 만든 옛 컨테이너(node-exporter·rustfs·geo API·geo UI·weather cs)는 HostConfig가 `== mem`으로 바뀌었어도
+  `swap.max = mem`(geo API swap 117 MiB), 처음부터 `== mem`으로 만든 것(I1의 cAdvisor·공용 PG·weather valkey·transport 다섯)은 `swap.max=max`.
+  원인을 일회용 컨테이너로 재현: runc systemd driver가 swap 0을 "설정 안 함"으로 보고 scope `MemorySwapMax`를 `infinity`로 남겨,
+  cgroup에 직접 쓴 0이 systemd 재적용(02:54 UTC `manager-maintenance-686`의 `daemon-reload` 두 번)에 `max`로 돌아간다. `docker update`도 같다.
+  `--memory-swap = mem + 1m`은 속성으로 실려 재적용에도 1 MiB로 남는다(`docker update`로도 재생성 없이 고정). n150(runc 1.3.6)도 같다.
+  처방은 T-MGR-MEMSWAP-SYSTEMD(규칙 `mem + 1m`, ADR-58 8ⅳ 정정) — 실행 컨테이너는 바꾸지 않았다. 상한 크기는 유지 권고(상한 ≠ 예약),
+  압박원은 상한 없는 geo code-server(peak 2.09 GiB·swap 최대 424 MiB). buildx 컨테이너는 이미 없었고, 남은 builder 메타데이터 셋·고아 state
   volume 둘(334 MB)을 지웠다(백업 `/home/digitie/buildx-backup-i1-20261212T022508Z/`). `docs/reports/2026-12-11-odroid-memory-probe-audit.md` 후속.
-- n150 cAdvisor는 `/var/lib/docker` mount가 없어 컨테이너 series를 못 낸다(sample 360) — C6c system bind 경계라 별도 task.
+- n150 cAdvisor는 `/var/lib/docker` mount가 없어 컨테이너 series를 못 내고(sample 360) read-write layer 오류를 10분에 230~257건 남긴다 —
+  C6c system bind 경계라 별도 task.
 
 ## 2026-12-12 — n150 공용 Dagster storage 보존·tick 정리·공용 PG 튜닝·rustfs/cAdvisor 좀비(M2, #686)
 
