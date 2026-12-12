@@ -706,7 +706,7 @@ odroid(arm64)는 공식 postgis index에 arm64가 없어 같은 레시피(`postg
 **절차(호스트별, 한 단계씩).** ① Dagster daemon 정지(instigator 상태는 DB에 그대로) + 진행 run drain ② 보존 대상 safety
 dump(n150 concierge, odroid geo) ③ `:11000` client 컨테이너 정지 ④ 퇴역 DB `ALLOW_CONNECTIONS true`, `CHECKPOINT`, PG16 정지
 (`pg_controldata` = shut down) ⑤ helper로 `initdb --no-data-checksums` → `pg_upgrade --check` → `--link` → hba/auto.conf 복사 →
-디렉터리 맞바꿈 ⑥ 이 release 설치(n150: `install-mgr.sh` + `pin rebind-execution`) 후 `up -d --no-deps kor-travel-shared-postgres`
+디렉터리 맞바꿈 ⑥ 이 release 설치(`prod-deployment.md` §3 정본 블록 + `pin rebind-execution`) 후 `up -d --no-deps kor-travel-shared-postgres`
 ⑦ 확장 갱신·analyze·collation refresh·퇴역 DB 다시 닫기 ⑧ 테넌트 → daemon 순서로 재기동, 검증.
 
 **클라이언트 major.** 낮은 major의 `pg_dump`는 18 서버를 덤프하지 못한다. 서버 업그레이드와 **함께** client-18 이미지를 배포해야
@@ -777,7 +777,7 @@ sudo docker exec --user postgres kor-travel-shared-postgres psql -X -p 11000 -U 
 
 1. `~/preflight.sh` PASS, `~/io-guard.sh` 0. Map 적재 큐 정지(`DISABLED_FEATURE_LOAD_SCHEDULES`, 진행 중 operation 0), 공용
    Dagster의 STARTED run 0.
-2. 이 변경을 담은 Manager release를 설치한다(`~/install-mgr.sh <sha>` → `pin rebind-execution` → verify).
+2. 이 변경을 담은 Manager release를 설치한다(`prod-deployment.md` §3 정본 설치 블록 → `pin rebind-execution` → verify).
 3. `track_io_timing`의 시계 비용 확인: `sudo docker exec --user postgres kor-travel-shared-postgres pg_test_timing`(PG18 기본 3초) — 대부분이
    1 µs 미만(TSC)이면 그대로, 아니면 root `.env`에 `KTDM_PG_TRACK_IO_TIMING=off`.
 4. `postgresql.auto.conf`가 비어 있는지 확인한다(T-MGR-03r 항목 — `-c`가 그것보다 우선하지만 정본이 둘이 되지 않게).

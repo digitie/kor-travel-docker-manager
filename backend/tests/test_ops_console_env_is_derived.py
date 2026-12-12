@@ -253,13 +253,46 @@ def test_ops_monitor_rejects_identifiers_it_would_have_to_escape(name: str) -> N
 
 
 def test_a_half_done_telegram_migration_is_warned_without_values() -> None:
-    old_set = {"PINVI_TELEGRAM_BOT_TOKEN_DEFAULT": "123:secret", "KTDM_ALERT_TELEGRAM_CHAT_ID": "-1"}
+    old_set = {"PINVI_TELEGRAM_BOT_TOKEN_DEFAULT": "123:secret"}
     warnings = ops_console.telegram_migration_warnings(lambda name: old_set.get(name, ""))
-    assert len(warnings) == 2
-    assert all("123:secret" not in line and "-1 " not in line for line in warnings)
+    assert len(warnings) == 1 and ops_console.ENV_TELEGRAM_BOT_TOKEN in warnings[0]
+    assert "123:secret" not in warnings[0]
     done = {**old_set, ops_console.ENV_TELEGRAM_BOT_TOKEN: "x", ops_console.ENV_TELEGRAM_CHAT_ID: "y"}
     assert ops_console.telegram_migration_warnings(lambda name: done.get(name, "")) == []
     assert ops_console.telegram_migration_warnings(lambda name: "") == []
+
+
+def test_the_retired_chat_key_is_warned_until_removed_without_values() -> None:
+    """2026-12-12: `KT_OPS_TELEGRAM_*`가 두 호스트에서 살아 있다 — 옛 chat 키는 읽는 곳이 없고, 남아 있으면 지우라고 경고한다."""
+    live = {ops_console.ENV_TELEGRAM_BOT_TOKEN: "x", ops_console.ENV_TELEGRAM_CHAT_ID: "-100200",
+            "KTDM_ALERT_TELEGRAM_CHAT_ID": "-100999"}
+    warnings = ops_console.telegram_migration_warnings(lambda name: live.get(name, ""))
+    assert len(warnings) == 1
+    assert "retired KTDM_ALERT_TELEGRAM_CHAT_ID" in warnings[0] and "(set)" in warnings[0]
+    assert "-100999" not in warnings[0] and "-100200" not in warnings[0]
+    # 정본이 비어 있으면 그 사실도 같은 줄에 — 지우기 전에 옮겨야 한다.
+    half = {"KTDM_ALERT_TELEGRAM_CHAT_ID": "-100999"}
+    (line,) = ops_console.telegram_migration_warnings(lambda name: half.get(name, ""))
+    assert "EMPTY" in line and "-100999" not in line
+    # 지우면 조용하다.
+    removed = {k: v for k, v in live.items() if k != "KTDM_ALERT_TELEGRAM_CHAT_ID"}
+    assert ops_console.telegram_migration_warnings(lambda name: removed.get(name, "")) == []
+
+
+def test_nothing_reads_the_retired_chat_key() -> None:
+    """퇴역 키는 경고 목록에만 남는다 — 설정·compose·코드가 다시 읽기 시작하면 빨갛다."""
+    root = Path(__file__).resolve().parents[2]
+    files = [path for base in ("backend/src", "config", "scripts", "deploy", "docker", "frontend/src") for path in (root / base).rglob("*")]
+    files += list(root.glob("docker-compose*.yml"))
+    readers = sorted(
+        path.relative_to(root).as_posix()
+        for path in files
+        if path.is_file() and "__pycache__" not in path.parts
+        and "KTDM_ALERT_TELEGRAM_CHAT_ID" in path.read_text(encoding="utf-8", errors="ignore")
+    )
+    # 퇴역 목록을 정의하는 모듈만 이름을 가진다(위치가 아니라 역할 — 그 모듈이 옮겨 가면 그 경로로 바뀐다).
+    defining = Path(ops_console.__file__).resolve().relative_to(root).as_posix()
+    assert set(readers) <= {defining}, readers
 
 
 def test_the_gateway_container_is_hardened() -> None:
