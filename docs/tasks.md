@@ -10,6 +10,10 @@
   - [ ] 운영 적용(Codex) — 그 문서 §5: 두 호스트 `.env`에 `KT_OPS_TELEGRAM_*` → 설치 → n150 node_exporter → n150 `prometheus`·gateway 재생성 →
     두 호스트 `ops-monitor provision`·`verify` → 확인(§5.2).
   - [ ] 소유자(OPNsense): 다섯 앱 API backend `timeout tunnel` ≥ 60초 확인(§4.2) — 앱 WS 채택 전.
+  - [x] 실시간 채널 ticket 서명 비밀(2026-12-12, ADR-73 보강 — 그 문서 §4.3): registry `ticket_issuers`·`ticket_verifiers`, root `.env`
+    `KT_OPS_LIVE_TICKET_SECRET_<APP>` → 컨테이너 `KT_OPS_LIVE_TICKET_SECRET`(여섯 앱), `targets validate` 판정, concierge 정본 이름 이전.
+  - [ ] 운영 적용: n150(Claude) `MAP`·`PINVI`·`CONCIERGE` 키 생성, odroid(Codex) `GEO`·`WEATHER`·`TRANSPORT` 키 생성 — §4.3 스니펫. concierge 앱이
+    `KT_OPS_LIVE_TICKET_SECRET`을 읽는 concierge PR(조정자). 각 앱 채택 PR이 그 이름을 읽는다.
   - [ ] **우선(보안, 적대 리뷰 #691)**: n150 Prometheus `12102`의 LAN 노출과 `--web.enable-lifecycle`(인증 없는 `/-/quit`·`/-/reload`)을 닫는다 —
     `12102`를 `127.0.0.1`로 묶고 lifecycle을 뺀다. 그 전에 `12102`를 LAN으로 부르는 쪽(공개 host `KTDM_PROD_URL_PROMETHEUS`의 HAProxy backend,
     운영자 PC)을 확인해 질의 gateway(`12107`) 또는 SSH 터널로 옮긴다. Grafana·수집 경보·Prometheus 자기 수집은 이미 loopback이다.

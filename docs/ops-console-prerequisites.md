@@ -151,13 +151,13 @@ sudo ktdctl ops-monitor verify [--target map] [--json]
 | geo | Manager compose `kor-travel-geo-api` — **오늘 odroid는 호스트 compose**(`/opt/kor-travel-odroid/compose.yml`)라 `ktdctl ops-console env geo` 줄을 붙인다 | `KTDM_PROD_URL_GEO` |
 | weather | Manager compose `kor-travel-weather-api` — 위와 같다 | `KTDM_PROD_URL_WEATHER` |
 | transport | 형제 저장소 배포 env — `ktdctl ops-console env transport` | `KTDM_PROD_URL_TRANSPORT`(관찰 컨테이너 공개 링크) |
-| concierge | Manager compose `kor-travel-concierge-api`(2026-12-12 P1 추가). UI(`kor-travel-concierge-ui`)도 ticket 발급에 같은 `KT_OPS_LIVE_ALLOWED_ORIGINS`·`KTC_OPS_LIVE_TICKET_SECRET`(root `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`)과 `KTC_OPS_LIVE_URL`을 받는다 — 세션이 BFF에 있어 BFF가 발급한다 | `KTDM_PROD_URL_CONCIERGE` |
+| concierge | Manager compose `kor-travel-concierge-api`(2026-12-12 P1 추가). UI(`kor-travel-concierge-ui`)도 ticket 발급에 같은 `KT_OPS_LIVE_ALLOWED_ORIGINS`·`KT_OPS_LIVE_TICKET_SECRET`(§4.3 — root `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE`)과 `KTC_OPS_LIVE_URL`을 받는다 — 세션이 BFF에 있어 BFF가 발급한다 | `KTDM_PROD_URL_CONCIERGE` |
 
 `ktdctl ops-console env <target> [--format json]`은 그 호스트 root `.env`로 compose와 같은 규칙(비었으면 기본값)으로 값을 풀어 `KEY=value`
 줄을 낸다. **bot token은 값을 내지 않고** `# KT_OPS_TELEGRAM_BOT_TOKEN=<root .env KT_OPS_TELEGRAM_BOT_TOKEN: set — …>`처럼 설정 여부만 보인다
 — 운영자가 root `.env`에서 직접 옮긴다.
 
-ticket 서명 비밀(설계 §5.2 2, BFF ↔ API 공유 32바이트)은 **앱 소유 비밀**이라 이 env에 없다(앱마다 다르다 — 각 앱 배포 설정).
+ticket 서명 비밀(설계 §5.2 2)은 위 표의 API 하나가 아니라 그 앱의 ticket 발급자·검증자가 받는다 — §4.3.
 
 ### 4.2 앞단 proxy(WS upgrade·idle ≥ 60초)
 
@@ -169,6 +169,59 @@ ticket 서명 비밀(설계 §5.2 2, BFF ↔ API 공유 32바이트)은 **앱 �
 - `timeout tunnel` ≥ 60초(권장 `3600s` — 연결 수명 lease 15분보다 길게). `timeout tunnel`이 없으면 `timeout client`·`timeout server`가 idle
   상한이 되므로 그 둘이 60초 미만이면 WS가 끊긴다. 서버 `hb` 15초·uvicorn ping 20초라 60초면 넉넉하다.
 - 이 저장소의 Manager 소유 proxy(공용 Dagster gateway·질의 gateway)는 앱 API 앞에 있지 않다.
+
+### 4.3 실시간 채널 ticket 서명 비밀 — 앱마다 하나, 같은 컨테이너 이름
+
+common ADR-022 결정 2: 관리자 세션을 가진 쪽이 30초 1회용 `kt1.` ticket을 HMAC-SHA256으로 서명하고, WS `{ops}/live`를 여는 앱 API가 검증한다.
+둘이 같은 비밀(32바이트 이상)을 가져야 한다. 정본은 registry `ops_console`의 두 필드다.
+
+| 앱 | `ticket_issuers`(발급 — 세션 위치) | `ticket_verifiers`(검증 — WS) | root `.env` 키(호스트) |
+|---|---|---|---|
+| map | `kor-travel-map-ui`(BFF) | `kor-travel-map-api` | `KT_OPS_LIVE_TICKET_SECRET_MAP`(n150) |
+| pinvi | `pinvi-api`(세션이 API — `POST {ops}/live/ticket`) | `pinvi-api` | `KT_OPS_LIVE_TICKET_SECRET_PINVI`(n150) |
+| concierge | `kor-travel-concierge-ui`(BFF) | `kor-travel-concierge-api` | `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE`(n150) |
+| geo | `kor-travel-geo-ui`(BFF) | `kor-travel-geo-api` | `KT_OPS_LIVE_TICKET_SECRET_GEO`(odroid) |
+| weather | `kor-travel-weather-web`(BFF) | `kor-travel-weather-api` | `KT_OPS_LIVE_TICKET_SECRET_WEATHER`(odroid) |
+| transport | `frontend`(BFF, 형제 compose) | `backend`(형제 compose) | `KT_OPS_LIVE_TICKET_SECRET_TRANSPORT`(odroid) |
+
+- **컨테이너 env 이름은 여섯 앱 모두 `KT_OPS_LIVE_TICKET_SECRET`이다**(앱 접두 없음 — common 설정이 한 번만 정의). compose는 발급자·검증자에만
+  `KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_<APP>:-}`를 싣는다(`ops_console.ticket_environment`, 시험이 다른 서비스로 새는 것을 막는다).
+  compose 밖 앱(transport, Manager 설치 전 odroid 호스트 compose의 geo·weather)은 `ktdctl ops-console env <target>`가 발급자·검증자 이름과 키
+  설정 여부(`set`/`EMPTY`)만 보인다 — 값은 root `.env`에서 직접 옮긴다.
+- **concierge 이전**: #693의 `KTC_OPS_LIVE_TICKET_SECRET`(컨테이너)·`KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`(root)는 이 정본 이름으로 바뀌었다
+  (별칭 없음 — activate-concierge 정확 allowlist도 새 이름). concierge 앱이 `KT_OPS_LIVE_TICKET_SECRET`을 읽게 하는 concierge PR이 필요하다 — 그 전에는
+  concierge 실시간 채널이 꺼진 채다(fail closed, polling). 옛 root 키에 값이 있는데 새 키가 비면 `targets validate`가 경고한다.
+- **값 규칙**(common `ops.ticket.MIN_KEY_BYTES`·concierge `ticket_keys`와 같다): 쉼표로 여럿 → 첫째로 서명, 모두로 검증. 키 하나하나가 32바이트 이상,
+  `<`로 시작하는 자리표시자 금지, 같은 앱 발급자·검증자가 받는 다른 비밀(관리자 proxy·세션 비밀·bot token 등)과 다른 값, 앱끼리 다른 값.
+- **`ktdctl targets validate`**: 이 호스트에 도는 앱만 본다. 비었으면 경고(`… is empty — … polling fallback`, 종료 0), 32바이트 미만·자리표시자·다른
+  비밀과 같음·앱 간 공유는 오류(종료 1). 메시지에는 키 이름과 바이트 수만 있고 값은 없다.
+
+**만들기(값을 화면·셸 기록에 내지 않는다)** — 그 앱이 도는 호스트에서, 키가 비어 있을 때만 쓴다:
+
+```bash
+sudo sh -ec 'umask 077; f=/opt/kor-travel-docker-manager/.env; k=KT_OPS_LIVE_TICKET_SECRET_MAP
+  cp -p "$f" "$f.bak-ticket-$(date +%Y%m%dT%H%M%S)"
+  if [ -n "$(sed -n "s/^$k=//p" "$f" | tail -n 1)" ]; then echo "$k: already has a value (kept)"; exit 0; fi
+  grep -v "^$k=" "$f" > "$f.tmp"; printf "%s=%s
+" "$k" "$(openssl rand -base64 48 | tr -d "
+")" >> "$f.tmp"
+  cat "$f.tmp" > "$f"; rm -f "$f.tmp"; printf "%s=%sB
+" "$k" "$(sed -n "s/^$k=//p" "$f" | tail -n 1 | tr -d "
+" | wc -c | tr -d " ")"'
+```
+
+(`k=`만 바꿔 앱마다. 마지막 줄은 길이만 찍는다 — 64B. base64에는 쉼표·`$`가 없어 compose 보간·쉼표 분리에 안전하다.)
+
+**교체** — 두 길이 있다.
+
+1. **겹치는 교체(무중단, 권장)**: 새 키를 앞에 붙인다(`KEY=<new>,<old>` — 위 스니펫의 `printf` 값을 `"$(openssl …),$old"`로). 발급자·검증자를 함께 재생성하면
+   새 키로 서명하고 두 키로 검증한다. 30초(ticket TTL) + 재생성 시간이 지나면 옛 키를 지우고 다시 함께 재생성한다.
+2. **한 번에 교체**: 값을 바꾸고 **발급자와 검증자를 같이** 재생성한다(compose env는 컨테이너 생성 때 고정된다 — Map·PinVi·concierge는 다음 정상
+   재구축/activate, odroid 셋은 호스트 compose·형제 배포 env 갱신 뒤 재생성). 하나만 다시 띄우면 그 사이 발급된 ticket이 `4401`로 거절된다
+   (클라이언트는 새 ticket으로 한 번 재시도한 뒤 `unauthorized` — 서버 로그 `LIVE_AUTH_MISCONFIGURED`).
+
+어느 쪽이든 **이미 열린 WS는 끊기지 않는다** — ticket은 연결할 때만 쓰고 연결은 lease(15분) 끝에 새 ticket으로 다시 붙는다. 그래서 키가 샌 경우
+옛 키를 지운 뒤에도 최대 15분은 옛 키로 연 연결이 남는다(즉시 끊으려면 검증자 API를 재시작한다).
 
 ## 5. 배포 노트(Codex — 이 PR은 호스트를 건드리지 않았다)
 
@@ -217,6 +270,9 @@ ticket 서명 비밀(설계 §5.2 2, BFF ↔ API 공유 32바이트)은 **앱 �
 6. **앱 env**: Map·PinVi는 다음 정상 재구축/회전(pinned rebuild·core candidate)에서 compose env가 함께 들어간다 — 이 PR 때문에 따로 재생성하지
    않는다(앱이 아직 읽지 않는 env다). geo·weather(odroid 호스트 compose)와 transport(형제 배포 env)는 각 앱의 콘솔 채택 PR이 배포될 때
    `sudo ktdctl ops-console env <target>` 줄을 붙인다(token은 root `.env`에서 직접 옮긴다).
+6a. **ticket 서명 비밀(§4.3)**: 각 호스트에서 그 호스트 앱 키를 §4.3 스니펫으로 만든다(n150 `MAP`·`PINVI`·`CONCIERGE`, odroid `GEO`·`WEATHER`·
+   `TRANSPORT`). 앱이 아직 읽지 않으면 비어 있어도 된다(`targets validate` 경고만). concierge에 옛 `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`이
+   있으면 값을 새 키로 옮기고 옛 줄을 지운다. 발급자·검증자 컨테이너는 위 6과 같이 다음 정상 재생성에서 함께 받는다.
 7. **HAProxy**(소유자·OPNsense): 다섯 앱 API backend의 `timeout tunnel` ≥ 60초 확인(§4.2) — 앱 WS 채택 전에.
 
 ### 5.2 확인
@@ -256,7 +312,9 @@ sudo ktdctl ops-console env transport                                           
 
 - `backend/tests/test_ops_console_env_is_derived.py` — 앱 API env == 파생, 토큰이 앱 API 밖으로 새지 않음, gateway 포트·허용 목록·digest·두 경로,
   DB 이름·역할 == 앱 db-init·Map `.env.example`, `ops_console` 오타 거부, 렌더가 토큰을 내지 않음, 수집 경보 키 == 앱 키, node_exporter 정본 파일 ==
-  registry 좌표, SQL의 모든 함수가 `SECURITY DEFINER`+search_path.
+  registry 좌표, SQL의 모든 함수가 `SECURITY DEFINER`+search_path. ticket 비밀(§4.3): 발급자·검증자 env == `ticket_environment`, 다른 서비스로 새지
+  않음, 앱마다 `.env.example` 빈 키, `ticket_*` 오타·api_service 누락 거부, 길이·자리표시자·이웃 비밀·앱 간 공유 판정, 렌더·CLI가 값을 내지 않음,
+  concierge가 정본 이름(activate-concierge 상수 포함)·옛 키 경고.
 - `backend/tests/test_consumer_origin_defaults.py` — `KT_OPS_PROMETHEUS_URL`이 R2 소비자로 스캔된다(하한 `_KNOWN_CONSUMERS`).
 - `backend/tests/test_prometheus_targets_are_derived.py` — n150 node_exporter static_config.
 - `backend/tests/test_ops_monitor_pg18.py` — §3.4.

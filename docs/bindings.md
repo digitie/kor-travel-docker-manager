@@ -192,6 +192,16 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
   빨강), `test_ops_secrets_reach_only_the_app_apis`(토큰이 다른 서비스로 새면 빨강), `test_db_names_and_roles_match_the_app_db_init`,
   `test_the_watchdog_reads_the_same_two_telegram_keys`. R2 쪽은 `test_consumer_origin_defaults.py` 하한에 `KT_OPS_PROMETHEUS_URL` 넷
 
+### B-11a. 운영 콘솔 실시간 채널 ticket 서명 비밀(2026-12-12 ADR-73 보강)
+
+- **사실**: 앱마다 ticket을 발급하는 서비스·검증하는 서비스, 그 둘이 공유하는 비밀의 root `.env` 키(`KT_OPS_LIVE_TICKET_SECRET_<APP>`)
+- **정본**: registry `ops_console.ticket_issuers`·`ticket_verifiers`(+ `app`에서 키 이름 파생, `services/ops_console.py`)
+- **사본**: compose 발급자·검증자의 `KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_<APP>:-}`, `.env.example` 앱별 빈 키, activate-concierge
+  상수(`c6c_deployment._CONCIERGE_*_OPS_LIVE_TICKET_SECRET_ENV`)
+- **결박**: `test_ops_console_env_is_derived.py` — `test_every_ticket_service_carries_exactly_the_derived_ticket_env`,
+  `test_the_ticket_secret_reaches_only_the_declared_services`, `test_concierge_uses_the_canonical_ticket_names_and_the_old_key_is_warned`.
+  값은 `ktdctl targets validate`(`ticket_secret_findings`)가 이 호스트 앱만 본다
+
 ### B-12. Prometheus 질의 gateway의 출발지 허용 목록·포트·설정 digest(2026-12-12 ADR-73)
 
 - **사실**: gateway가 받아 줄 출발지 주소(loopback + 운영 콘솔 앱이 도는 다른 호스트의 addr), 듣는 포트, 붙인 nginx 설정의 내용

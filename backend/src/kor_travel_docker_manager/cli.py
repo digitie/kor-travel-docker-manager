@@ -208,6 +208,22 @@ def _rendered_value() -> Any:
     return value
 
 
+def _ops_ticket_secret_findings(config: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """이 호스트 운영 콘솔 앱의 ticket 비밀 대조(`services/ops_console.ticket_secret_findings`). compose가 없으면 이웃 비밀 대조만 뺀다."""
+    from kor_travel_docker_manager.services import ops_console
+    from kor_travel_docker_manager.services.registry import current_host, root_env_value
+    from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
+
+    items = ops_console.apps_on_host(current_host(config), config)
+    compose_path = Path(get_compose_path())
+    services: dict[str, Any] = {}
+    if compose_path.is_file():
+        compose = load_yaml_rejecting_duplicate_keys(compose_path.read_text(encoding="utf-8")) or {}
+        services = compose.get("services") or {}
+    neighbours = {item.app: ops_console.neighbour_secret_names(item, services) for item in items}
+    return ops_console.ticket_secret_findings(items, root_env_value, neighbours)
+
+
 def _host_edge_violations(config: dict[str, Any]) -> list[str]:
     """교차 호스트 compose 간선·무소유 서비스·plane 없는 합류(R7, T-MGR-NH NH-2). compose가 없으면 빈 목록."""
     from kor_travel_docker_manager.services.host_edges import host_edge_violations
@@ -340,6 +356,19 @@ def _cmd_targets_validate(args: argparse.Namespace) -> int:
         return 1
     if edge_violations:
         for line in edge_violations:
+            print(line, file=sys.stderr)
+        return 1
+    # ADR-73 / common ADR-022: 이 호스트에 도는 운영 콘솔 앱의 ticket 서명 비밀. 비면 경고(실시간 채널 꺼짐·polling), 짧거나
+    # 자리표시자거나 다른 비밀과 같으면 오류 — 앱 검증기가 조용히 거부해 채널이 꺼지거나 키 분리가 무너진다. 값은 내지 않는다.
+    try:
+        ticket_errors, ticket_warnings = _ops_ticket_secret_findings(config)
+    except (*TARGETS_CONFIG_ERRORS, ValueError) as exc:
+        print(f"ops ticket secret check: {_targets_config_error_text(exc)}", file=sys.stderr)
+        return 1
+    for line in ticket_warnings:
+        print(line, file=sys.stderr)
+    if ticket_errors:
+        for line in ticket_errors:
             print(line, file=sys.stderr)
         return 1
     # ADR-73: 공용 운영 Telegram 정본 키 이전 누락은 경고만 한다(설정 오류가 아니라 경보가 꺼진 상태다).

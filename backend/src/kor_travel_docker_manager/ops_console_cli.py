@@ -6,7 +6,7 @@
   (`unavailable` 포함), 1 = 위반·오류·DB 없음.
 - `ops-console env <target> [--format dotenv|json]`: 앱 API가 받을 KT_OPS_* 값을 렌더한다 — Manager compose 밖에서 도는
   앱(형제 저장소 compose의 transport, Manager 설치 전 odroid 호스트 compose의 geo·weather)의 배포 env에 붙일 줄이다.
-  비밀(bot token)은 값을 내지 않고 root `.env` 키와 설정 여부만 보인다.
+  비밀(bot token·ticket 서명 비밀)은 값을 내지 않고 root `.env` 키와 설정 여부(`set`/`EMPTY`)만 보인다.
 """
 
 from __future__ import annotations
@@ -106,12 +106,15 @@ def _cmd_env(args: argparse.Namespace) -> int:
             else:
                 key, value = line.split("=", 1)
                 values[key] = value
-        print(json.dumps({"target": target, "api_service": item.api_service, "env": values}, ensure_ascii=False,
-                         indent=2))
+        print(json.dumps({"target": target, "api_service": item.api_service,
+                          "ticket_issuers": list(item.ticket_issuers), "ticket_verifiers": list(item.ticket_verifiers),
+                          "env": values}, ensure_ascii=False, indent=2))
     else:
         where = (f"compose 서비스 `{item.api_service}`(Manager compose가 이미 싣는다)" if item.api_service
                  else "형제 저장소 배포 env")
         print(f"# {item.app} 운영 콘솔 env — 대상: {where}")
+        print(f"# {ops_console.ENV_TICKET_SECRET}: 발급자({', '.join(item.ticket_issuers)})와 "
+              f"검증자({', '.join(item.ticket_verifiers)})에 같은 값 — root .env {ops_console.ticket_secret_source(item)}")
         print("\n".join(lines))
     return 0
 

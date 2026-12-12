@@ -747,7 +747,8 @@ geo·map·transport·weather·pinvi 다섯 앱이 각자 관리자 화면 안에
 > `KTDM_PROD_URL_CONCIERGE`, DB `kor_travel_concierge`, runtime 역할 `kor_travel_concierge_app`)과 n150 `ops-monitor provision`.
 > 다른 점 둘: (1) DB 역할이 하나(소유자 = runtime)라 그 역할이 `ops_monitor` EXECUTE를 받는다(모니터 역할 구성원은 아니다). (2) 관리자 세션이
 > Next BFF에 있어 ticket을 BFF가 발급한다 — UI 컨테이너도 `KT_OPS_LIVE_ALLOWED_ORIGINS`와 ticket 비밀
-> (root `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`, API와 같은 값)·브라우저 WS URL(`KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`)을 받는다.
+> (컨테이너 `KT_OPS_LIVE_TICKET_SECRET` ← root `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE`, API와 같은 값 — 여섯 앱 공용 정본 이름,
+> `ops-console-prerequisites.md` §4.3)·브라우저 WS URL(`KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`)을 받는다.
 
 > **구현(2026-12-12, ADR-73)**: 아래 다섯은 저장소에 구현됐다 — 계약·명령·배포 노트는 [`ops-console-prerequisites.md`](ops-console-prerequisites.md).
 > 요약: ① 정본 `deploy/host-monitoring/compose-mon.yml` + `node` target `host: all` ② 읽기 전용 질의 gateway `12107`(앱 env `KT_OPS_PROMETHEUS_URL`)

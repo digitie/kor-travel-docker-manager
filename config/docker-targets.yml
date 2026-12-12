@@ -622,6 +622,11 @@ targets:
       admin_origin_env: KTDM_PROD_URL_GEO
       database: kor_travel_geo
       runtime_roles: [kor_travel_geo_app]
+      # 실시간 채널 ticket(common ADR-022 결정 2): 관리자 세션을 가진 쪽이 발급하고 WS `{ops}/live`를 여는 API가 검증한다. 둘이
+      # root `.env` `KT_OPS_LIVE_TICKET_SECRET_<APP>`를 `KT_OPS_LIVE_TICKET_SECRET`으로 받는다(`services/ops_console.py`). geo는
+      # 세션이 geo-ui BFF에 있다(`KTG_UI_SESSION_SECRET`) — 채택 PR이 발급 위치를 바꾸면 이 줄을 같은 커밋에서 고친다.
+      ticket_issuers: [kor-travel-geo-ui]
+      ticket_verifiers: [kor-travel-geo-api]
     # 공용 Dagster 제어 평면(ADR-54)에 합류했는가. code-server(`dagster code-server start`)를 가진 target은 모두
     # 이 필드를 적는다. `own`은 자기 webserver·daemon·메타DB, `shared`는 공용 plane이다.
     # `shared`로 바꾸는 PR은 같은 커밋에서 compose를 그 모양으로 바꾼다 — code-server가 공용 URL 앵커와
@@ -686,6 +691,9 @@ targets:
       admin_origin_env: KTDM_PROD_URL_CONCIERGE
       database: kor_travel_concierge
       runtime_roles: [kor_travel_concierge_app]
+      # ticket 필드 설명은 geo target에 있다. 세션이 UI BFF에 있어 UI가 발급한다(concierge `backend/ktc/api/ops.py`).
+      ticket_issuers: [kor-travel-concierge-ui]
+      ticket_verifiers: [kor-travel-concierge-api]
     dagster:
       control_plane: shared
       consumers:
@@ -744,6 +752,9 @@ targets:
       admin_origin_env: KTDM_PROD_URL_MAP
       database: kor_travel_map
       runtime_roles: [ktm_feature_service]
+      # ticket 필드 설명은 geo target에 있다. Map은 admin UI BFF가 발급한다(Map 현행 `POST /api/auth/live-ticket`).
+      ticket_issuers: [kor-travel-map-ui]
+      ticket_verifiers: [kor-travel-map-api]
     # 필드 설명은 geo target에 있다. Map API의 `KOR_TRAVEL_MAP_API_DAGSTER_ALLOWED_HOSTS`(host
     # allowlist, URL이 아니다)는 여기 적지 않는다.
     #
@@ -826,6 +837,10 @@ targets:
       admin_origin_env: KTDM_PROD_URL_PINVI
       database: pinvi
       runtime_roles: [pinvi_application_runtime]
+      # ticket 필드 설명은 geo target에 있다. PinVi는 세션(JWT 쿠키)이 API에 있어 API가 발급·검증한다(`POST {ops}/live/ticket`,
+      # PinVi `docs/integrations/kor-travel-common-ops-console.md`). pinvi-web은 ticket을 만들지 않는다.
+      ticket_issuers: [pinvi-api]
+      ticket_verifiers: [pinvi-api]
     # 필드 설명은 geo target에 있다.
     dagster:
       control_plane: shared
@@ -992,6 +1007,10 @@ targets:
       admin_origin_env: KTDM_PROD_URL_TRANSPORT
       database: kor_travel_transport
       runtime_roles: [kor_travel_transport_app]
+      # ticket 필드 설명은 geo target에 있다. 형제 저장소 compose의 서비스 이름이다 — 세션이 Next BFF(`frontend`)에 있다
+      # (transport `docs/architecture/transport-admin.md`). 값은 `ktdctl ops-console env transport`가 가리키는 키를 옮긴다.
+      ticket_issuers: [frontend]
+      ticket_verifiers: [backend]
     # 공용 Dagster 제어 평면(ADR-54). 필드 설명은 geo target에 있다. 형제 프로젝트라 compose가 이 저장소 밖이다 —
     # Manager는 그 모양을 파생할 수 없어 `external`에 적는다(code-server·옛 webserver·daemon·gateway의 compose
     # 서비스 이름, code-server의 `--location-name`과 literal `-p`). 공용 workspace의 항목과 공용 `dagster.yaml`의
@@ -1071,6 +1090,9 @@ targets:
       admin_origin_env: KTDM_PROD_URL_WEATHER
       database: kor_travel_weather
       runtime_roles: [kor_travel_weather_app]
+      # ticket 필드 설명은 geo target에 있다. 세션이 weather-web BFF에 있다(weather `docs/integration-map.md`).
+      ticket_issuers: [kor-travel-weather-web]
+      ticket_verifiers: [kor-travel-weather-api]
     # 필드 설명은 geo target에 있다. weather의 gateway(14102)는 webserver에 기대므로 전환 때 함께
     # `legacy-dagster`로 내려간다.
     dagster:

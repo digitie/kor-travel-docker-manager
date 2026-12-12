@@ -1,3 +1,16 @@
+## 2026-12-12 — 운영 콘솔 실시간 채널 ticket 서명 비밀(ADR-73 보강)
+
+- common ADR-022의 `kt1.` ticket은 발급자(관리자 세션 쪽 BFF/API)와 검증자(WS API)가 같은 32바이트+ 비밀을 가져야 하는데 Manager가 주입하지
+  않았다(Map compose 1848~1909 근처 API·UI 모두 없음). registry `ops_console`에 `ticket_issuers`·`ticket_verifiers`(map UI→API, pinvi API→API,
+  concierge UI→API, geo UI→API, weather web→API, transport 형제 compose frontend→backend)를 더하고 root `.env` `KT_OPS_LIVE_TICKET_SECRET_<APP>`를
+  `KT_OPS_LIVE_TICKET_SECRET`으로 그 서비스들에만 싣는다(시험이 다른 서비스로 새는 것을 막는다).
+- concierge(#693)의 `KTC_OPS_LIVE_TICKET_SECRET`/`KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`은 별칭 없이 정본 이름으로 옮겼다(activate-concierge
+  상수 포함). 옛 root 키만 있으면 `targets validate` 경고. concierge 앱 PR 필요.
+- `targets validate`: 이 호스트 앱만, 비면 경고, 짧음·자리표시자·이웃 비밀(발급자·검증자 compose env가 참조하는 SECRET/TOKEN/PASSWORD/KEY류)과
+  같음·앱 간 공유는 오류. `ktdctl ops-console env`는 `set/EMPTY`와 발급자·검증자 이름만. 생성(값 비출력)·교체(겹치는 교체 `new,old`) 절차는
+  `ops-console-prerequisites.md` §4.3. 호스트는 건드리지 않았다.
+- 로컬 검증: WSL 불가로 Windows venv(+fcntl/grp/pwd stub, `--noconftest`)에서 `test_ops_console_env_is_derived.py` 53개 통과, ruff 깨끗. 전체는 CI.
+
 ## 2026-12-12 — 공용 운영 콘솔: concierge `ops_console` 블록(여섯 번째 채택 앱)
 
 - 소유자 결정으로 concierge가 common 운영 콘솔 P1에 들어왔다(common PR #121 §13.2, concierge T-221). registry `conc`에 `ops_console`(app `concierge`, API `kor-travel-concierge-api`, origin `KTDM_PROD_URL_CONCIERGE`, DB `kor_travel_concierge`, runtime `kor_travel_concierge_app` — 역할 하나), API compose env는 그 파생물(KT_OPS_* 다섯).
