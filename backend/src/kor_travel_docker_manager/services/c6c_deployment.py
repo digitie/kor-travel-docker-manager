@@ -1410,6 +1410,7 @@ _POSTGRES_ALLOWED_COMMAND_SETTINGS: Final = frozenset(
         "effective_cache_size",
         "effective_io_concurrency",
         "idle_in_transaction_session_timeout",
+        "jit",
         "listen_addresses",
         "log_lock_waits",
         "log_min_duration_statement",
@@ -1427,6 +1428,7 @@ _POSTGRES_ALLOWED_COMMAND_SETTINGS: Final = frozenset(
         "shared_buffers",
         "shared_preload_libraries",
         "track_io_timing",
+        "wal_buffers",
         "wal_compression",
         "work_mem",
     }
