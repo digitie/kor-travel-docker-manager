@@ -1,0 +1,12 @@
+[Unit]
+Description=Concierge 운영 콘솔 보존 정비
+After=docker.service
+Requires=docker.service
+ConditionPathExists=/etc/kor-travel-docker-manager/concierge-ops-retention.env
+
+[Service]
+Type=oneshot
+UMask=0077
+EnvironmentFile=/etc/kor-travel-docker-manager/concierge-ops-retention.env
+ExecStart=/usr/bin/docker run --rm --network host --pull never --env DATABASE_URL --entrypoint python ${KTC_OPS_RETENTION_IMAGE} -m ktc.cli ops-purge
+TimeoutStartSec=4min

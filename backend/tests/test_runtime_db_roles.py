@@ -104,6 +104,29 @@ def test_one_shot_is_outside_every_target_so_ensure_never_runs_it(app: str) -> N
     assert one_shot_name in _targets()["unowned_services"]
 
 
+def test_concierge_ops_maintenance_is_separate_from_its_runtime() -> None:
+    name = "kor-travel-shared-db-init-concierge-ops-maintenance"
+    services = _compose()["services"]
+    provision = services[name]
+    runtime = services[ONE_SHOTS["concierge"][0]]
+    key = "KOR_TRAVEL_CONCIERGE_OPS_MAINTENANCE_PASSWORD"
+    assert provision == {
+        **runtime,
+        "environment": {
+            **runtime["environment"],
+            "RUNTIME_ROLE": "kor_travel_concierge_ops_maintenance",
+            "RUNTIME_ROLE_PASSWORD_ENV": key,
+        },
+    }
+    assert name in _targets()["unowned_services"]
+    assert provision["environment"]["RUNTIME_ROLE"] not in _by_app()["concierge"].runtime_roles
+    assert f"{key}=" in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+    assert not re.search(r"\$\{?" + key, COMPOSE.read_text(encoding="utf-8"))
+    assert services["kor-travel-concierge-api"]["environment"]["KTC_OPS_PURGE_INTERVAL_SECONDS"] == (
+        "${KOR_TRAVEL_CONCIERGE_OPS_PURGE_INTERVAL_SECONDS:-3600}"
+    )
+
+
 def test_the_runtime_passwords_are_not_a_compose_reference_anywhere() -> None:
     # 리뷰(#700 F-1): 최상위 secret은 Manager compose 변경 검사가 문서 전체에서 풀어 보므로(`environment is unresolved`), 그 앱 DB가
     # 없는 호스트에도 키를 요구하게 된다. 그래서 compose는 이 비밀번호를 어떤 형태로도 참조하지 않는다 — stdin으로만 받는다.

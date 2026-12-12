@@ -486,6 +486,7 @@
   "<unrecognized service key sha256:d89e984c>",
   "<unrecognized service key sha256:600fc1cd>",
   "<unrecognized service key sha256:f0321e02>",
+  "<unrecognized service key sha256:90787eb3>",
   "<unrecognized service key sha256:cf5bc05b>",
   "kor-travel-shared-db-init-dagster",
   "<unrecognized service key sha256:767e4018>",
@@ -1034,6 +1035,9 @@
   ],
   "kor-travel-shared-db-init-concierge": [
    "kor-travel-shared-db-init-concierge"
+  ],
+  "kor-travel-shared-db-init-concierge-ops-maintenance": [
+   "kor-travel-shared-db-init-concierge-ops-maintenance"
   ],
   "kor-travel-shared-db-init-concierge-runtime": [
    "kor-travel-shared-db-init-concierge-runtime"

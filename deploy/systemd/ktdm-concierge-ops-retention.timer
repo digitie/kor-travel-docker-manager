@@ -1,0 +1,9 @@
+[Unit]
+Description=Concierge 운영 콘솔 보존 정책 주기 실행
+
+[Timer]
+OnCalendar=*-*-* 00..05,07..23:08:00 Asia/Seoul
+Unit=ktdm-concierge-ops-retention.service
+
+[Install]
+WantedBy=timers.target
