@@ -1,3 +1,15 @@
+## 2026-12-12 — 공용 운영 콘솔 외부 선행(kor-travel-common ops console)
+
+- [ ] common 운영 콘솔(common PR #112, `docs/architecture/ops-console.md`·ADR-022·023)의 Manager 소유 외부 선행 — 요약
+  [platform-topology.md](platform-topology.md) §11. 앱 단계: Map·PinVi P1(진행 중, common P0 먼저), geo·transport·weather P2(나중, 다른 에이전트).
+  - [ ] n150 node-exporter 추가 + Prometheus scrape(지금 odroid만).
+  - [ ] odroid 앱(geo·weather·transport) → n150 Prometheus 질의 경로(고정 PromQL만), `ports.md` 정본.
+  - [ ] 앱 DB마다 `ops_monitor` 스키마·모니터 역할 소유 `SECURITY DEFINER` 함수(`search_path = pg_catalog, pg_temp`, `datname = current_database()`,
+    `pg_stat_statements`는 `dbid` 거름, `pg_blocking_pids`에서 다른 DB pid 제거), 앱 runtime 역할은 EXECUTE만, 앱 역할은 모니터 역할 구성원 아님,
+    앱 역할 `ops_monitor` CREATE 없음. 브리지 leader 세션용 pooler 우회 DSN.
+  - [ ] 공용 Telegram 운영 bot·그룹 하나 — token·chat id 비밀을 다섯 앱 모두에 주입.
+  - [ ] 앱 관리자 origin(WS `Origin` 허용 목록)·공개 API origin·앞단 proxy WS upgrade/idle ≥ 60초를 registry 파생 설정으로.
+
 ## 2026-12-12 — n150 공용 Dagster storage·공용 PG·좀비(M2, #686)
 
 - [x] run 보존 30/90일(소유자 결정, n150·odroid — ADR-66 정정) + job별 최신 SUCCESS 보호, sensor FAILURE tick 보존 30→14일, n150 PG

@@ -729,3 +729,36 @@ RTC 전지(`hwclock -r`, 콜드 부팅 뒤), usershare 범위, `webvncrouter.net
 
 geo 플립 뒤 Map·concierge Dagster 센서(Track 1 — geo ADR-069·Map ADR-109·concierge ADR-49)는 LAN 너머의 geo를 ≤5분마다 폴링하고,
 odroid 빈 호스트 full load가 낸 새 `data_token`에 전량 재지오코딩으로 반응한다 — 수용하되 geo 야간 job 창 밖에서(ADR-58 "관계").
+
+## 11. 공용 운영 콘솔(kor-travel-common ops console) — Manager가 소유하는 외부 선행 (2026-12-12)
+
+> 정본은 kor-travel-common이다 — 설계 [`docs/architecture/ops-console.md`](https://github.com/digitie/kor-travel-common/blob/main/docs/architecture/ops-console.md)(accepted 2026-12-12, common PR #112),
+> 결정 [ADR-022](https://github.com/digitie/kor-travel-common/blob/main/docs/adr/022-ops-live-websocket-protocol-and-fanout.md)(WS 실시간 채널·이벤트 원장·fan-out)·
+> [ADR-023](https://github.com/digitie/kor-travel-common/blob/main/docs/adr/023-ops-telemetry-commonization-reopens-adr-020.md)(요청 ID·로그·호출 로그 공통화).
+> 이 절은 Manager 몫만 적고 계약을 복사하지 않는다. 작업은 [`tasks.md`](tasks.md) "공용 운영 콘솔 외부 선행".
+
+geo·map·transport·weather·pinvi 다섯 앱이 각자 관리자 화면 안에 공용 운영 콘솔(운영 개요·Dagster 카탈로그·실행 상세·실패 알림·스케줄·센서·
+데이터셋 신선도·자원·실시간 지표·API 호출·로그)을 둔다. 실시간은 앱 API의 WS `{ops}/live`(브라우저가 API origin에 직접, `Origin` 허용 목록 +
+30초 1회용 ticket), 원천은 앱 DB마다 있는 이벤트 원장 `ops_event`(같은 transaction, commit 순서 seq), Dagster 변화는 앱마다 leader 하나가
+공용 webserver를 polling해 원장에 낸다. 단계: common P0 → Map·PinVi P1(진행 중) → geo·transport·weather P2(나중, 다른 에이전트) → 지표 P3.
+
+**Manager가 소유하는 외부 선행**(앱은 이것을 만들지 않고 존재만 확인한다 — 설계 §7.1·§12·§13 P3·§13.1 11·12):
+
+1. **n150 node-exporter**. 지금 node-exporter는 odroid만 있다. 이것이 없으면 콘솔의 n150 호스트 PSI·디스크가 `unavailable`이고 CPU·메모리만
+   cAdvisor root cgroup으로 보인다(설계 Q3 — 호스트 지표 원천은 Prometheus, Manager API 서비스 토큰 안은 채택하지 않음).
+2. **odroid 앱 → n150 Prometheus 질의 경로**. Prometheus는 n150 내부에만 있으므로 odroid로 옮긴 geo·weather·transport의 API(leader)가
+   Prometheus HTTP API(`/api/v1/query`, 고정 PromQL만)를 부를 경로가 필요하다. 주소·포트는 [`ports.md`](ports.md)에 정본으로 둔다.
+3. **앱 DB마다 `ops_monitor` 스키마와 `SECURITY DEFINER` 함수**(DB 관리자 = Manager). 공유 instance에서 앱 역할에 `pg_read_all_stats`를
+   주면 다른 앱 DB의 쿼리 원문까지 보이므로 그 대신:
+   - 모니터 역할이 소유하는 `ops_monitor.db_activity()`·`ops_monitor.db_locks()` 등을 앱이 소유하지 않는 `ops_monitor` 스키마에 둔다.
+     `SET search_path = pg_catalog, pg_temp`, 객체 스키마 한정, `datname = current_database()` 고정.
+   - `pg_stat_statements`는 `dbid` = 현재 DB로 거르고, `pg_blocking_pids` 결과에서 **다른 DB의 pid를 지운다**.
+   - **앱 역할(migration 역할 포함)은 모니터 역할의 구성원이 되지 않는다.** 앱 역할은 `ops_monitor`에 CREATE 권한이 없고, 앱 runtime 역할에는
+     함수 EXECUTE만 준다.
+   - 브리지 leader의 전용 DB 세션은 pooler를 거치지 않는다(세션 advisory lock) — 앱 DSN에 직접 연결 경로가 있어야 한다.
+4. **공용 Telegram 운영 bot·그룹 하나**(설계 Q4 — 다섯 앱 공용, 메시지에 앱 이름). bot token·chat id를 비밀로 다섯 앱 모두에 주입한다
+   (사용자 알림용 앱별 Telegram과 별개). 값은 저장소에 두지 않는다.
+5. **서비스 origin 레지스트리 파생 설정**: 각 앱 관리자 화면 origin(WS `Origin` 허용 목록)과 브라우저가 붙을 공개 API origin·앞단 proxy의 WS
+   upgrade 허용·idle timeout ≥ 60초를 [`config/docker-targets.yml`](../config/docker-targets.yml) 파생 env로 낸다.
+
+Manager API의 10초 컨테이너 지표·30일 이력은 Manager 화면용으로 남고 콘솔은 읽지 않는다.

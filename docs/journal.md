@@ -21,6 +21,16 @@
 - n150 cAdvisor는 `/var/lib/docker` mount가 없어 컨테이너 series를 못 내고(sample 360) read-write layer 오류를 10분에 230~257건 남긴다 —
   C6c system bind 경계라 별도 task.
 
+## 2026-12-12 — 공용 운영 콘솔(kor-travel-common ops console) Manager 외부 선행 기록(문서만)
+
+- kor-travel-common이 운영 콘솔 설계를 accepted로 머지했다(common PR #112 — `docs/architecture/ops-console.md`, ADR-022 WS 실시간 채널·
+  이벤트 원장·fan-out, ADR-023 운영 telemetry 공통화). 다섯 앱이 각자 콘솔을 두고, 앱 API WS `{ops}/live`·앱 DB 이벤트 원장·앱별 Dagster
+  브리지 leader로 돈다.
+- `platform-topology.md` §11에 Manager가 소유하는 외부 선행을 적었다: n150 node-exporter, odroid 앱 → n150 Prometheus 질의 경로, 앱 DB마다
+  `ops_monitor` 스키마·`SECURITY DEFINER` 함수(앱 역할은 모니터 역할 구성원 아님, `pg_stat_statements` `dbid` 거름, 다른 DB pid 제거, 앱
+  `ops_monitor` CREATE 없음), 공용 Telegram 운영 bot·그룹 비밀 주입, registry 파생 origin·proxy 설정. `tasks.md`에 같은 체크리스트를 열었다.
+- 다음: common P0·Map P1 진행에 맞춰 n150 node-exporter와 map·pinvi DB `ops_monitor`부터.
+
 ## 2026-12-12 — n150 공용 Dagster storage 보존·tick 정리·공용 PG 튜닝·rustfs/cAdvisor 좀비(M2, #686)
 
 - n150 읽기 전용 실측(2026-12-11): `dagster_shared` runs 99,889행(09-30부터, 90일 창이라 run 삭제 0건 — 보존 timer는 설치·활성, tick만
