@@ -122,6 +122,55 @@ x-dagster-code-server-rpc-env: &dagster-code-server-rpc-env
   DAGSTER_REPOSITORY_GRPC_TIMEOUT_SECONDS: "180"
   DAGSTER_GRPC_SHUTDOWN_GRACE_PERIOD: "60"
 
+# ADR-74 — 앱 runtime LOGIN 역할(`<app>_runtime`) one-shot의 본문. 정의는 여기 하나이고 앱마다 서비스 하나가 env·secret만
+# 바꿔 쓴다(`kor-travel-shared-db-init-<app>-runtime`, 정본 문서 `docs/runtime-db-roles.md`). Manager가 주는 것은 역할·비밀번호·
+# 앱 DB CONNECT·(있으면) 확장 스키마 USAGE까지다 — 앱 객체(표·원장 함수) 권한은 앱 migration(DB 소유 역할)이 준다.
+# - 비밀번호는 psql이 secret 파일에서 직접 읽는다(`\set … \`cat …\``) — 명령줄·env에 오르지 않는다. URL에 그대로 들어가므로
+#   32~256자 URI unreserved 문자만 받는다(아니면 아무것도 바꾸지 않고 끝난다).
+# - 역할은 어느 역할의 구성원도 아니다(있으면 떼어 낸다 — SET ROLE로 소유 역할이 되면 분리가 무의미하다). 무엇이든 소유하고
+#   있으면 runtime 역할이 아니므로 바꾸지 않고 거부한다. 앱 DB가 없거나 소유자가 다르면(앱 db-init 전) 거부한다.
+# - 멱등이다. 다시 돌리면 비밀번호가 secret 값으로 바뀐다(회전).
+x-runtime-role-command: &runtime-role-command
+- sh
+- -ec
+- |
+  PGPASSWORD="$$(cat /run/secrets/kor-travel-shared-postgres-password)"
+  export PGPASSWORD
+  pw_file=/run/secrets/runtime-role-password
+  pw="$$(cat "$$pw_file" 2>/dev/null || true)"
+  case "$$pw" in
+    ''|*[!A-Za-z0-9._~-]*) pw_ok=no ;;
+    *) if [ "$${#pw}" -ge 32 ] && [ "$${#pw}" -le 256 ]; then pw_ok=yes; else pw_ok=no; fi ;;
+  esac
+  unset pw
+  if [ "$$pw_ok" != yes ]; then
+    echo "ktdm-runtime-role: root .env $$RUNTIME_ROLE_PASSWORD_ENV must be 32..256 URI-unreserved characters - nothing changed" >&2
+    exit 1
+  fi
+  ask() { psql -X -v ON_ERROR_STOP=1 -qAt -d "$$PGDATABASE" -v db="$$APP_DB" -v rt="$$RUNTIME_ROLE" -f -; }
+  owner="$$(printf '%s\n' "SELECT pg_catalog.pg_get_userbyid(datdba) FROM pg_catalog.pg_database WHERE datname = :'db'" | ask)"
+  if [ "$$owner" != "$$OWNER_ROLE" ]; then
+    echo "ktdm-runtime-role: database $$APP_DB must exist and be owned by $$OWNER_ROLE (found owner '$$owner') - run kor-travel-shared-db-init-$$APP first; nothing changed" >&2
+    exit 1
+  fi
+  owned="$$(printf '%s\n' "SELECT pg_catalog.count(*) FROM pg_catalog.pg_shdepend d JOIN pg_catalog.pg_roles r ON r.oid = d.refobjid WHERE d.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass AND d.deptype = 'o' AND r.rolname = :'rt'" | ask)"
+  if [ "$$owned" != 0 ]; then
+    echo "ktdm-runtime-role: $$RUNTIME_ROLE owns $$owned object(s) - it is not a runtime role; nothing changed (docs/runtime-db-roles.md)" >&2
+    exit 1
+  fi
+  psql -X -v ON_ERROR_STOP=1 -q -1 -d "$$PGDATABASE" -v db="$$APP_DB" -v rt="$$RUNTIME_ROLE" -f - <<'SQL'
+  \set rp `cat /run/secrets/runtime-role-password`
+  SELECT pg_catalog.format('CREATE ROLE %I', :'rt') WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :'rt') \gexec
+  ALTER ROLE :"rt" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'rp';
+  SELECT pg_catalog.format('REVOKE %I FROM %I GRANTED BY %I', g.rolname, m.rolname, gr.rolname) FROM pg_catalog.pg_auth_members a JOIN pg_catalog.pg_roles g ON g.oid = a.roleid JOIN pg_catalog.pg_roles m ON m.oid = a.member JOIN pg_catalog.pg_roles gr ON gr.oid = a.grantor WHERE m.rolname = :'rt' \gexec
+  REVOKE CONNECT ON DATABASE :"db" FROM PUBLIC;
+  GRANT CONNECT ON DATABASE :"db" TO :"rt";
+  SQL
+  if [ -n "$${EXTENSION_SCHEMA:-}" ]; then
+    printf '%s\n' 'GRANT USAGE ON SCHEMA :"sch" TO :"rt";' | psql -X -v ON_ERROR_STOP=1 -q -d "$$APP_DB" -v sch="$$EXTENSION_SCHEMA" -v rt="$$RUNTIME_ROLE" -f -
+  fi
+  echo "ktdm-runtime-role: $$RUNTIME_ROLE ready (LOGIN, CONNECT $$APP_DB, member of no role, owns nothing) - object grants come from the $$APP migration"
+
 services:
   # platform-topology.md §7(2026-09-19 결정)의 공용 제어 평면 instance. concierge·geo·
   # PinVi·weather·transport가 여기 산다 — 프로젝트마다 role+database만 만드는 별도
@@ -454,6 +503,60 @@ services:
         psql -d "$$KOR_TRAVEL_GEO_SHARED_DB" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS $$extension WITH SCHEMA x_extension"
       done
       psql -d "$$KOR_TRAVEL_GEO_SHARED_DB" -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA x_extension TO \"$$KOR_TRAVEL_GEO_SHARED_APP_USER\""
+
+  # ADR-74 — 앱 runtime LOGIN 역할 one-shot(본문은 `x-runtime-role-command`, 정본 문서 `docs/runtime-db-roles.md`). 위
+  # db-init의 소유 역할(migration 전용으로 남는다)과 다른 두 번째 LOGIN이다. **어느 target에도 속하지 않고 profile 뒤에 있다**
+  # — `ensure`·`up`이 돌리지 않으므로 root `.env`에 비밀번호가 없는 호스트의 다른 compose 명령에 아무 영향이 없다. 이 앱 DB가
+  # 있는 호스트(geo: odroid, concierge: n150)의 설치 루트에서 손으로 한 번 돌린다(재실행 = 비밀번호 회전):
+  #   docker compose run --rm --no-deps kor-travel-shared-db-init-<app>-runtime
+  # 역할 이름은 literal이다(transport db-init과 같은 이유 — registry `ops_console.runtime_roles`·앱 migration이 같은 이름을 가리킨다;
+  # `backend/tests/test_runtime_db_roles.py`가 대조한다).
+  kor-travel-shared-db-init-geo-runtime:
+    profiles: [runtime-role]
+    image: ${KTDM_POSTGRES_CLIENT_IMAGE:-postgis/postgis:18-3.6}
+    network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
+    restart: "no"
+    environment:
+      PGHOST: 127.0.0.1
+      PGPORT: ${KOR_TRAVEL_SHARED_DB_PORT:-11000}
+      PGUSER: ${KOR_TRAVEL_SHARED_POSTGRES_USER:-shared_admin}
+      PGDATABASE: ${KOR_TRAVEL_SHARED_POSTGRES_BOOTSTRAP_DB:-postgres}
+      APP: geo
+      APP_DB: ${KOR_TRAVEL_GEO_SHARED_DB:-kor_travel_geo}
+      OWNER_ROLE: ${KOR_TRAVEL_GEO_SHARED_APP_USER:-kor_travel_geo_app}
+      RUNTIME_ROLE: kor_travel_geo_runtime
+      RUNTIME_ROLE_PASSWORD_ENV: KOR_TRAVEL_GEO_SHARED_RUNTIME_PASSWORD
+      # postgis·pg_trgm·unaccent가 여기 있다(위 db-init) — 앱 질의가 확장 함수를 부르려면 USAGE가 필요하다.
+      EXTENSION_SCHEMA: x_extension
+    secrets:
+    - source: kor-travel-shared-postgres-password
+      target: /run/secrets/kor-travel-shared-postgres-password
+    - source: kor-travel-geo-shared-runtime-password
+      target: /run/secrets/runtime-role-password
+    command: *runtime-role-command
+
+  kor-travel-shared-db-init-concierge-runtime:
+    profiles: [runtime-role]
+    image: ${KTDM_POSTGRES_CLIENT_IMAGE:-postgis/postgis:18-3.6}
+    network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
+    restart: "no"
+    environment:
+      PGHOST: 127.0.0.1
+      PGPORT: ${KOR_TRAVEL_SHARED_DB_PORT:-11000}
+      PGUSER: ${KOR_TRAVEL_SHARED_POSTGRES_USER:-shared_admin}
+      PGDATABASE: ${KOR_TRAVEL_SHARED_POSTGRES_BOOTSTRAP_DB:-postgres}
+      APP: concierge
+      APP_DB: ${KOR_TRAVEL_CONCIERGE_SHARED_DB:-kor_travel_concierge}
+      OWNER_ROLE: ${KOR_TRAVEL_CONCIERGE_SHARED_APP_USER:-kor_travel_concierge_app}
+      RUNTIME_ROLE: kor_travel_concierge_runtime
+      RUNTIME_ROLE_PASSWORD_ENV: KOR_TRAVEL_CONCIERGE_SHARED_RUNTIME_PASSWORD
+      # postgis는 `public`(PG15+ PUBLIC USAGE)에 있다 — 따로 줄 스키마가 없다.
+    secrets:
+    - source: kor-travel-shared-postgres-password
+      target: /run/secrets/kor-travel-shared-postgres-password
+    - source: kor-travel-concierge-shared-runtime-password
+      target: /run/secrets/runtime-role-password
+    command: *runtime-role-command
 
   # ADR-46 — PinVi도 geo/concierge/weather와 같은 모양이다: **app role 하나**가
   # 자기 두 database를 소유한다. 종전에는 PinVi만 자체 다중 role 모델(M05)을 갖고
@@ -3823,6 +3926,12 @@ secrets:
     environment: KOR_TRAVEL_CONCIERGE_SHARED_APP_PASSWORD
   kor-travel-geo-shared-app-password:
     environment: KOR_TRAVEL_GEO_SHARED_APP_PASSWORD
+  # ADR-74 runtime LOGIN 역할 비밀번호. 이 secret을 쓰는 것은 profile 뒤 one-shot 둘뿐이라 값이 없는 호스트의 다른 compose
+  # 명령은 영향이 없다(그 one-shot만 실패한다). 앱 DSN에는 compose가 아니라 운영자가 root `.env`의 앱 DSN 값으로 옮긴다.
+  kor-travel-geo-shared-runtime-password:
+    environment: KOR_TRAVEL_GEO_SHARED_RUNTIME_PASSWORD
+  kor-travel-concierge-shared-runtime-password:
+    environment: KOR_TRAVEL_CONCIERGE_SHARED_RUNTIME_PASSWORD
   pinvi-shared-app-password:
     environment: PINVI_APP_DB_PASSWORD
   kor-travel-weather-shared-app-password:
