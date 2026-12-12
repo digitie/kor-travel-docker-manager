@@ -1,3 +1,10 @@
+## 2026-12-12 — 공용 Dagster 호스트 이미지 Common dev3 → dev6(H1 B PR)
+
+- vendored wheel을 `py-v0.1.0.dev6`(cda3c1a, PR111) 자산으로(SHA256 `b85e56d6…7f22`, 117231B). 잠금 해시·Dockerfile·`common-source.json`·
+  `vendor/README.md`·시험을 갱신. 이 이미지가 쓰는 dev3 package 파일 20개는 byte 같다(바뀐 dev3 파일은 미사용 `build_bytecode.py`·`reverse_address.py`).
+- host 이미지 tag `059c2c24e91e78ce` → `7062ebd51c8b4ec4`(내용 해시, Linux coreutils 재현). **daemon·webserver·storage-migrate가 재생성된다** —
+  `scripts/dagster_host_image.py build` → `load --ssh <host>` 뒤 plane 수렴.
+
 ## 2026-12-12 — n150 공용 Dagster storage 보존·tick 정리·공용 PG 튜닝·rustfs/cAdvisor 좀비(M2, #686)
 
 - n150 읽기 전용 실측(2026-12-11): `dagster_shared` runs 99,889행(09-30부터, 90일 창이라 run 삭제 0건 — 보존 timer는 설치·활성, tick만

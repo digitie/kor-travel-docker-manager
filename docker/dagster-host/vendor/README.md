@@ -1,5 +1,24 @@
 # Common core wholewheel 출처
 
+- Origin: https://github.com/digitie/kor-travel-common/tree/cda3c1a7fcdc64acde9a2ab6b2cfeebf35bc73c1/packages/py/kor-travel-common
+- source/product REV: cda3c1a7fcdc64acde9a2ab6b2cfeebf35bc73c1 (Common #111, py 0.1.0.dev6 — GitHub prerelease `py-v0.1.0.dev6` 자산,
+  packageTree 76eee32098318f26afad1fcf9417ad147780598b)
+- dev6 변경(H1): heartbeat 파일 healthcheck(`kortravelcommon.heartbeat`·`dagster_heartbeat`). dev4·dev5의 주소 갱신 count·Dagster run
+  런타임(`dagster_runtime`·`dagster_retry`·`process_role`·`prometheus_multiprocess`, `build_bytecode --source`)을 포함한다. 이 이미지가
+  쓰는 모듈(`daemon_pool`·`dagster_webserver`·두 SQLAlchemy plugin·`dagster`·`deadline`·`pg_errors` 등 dev3 package 파일 20개)은 dev3와
+  byte 같다 — 바뀐 dev3 파일은 `build_bytecode.py`(이 이미지는 자체 `build-bytecode.py` 원문을 쓴다)와 `reverse_address.py`(미사용)뿐이다.
+  entrypoint·plugin·core 의존성(없음)은 dev3와 같다.
+- 파일: kor_travel_common-0.1.0.dev6-py3-none-any.whl
+- SHA256: b85e56d67002edc94304c68b5183768a208c6872d90ba71c6cdd291c9a8b7f22 (release 자산 digest·SHA256SUMS와 같다)
+- 크기: 117231B
+- SPDX-License-Identifier: GPL-3.0-or-later; 저작권2026 Youn-sok Choi (digitie).
+- Modified: 없음. LICENSE/NOTICE가 dist-info/licenses에 동봉된다.
+- 독립 재빌드: release source(cda3c1a git archive)를 python:3.13·uv 0.11.21로 두 번 `uv build`한 wheel이 서로·release 자산과 byte 동일.
+- RECORD nonself 33행 hash/size, package 28개 SHA를 common-source.json에 기록했다.
+- 실제SDK/PG/신호·운영CPU·소비자 배포는 이 정적 검증과 별도다.
+
+## 이전 판(py 0.1.0.dev3)
+
 - Origin: https://github.com/digitie/kor-travel-common/tree/aefdc8695aecc09fd73c97c083b00e6379681c07/packages/py/kor-travel-common
 - source/product REV: aefdc8695aecc09fd73c97c083b00e6379681c07 (Common #95, py 0.1.0.dev3 — GitHub prerelease `py-v0.1.0.dev3` 자산,
   packageTree 10aec3730cf1ac19af132424ab7da4d548d09dff)
