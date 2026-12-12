@@ -116,7 +116,7 @@ def _cmd_env(args: argparse.Namespace) -> int:
         services = item.ticket_services
         print(f"# {ops_console.ENV_TICKET_SECRET}: 서비스 {len(services)}개 모두 같은 값이 필요하다 — 발급자"
               f"({', '.join(item.ticket_issuers)})·검증자({', '.join(item.ticket_verifiers)}). 원천 root .env "
-              f"{ops_console.ticket_secret_source(item)}. Manager compose 밖(odroid 호스트 compose·형제 저장소)이면 "
+              f"{ops_console.ticket_secret_source(item)}. Manager compose 밖(호스트 compose·형제 저장소)이면 "
               "그 둘의 env에 손으로 넣는다")
         print("\n".join(lines))
     return 0
