@@ -1,3 +1,12 @@
+## 2026-12-12 — 공용 PostgreSQL 접속 예산(운영 콘솔 연결 추가 전)
+
+- [x] 두 호스트 공용 instance 읽기 전용 실측·앱별 pool 인벤토리·예산표 — [pg-connection-budget.md](pg-connection-budget.md). `max_connections` 100,
+  비-superuser 자리 97, 15일 최고 n150 59·odroid 56. pool 상한 합은 이미 자리를 넘는다(과다 약정). `targets validate` 정적 합계 검사는 넣지 않는다(§6, ADR-50).
+- [ ] 수집 경보: instance 전체 client 연결 / 자리 규칙(최근 3회 연속 80% 주의·95% 위험) — 지표 `ktdm_shared_postgres_client_connections`는 이미 있다(§5).
+- [ ] 앱 후속(각 저장소, 문서 §4): 운영 콘솔 pool 프로세스당 5(2+2 + leader 1, geo 기본 4+4 → 2+2) · Concierge MCP 2+2·API 5+5 · PinVi API 5+5 ·
+  weather API·run worker pool을 env로 조정 가능하게(권장 5+5·2+2) · geo code-server `KTG_PG_POOL_SIZE=2`·`KTG_PG_MAX_OVERFLOW=2`(odroid env, Codex).
+- [ ] 소유자 결정: n150 `max_connections` 150(C6c 허용 목록 변경 + 공용 postgres 재기동 창). 서두르지 않는다 — §4 권장으로 실측 최고 + 새 몫이 80% 안이다.
+
 ## 2026-12-12 — 공용 운영 콘솔 외부 선행(kor-travel-common ops console)
 
 - [ ] common 운영 콘솔(common PR #112, `docs/architecture/ops-console.md`·ADR-022·023)의 Manager 소유 외부 선행 — 요약

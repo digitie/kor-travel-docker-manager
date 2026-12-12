@@ -238,6 +238,8 @@ role별 수는 모든 backend 종류를 센 같은 질의의 다른 줄이라 cl
 > Map DB 한도(0.57)나 Dagster role 한도를 낮추거나 `max_connections`를 올린다(`max_connections`는 PG 재시작이 필요하다).
 > odroid는 유한 한도가 Dagster 하나라 합 초과는 없지만, 한도 없는 세 앱 role의 합이 37을 넘으면 같은 일이 생긴다(지금 19).
 
+> 2026-12-12 instance 전체(앱 pool·운영 콘솔 포함) 예산과 권장 pool 크기는 [pg-connection-budget.md](pg-connection-budget.md)다.
+
 **n150 적용 경로(설치 뒤 한 번, 서비스 무중단).** n150은 `rehearsal/rebuildable`이라 `ktdctl ensure dagster`가 거부되고(production ensure
 금지), plane 수렴(`dagster-plane converge`·pinned 재구축)은 storage migrate만 돌리고 db-init은 돌리지 않는다. 그래서 설치된 release의
 compose로 db-init one-shot을 lock G 아래서 직접 돌린다 — `scripts/dagster-shared-cutover.sh`의 G3-a 단계(30 → 45 때)와 같은 명령이다.
