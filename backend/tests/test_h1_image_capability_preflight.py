@@ -273,3 +273,73 @@ def test_cli_wrapper_shares_the_backend_judgement(monkeypatch, capsys) -> None:
     assert "H1 preflight FAIL a: 이미지 ghost:1를 찾을 수 없다" in captured.err
     monkeypatch.setattr("sys.stdin", __import__("io").StringIO('{"services": {}}'))
     assert cli.main(["nope"]) == 2
+
+
+def test_up_build_skips_services_the_same_call_rebuilds() -> None:
+    """재리뷰 P2-a: `--build`는 같은 tag를 새로 만든다 — 옛 로컬 이미지(curl 없음)로 판정하지 않는다."""
+    images = {"concierge-api:latest-main": {"caps": {"sh"}}}  # 옛 이미지
+    render = {"services": {"api": {"image": "concierge-api:latest-main", "build": {"context": "/x"},
+                                   "healthcheck": {"test": _CURL}}}}
+    fake = FakeDocker(images)
+    assert h1.assert_render_capabilities(
+        ["docker", "compose", "-f", "-", "up", "-d", "--build", "api"], render, runner=fake) == ["api"]
+    assert fake.calls == []
+    # 같은 렌더라도 `--no-build`면 그 옛 이미지가 실제로 뜨므로 막는다.
+    with pytest.raises(h1.H1PreflightError, match="curl이 없다"):
+        h1.assert_render_capabilities(
+            ["docker", "compose", "-f", "-", "up", "-d", "--no-build", "api"], render, runner=fake)
+
+
+class _Flaky(FakeDocker):
+    def __init__(self, images, failures):  # type: ignore[no-untyped-def]
+        super().__init__(images)
+        self.failures = failures
+
+    def __call__(self, argv, *, env=None):  # type: ignore[no-untyped-def]
+        if self.failures and "run" in argv:
+            exc = self.failures.pop(0)
+            self.calls.append(list(argv))
+            raise exc
+        return super().__call__(argv, env=env)
+
+
+@pytest.mark.parametrize("failure", [subprocess.TimeoutExpired(["docker"], 180), OSError("docker gone")])
+def test_transient_docker_failures_are_reported_as_such_and_not_cached(monkeypatch, failure) -> None:
+    """재리뷰 P2-b: 시간 초과·실행 불가는 "curl이 없다"가 아니고, 다음 시도(같은 프로세스)가 다시 본다."""
+    cache: dict = {}
+    monkeypatch.setattr(h1, "_CACHE", cache)
+    render = {"services": {"a": {"image": "curl:1", "healthcheck": {"test": _CURL}}}}
+    command = ["docker", "compose", "-f", "-", "up", "-d", "--no-build", "a"]
+    flaky = _Flaky({"curl:1": {"caps": {"curl"}}}, [failure])
+    with pytest.raises(h1.H1PreflightError) as caught:
+        h1.assert_render_capabilities(command, render, runner=flaky)
+    assert "docker 오류" in str(caught.value) and "curl이 없다" not in str(caught.value)
+    assert cache == {}
+    assert h1.assert_render_capabilities(command, render, runner=flaky) == ["a"]  # 회복 뒤 통과
+
+
+def test_transient_inspect_failure_is_not_image_not_found() -> None:
+    class Down(FakeDocker):
+        def __call__(self, argv, *, env=None):  # type: ignore[no-untyped-def]
+            raise subprocess.TimeoutExpired(list(argv), 180)
+
+    render = {"services": {"a": {"image": "curl:1", "healthcheck": {"test": _CURL}}}}
+    problems = h1.Preflight(runner=Down({}), cache={}).missing(render)
+    assert len(problems) == 1 and "docker 오류" in problems[0] and "찾을 수 없다" not in problems[0]
+
+
+def test_cli_may_build_skips_missing_images_with_a_build_section(monkeypatch, capsys) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "h1_cli_build", _ROOT / "scripts" / "h1-image-capability-preflight.py"
+    )
+    assert spec and spec.loader
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    monkeypatch.setattr(cli.h1_preflight, "_default_runner", FakeDocker({}))
+    render = json.dumps({"services": {"a": {"image": "new:1", "build": {"context": "."},
+                                            "healthcheck": {"test": _CURL}}}})
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(render))
+    assert cli.main(["--may-build", "a"]) == 0
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(render))
+    assert cli.main(["a"]) == 1
+

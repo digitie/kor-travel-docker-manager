@@ -1158,3 +1158,21 @@ def test_pax_long_names_cannot_override_fixed_restore_prefix(core_case):
     assert (
         s.new_state / directory.relative_to(s.old_state) / "retained"
     ).read_bytes() == b"PAX long-path content"
+
+
+@pytest.mark.parametrize("execute", [False, True])
+def test_core_h1_capability_gap_refused_at_admission_before_snapshot(core_case, monkeypatch, execute):
+    """재리뷰 P1-2: state snapshot·재생성 전(plan 포함)에 이미지 능력을 본다."""
+    s = core_case
+    seen = []
+
+    def refuse(prefix, render, names, *, env=None):
+        seen.append(sorted(names))
+        raise release.ServiceReleaseError("H1 이미지 능력 사전 점검 실패")
+
+    monkeypatch.setattr(core.frozen, "preflight_capabilities", refuse)
+    with pytest.raises(release.ServiceReleaseError, match="H1"):
+        apply_core(s, execute=execute)
+    assert seen and seen[0] == sorted(core.RUNTIME)
+    assert not s.calls and "snapshot" not in s.steps
+    assert release.read_current_release("transport", root=s.root) == s.current

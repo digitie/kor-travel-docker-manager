@@ -88,6 +88,22 @@ def _mutation_lock_fd() -> int:
     return matches[0]
 
 
+def preflight_capabilities(prefix: list[str], render: Any, names: list[str], *,
+                           env: dict[str, str] | None = None) -> None:
+    """release 경로의 **admission**에서 H1 이미지 능력을 미리 본다(재리뷰 P1-2).
+
+    ``_run_mutation``도 같은 판정을 하지만 그것은 컨테이너를 만드는 순간이다 — 그 전에 runtime을 멈추거나
+    snapshot·backup·migration을 했다면 실패가 서비스를 내린 채로 남긴다. 그래서 각 후보 경로는 멈춤·backup·
+    migration **전**(plan 모드 포함)에 같은 렌더·같은 대상 daemon으로 이것을 부른다. ``prefix``는
+    ``docker [--host H] compose … -f -``, ``render``는 compose stdin에 줄 문서(문자열 또는 Mapping)다.
+    """
+    command = [*prefix, "up", "--no-start", "--no-deps", "--no-build", *names]
+    try:
+        h1_preflight.assert_render_capabilities(command, render, env=env)
+    except h1_preflight.H1PreflightError as exc:
+        raise ServiceReleaseError(str(exc)) from exc
+
+
 def _run_mutation(command: list[str], *, additional_fds: tuple[int, ...] = (), **kwargs: Any) -> tuple[Any, list[str]]:
     """자식 종료 전 G 해제를 막고, 부모만 강제 종료돼도 자식이 G를 보유한다.
 

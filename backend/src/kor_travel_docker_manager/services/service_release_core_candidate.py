@@ -1020,6 +1020,12 @@ def _apply(
             if prior_cs["Id"] != old_cs:
                 raise ServiceReleaseError("volume 검사 전 이전 Transport CS CID가 변경되었습니다")
             verify_volume(records, prior_cs if seed is None else None, running=seed is None)
+        # H1: state snapshot·재생성 **전**에(plan 모드 포함) 새 컨테이너 렌더의 이미지 능력을 본다.
+        frozen.preflight_capabilities(
+            [*_docker_args(docker_host), "compose", "--project-name", project, "--project-directory", cwd,
+             "--env-file", "/dev/null", "-f", "-"],
+            json.dumps(_escape_materialized_compose_environment_values(materialized), ensure_ascii=False),
+            sorted(RUNTIME), env=frozen._environment())
 
     admission()
     if volume is not None:

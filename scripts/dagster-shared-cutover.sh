@@ -102,7 +102,19 @@ tcompose() {  # 이 target의 compose — Manager target이면 Manager compose, 
   for f in "${TFILES[@]}"; do args+=(-f "$f"); done
   docker compose -p "$TPROJECT" --project-directory "$TWD" "${args[@]}" --env-file "$EXTERNAL_ENV_FILE" "$@"
 }
+h1_guard() {  # H1 이미지 능력 사전 점검(재리뷰 P1-1) — tup이 곧 적용할 렌더(같은 compose 파일·env)로 막는다.
+  # 판정은 Manager `services/h1_preflight.py` 하나다(설치본 `scripts/h1-image-capability-preflight.py`가 같은 파일을 읽는다).
+  # 렌더는 legacy-dagster profile까지 포함한다 — 서비스 이름을 직접 주면 compose가 그 profile을 켠 채 만든다.
+  # 모자라면(curl 없는 옛 이미지·heartbeat 모듈 없는 code-server 이미지·이미지 없음) 컨테이너를 바꾸기 전에 멈춘다.
+  local build_flag=() render
+  [[ -n "$TWD" ]] || build_flag=(--may-build)  # Manager target의 `up`은 --no-build가 아니다 — 없는 이미지는 빌드한다.
+  if [[ -n "$TWD" ]]; then render="$(tcompose --profile legacy-dagster config --format json 2>/dev/null)" || fail "H1 preflight: compose render failed"
+  else render="$(compose --profile legacy-dagster config --format json 2>/dev/null)" || fail "H1 preflight: compose render failed"; fi
+  python3 -I "$ROOT/scripts/h1-image-capability-preflight.py" "${build_flag[@]}" "$@" <<<"$render" >&2 \
+    || fail "H1 image capability preflight failed for: $* — deploy the project's H1 images first (see docs/health-cadence.md)"
+}
 tup() {  # target 서비스 재생성(의존 없이). 형제 프로젝트는 빌드·pull하지 않는다 — 이미지는 그 저장소의 준비 단계가 만든다.
+  h1_guard "$@"
   if [[ -n "$TWD" ]]; then tcompose up -d --no-deps --no-build "$@"; else compose up -d --no-deps "$@"; fi
 }
 project_of() {  # 서비스가 사는 compose project — 공용 plane 서비스는 Manager project, 나머지는 target의 project
@@ -715,6 +727,9 @@ if [[ "$MODE" == rollback ]]; then
   # 영영 찾지 못한다. 공용 plane이 아직 이 location을 싣는 동안(plane 재생성 전) 그쪽 reconcile이 끝내게 한다.
   active="$(app_active_operations)" || fail "cannot read $TARGET's active operations"
   [[ "$active" == 0 ]] || fail "$active active $TARGET operations point at runs of the shared instance — let them settle there first (runbook §7 Map drain)"
+  # H1: 되돌리기도 재생성 전에 이미지 능력을 본다(재생성 뒤 wait_health에서야 실패하면 옛 컨테이너가 이미 바뀐 뒤다).
+  # shellcheck disable=SC2086
+  [[ "$SWITCH" == pinned ]] || h1_guard "$CODE" "$OLD_WEBSERVER" "$OLD_DAEMON" $OLD_GATEWAYS $CONSUMERS
   pair_runs_report
   cancel_runs_py > "$STATE/cancel-runs.py"
   daemon_c="$(cid "$DAEMON")"
@@ -942,6 +957,10 @@ got_limit="$(sql postgres "SELECT rolconnlimit FROM pg_roles WHERE rolname = '$S
 [[ "$got_limit" == "$WANT_LIMIT" ]] || fail "$SHARED_ROLE CONNECTION LIMIT is ${got_limit:-?}, the installed release wants $WANT_LIMIT"
 say "$SHARED_ROLE CONNECTION LIMIT $got_limit (applied by $DB_INIT)"
 for s in "$CODE" $CONSUMERS "$DAEMON" "$WEBSERVER"; do c="$(cid "$s")"; echo "$s $c"; done > "$STATE/ids-before.txt"
+# H1: 펜스 **전에** 스위치 때 재생성할 서비스의 이미지 능력을 본다 — 펜스 뒤 tup에서야 실패하면 옛 daemon이 이미 멈춘 뒤다.
+# pinned 스위치는 Manager pinned rebuild(같은 판정을 compose 경계에서 강제)를 지나므로 따로 보지 않는다.
+# shellcheck disable=SC2086
+[[ "$SWITCH" == pinned ]] || h1_guard "$CODE" $CONSUMERS
 
 PHASE="b-drain"
 sql "$OLD_DB" "SELECT status, count(*) FROM runs WHERE status IN $LIVE GROUP BY 1 ORDER BY 1" | tee "$STATE/drain-before.txt" | sed 's/^/  in flight: /'

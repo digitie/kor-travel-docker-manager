@@ -1,3 +1,14 @@
+## 2026-12-12 — H1 사전 점검 재리뷰 반영(#685)
+
+- P1-1: Concierge 활성화(`concierge_activation._activate_canonical_concierge_locked`)의 재생성이 사전 점검을 거치지 않았다 — 해석한 같은 문서로
+  `assert_render_capabilities`, 모자라면 `ConciergeActivationError`(재생성 전). 컷오버 `tup`은 `h1_guard`(같은 compose 렌더 → 설치본 CLI,
+  Manager target은 `--may-build`)를 거치고, 펜스 전·되돌리기 재생성 전에도 한 번 본다.
+- P1-2: release 후보의 점검이 너무 늦었다(Weather는 정지·backup·migration 뒤 `up --no-start`). `service_release_compose.preflight_capabilities`를
+  Weather·Transport core·Geo·PinVi·UI의 admission(plan 모드 포함, 멈춤·snapshot·첫 재생성 전)에서 부른다.
+- P2: `--build`는 `build:` 서비스를 건너뛴다(옛 로컬 tag 판정 방지), docker 시간 초과·실행 불가는 "docker 오류"로 보고하고 캐시하지 않는다,
+  entrypoint 휴리스틱의 한계를 `docs/health-cadence.md`에 적었다. CLI `--may-build`.
+- 시험: 새 시험(Concierge 2·컷오버 1·후보 5경로×plan/execute·`--build`·일시 오류 3·CLI 1)과 관련 묶음 514개 통과, ruff 깨끗.
+
 ## 2026-12-12 — memswap = 상한 + 1m(ADR-58 8ⅳ 정정, T-MGR-MEMSWAP-SYSTEMD) + odroid 13개 무재생성 적용
 
 - 원인: systemd cgroup driver에서 runc가 swap 0(`memswap == mem`)을 "설정 안 함"으로 보고 scope `MemorySwapMax`를 `infinity`로 남긴다 —

@@ -36,6 +36,8 @@
 - [ ] **odroid 호스트 compose(Codex, 저장소 밖)**: `/opt/kor-travel-odroid/compose.yml`의 geo-api(지금 가능)·geo-ui(geo #665 뒤)·
   weather-api(weather #349 뒤)를 같은 curl exec·`init: true`로, shared-postgres·rustfs·weather-valkey 10초 → 30초. 편집 전
   `docker compose config --format json | python3 scripts/h1-image-capability-preflight.py <서비스>`로 확인(`docs/health-cadence.md`).
+- [ ] H1 사전 점검 범위 밖으로 남은 compose mutation: 운영자가 손으로 치는 `docker compose up`(Manager CLI 밖)과 odroid 호스트 compose —
+  `scripts/h1-image-capability-preflight.py`로 먼저 본다(`docs/health-cadence.md` H1 절). entrypoint 판정은 휴리스틱이다(같은 절 "한계").
 - [ ] **T-H1-PINVI-WEB-EXEC**: pinvi-web healthcheck은 배포 순서 교착(H1 리뷰 P1)을 피하려고 전환형(curl 있으면 curl, 없으면
   Node fetch, CMD-SHELL)이다. n150 pinvi-web이 pinvi H1 A 이미지(curl)로 바뀐 것을 `docker exec <c> command -v curl`로 확인한 뒤
   다른 서비스와 같은 curl exec 형식으로 줄인다(점검마다 sh 하나를 덜 띄운다).

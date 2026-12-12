@@ -235,6 +235,10 @@ def _default_runner(argv: Sequence[str], *, env: Mapping[str, str] | None = None
 _CACHE: dict[tuple[str, str, str], tuple[bool, str]] = {}
 
 
+class _Transient(Exception):
+    """docker 호출 자체가 실패했다(시간 초과·실행 불가). 능력 부재와 구별하고 캐시하지 않는다(재리뷰 P2-b)."""
+
+
 class Preflight:
     """이미지 능력 점검기. ``docker``는 ``["docker"]`` 또는 ``["docker", "--host", H]``(호출자의 대상 daemon)."""
 
@@ -259,8 +263,8 @@ class Preflight:
         if image not in self._images:
             try:
                 completed = self._run(["image", "inspect", "--format", "{{json .}}", image])
-            except (OSError, subprocess.TimeoutExpired):
-                completed = None
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise _Transient(f"docker image inspect 실패({type(exc).__name__})") from exc
             parsed = None
             if completed is not None and completed.returncode == 0:
                 try:
@@ -277,8 +281,8 @@ class Preflight:
                 ["run", "--rm", "--network", "none", "--user", "0", "--pull", "never", *argv[:2],
                  image_id, *argv[2:]]
             )
-        except (OSError, subprocess.TimeoutExpired):
-            return False
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise _Transient(f"docker run 점검 실패({type(exc).__name__})") from exc
         return completed.returncode == 0
 
     def _python_check(self, image_id: str, interpreter: str, code: str) -> bool:
@@ -331,11 +335,18 @@ class Preflight:
         services: Iterable[str] | None = None,
         *,
         may_build: bool = False,
+        rebuilding: bool = False,
     ) -> list[str]:
         """모자란 점검을 사람이 읽을 문장으로. 비면 통과.
 
         ``may_build``: 이 compose 명령이 없는 이미지를 ``build:``로 만들 수 있다(``--no-build`` 없음). 그때 아직
         없는 이미지는 확인할 수 없으므로 건너뛴다 — 고정 배포 경로는 모두 ``--no-build``·미리 만든 이미지다.
+
+        ``rebuilding``: 명령이 ``--build``라 ``build:``가 있는 서비스는 이 호출에서 **새로** 만든다 — 같은 tag의 옛 로컬
+        이미지를 보면 엉뚱한 판정이 되므로 그 서비스는 건너뛴다(재리뷰 P2-a; 빌드 뒤 확인은 하지 않는다 — 고정 배포
+        경로는 ``--build``를 쓰지 않는다).
+
+        docker 호출 자체가 실패하면(시간 초과·실행 불가) "능력 없음"이 아니라 그 사실로 보고하고 캐시하지 않는다.
         """
         rendered = document.get("services") if isinstance(document, Mapping) else None
         if not isinstance(rendered, Mapping):
@@ -353,7 +364,13 @@ class Preflight:
             if not isinstance(image, str) or not image:
                 problems.append(f"{name}: 이미지가 지정되지 않았다(H1 능력 {sorted(n.capability for n in needs)})")
                 continue
-            inspected = self._inspect(image)
+            if rebuilding and service.get("build"):
+                continue
+            try:
+                inspected = self._inspect(image)
+            except _Transient as exc:
+                problems.append(f"{name}: 이미지 {image} 점검 중 docker 오류 — {exc}(능력 판정 못 함, 다시 시도한다)")
+                continue
             if inspected is None and may_build and service.get("build"):
                 continue
             if inspected is None:
@@ -368,7 +385,12 @@ class Preflight:
                 key = (image_id, need.capability,
                        f"{need.interpreter}|{need.probe}|{' '.join(entrypoint or [])}")
                 if key not in self._cache:
-                    self._cache[key] = self._check(image_id, config, entrypoint, need)
+                    try:
+                        self._cache[key] = self._check(image_id, config, entrypoint, need)
+                    except _Transient as exc:
+                        problems.append(f"{name}: 이미지 {image} 점검 중 docker 오류 — {exc}(능력 판정 못 함, "
+                                        "다시 시도한다)")
+                        continue
                 ok, reason = self._cache[key]
                 if not ok:
                     problems.append(f"{name}: 이미지 {image}에 {reason}")
@@ -391,6 +413,10 @@ def docker_prefix(command: Sequence[str]) -> tuple[list[str], list[str]] | None:
     if index >= len(words):
         return None
     return words[:index], words[index + 1:]
+
+
+def _has_flag(args: Sequence[str], flag: str) -> bool:
+    return any(word == flag or word.startswith(flag + "=") for word in args)
 
 
 def assert_render_capabilities(
@@ -425,7 +451,7 @@ def assert_render_capabilities(
     if not services:
         return []
     problems = Preflight(docker=docker, runner=runner, env=env).missing(
-        document, services, may_build="--no-build" not in args
+        document, services, may_build="--no-build" not in args, rebuilding=_has_flag(args, "--build")
     )
     if problems:
         raise H1PreflightError(
@@ -436,6 +462,9 @@ def assert_render_capabilities(
 
 def main(argv: Sequence[str], stdin_text: str) -> tuple[int, str, list[str]]:
     """CLI 본체: (종료 코드, 표준 출력 한 줄, 표준 오류 줄들)."""
+    argv = list(argv)
+    may_build = "--may-build" in argv
+    argv = [word for word in argv if word != "--may-build"]
     document = json.loads(stdin_text)
     rendered = document.get("services") or {}
     wanted = list(argv) or sorted(rendered)
@@ -443,6 +472,6 @@ def main(argv: Sequence[str], stdin_text: str) -> tuple[int, str, list[str]]:
     if unknown:
         return 2, "", [f"unknown service: {name}" for name in unknown]
     preflight = Preflight(cache={})
-    problems = preflight.missing(document, wanted)
+    problems = preflight.missing(document, wanted, may_build=may_build)
     errors = [f"H1 preflight FAIL {line}" for line in problems]
     return (1 if problems else 0), f"H1 preflight: {len(wanted)} services, {len(problems)} missing", errors

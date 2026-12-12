@@ -94,6 +94,17 @@ odroid는 Python 분당 약 7.5회·Node 6.7회 spawn이었다(읽기 전용 `do
   `_run_frozen_recovery` → `run`), shared plane converge, 서비스 rotate·설정 변경 재생성(`docker_service`)이 모두 지난다.
 - `service_release_compose._run_mutation`(`docker [--host H] compose … -f -`): release candidate(UI·core·geo·weather·pinvi)와 current recreate.
   대상 daemon도 호출자와 같다(`--host`를 그대로 쓴다).
+- **release admission(재리뷰 P1-2)**: 위 경계는 컨테이너를 만드는 순간이라, 그 전에 runtime을 멈추거나 snapshot·backup·migration을 하는
+  경로는 실패가 서비스를 내린 채 남긴다(Weather는 migration까지 적용된 채). 그래서 후보 경로는 멈춤·snapshot·backup·migration·첫 재생성
+  **전**, plan 모드(`execute=False`)에서도 같은 렌더·같은 daemon으로 `service_release_compose.preflight_capabilities`를 부른다 — Weather
+  (`admission`: runtime 세 서비스 + migration이 필요하면 migration one-shot), Transport core(`admission`, state snapshot 전), Geo·PinVi
+  (역할별 순차 재생성 전 — 한쪽만 바뀐 채 멈추지 않게), UI 후보(plan 보고).
+- **Concierge 활성화(재리뷰 P1-1)**: `concierge_activation._activate_canonical_concierge_locked`의 `up --force-recreate --no-build`는 위
+  경계를 지나지 않는다 — 바로 앞 `config --format json`으로 해석한 문서로 같은 판정을 하고, 모자라면 `ConciergeActivationError`로
+  재생성 전에 멈춘다(예: curl 없는 옛 Concierge API 이미지로 되돌리는 재생성).
+- **공용 Dagster 컷오버(재리뷰 P1-1)**: `scripts/dagster-shared-cutover.sh`의 `tup`(compose `up -d --no-deps`)은 `h1_guard`가 같은 compose
+  파일·env의 `config --format json`(legacy-dagster profile 포함)을 설치본 CLI에 넣어 막는다. 펜스(`b-drain`) 전과 되돌리기 재생성 전에도
+  한 번 본다. pinned 스위치는 Manager pinned rebuild(위 경계)를 지나므로 따로 보지 않는다.
 
 `up`·`create`·`run`만 본다(컨테이너를 새로 만드는 명령 — `restart`는 옛 정의를 그대로 쓴다). 서비스를 명시하지 않은 `up`은 렌더 전체,
 `--no-deps`가 없으면 `depends_on` 닫힘까지다. 확인하는 능력:
@@ -107,7 +118,15 @@ odroid는 Python 분당 약 7.5회·Node 6.7회 spawn이었다(읽기 전용 `do
 | 같은 래퍼가 `command`에 | 위 import + `--probe module:factory` import, 그리고 entrypoint(compose 덮어쓰기 > 이미지 `ENTRYPOINT`)의 절대 경로 스크립트가 `kortravelcommon.heartbeat`를 안다(Map `dagster-entrypoint.sh`의 18-argv 봉인 분기) — tini·sh 같은 통과형은 제외 |
 
 이미지가 로컬에 없으면 "lacks curl"이 아니라 **"이미지를 찾을 수 없다(로컬에 없음·pull 안 됨)"**로 멈춘다(`docker image inspect` 먼저).
-`--no-build` 없는 `up`이 `build:`로 만들 이미지만 확인을 건너뛴다(고정 배포 경로는 모두 `--no-build`). 점검은 `docker image inspect`와
+`--no-build` 없는 `up`이 `build:`로 만들 이미지만 확인을 건너뛴다(고정 배포 경로는 모두 `--no-build`). `--build`면 `build:`가 있는 서비스는
+같은 tag를 이 호출에서 새로 만드므로 옛 로컬 이미지로 판정하지 않고 건너뛴다(재리뷰 P2-a — 빌드 뒤 확인은 하지 않는다). docker 호출 자체가
+실패하면(시간 초과·실행 불가) "curl이 없다"가 아니라 **docker 오류**로 보고하고 캐시하지 않는다(재리뷰 P2-b — 회복 뒤 다시 본다).
+
+**entrypoint 판정의 한계(재리뷰 P2-c).** heartbeat 래퍼 `command`의 entrypoint 점검은 휴리스틱이다: entrypoint 중 **절대 경로** 스크립트가
+`kortravelcommon.heartbeat`를 언급하면 통과, 언급하지 않아도 argv 봉인 문구(`sealed`·`launch contract`, 대소문자 무시)가 없으면 통과다
+(Geo `ktg-dagster-entrypoint`·Transport `/entrypoint.sh`처럼 `exec "$@"`로 넘기는 스크립트). 그래서 (1) 봉인하면서 그 문구를 쓰지 않는
+스크립트, (2) PATH 이름(상대 경로)으로 가리킨 스크립트, (3) 바이너리 entrypoint는 판정하지 못한다(거짓 음성). 지금 봉인 entrypoint는 Map
+`dagster-entrypoint.sh` 하나이고 그 문구를 쓴다 — 새 프로젝트가 argv를 봉인하면 같은 문구를 쓰거나 이 판정을 고친다. 점검은 `docker image inspect`와
 `docker run --rm --network none --user 0 --pull never --entrypoint …` 일회성 컨테이너이고, 이미지 ID·능력 단위로 프로세스 안에 캐시한다.
 Manager 밖 렌더(odroid 호스트 compose 등)를 손으로 바꿀 때는 같은 판정을 CLI로 본다:
 `docker compose config --format json | python3 scripts/h1-image-capability-preflight.py [서비스...]`(0 통과, 1 모자람, 2 모르는 서비스).
