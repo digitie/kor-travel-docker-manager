@@ -238,7 +238,9 @@ if external is not None:
             sys.exit("the Manager shared code-servers do not share one probe and heartbeat (%d, %d, %d unwrapped)" % (len(tests), len(ttls), len(unwrapped)))
         test = [str(w) for w in ((tcode.get("healthcheck") or {}).get("test") or [])]
         if not heartbeat_wrapped([str(w) for w in words(tcode)], port) or json.dumps(test) != next(iter(tests)) \
-                or test != ["CMD", "find", hb_file, "-mmin", "+2", "-exec", "false", "{}", "+"]:
+                or test != ["CMD", "find", hb_file, "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+"]:
             sys.exit("the %s code-server healthcheck is not the shared probe (Common heartbeat wrapper + find, port %s)" % (target, port))
         if str((tcode.get("environment") or {}).get("DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS")) != next(iter(ttls)):
             sys.exit("the %s code-server DAGSTER_GRPC_PROXY_HEARTBEAT_TTL_SECONDS differs from the shared code-servers (%s)" % (target, next(iter(ttls))))

@@ -39,7 +39,9 @@ def test_shared_only_family_has_no_legacy_scheduler():
     ]
     assert command[command.index("-p") + 1] == "12603"
     assert code["healthcheck"]["test"] == [
-        "CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+",
+        "CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+",
     ]
 
 

@@ -56,7 +56,9 @@ x-dagster-shared-storage-guard: &dagster-shared-storage-guard |
 # 않는다. Common `kortravelcommon.heartbeat` 래퍼가 **같은 프로세스에서** `dagster code-server start`(proxy)를 실행하고
 # (`python -m kortravelcommon.heartbeat run --file /tmp/kt-heartbeat <probe> -- dagster code-server start ...`), 래퍼
 # 스레드가 30초마다(첫 성공 전 5초) 판정해 성공할 때만 `/tmp/kt-heartbeat`를 원자 갱신한다. Docker healthcheck은
-# `find /tmp/kt-heartbeat -mmin +2 -exec false {} +`(GNU find 한 번 — 2분보다 낡았거나 없으면 1)뿐이다.
+# 파일이 신선하면 GNU find 한 번(인터프리터 없음)으로 0이고, 2분보다 낡았을 때만 Common `heartbeat check`(별도 프로세스)를
+# 띄워 1을 돌려준다. 그 check는 10분(첫 healthy 전 30분, run worker가 있으면 2시간 천장) 넘게 낡았으면 writer를 SIGKILL해
+# init이 끝나고 `restart`가 다시 띄우게 한다 — GIL을 쥔 채 정지한 프로세스는 스스로 PID 1을 끝내지 못한다(적대 리뷰 P1).
 #
 # - Map·PinVi·Concierge: `--probe kortravelcommon.dagster_heartbeat:code_server_probe` — 옛 inline probe
 #   (`x-dagster-code-server-probe`)와 같은 판정을 프로세스 안에서 한다: proxy `Check` → 자식에 전달되는
@@ -1433,7 +1435,7 @@ services:
     volumes:
     - ${KTDM_DAGSTER_INSTANCE_CONFIG:-./config/dagster-shared/dagster.yaml}:/opt/dagster/dagster_home/dagster.yaml:ro
     healthcheck:
-      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -1984,7 +1986,7 @@ services:
     healthcheck:
       # H1: 판정(자식에 묶은 probe·PID 1 종료·orphan run 정리)은 command의 heartbeat 래퍼가 프로세스 안에서 한다 —
       # 파일 머리 "공용 plane code-server의 healthcheck" 주석. 여기서는 heartbeat 파일 신선도만 본다(find 한 번).
-      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -2513,7 +2515,7 @@ services:
     healthcheck:
       # H1: 판정(자식에 묶은 probe·PID 1 종료·orphan run 정리)은 command의 heartbeat 래퍼가 프로세스 안에서 한다 —
       # 파일 머리 "공용 plane code-server의 healthcheck" 주석. 여기서는 heartbeat 파일 신선도만 본다(find 한 번).
-      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -2878,7 +2880,7 @@ services:
     healthcheck:
       # 읽기 전용 live 확인만 수행한다. PID 종료·DB reaper는 healthcheck 책임이 아니다. H1: 판정(`DagsterApi` SERVING)은
       # command의 heartbeat 래퍼(`--grpc-port`)가 프로세스 안에서 하고 여기서는 파일 신선도만 본다(Common 0.1.0.dev6+ 이미지).
-      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 90s
       timeout: 10s
       retries: 5
@@ -3340,7 +3342,7 @@ services:
     healthcheck:
       # 읽기 전용 live 확인만 수행한다. PID 종료·DB reaper는 healthcheck 책임이 아니다. H1: 판정(`DagsterApi` SERVING)은
       # command의 heartbeat 래퍼(`--grpc-port`)가 프로세스 안에서 하고 여기서는 파일 신선도만 본다(Common 0.1.0.dev6+ 이미지).
-      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+      test: ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120", "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers", "--escalate-ceiling", "7200", "--file", "{}", "+"]
       interval: 90s
       timeout: 10s
       retries: 5

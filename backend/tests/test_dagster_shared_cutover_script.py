@@ -168,7 +168,9 @@ def _shared_code_servers() -> list[dict[str, Any]]:
 
 
 #: H1: 공용 plane code-server는 Common heartbeat 래퍼가 같은 프로세스에서 실행하고 healthcheck은 파일 신선도만 본다.
-_HEARTBEAT_TEST = ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+_HEARTBEAT_TEST = ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+"]
 _HEARTBEAT_RUN = ["python", "-m", "kortravelcommon.heartbeat", "run", "--file", "/tmp/kt-heartbeat"]
 _HEARTBEAT_PROXY = [*_HEARTBEAT_RUN, "--probe", "kortravelcommon.dagster_heartbeat:code_server_probe", "--"]
 
@@ -460,7 +462,9 @@ def test_common_live_probe_matches_code_server_port_and_keeps_timing(target: str
 
 @pytest.mark.parametrize("replacement", [
     ["CMD", "python", "-I", "-m", "kortravelcommon.grpc_health", "12503", "--check", "live"],
-    ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+5", "-exec", "false", "{}", "+"],
+    ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+5", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+"],
     ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "-2"],
     ["CMD-SHELL", "find /tmp/kt-heartbeat -mmin +2 -exec false {} +"],
 ])

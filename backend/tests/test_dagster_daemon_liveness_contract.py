@@ -250,7 +250,9 @@ _GRPC_HEALTH_FRAGMENTS = ("grpc_health", "DagsterApi", "SERVING")
 #: H1 heartbeat 래퍼와 그 파일의 신선도 점검(GNU find 한 번 — 2분보다 낡았거나 없으면 1).
 _HEARTBEAT_RUN = ["python", "-m", "kortravelcommon.heartbeat", "run", "--file", "/tmp/kt-heartbeat"]
 _DAGSTER_HEARTBEAT_PROBE = ["--probe", "kortravelcommon.dagster_heartbeat:code_server_probe"]
-_HEARTBEAT_TEST = ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "false", "{}", "+"]
+_HEARTBEAT_TEST = ["CMD", "find", "/tmp/kt-heartbeat", "-mmin", "+2", "-exec", "python", "-I", "-m", "kortravelcommon.heartbeat", "check", "--max-age", "120",
+    "--escalate-after", "600", "--escalate-never-healthy-after", "1800", "--hold-while-run-workers",
+    "--escalate-ceiling", "7200", "--file", "{}", "+"]
 
 
 #: 장기 실행 code-server의 두 모양. `code-server start`의 proxy도 `DagsterApi` health를 답하지만 그 답은
