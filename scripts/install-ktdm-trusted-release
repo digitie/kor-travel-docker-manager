@@ -197,7 +197,7 @@ PY
 if [[ "$(cat "${REL}/.ktdm-source-revision" 2>/dev/null)" != "${SHA}" ]]; then
   [[ "${PREV}" != "${NAME}" ]] || die "the active release has no revision marker: ${REL}"
   # 이 commit의 constraints가 고정한 pip wheel이 wheelhouse에 없으면 venv bootstrap이 중간에 죽는다 — 무엇을 지우기 전에 말한다.
-  PIP_PIN="$(git_src show "${SHA}:backend/constraints.txt" | sed -n -E 's/^pip==([0-9][0-9A-Za-z.]*)[[:space:]]*$//p')"
+  PIP_PIN="$(git_src show "${SHA}:backend/constraints.txt" | sed -n -E 's/^pip==([0-9][0-9A-Za-z.]*)[[:space:]]*$/\1/p')"
   [[ -n "${PIP_PIN}" ]] || die "backend/constraints.txt at ${SHA} does not pin pip"
   compgen -G "${WHEELHOUSE}/pip-${PIP_PIN}-*.whl" > /dev/null     || die "offline wheelhouse has no pip ${PIP_PIN} wheel (pinned by backend/constraints.txt): ${WHEELHOUSE} — pass the release's wheelhouse with --wheelhouse"
   rm -rf -- "${REL}"
