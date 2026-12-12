@@ -2562,6 +2562,7 @@ services:
     # 이미지는 compose healthcheck이 없으면 자기 HEALTHCHECK(3000)으로 unhealthy가 된다. 그래서 이 점검은 curl이 있으면
     # curl(strict 2xx·redirect 비추종·1MiB·4초)을, 없으면 예전 Node fetch(같은 판정·4초)를 쓴다 — 이 compose를 먼저
     # 적용해도, 이미지를 먼저 바꿔도 healthy다. 비용은 점검마다 sh(dash) 하나 + curl(새 이미지)이다.
+    # (1MiB 상한은 curl ≥ 8.4이거나 응답에 Content-Length가 있을 때만 걸린다 — bookworm curl 7.88은 chunked 본문에 적용하지 않는다.)
     # 후속(`docs/tasks.md` T-H1-PINVI-WEB-EXEC): n150 pinvi-web이 curl 이미지로 바뀐 뒤 아래를 curl exec 형식으로 줄인다.
     healthcheck:
       test:

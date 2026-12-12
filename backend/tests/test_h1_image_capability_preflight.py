@@ -119,8 +119,9 @@ class FakeDocker:
         image_id = rest[rest.index("--entrypoint") + 2]
         image = next(name for name in self.images if "sha256:" + name.replace(":", "-") == image_id)
         caps = self.images[image]["caps"]
-        if entrypoint == "grep":
-            ok = rest[-1] in caps
+        if entrypoint == "sh" and h1.HEARTBEAT_MODULE in rest:
+            script = rest[-1]  # 봉인 스크립트(sealed:<path>)는 모듈 이름이 있어야 통과
+            ok = script in caps or f"sealed:{script}" not in caps
         elif entrypoint.endswith("python") or "python" in entrypoint:
             code = rest[-1]
             ok = "heartbeat" in caps and ("pid1_started" not in code or "dev7" in caps)
@@ -156,9 +157,13 @@ def test_heartbeat_needs_module_dev7_for_escalation_and_a_willing_entrypoint() -
         "old:1": {"caps": set()},
         "dev6:1": {"caps": {"heartbeat"}},
         "dev7:1": {"caps": {"heartbeat", "dev7"}},
-        "map-old:1": {"caps": {"heartbeat", "dev7"}, "entrypoint": ["/usr/local/bin/dagster-entrypoint.sh"]},
-        "map-new:1": {"caps": {"heartbeat", "dev7", "/usr/local/bin/dagster-entrypoint.sh"},
+        "map-old:1": {"caps": {"heartbeat", "dev7", "sealed:/usr/local/bin/dagster-entrypoint.sh"},
                       "entrypoint": ["/usr/local/bin/dagster-entrypoint.sh"]},
+        "map-new:1": {"caps": {"heartbeat", "dev7", "/usr/local/bin/dagster-entrypoint.sh",
+                               "sealed:/usr/local/bin/dagster-entrypoint.sh"},
+                      "entrypoint": ["/usr/local/bin/dagster-entrypoint.sh"]},
+        # Geo dagster 이미지: 저장소 URL 검사 뒤 `exec "$@"` — 봉인이 없으니 통과해야 한다.
+        "geo:1": {"caps": {"heartbeat", "dev7"}, "entrypoint": ["/usr/local/bin/ktg-dagster-entrypoint"]},
         "tini:1": {"caps": {"heartbeat", "dev7"}, "entrypoint": ["/usr/bin/tini", "--"]},
     }
     code_server = {"command": _WRAPPER, "healthcheck": {"test": _ESCALATING}}
@@ -167,6 +172,7 @@ def test_heartbeat_needs_module_dev7_for_escalation_and_a_willing_entrypoint() -
     assert len(dev6) == 1 and "0.1.0.dev7" in dev6[0]
     assert _missing(images, {"cs": {**code_server, "image": "dev7:1"}}) == []
     assert _missing(images, {"cs": {**code_server, "image": "tini:1"}}) == []
+    assert _missing(images, {"cs": {**code_server, "image": "geo:1"}}) == []
     map_command = {**code_server, "command": ["/usr/local/bin/python", *_WRAPPER[1:]]}
     old = _missing(images, {"map": {**map_command, "image": "map-old:1"}})
     assert len(old) == 1 and "dagster-entrypoint.sh" in old[0]

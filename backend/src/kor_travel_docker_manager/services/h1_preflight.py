@@ -39,6 +39,8 @@ HEARTBEAT_ENTRYPOINT = "heartbeat-entrypoint"
 #: entrypoint 안에서 argv를 그대로 넘기는 것으로 보는 실행 파일(init·셸 자체). 그 밖의 절대 경로 스크립트는
 #: heartbeat 래퍼 모양을 알아야 한다 — Map `dagster-entrypoint.sh`처럼 production argv를 봉인한 스크립트는
 #: 모르는 모양을 거부한다.
+#: entrypoint 스크립트가 heartbeat 래퍼를 알거나(모듈 이름이 있다) argv를 봉인하지 않으면(봉인 거부 문구가 없다) 0.
+_SEALED_ENTRYPOINT_PROBE = 'grep -q -F "$1" "$2" || ! grep -q -i -E "sealed|launch contract" "$2"'
 _PASS_THROUGH_ENTRYPOINTS = frozenset({"tini", "docker-init", "dumb-init", "env", "sh", "bash", "dash"})
 
 _DOCKER_OPTIONS_WITH_VALUE = frozenset({"-H", "--host", "-c", "--context", "--config", "-l", "--log-level"})
@@ -312,7 +314,12 @@ class Preflight:
             scripts = [word for word in effective
                        if word.startswith("/") and _base(word) not in _PASS_THROUGH_ENTRYPOINTS]
             for script in scripts:
-                if not self._probe(image_id, ["--entrypoint", "grep", "-q", "-F", HEARTBEAT_MODULE, script]):
+                # argv를 **봉인하는** entrypoint(지금은 Map `dagster-entrypoint.sh` — 거부 문구에 "sealed launch
+                # contract")만 heartbeat 래퍼 모양을 알아야 한다. Geo `ktg-dagster-entrypoint`·Transport
+                # `/entrypoint.sh`처럼 끝에서 `exec "$@"`로 그대로 넘기는 스크립트는 통과다(H1 리뷰 후속 — 그런
+                # 스크립트를 막으면 #687의 Geo code server 배포가 거짓 양성으로 멈춘다).
+                if not self._probe(image_id, ["--entrypoint", "sh", "-c", _SEALED_ENTRYPOINT_PROBE, "sh",
+                                              HEARTBEAT_MODULE, script]):
                     return False, (f"entrypoint {script}가 heartbeat 래퍼 명령을 모른다(봉인된 argv가 거부할 수 있다 — "
                                    "그 프로젝트의 H1 heartbeat 이미지를 먼저 배포한다)")
             return True, ""
