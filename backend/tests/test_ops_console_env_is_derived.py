@@ -133,7 +133,10 @@ def test_db_names_and_roles_match_the_app_db_init() -> None:
         return match.group(1) if match else value
 
     assert by_app["geo"].database == default("kor-travel-shared-db-init-geo", "KOR_TRAVEL_GEO_SHARED_DB")
-    assert by_app["geo"].runtime_roles == (default("kor-travel-shared-db-init-geo", "KOR_TRAVEL_GEO_SHARED_APP_USER"),)
+    # geo·concierge: [오늘 DSN 사용자 = db-init 소유 역할, ADR-74 runtime LOGIN 역할]. runtime 역할 이름과 one-shot의 대조는
+    # `test_runtime_db_roles.py`가 한다.
+    assert by_app["geo"].runtime_roles == (
+        default("kor-travel-shared-db-init-geo", "KOR_TRAVEL_GEO_SHARED_APP_USER"), "kor_travel_geo_runtime")
     assert by_app["pinvi"].database == default("kor-travel-shared-db-init-pinvi", "PINVI_POSTGRES_DB")
     # PinVi의 runtime 역할은 운영 root `.env`의 `PINVI_APP_DB_USER`다. compose db-init·`.env.example` 기본값(`pinvi_app`)은
     # 개발 placeholder라 그것에 결박하면 운영 instance에 없는 역할이 registry에 들어간다(bc569771 배포 뒤
@@ -151,7 +154,8 @@ def test_db_names_and_roles_match_the_app_db_init() -> None:
     assert by_app["concierge"].database == default("kor-travel-shared-db-init-concierge",
                                                    "KOR_TRAVEL_CONCIERGE_SHARED_DB")
     assert by_app["concierge"].runtime_roles == (
-        default("kor-travel-shared-db-init-concierge", "KOR_TRAVEL_CONCIERGE_SHARED_APP_USER"),)
+        default("kor-travel-shared-db-init-concierge", "KOR_TRAVEL_CONCIERGE_SHARED_APP_USER"),
+        "kor_travel_concierge_runtime")
     assert by_app["map"].database == example["KOR_TRAVEL_MAP_POSTGRES_DB"]
     dsn_user = re.match(r"postgresql\+asyncpg://([^:]+):", example["KOR_TRAVEL_MAP_PG_DSN"]).group(1)
     assert by_app["map"].runtime_roles == (dsn_user,)

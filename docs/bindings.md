@@ -202,6 +202,17 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
 - **결박**: `test_the_gateway_allow_list_is_the_registry_derivation`(앱 호스트를 옮기면 기대값이 바뀐다), `test_the_gateway_port_is_one_fact`,
   `test_the_gateway_config_digest_follows_the_file`, `test_the_gateway_forwards_only_the_two_query_paths`
 
+### B-13. 앱 runtime LOGIN 역할 이름(2026-12-12 ADR-74)
+
+- **사실**: geo·concierge의 runtime 역할 이름(`kor_travel_<app>_runtime`)과 그 앱 DB·소유 역할
+- **정본**: compose one-shot `kor-travel-shared-db-init-<app>-runtime`의 literal `RUNTIME_ROLE`(역할을 실제로 만드는 곳). DB·소유 역할은 앱 db-init
+- **사본**: registry `ops_console.runtime_roles`(둘째 항목 — `ops-monitor provision`의 EXECUTE 대상), one-shot의 `APP_DB`·`OWNER_ROLE`(db-init과 같은
+  재정의 변수), `.env.example`의 비밀번호 키, 앱 저장소 migration의 GRANT 대상(교차 저장소 — 결박 불가, `docs/runtime-db-roles.md` §6이 이름을 적는다)
+- **사본이 필요한 이유**: registry는 compose를, compose는 registry를 읽지 못한다. 앱 migration은 다른 저장소다
+- **결박**: `backend/tests/test_runtime_db_roles.py` — `test_one_shot_names_match_the_registry_and_the_app_db_init`(이름·DB·소유 역할·secret env),
+  `test_only_the_one_shots_receive_the_runtime_password_secrets`, `test_env_example_declares_the_passwords_empty`. 앱 migration 쪽은 결박 없음(이름이
+  틀리면 앱 migration이 "role does not exist"로 멈춘다 — 조용히 갈라지지 않는다)
+
 ---
 
 ## 결박할 수 없어 남겨 둔 것
