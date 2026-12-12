@@ -1,3 +1,12 @@
+## 2026-12-12 — 앱 runtime DB 역할 분리(ADR-74)
+
+- [x] 저장소 구현: geo·concierge runtime LOGIN one-shot, registry `ops_console.runtime_roles` 둘째 항목, PG18 실컨테이너 시험
+  ([runtime-db-roles.md](runtime-db-roles.md)).
+- [ ] 적용: n150 concierge(Claude) §7.1 · odroid geo(Codex) §7.2 — `.env` 비밀번호 → one-shot → `ops-monitor provision`·`verify`.
+- [ ] 앱 전환(geo·concierge 에이전트) §6 — migration 권한 → runtime smoke → DSN 전환. 전환 7일 뒤 registry에서 소유 역할 제거(Manager PR).
+- [ ] 후속: weather·transport·pinvi는 원장 채택 때 one-shot 추가 · n150 `pinvi` DB PUBLIC CONNECT 미회수 확인 · `ops-monitor verify`에 소유자 구성원
+  드리프트 검사 · concierge migration one-shot · 기존 db-init `ALTER ROLE … PASSWORD` 통계·로그 끄기(그 문서 §9).
+
 ## 2026-12-12 — 공용 PostgreSQL 접속 예산(운영 콘솔 연결 추가 전)
 
 - [x] 두 호스트 공용 instance 읽기 전용 실측·앱별 pool 인벤토리·예산표 — [pg-connection-budget.md](pg-connection-budget.md). `max_connections` 100,

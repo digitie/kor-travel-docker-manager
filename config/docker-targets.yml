@@ -618,12 +618,15 @@ targets:
     # `admin_origin_env`(관리자 화면의 공개 origin을 가진 root `.env` 키 — WS `Origin` 허용 목록, R6), `database`·`runtime_roles`
     # (`ktdctl ops-monitor provision`이 `ops_monitor` 함수를 만들고 EXECUTE를 주는 앱 DB와 runtime 역할). compose env는 이
     # 블록의 커밋된 파생물이다(`services/ops_console.py`, `test_ops_console_env_is_derived.py`).
+    # `runtime_roles`의 첫 항목은 오늘 앱 DSN 사용자(= DB 소유 역할), 둘째는 ADR-74 runtime LOGIN 역할
+    # (`kor-travel-shared-db-init-geo-runtime`이 만든다 — 그 one-shot 전에는 이 DB의 `ops-monitor provision`이
+    # "runtime role(s) … do not exist"로 멈춘다). 앱이 DSN을 runtime 역할로 옮긴 뒤 첫 항목을 뺀다(docs/runtime-db-roles.md §6).
     ops_console:
       app: geo
       api_service: kor-travel-geo-api
       admin_origin_env: KTDM_PROD_URL_GEO
       database: kor_travel_geo
-      runtime_roles: [kor_travel_geo_app]
+      runtime_roles: [kor_travel_geo_app, kor_travel_geo_runtime]
       # 실시간 채널 ticket(common ADR-022 결정 2): 관리자 세션을 가진 쪽이 발급하고 WS `{ops}/live`를 여는 API가 검증한다. 둘이
       # root `.env` `KT_OPS_LIVE_TICKET_SECRET_<APP>`를 `KT_OPS_LIVE_TICKET_SECRET`으로 받는다(`services/ops_console.py`). geo는
       # 세션이 geo-ui BFF에 있다(`KTG_UI_SESSION_SECRET`) — 채택 PR이 발급 위치를 바꾸면 이 줄을 같은 커밋에서 고친다.
@@ -685,14 +688,15 @@ targets:
       - kor-travel-concierge-ui
     init_steps: []
     # 공용 운영 콘솔(필드 설명은 geo target). concierge는 2026-12-12 소유자 결정으로 P1 채택 앱(common ops-console §13.2).
-    # DB 역할이 하나(소유자 = runtime)라 runtime 역할도 그 하나다 — `ops-monitor provision`은 EXECUTE만 준다.
+    # 오늘은 DB 역할이 하나(소유자 = 앱 DSN 사용자)이고, ADR-74 runtime 역할이 둘째로 붙는다 — `ops-monitor provision`은 둘 다에 EXECUTE만 준다.
     # 관리자 화면 origin은 UI 공개 링크(`KTDM_PROD_URL_CONCIERGE`)다.
     ops_console:
       app: concierge
       api_service: kor-travel-concierge-api
       admin_origin_env: KTDM_PROD_URL_CONCIERGE
       database: kor_travel_concierge
-      runtime_roles: [kor_travel_concierge_app]
+      # 두 역할의 뜻은 geo target의 주석(ADR-74).
+      runtime_roles: [kor_travel_concierge_app, kor_travel_concierge_runtime]
       # ticket 필드 설명은 geo target에 있다. 세션이 UI BFF에 있어 UI가 발급한다(concierge `backend/ktc/api/ops.py`).
       ticket_issuers: [kor-travel-concierge-ui]
       ticket_verifiers: [kor-travel-concierge-api]
@@ -1319,8 +1323,12 @@ compose_binds:
 # `services/host_edges.py`)는 소유자(`compose_service.compose_service_owners` — target `services`·`init_steps`·pinned
 # 재구축 one-shot·Dagster family) 없는 서비스를 거부한다 — 이 목록만 예외다. compose에서 사라진 이름이 남아 있어도 거부한다.
 #   kor-travel-shared-db-init-transport: 운영자가 설치 루트에서 1회 run한다(prod-deployment §9.2 4a′) — target 밖
+#   kor-travel-shared-db-init-{geo,concierge}-runtime: 앱 runtime LOGIN 역할 one-shot(ADR-74, profile `runtime-role`) — 운영자가
+#     앱 DB가 있는 호스트의 설치 루트에서 run한다(`docs/runtime-db-roles.md`). target에 넣으면 `ensure`가 비밀번호 없는 호스트에서 멈춘다
 unowned_services:
   - kor-travel-shared-db-init-transport
+  - kor-travel-shared-db-init-geo-runtime
+  - kor-travel-shared-db-init-concierge-runtime
 
 # 현재 release 소유 image의 배포 좌표. target의 lifecycle/depends_on/legacy 범위와 별개다.
 # D-568: services/runtime_services에는 공용 DB·구 monitoring이 있으므로 복사하지 않는다.

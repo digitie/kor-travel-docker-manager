@@ -2,6 +2,18 @@
 
 - 운영 호스트에서 Manager backend를 빌드하지 않는 설치 경로를 추가했다. 오프라인 의존성 wheelhouse와 함께 WSL에서 만든 backend wheel을 받으며, root 소유 경로·SHA-256·release archive 대비 설치 소스를 검사한다. 기존 설치 경로도 검증했다.
 
+## 2026-12-12 — 앱 runtime DB 역할 분리: geo·concierge runtime LOGIN one-shot(ADR-74)
+
+- 읽기 전용 실측(두 호스트 공용 PG — 역할·소유자·컨테이너 DSN 사용자 이름만): geo·concierge·weather·transport는 앱 프로세스가 DB 소유 역할 그대로,
+  pinvi는 `pinvi_application_runtime`이 DB·스키마·표 전부 소유, Map은 소유 역할이 따로지만 `ktm_feature_service`가 `SET ROLE`(SET true·INHERIT false)로
+  소유자가 된다. common §5.7 "원장 우회는 권한으로 막는다"가 어느 앱에서도 집행되지 않는다(concierge 원장 함수 ACL은 자기 자신뿐).
+- 결정(ADR-74, 정본 [runtime-db-roles.md](runtime-db-roles.md)): `kor_travel_<app>_runtime` LOGIN 하나 — 구성원 0·소유 0·앱 DB CONNECT(+geo
+  `x_extension` USAGE)만. one-shot `kor-travel-shared-db-init-{geo,concierge}-runtime`(본문 `x-runtime-role-command`, profile `runtime-role`, target 밖 —
+  `ensure`가 돌리지 않는다), 비밀번호는 root `.env` `KOR_TRAVEL_<APP>_SHARED_RUNTIME_PASSWORD`를 stdin으로 파이프 → psql `\set`(명령줄·compose secret 미노출 — 최상위 secret은 Manager compose 변경 검사가 모든 호스트에 키를 요구하게 만든다, 리뷰 #700). `ALTER ROLE … PASSWORD` transaction에서 pg_stat_statements·로그를 끈다. 앱 객체 권한은
+  앱 migration. registry `ops_console.runtime_roles`에 둘째로 추가. ADR-50 긴장은 ADR 근거 절(유일한 집행 수단·프로세스당 주체 하나·최소형).
+- 시험: `test_runtime_db_roles.py` 정적 + PG18 실컨테이너 7(비밀번호가 통계·로그에 없음, 다른 DB CONNECT 경고 포함), pinned 지문에 새 서비스 둘(의도한 변경)(TCP scram — 이미지 기본 hba의 127.0.0.1 trust로는 비밀번호 회전 시험이 거짓 초록이었다).
+- 곁가지: n150 `pinvi` DB `datacl` NULL(PUBLIC CONNECT 미회수) — ADR-74 후속에 적었다.
+
 ## 2026-12-12 — 운영 콘솔 실시간 채널 ticket 서명 비밀(ADR-73 보강)
 
 - common ADR-022의 `kt1.` ticket은 발급자(관리자 세션 쪽 BFF/API)와 검증자(WS API)가 같은 32바이트+ 비밀을 가져야 하는데 Manager가 주입하지
