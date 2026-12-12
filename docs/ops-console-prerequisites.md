@@ -72,9 +72,13 @@ node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpo
 | 스키마 `ops_monitor_ext` | instance admin(superuser) | `kt_ops_monitor` USAGE만 — `pg_stat_statements`가 없던 DB에서 여기에 만든다 |
 | 함수(아래) | `kt_ops_monitor` | `SECURITY DEFINER`, `SET search_path = pg_catalog, pg_temp`, 객체 스키마 한정, PUBLIC EXECUTE 없음, 앱 runtime 역할 EXECUTE만 |
 
-앱별 DB·runtime 역할은 registry `ops_console`이 정본이다: map `kor_travel_map`/`ktm_feature_service`, pinvi `pinvi`/`pinvi_app`, geo
+앱별 DB·runtime 역할은 registry `ops_console`이 정본이다: map `kor_travel_map`/`ktm_feature_service`, pinvi `pinvi`/`pinvi_application_runtime`, geo
 `kor_travel_geo`/`kor_travel_geo_app`, weather `kor_travel_weather`/`kor_travel_weather_app`, transport `kor_travel_transport`/`kor_travel_transport_app`
-(앱 db-init·Map `.env.example`과 시험으로 결박). 앱 migration 역할·DB 소유 역할은 EXECUTE를 받지 않는다.
+(앱 db-init·Map `.env.example`과 시험으로 결박 — 이 줄도 registry와 시험으로 결박). runtime 역할은 **운영 앱 API가 실제로 붙는 DSN 사용자**다
+(2026-12-12 n150 map·pinvi, odroid geo·weather·transport API 컨테이너 env에서 실측해 일치 확인). PinVi만 예외적으로 compose
+db-init·`.env.example`의 기본값(`pinvi_app`)이 개발 placeholder이고 운영값은 root `.env`의 `PINVI_APP_DB_USER`
+(`pinvi_application_runtime`)라, PinVi 줄은 db-init 기본값이 아니라 이 운영값에 결박한다 — 둘이 어긋나면 `ops-monitor provision`이
+`runtime role(s) … do not exist on this instance`로 멈춘다. 앱 migration 역할·DB 소유 역할은 EXECUTE를 받지 않는다.
 
 ### 3.2 함수 계약(v1 — 앱은 `ops_monitor.contract_version()`으로 확인)
 

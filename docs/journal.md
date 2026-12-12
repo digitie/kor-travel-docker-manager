@@ -1,3 +1,15 @@
+## 2026-12-12 — ops_console PinVi runtime 역할 정정·installer wheelhouse 필수화
+
+- bc569771(#691) 배포 뒤 `ktdctl ops-monitor provision`이 pinvi에서 `runtime role(s) pinvi_app do not exist on this instance`로 멈췄다.
+  registry `ops_console.runtime_roles`를 compose db-init 기본값(`pinvi_app`, 개발 placeholder)에 결박한 탓이다. 운영 API 컨테이너의
+  DSN 사용자를 읽기 전용으로 실측했다(사용자 이름만): n150 map `ktm_feature_service`·pinvi `pinvi_application_runtime`, odroid geo
+  `kor_travel_geo_app`·weather `kor_travel_weather_app`·transport `kor_travel_transport_app`. 틀린 것은 pinvi 하나 — registry·
+  `docs/ops-console-prerequisites.md` §3.1을 고치고, 시험은 PinVi 줄을 운영값에 결박(개발 기본값과 다름도 고정)하고 §3.1 줄 전체를 registry와 대조한다.
+- installer 기본 wheelhouse(`/var/lib/kor-travel-docker-manager/wheelhouse`, n150 2026-07-31 사본, odroid 없음)는 constraints의 `pip==26.3`이
+  없어 기본값 설치가 venv bootstrap에서 멈춘다. 기본값을 없애 `--wheelhouse`(또는 `KTDM_TRUSTED_RELEASE_WHEELHOUSE`)를 필수로 하고, 새 release를
+  만들기 전에 그 commit의 pip 고정 wheel이 있는지 본다. 호스트 래퍼 `~/install-mgr.sh`(n150)의 `WH` 기본값도 pip 없는 옛 사본이다 —
+  호스트 작업(래퍼 기본값을 release별 `manager627-offline-…/wheelhouse`로)으로 남긴다.
+
 ## 2026-12-12 — H1 사전 점검 재리뷰 반영(#685)
 
 - P1-1: Concierge 활성화(`concierge_activation._activate_canonical_concierge_locked`)의 재생성이 사전 점검을 거치지 않았다 — 해석한 같은 문서로

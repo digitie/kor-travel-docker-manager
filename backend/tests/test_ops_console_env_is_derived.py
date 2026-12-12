@@ -134,7 +134,12 @@ def test_db_names_and_roles_match_the_app_db_init() -> None:
     assert by_app["geo"].database == default("kor-travel-shared-db-init-geo", "KOR_TRAVEL_GEO_SHARED_DB")
     assert by_app["geo"].runtime_roles == (default("kor-travel-shared-db-init-geo", "KOR_TRAVEL_GEO_SHARED_APP_USER"),)
     assert by_app["pinvi"].database == default("kor-travel-shared-db-init-pinvi", "PINVI_POSTGRES_DB")
-    assert by_app["pinvi"].runtime_roles == (default("kor-travel-shared-db-init-pinvi", "PINVI_APP_DB_USER"),)
+    # PinVi의 runtime 역할은 운영 root `.env`의 `PINVI_APP_DB_USER`다. compose db-init·`.env.example` 기본값(`pinvi_app`)은
+    # 개발 placeholder라 그것에 결박하면 운영 instance에 없는 역할이 registry에 들어간다(bc569771 배포 뒤
+    # `ops-monitor provision`이 "runtime role(s) pinvi_app do not exist"로 멈췄다). 운영값은 pinvi-api DSN 사용자 실측
+    # (2026-12-12)이고, 개발 기본값과 같지 않다는 사실 자체를 고정한다.
+    assert by_app["pinvi"].runtime_roles == ("pinvi_application_runtime",)
+    assert default("kor-travel-shared-db-init-pinvi", "PINVI_APP_DB_USER") == example["PINVI_APP_DB_USER"] == "pinvi_app"
     assert by_app["weather"].database == default("kor-travel-shared-db-init-weather", "KOR_TRAVEL_WEATHER_SHARED_APP_DB")
     assert by_app["weather"].runtime_roles == (
         default("kor-travel-shared-db-init-weather", "KOR_TRAVEL_WEATHER_SHARED_APP_USER"),)
@@ -260,3 +265,15 @@ def test_the_gateway_container_is_hardened() -> None:
         "http://127.0.0.1:${PROMETHEUS_PORT}/api/v1/query",
         "http://127.0.0.1:${PROMETHEUS_PORT}/api/v1/query_range",
     ]
+
+
+def test_the_prerequisites_doc_names_the_registry_roles() -> None:
+    """`docs/ops-console-prerequisites.md` §3.1의 앱별 DB·역할 줄이 registry와 같다(사람이 읽는 표가 drift하지 않게)."""
+
+    text = (_ROOT / "docs/ops-console-prerequisites.md").read_text(encoding="utf-8")
+    line = re.search(r"앱별 DB·runtime 역할은 registry `ops_console`이 정본이다:(.*?)\(앱 db-init", text, re.S)
+    assert line is not None
+    pairs = re.findall(r"(\w+)\s+`(\w+)`/`(\w+)`", line.group(1))
+    by_app = {item.app: item for item in ops_console.apps(_registry())}
+    assert {app: (db, role) for app, db, role in pairs} == {
+        app: (item.database, item.runtime_roles[0]) for app, item in by_app.items()}
