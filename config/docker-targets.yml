@@ -818,12 +818,14 @@ targets:
       - pinvi-dagster-daemon
     init_steps: []
     # 공용 운영 콘솔(필드 설명은 geo target). PinVi 관리자 화면은 pinvi-web 안에 있다.
+    # runtime 역할은 운영 root `.env`의 `PINVI_APP_DB_USER`(pinvi-api DSN 사용자)다 — compose·`.env.example`의
+    # `pinvi_app`은 개발 placeholder이고, n150 운영값은 `pinvi_application_runtime`이다(2026-12-12 실측).
     ops_console:
       app: pinvi
       api_service: pinvi-api
       admin_origin_env: KTDM_PROD_URL_PINVI
       database: pinvi
-      runtime_roles: [pinvi_app]
+      runtime_roles: [pinvi_application_runtime]
     # 필드 설명은 geo target에 있다.
     dagster:
       control_plane: shared

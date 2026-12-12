@@ -3,6 +3,17 @@
 - 소유자 결정으로 concierge가 common 운영 콘솔 P1에 들어왔다(common PR #121 §13.2, concierge T-221). registry `conc`에 `ops_console`(app `concierge`, API `kor-travel-concierge-api`, origin `KTDM_PROD_URL_CONCIERGE`, DB `kor_travel_concierge`, runtime `kor_travel_concierge_app` — 역할 하나), API compose env는 그 파생물(KT_OPS_* 다섯).
 - concierge는 세션이 Next BFF에 있어 ticket을 BFF가 발급한다 — UI도 `KT_OPS_LIVE_ALLOWED_ORIGINS`, ticket 비밀(root `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`, API와 같은 값), 브라우저 WS URL(`KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`)을 받는다. 비면 실시간 채널은 꺼진 채다.
 - 시험: `test_ops_console_env_is_derived`(앱 집합·DB/역할 = concierge db-init), `test_compose_references`(ticket 비밀은 API·UI만 — MCP·code server 미수신). 로컬 대상 357 통과(`test_validate_accepts_unset_empty_or_equal_overrides` 3건은 로컬 Dagster host 설정 파일이 없어 실패 — CI 판정).
+## 2026-12-12 — ops_console PinVi runtime 역할 정정·installer wheelhouse 필수화
+
+- bc569771(#691) 배포 뒤 `ktdctl ops-monitor provision`이 pinvi에서 `runtime role(s) pinvi_app do not exist on this instance`로 멈췄다.
+  registry `ops_console.runtime_roles`를 compose db-init 기본값(`pinvi_app`, 개발 placeholder)에 결박한 탓이다. 운영 API 컨테이너의
+  DSN 사용자를 읽기 전용으로 실측했다(사용자 이름만): n150 map `ktm_feature_service`·pinvi `pinvi_application_runtime`, odroid geo
+  `kor_travel_geo_app`·weather `kor_travel_weather_app`·transport `kor_travel_transport_app`. 틀린 것은 pinvi 하나 — registry·
+  `docs/ops-console-prerequisites.md` §3.1을 고치고, 시험은 PinVi 줄을 운영값에 결박(개발 기본값과 다름도 고정)하고 §3.1 줄 전체를 registry와 대조한다.
+- installer 기본 wheelhouse(`/var/lib/kor-travel-docker-manager/wheelhouse`, n150 2026-07-31 사본, odroid 없음)는 constraints의 `pip==26.3`이
+  없어 기본값 설치가 venv bootstrap에서 멈춘다. 기본값을 없애 `--wheelhouse`(또는 `KTDM_TRUSTED_RELEASE_WHEELHOUSE`)를 필수로 하고, 새 release를
+  만들기 전에 그 commit의 pip 고정 wheel이 있는지 본다. 호스트 래퍼 `~/install-mgr.sh`(n150)의 `WH` 기본값도 pip 없는 옛 사본이다 —
+  호스트 작업(래퍼 기본값을 release별 `manager627-offline-…/wheelhouse`로)으로 남긴다.
 
 ## 2026-12-12 — H1 사전 점검 재리뷰 반영(#685)
 
