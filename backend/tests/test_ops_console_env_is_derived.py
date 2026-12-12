@@ -282,3 +282,219 @@ def test_the_prerequisites_doc_names_the_registry_roles() -> None:
     by_app = {item.app: item for item in ops_console.apps(_registry())}
     assert {app: (db, role) for app, db, role in pairs} == {
         app: (item.database, item.runtime_roles[0]) for app, item in by_app.items()}
+
+
+# --- 실시간 채널 ticket 서명 비밀(common ADR-022 결정 2) -------------------------------------------------------------
+
+_GOOD = "A" * 40
+_GOOD2 = "B" * 48
+
+
+def _app(name: str, config: dict[str, Any] | None = None) -> ops_console.OpsConsoleApp:
+    return next(item for item in ops_console.apps(config or _registry()) if item.app == name)
+
+
+def test_every_ops_console_app_declares_ticket_issuers_and_verifiers() -> None:
+    by_app = {item.app: item for item in ops_console.apps(_registry())}
+    assert {app: (item.ticket_issuers, item.ticket_verifiers) for app, item in by_app.items()} == {
+        "map": (("kor-travel-map-ui",), ("kor-travel-map-api",)),
+        "pinvi": (("pinvi-api",), ("pinvi-api",)),
+        "geo": (("kor-travel-geo-ui",), ("kor-travel-geo-api",)),
+        "weather": (("kor-travel-weather-web",), ("kor-travel-weather-api",)),
+        "transport": (("frontend",), ("backend",)),
+        "concierge": (("kor-travel-concierge-ui",), ("kor-travel-concierge-api",)),
+    }
+    assert by_app["pinvi"].ticket_services == ("pinvi-api",)
+
+
+def test_every_ticket_service_carries_exactly_the_derived_ticket_env() -> None:
+    config, services = _registry(), _compose()["services"]
+    for item in ops_console.apps(config):
+        if item.api_service is None:  # 형제 저장소 compose(transport) — `ops-console env`가 렌더한다
+            continue
+        for service in item.ticket_services:
+            environment = services[service]["environment"]
+            assert {ops_console.ENV_TICKET_SECRET: environment.get(ops_console.ENV_TICKET_SECRET)} == (
+                ops_console.ticket_environment(item)), service
+
+
+def test_the_ticket_secret_reaches_only_the_declared_services() -> None:
+    config, services = _registry(), _compose()["services"]
+    declared = {s for item in ops_console.apps(config) if item.api_service for s in item.ticket_services}
+    holders = {
+        name for name, service in services.items()
+        if any(ops_console.ENV_TICKET_SECRET in str(value) for value in (service.get("environment") or {}).values())
+    }
+    assert holders == declared
+    # 같은 repo `.env`(env_file)를 읽는 concierge MCP·code server는 두 이름(정본·옛 concierge 이름)을 빈 값으로 가린다.
+    for name in ("kor-travel-concierge-mcp", "kor-travel-concierge-dagster-code-server"):
+        environment = services[name]["environment"]
+        assert environment["KT_OPS_LIVE_TICKET_SECRET"] == "" and environment["KTC_OPS_LIVE_TICKET_SECRET"] == "", name
+    # 이행 별칭: concierge API·UI는 옛 이름에도 같은 root 값(concierge가 정본 이름을 읽는 PR 뒤 지운다).
+    for name in ("kor-travel-concierge-api", "kor-travel-concierge-ui"):
+        assert services[name]["environment"]["KTC_OPS_LIVE_TICKET_SECRET"] == "${KT_OPS_LIVE_TICKET_SECRET_CONCIERGE:-}"
+    # 앱 하나의 키가 다른 앱 서비스로 새지 않는다(앱마다 하나).
+    for item in ops_console.apps(config):
+        source = ops_console.ticket_secret_source(item)
+        users = {name for name, service in services.items() if source in str(service.get("environment") or {})}
+        assert users == (set(item.ticket_services) if item.api_service else set()), source
+
+
+def test_the_env_example_names_one_empty_ticket_secret_per_app() -> None:
+    example = _env_example()
+    for item in ops_console.apps(_registry()):
+        assert example.get(ops_console.ticket_secret_source(item)) == "", item.app
+    assert ops_console.ticket_secret_source(_app("map")) == "KT_OPS_LIVE_TICKET_SECRET_MAP"
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (lambda b: b.pop("ticket_issuers"), "ticket_issuers"),
+        (lambda b: b.update(ticket_issuers=[]), "ticket_issuers"),
+        (lambda b: b.update(ticket_issuers=["kor-travel-map-ui-typo"]), "ticket_issuers"),
+        (lambda b: b.update(ticket_verifiers=["kor-travel-map-api", "kor-travel-map-api"]), "ticket_verifiers"),
+        (lambda b: b.update(ticket_verifiers=["kor-travel-map-ui"]), "must include api_service"),
+    ],
+)
+def test_a_malformed_ticket_declaration_is_rejected(mutate: Any, message: str) -> None:
+    config = _registry()
+    mutate(config["targets"]["map"]["ops_console"])
+    with pytest.raises(registry.TargetsConfigError, match=message):
+        registry._validate_targets_config(config, label="test")
+
+
+def _findings(values: dict[str, str], apps: tuple[str, ...] = ("map", "pinvi"),
+              neighbours: dict[str, list[str]] | None = None) -> tuple[list[str], list[str]]:
+    config = _registry()
+    items = [_app(name, config) for name in apps]
+    return ops_console.ticket_secret_findings(items, lambda name: values.get(name, ""), neighbours)
+
+
+def test_a_missing_ticket_secret_is_a_warning_not_an_error() -> None:
+    errors, warnings = _findings({"KT_OPS_LIVE_TICKET_SECRET_MAP": _GOOD})
+    assert errors == []
+    assert warnings == ["warning: root .env KT_OPS_LIVE_TICKET_SECRET_PINVI empty — those ops live channels stay off "
+                        "(polling fallback) (docs/ops-console-prerequisites.md §4.3)"]
+    assert "polling" in warnings[0]
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("short-secret", "is 12 bytes"),
+        ("<openssl rand -base64 48>" + "x" * 20, "placeholder"),
+        (f"{_GOOD}, tooshort", "key #2 is 8 bytes"),
+        ("가" * 10, "is 30 bytes"),  # 바이트로 센다(UTF-8 10글자 = 30바이트)
+    ],
+)
+def test_a_short_or_placeholder_ticket_secret_is_an_error(value: str, message: str) -> None:
+    errors, _ = _findings({"KT_OPS_LIVE_TICKET_SECRET_MAP": value, "KT_OPS_LIVE_TICKET_SECRET_PINVI": _GOOD2})
+    assert len(errors) == 1 and message in errors[0]
+    assert value not in errors[0] and "tooshort" not in errors[0]
+
+
+def test_good_and_rotating_ticket_secrets_pass() -> None:
+    assert _findings({"KT_OPS_LIVE_TICKET_SECRET_MAP": f"{_GOOD2},{_GOOD}",
+                      "KT_OPS_LIVE_TICKET_SECRET_PINVI": "C" * 32}) == ([], [])
+
+
+def test_a_ticket_secret_shared_between_apps_is_an_error() -> None:
+    errors, _ = _findings({"KT_OPS_LIVE_TICKET_SECRET_MAP": _GOOD,
+                           "KT_OPS_LIVE_TICKET_SECRET_PINVI": f"{_GOOD2}, {_GOOD}"})
+    assert errors == ["root .env KT_OPS_LIVE_TICKET_SECRET_MAP and KT_OPS_LIVE_TICKET_SECRET_PINVI share a key — "
+                      "one ticket secret per app (§4.3)"]
+
+
+def test_a_ticket_secret_reusing_a_neighbour_secret_is_an_error() -> None:
+    values = {"KT_OPS_LIVE_TICKET_SECRET_MAP": f"{_GOOD2},{_GOOD}", "KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET": _GOOD}
+    errors, _ = _findings(values, apps=("map",), neighbours={"map": ["KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET"]})
+    assert len(errors) == 1 and "reuses the value of KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET" in errors[0]
+    assert _GOOD not in errors[0]
+
+
+def test_neighbour_secrets_are_every_secret_ref_in_the_compose() -> None:
+    services = _compose()["services"]
+    names = ops_console.neighbour_secret_names(services)
+    assert {"KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET", "KOR_TRAVEL_MAP_UI_SESSION_SECRET", "KT_OPS_TELEGRAM_BOT_TOKEN",
+            "KOR_TRAVEL_CONCIERGE_API_KEYS", "PINVI_JWT_SECRET_KEY"} <= set(names)
+    assert not any(name.startswith(ops_console.ENV_TICKET_SECRET) for name in names)
+    assert "KTDM_PROD_URL_MAP" not in names and "KT_OPS_APP" not in names
+
+
+def test_render_dotenv_never_prints_the_ticket_secret() -> None:
+    config = _registry()
+    transport = _app("transport", config)
+    lines = ops_console.render_dotenv(transport, config, {"KT_OPS_LIVE_TICKET_SECRET_TRANSPORT": _GOOD2})
+    assert _GOOD2 not in "\n".join(lines)
+    assert "# KT_OPS_LIVE_TICKET_SECRET=<root .env KT_OPS_LIVE_TICKET_SECRET_TRANSPORT: set — 값은 출력하지 않는다>" in lines
+    assert any(line.startswith("# KT_OPS_LIVE_TICKET_SECRET=") and ": EMPTY" in line
+               for line in ops_console.render_dotenv(transport, config, {}))
+    assert "KT_OPS_LIVE_TICKET_SECRET_TRANSPORT" in ops_console.source_variables(transport, config)
+
+
+def test_the_cli_checks_only_this_hosts_apps_and_reads_compose_neighbours(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kor_travel_docker_manager import cli
+
+    values = {"KT_OPS_LIVE_TICKET_SECRET_MAP": _GOOD, "KOR_TRAVEL_MAP_UI_SESSION_SECRET": _GOOD,
+              "KT_OPS_LIVE_TICKET_SECRET_GEO": "short"}
+    monkeypatch.setattr(registry, "current_host", lambda config=None: "n150")
+    monkeypatch.setattr(registry, "root_env_value", lambda name: values.get(name, ""))
+    monkeypatch.setenv("KOR_TRAVEL_DOCKER_MANAGER_COMPOSE_FILE", str(_ROOT / "docker-compose.yml"))
+    errors, warnings = cli._ops_ticket_secret_findings(_registry())
+    assert errors == ["root .env KT_OPS_LIVE_TICKET_SECRET_MAP reuses the value of KOR_TRAVEL_MAP_UI_SESSION_SECRET — "
+                      "the ticket key must be its own secret (§4.3)"]  # geo(odroid)의 짧은 값은 이 호스트 몫이 아니다
+    assert len(warnings) == 1  # 한 줄 요약
+    assert "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE" in warnings[0] and "KT_OPS_LIVE_TICKET_SECRET_PINVI" in warnings[0]
+
+
+def test_ops_console_env_cli_renders_set_or_empty(monkeypatch: pytest.MonkeyPatch,
+                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    import argparse
+    import json
+
+    from kor_travel_docker_manager import ops_console_cli
+
+    monkeypatch.setattr(registry, "load_targets_config", _registry)
+    monkeypatch.setattr(registry, "root_env_value", lambda name: _GOOD if name == "KT_OPS_LIVE_TICKET_SECRET_MAP" else "")
+    assert ops_console_cli._cmd_env(argparse.Namespace(target="map", format="dotenv")) == 0
+    text = capsys.readouterr().out
+    assert _GOOD not in text
+    assert "KT_OPS_LIVE_TICKET_SECRET_MAP: set" in text and "kor-travel-map-ui" in text
+    assert ops_console_cli._cmd_env(argparse.Namespace(target="map", format="json")) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["env"]["KT_OPS_LIVE_TICKET_SECRET"] == {"secret": True, "set": True}
+    assert data["env"]["KT_OPS_TELEGRAM_BOT_TOKEN"] == {"secret": True, "set": False}
+    assert data["ticket_issuers"] == ["kor-travel-map-ui"] and data["ticket_verifiers"] == ["kor-travel-map-api"]
+
+
+def test_concierge_uses_the_canonical_ticket_names_and_the_old_key_is_warned() -> None:
+    from kor_travel_docker_manager.services import c6c_deployment
+
+    concierge = _app("concierge")
+    assert ops_console.ticket_secret_source(concierge) == "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE"
+    # activate-concierge의 정확 allowlist가 같은 정본 이름 + 이행 별칭 하나를 본다(root 키는 하나).
+    assert c6c_deployment._CONCIERGE_UI_OPS_LIVE_TICKET_SECRET_ENV == ops_console.ENV_TICKET_SECRET
+    assert c6c_deployment._CONCIERGE_TICKET_SECRET_ENVS == {ops_console.ENV_TICKET_SECRET, "KTC_OPS_LIVE_TICKET_SECRET"}
+    assert c6c_deployment._CONCIERGE_ROOT_OPS_LIVE_TICKET_SECRET_ENV == ops_console.ticket_secret_source(concierge)
+    # 옛 이름에 값을 싣는 것은 concierge 발급자·검증자뿐이고, 원천은 정본 root 키다.
+    holders = {name: (service.get("environment") or {}).get("KTC_OPS_LIVE_TICKET_SECRET")
+               for name, service in _compose()["services"].items()
+               if (service.get("environment") or {}).get("KTC_OPS_LIVE_TICKET_SECRET")}
+    assert holders == {name: "${KT_OPS_LIVE_TICKET_SECRET_CONCIERGE:-}" for name in concierge.ticket_services}
+    old = {"KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET": _GOOD}
+    warnings = ops_console.telegram_migration_warnings(lambda name: old.get(name, ""))
+    assert len(warnings) == 1 and "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE is empty" in warnings[0] and _GOOD not in warnings[0]
+    moved = {**old, "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE": _GOOD}
+    assert ops_console.telegram_migration_warnings(lambda name: moved.get(name, "")) == []
+
+
+def test_concierge_ticket_secret_equal_to_its_admin_proxy_secret_is_an_error() -> None:
+    config, services = _registry(), _compose()["services"]
+    concierge = _app("concierge", config)
+    neighbours = {"concierge": ops_console.neighbour_secret_names(services)}
+    assert "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET" in neighbours["concierge"]
+    values = {"KT_OPS_LIVE_TICKET_SECRET_CONCIERGE": _GOOD, "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET": _GOOD}
+    errors, _ = ops_console.ticket_secret_findings([concierge], lambda name: values.get(name, ""), neighbours)
+    assert errors == ["root .env KT_OPS_LIVE_TICKET_SECRET_CONCIERGE reuses the value of "
+                      "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET — the ticket key must be its own secret (§4.3)"]

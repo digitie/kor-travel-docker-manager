@@ -92,9 +92,10 @@ def _canonical_config_result(values: dict[str, str]) -> ComposeConfigResult:
     for target, source in api_sources.items():
         api_environment[target] = values[source].replace("$", "$$")
     # 운영 콘솔 실시간 ticket 비밀(선택, concierge T-221) — root에 없으면 빈 값으로 렌더된다.
-    api_environment[c6c_module._CONCIERGE_UI_OPS_LIVE_TICKET_SECRET_ENV] = values.get(
-        c6c_module._CONCIERGE_ROOT_OPS_LIVE_TICKET_SECRET_ENV, ""
-    ).replace("$", "$$")
+    for ticket_env in c6c_module._CONCIERGE_TICKET_SECRET_ENVS:
+        api_environment[ticket_env] = values.get(
+            c6c_module._CONCIERGE_ROOT_OPS_LIVE_TICKET_SECRET_ENV, ""
+        ).replace("$", "$$")
     ui_environment[c6c_module._CONCIERGE_UI_BACKEND_ORIGIN_ENV] = (
         c6c_module._CONCIERGE_FIXED_BACKEND_ORIGIN
     )

@@ -18,7 +18,13 @@ registry target의 `ops_console` 블록 하나가 앱 하나의 사실이다 —
    `api_service`가 없는 target(형제 저장소가 compose를 가진 transport)은 `ktdctl ops-console env <target>`가 그 배포 env에
    붙일 줄을 렌더한다 — 비밀 값은 렌더하지 않고 root `.env`의 키 이름만 가리킨다.
 
-2. **질의 gateway 출발지 허용 목록**(`query_gateway_allowed_sources`): loopback + 운영 콘솔 앱이 도는 호스트 중
+2. **실시간 채널 ticket 서명 비밀**(`ticket_environment`, common ADR-022 결정 2): 앱마다 하나인 root `.env`
+   `KT_OPS_LIVE_TICKET_SECRET_<APP>`를 `KT_OPS_LIVE_TICKET_SECRET`이라는 같은 이름으로 그 앱의 ticket 발급자(`ticket_issuers` — 관리자
+   세션을 가진 쪽: BFF 또는 API)와 검증자(`ticket_verifiers` — WS `{ops}/live`를 여는 API)에게만 싣는다. 값은 쉼표로 여럿일 수 있다
+   (첫째로 서명하고 모두로 검증 — 겹치는 교체). `targets validate`가 이 호스트 앱의 값을 대조한다(`ticket_secret_findings`: 없으면 경고,
+   32바이트 미만·자리표시자·다른 비밀과 같은 값이면 오류 — 값은 싣지 않는다).
+
+3. **질의 gateway 출발지 허용 목록**(`query_gateway_allowed_sources`): loopback + 운영 콘솔 앱이 도는 호스트 중
    Prometheus 호스트가 아닌 것의 addr. compose `kor-travel-prometheus-query-gateway`의 `KT_PROM_QUERY_ALLOWED_SOURCES`
    리터럴이 그 파생물이다.
 """
@@ -45,8 +51,12 @@ ENV_TELEGRAM_BOT_TOKEN: Final = "KT_OPS_TELEGRAM_BOT_TOKEN"
 ENV_TELEGRAM_CHAT_ID: Final = "KT_OPS_TELEGRAM_CHAT_ID"
 #: 앱 API가 받는 운영 콘솔 env 전부(순서 = 렌더 순서).
 ENV_KEYS: Final = (ENV_APP, ENV_ALLOWED_ORIGINS, ENV_PROMETHEUS_URL, ENV_TELEGRAM_BOT_TOKEN, ENV_TELEGRAM_CHAT_ID)
+#: 실시간 채널 ticket 서명 비밀 — 앱 API 하나가 아니라 그 앱의 발급자·검증자 서비스가 받는다(`ticket_environment`).
+ENV_TICKET_SECRET: Final = "KT_OPS_LIVE_TICKET_SECRET"
+#: common `kortravelcommon.ops.ticket.MIN_KEY_BYTES`와 같다 — 쉼표로 나눈 키 하나하나에 적용한다.
+MIN_TICKET_SECRET_BYTES: Final = 32
 #: 값이 비밀인 키 — 렌더할 때 값이 아니라 root `.env`의 키 이름을 가리킨다.
-SECRET_KEYS: Final = frozenset({ENV_TELEGRAM_BOT_TOKEN})
+SECRET_KEYS: Final = frozenset({ENV_TELEGRAM_BOT_TOKEN, ENV_TICKET_SECRET})
 
 #: 옛 재사용 키 → 정본 키(ADR-73). 옛 키에 값이 있는데 정본이 비면 이전을 빠뜨린 것이다(`targets validate` 경고).
 TELEGRAM_MIGRATION: Final = (
@@ -59,7 +69,11 @@ _APP_NAME: Final = re.compile(r"[a-z][a-z0-9-]{0,31}")
 #: 이름은 db-init(소문자 리터럴)과 어긋날 여지만 만든다.
 SQL_IDENTIFIER: Final = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _ENV_NAME: Final = re.compile(r"[A-Z_][A-Z0-9_]*")
-_OPS_FIELDS: Final = frozenset({"app", "api_service", "admin_origin_env", "database", "runtime_roles"})
+_OPS_FIELDS: Final = frozenset(
+    {"app", "api_service", "admin_origin_env", "database", "runtime_roles", "ticket_issuers", "ticket_verifiers"}
+)
+#: ticket 비밀과 같은 값이면 안 되는 이웃 비밀 — 발급자·검증자 compose env가 참조하는 root `.env` 변수 중 이름이 이것과 맞는 것.
+_SECRET_NAME: Final = re.compile(r"SECRET|TOKEN|PASSWORD|PASSWD|_KEYS?$|_KEYS?_|APIKEY|DSN|HASH")
 
 
 @dataclass(frozen=True)
@@ -70,6 +84,14 @@ class OpsConsoleApp:
     admin_origin_env: str
     database: str
     runtime_roles: tuple[str, ...]
+    ticket_issuers: tuple[str, ...] = ()
+    ticket_verifiers: tuple[str, ...] = ()
+
+    @property
+    def ticket_services(self) -> tuple[str, ...]:
+        """ticket 비밀을 받는 서비스(발급자 먼저, 중복 없이)."""
+
+        return tuple(dict.fromkeys((*self.ticket_issuers, *self.ticket_verifiers)))
 
 
 def validate_ops_console_field(config: Mapping[str, Any], target_id: str, *, label: str) -> None:
@@ -114,6 +136,21 @@ def validate_ops_console_field(config: Mapping[str, Any], target_id: str, *, lab
         or len(set(roles)) != len(roles)
     ):
         raise registry.TargetsConfigError(f"{where}.runtime_roles: must be a non-empty list of distinct lowercase roles")
+    services = spec.get("services") or []
+    for field in ("ticket_issuers", "ticket_verifiers"):
+        listed = block.get(field)
+        if (
+            not isinstance(listed, list)
+            or not listed
+            or not all(isinstance(name, str) and name in services for name in listed)
+            or len(set(listed)) != len(listed)
+        ):
+            raise registry.TargetsConfigError(
+                f"{where}.{field}: must be a non-empty list of distinct services of the target"
+            )
+    # WS `{ops}/live`는 앱 API가 연다(설계 §5.1) — Manager compose가 그 API를 가지면 그것이 검증자다.
+    if api_service is not None and api_service not in block["ticket_verifiers"]:
+        raise registry.TargetsConfigError(f"{where}.ticket_verifiers: must include api_service {api_service}")
 
 
 def apps(config: Mapping[str, Any] | None = None) -> list[OpsConsoleApp]:
@@ -133,6 +170,8 @@ def apps(config: Mapping[str, Any] | None = None) -> list[OpsConsoleApp]:
                 admin_origin_env=str(block["admin_origin_env"]),
                 database=str(block["database"]),
                 runtime_roles=tuple(block["runtime_roles"]),
+                ticket_issuers=tuple(block.get("ticket_issuers") or ()),
+                ticket_verifiers=tuple(block.get("ticket_verifiers") or ()),
             )
         )
     names = [item.app for item in found]
@@ -171,6 +210,98 @@ def derived_environment(item: OpsConsoleApp, config: Mapping[str, Any]) -> dict[
     }
 
 
+def ticket_secret_source(item: OpsConsoleApp) -> str:
+    """그 앱의 ticket 비밀을 담는 root `.env` 키(`KT_OPS_LIVE_TICKET_SECRET_MAP` 등) — 앱마다 하나."""
+
+    return f"{ENV_TICKET_SECRET}_{item.app.upper().replace('-', '_')}"
+
+
+def ticket_environment(item: OpsConsoleApp) -> dict[str, str]:
+    """ticket 발급자·검증자 compose environment에 들어갈 값(서비스마다 같다)."""
+
+    return {ENV_TICKET_SECRET: f"${{{ticket_secret_source(item)}:-}}"}
+
+
+def split_ticket_keys(value: str) -> list[str]:
+    """앱이 읽는 규칙 그대로 — 쉼표로 나누고 앞뒤 공백을 지운 빈 아닌 조각(첫째가 서명 키)."""
+
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+def ticket_secret_findings(
+    items: list[OpsConsoleApp],
+    read: Any,
+    neighbour_secrets: Mapping[str, list[str]] | None = None,
+) -> tuple[list[str], list[str]]:
+    """`(errors, warnings)` — `read(name) -> str`는 root `.env` 값이다. 값은 어디에도 싣지 않고 키 이름·바이트 수만 말한다.
+
+    - 비었으면 경고: 앱은 실시간 채널을 열지 않고 polling으로 돈다(설정 오류가 아니라 꺼진 상태).
+    - 키 하나라도 32바이트 미만이거나 자리표시자(`<…>`)면 오류: common 검증기가 거부해 채널이 조용히 꺼진다.
+    - 같은 호스트의 다른 앱 ticket 비밀이나 그 앱 발급자·검증자가 받는 다른 비밀(`neighbour_secrets[app]` = root `.env` 변수 이름)과
+      같은 키가 있으면 오류: ticket은 브라우저에 보이므로 서명 키를 다른 경계 비밀과 나누면 안 된다(설계 §5.2·§13.2).
+    """
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    empty: list[str] = []
+    keys_by_source: dict[str, list[str]] = {}
+    for item in items:
+        source = ticket_secret_source(item)
+        keys = split_ticket_keys(str(read(source) or ""))
+        keys_by_source[source] = keys
+        if not keys:
+            empty.append(source)
+            continue
+        for index, key in enumerate(keys, start=1):
+            size = len(key.encode("utf-8"))
+            if key.startswith("<"):
+                errors.append(f"root .env {source} key #{index} is a placeholder — generate a real secret (§4.3)")
+            elif size < MIN_TICKET_SECRET_BYTES:
+                errors.append(
+                    f"root .env {source} key #{index} is {size} bytes — needs at least {MIN_TICKET_SECRET_BYTES} (§4.3)"
+                )
+    if empty:
+        warnings.append(
+            f"warning: root .env {', '.join(empty)} empty — those ops live channels stay off (polling fallback) "
+            "(docs/ops-console-prerequisites.md §4.3)"
+        )
+    sources = list(keys_by_source)
+    for i, left in enumerate(sources):
+        for right in sources[i + 1:]:
+            if set(keys_by_source[left]) & set(keys_by_source[right]):
+                errors.append(f"root .env {left} and {right} share a key — one ticket secret per app (§4.3)")
+    for item in items:
+        source = ticket_secret_source(item)
+        keys = set(keys_by_source.get(source) or ())
+        if not keys:
+            continue
+        for name in (neighbour_secrets or {}).get(item.app, []):
+            if name == source:
+                continue
+            other = str(read(name) or "").strip()
+            if other and keys & {other, *split_ticket_keys(other)}:
+                errors.append(f"root .env {source} reuses the value of {name} — the ticket key must be its own secret (§4.3)")
+    return errors, warnings
+
+
+def neighbour_secret_names(compose_services: Mapping[str, Any]) -> list[str]:
+    """compose 서비스 env 전체가 참조하는 비밀 같은 root `.env` 변수 이름(ticket 키 제외).
+
+    그 앱 발급자·검증자의 비밀(관리자 proxy·세션)만이 아니라 같은 호스트 다른 앱의 비밀과도 같으면 안 된다 — 전체를 본다.
+    """
+
+    names: list[str] = []
+    for service in compose_services:
+        environment = (compose_services.get(service) or {}).get("environment") or {}
+        values = environment.values() if isinstance(environment, dict) else environment
+        for value in values:
+            for name in re.findall(r"\$\{([A-Z_][A-Z0-9_]*)", str(value)):
+                if name.startswith(ENV_TICKET_SECRET) or _SECRET_NAME.search(name) is None or name in names:
+                    continue
+                names.append(name)
+    return names
+
+
 def query_gateway_allowed_sources(config: Mapping[str, Any]) -> list[str]:
     """질의 gateway의 출발지 허용 목록 — loopback, 그리고 Prometheus 호스트가 아닌 앱 호스트의 addr(`hosts:` 순서)."""
 
@@ -187,7 +318,7 @@ def source_variables(item: OpsConsoleApp, config: Mapping[str, Any]) -> list[str
     """derived env가 참조하는 root `.env` 변수 이름들(렌더할 때 읽을 것)."""
 
     names: list[str] = []
-    for value in derived_environment(item, config).values():
+    for value in (*derived_environment(item, config).values(), *ticket_environment(item).values()):
         match = _REFERENCE.fullmatch(value)
         if match and match.group(1) not in names:
             names.append(match.group(1))
@@ -203,7 +334,7 @@ def render_dotenv(item: OpsConsoleApp, config: Mapping[str, Any], root_env: Mapp
     """
 
     lines: list[str] = []
-    for key, value in derived_environment(item, config).items():
+    for key, value in (*derived_environment(item, config).items(), *ticket_environment(item).items()):
         match = _REFERENCE.fullmatch(value)
         source, fallback = (match.group(1), match.group(2)) if match else (None, value)
         if key in SECRET_KEYS:
@@ -215,6 +346,10 @@ def render_dotenv(item: OpsConsoleApp, config: Mapping[str, Any], root_env: Mapp
     return lines
 
 
+#: 옛 앱 전용 ticket 비밀 키 → 정본 키. 옛 키에 값이 있는데 정본이 비면 실시간 채널이 꺼진다(`targets validate` 경고).
+TICKET_MIGRATION: Final = (("KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET", "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE"),)
+
+
 def telegram_migration_warnings(read: Any) -> list[str]:
     """`read(name) -> str`(root `.env` 값)로 이전 누락을 찾는다. 값은 싣지 않고 키 이름만 말한다."""
 
@@ -224,5 +359,11 @@ def telegram_migration_warnings(read: Any) -> list[str]:
             warnings.append(
                 f"warning: root .env has {old} but {new} is empty — ops alerts (apps + plane watchdog) are off "
                 "until it is set (ADR-73, docs/ops-console-prerequisites.md §5.1)"
+            )
+    for old, new in TICKET_MIGRATION:
+        if str(read(old) or "").strip() and not str(read(new) or "").strip():
+            warnings.append(
+                f"warning: root .env has {old} but {new} is empty — move the value (nothing reads the old key; "
+                "docs/ops-console-prerequisites.md §4.3)"
             )
     return warnings
