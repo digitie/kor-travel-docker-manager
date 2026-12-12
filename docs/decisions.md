@@ -376,7 +376,8 @@ cutover는 root 환경을 별도 파싱하지 않고 기존 frozen/resolved moun
     Map→transport service token 둘 — 동기화 기제 없이 효과(401/404)로 드러난다(B U-2). `offbox-sync`는 push 모델(S8) 그대로 두되
     **odroid→n150 push만**, n150 쪽 `authorized_keys`를 forced-command(`rrsync` 쓰기 전용 경로 `<backup root>/odroid/`)로 묶는다 —
     LAN에 열린 호스트가 n150(백업·pin registry의 집)에 들어가는 상시 키를 갖지 않게. n150→odroid push는 하지 않는다.
-    **호스트 래퍼 스크립트의 정본 위치**: n150 홈의 `~/install-mgr.sh`·`~/preflight.sh`·`~/guarded-rb.sh`는 저장소 밖 호스트 사본이다
+    **호스트 래퍼 스크립트의 정본 위치**(2026-12-12 정정: 설치는 래퍼가 아니라 `prod-deployment.md` §3 블록만 정본이다 — `install-mgr.sh`가
+    박은 wheelhouse 기본값이 pin된 pip를 놓쳤다): n150 홈의 `~/install-mgr.sh`·`~/preflight.sh`·`~/guarded-rb.sh`는 저장소 밖 호스트 사본이다
     (메모리 `manager-site-packages-lags-source`·`preflight-before-n150-mutations`). odroid에는 **같은 모델로 홈 사본**을 두는 것을
     추천한다(최소 변경; `install-mgr.sh`는 root clone + `scripts/install-ktdm-trusted-release` 호출이라 호스트 무관, `preflight.sh`는
     n150 특유의 검사(공용 plane·Map/PinVi)를 빼고 §9.5의 odroid 효과 검사로 바꾼 사본). 저장소 `scripts/`로 승격(두 호스트가 같은

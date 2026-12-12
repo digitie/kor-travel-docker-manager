@@ -193,7 +193,9 @@ ticket 서명 비밀(설계 §5.2 2, BFF ↔ API 공유 32바이트)은 **앱 �
      `cat >`로 원래 파일에 쓰므로 그대로다. 마지막 줄은 값 길이만 찍는다 — 두 호스트의 길이가 같아야 한다(`bindings.md` U-4).
    - 설치 뒤 `ktdctl targets validate`는 옛 키에 값이 있는데 새 키가 비면 `warning: root .env has … but … is empty`를 stderr에 낸다
      (종료 코드는 그대로 0 — 설정 오류가 아니라 경보가 꺼진 상태다).
-   - 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`는 설치 확인 뒤 지운다(남아도 읽는 곳이 없다). `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`는 PinVi 사용자 알림이 계속 쓴다.
+   - 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`는 설치 확인 뒤 지운다(읽는 곳이 없다). 2026-12-12부터 값이 남아 있으면 `ktdctl targets validate`가
+     `warning: root .env still has retired KTDM_ALERT_TELEGRAM_CHAT_ID …`를 낸다(종료 코드 0 — 경고 기간; 거부로 올리는 것은 후속).
+     `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`는 PinVi 사용자 알림이 계속 쓴다.
    - **token 교체**: `KT_OPS_TELEGRAM_BOT_TOKEN`을 바꾸면 그 키를 읽는 프로세스를 모두 다시 띄워야 한다 — Manager backend(수집 경보)와
      다섯 앱 API(compose env는 컨테이너 생성 때 고정된다 → Map·PinVi는 재구축/재생성, geo·weather·transport는 각 호스트 compose·배포 env 갱신 뒤
      재생성). 하나라도 빠지면 그 앱만 옛 token으로 401을 받는다.

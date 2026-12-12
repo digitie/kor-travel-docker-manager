@@ -13,6 +13,9 @@
   - [ ] **우선(보안, 적대 리뷰 #691)**: n150 Prometheus `12102`의 LAN 노출과 `--web.enable-lifecycle`(인증 없는 `/-/quit`·`/-/reload`)을 닫는다 —
     `12102`를 `127.0.0.1`로 묶고 lifecycle을 뺀다. 그 전에 `12102`를 LAN으로 부르는 쪽(공개 host `KTDM_PROD_URL_PROMETHEUS`의 HAProxy backend,
     운영자 PC)을 확인해 질의 gateway(`12107`) 또는 SSH 터널로 옮긴다. Grafana·수집 경보·Prometheus 자기 수집은 이미 loopback이다.
+  - [x] 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID` 퇴역(2026-12-12 저장소) — `targets validate` 경고 기간. [ ] 적용: n150 root `.env`에서 그 줄 삭제(Claude,
+    설치 뒤 경고 확인 → 삭제 → 경고 없음). [ ] 후속: 경고를 거부로 올리기(두 호스트에서 사라진 것 확인 뒤).
+  - [x] 설치 정본 경로를 `prod-deployment.md` §3 블록 하나로(2026-12-12). [ ] 적용: n150 `~/install-mgr.sh` 퇴역(소유자/Claude — 지우거나 이름 바꾸기).
   - [ ] 후속: odroid compose-mon.yml 정본 수렴(T-OPS-01b), node_exporter `0.0.0.0:12106` 노출 축소 여부(odroid 방화벽 exporter 집합과 함께),
     앱 채택 뒤 Prometheus `--query.timeout`·`--query.max-samples` 실측 조정, geo·weather·transport 콘솔 채택 때 `ktdctl ops-console env` 줄 반영(앱 P2).
 
@@ -89,7 +92,7 @@
   (`test_prometheus_rules.py`·`test_plane_watchdog_prometheus.py`), CI promtool 검사, `docs/weather-alerting.md`·plane-watchdog §3.4.
 - [ ] **n150 적용(Codex)**: `docs/weather-alerting.md` §5 — token 해시 일치 확인 → Manager 설치 → `targets validate` → `prometheus`
   재생성 → targets·rules·alerts·패널 확인.
-- [ ] **소유자**: n150 root `.env` `KTDM_ALERT_TELEGRAM_CHAT_ID`(사람·그룹 chat id — 봇 자신의 id면 403).
+- [x] **소유자**: chat id — ADR-73으로 `KT_OPS_TELEGRAM_CHAT_ID`가 정본이 됐고 두 호스트에 들어가 있다(2026-12-12 확인, 옛 키는 퇴역).
 - [x] **규칙 사본**: weather #328 머지본 `c4af8706`으로 맞췄다(상태 기반 SyncFailed·SchemaDrift·SyncStateUnknown).
 - [ ] **적용 순서 게이트**: weather `c4af8706`이 odroid에서 돌고 있음을 확인한 **뒤에만** n150 적용(`docs/weather-alerting.md` §5 0단계) —
   먼저면 `KorTravelWeatherSyncStateUnknown`(`absent(ktw_sync_state_pairs)`)이 거짓으로 울린다.
@@ -259,7 +262,7 @@
 - [ ] n150 설치(부모), odroid 설치(Codex) 뒤 첫 평가 확인: 화면 "수집 경보" 점검 항목이 "확인 불가" 없이 채워지는지, `/metrics`의 fd 지표.
 - [ ] 두 호스트 py-spy 설치(진단 스택용). 없으면 /proc 스레드 상태만 남는다.
 - [x] 외부 발송 채널 = Telegram(PinVi 시스템 봇 토큰 재사용): 위험 즉시·주의 하루 1회 요약·반복 억제·해소 1회.
-- [ ] 소유자: 두 호스트 Manager root `.env`에 `KTDM_ALERT_TELEGRAM_CHAT_ID`(그리고 odroid에는 `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`도 — odroid
+- [x] (ADR-73으로 대체 — 두 호스트 `KT_OPS_TELEGRAM_*` 살아 있음, 2026-12-12 확인) 소유자: 두 호스트 Manager root `.env`에 `KTDM_ALERT_TELEGRAM_CHAT_ID`(그리고 odroid에는 `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`도 — odroid
   root `.env`에 있는지 Codex가 이름으로만 확인). 넣은 뒤 첫 위험 경보·09시 요약 수신 확인.
 - [x] code-server 자동 재시작(소유자 승인, 제한적: grpc fd ≥90%·launch 연속 실패, 실행 중 run 0, 6시간 1회, n150만, C6c 정식 경로).
 - [ ] n150 설치 뒤: 화면 "자동 재시작" 줄이 "grpc fd ≥ 90% …"로 보이는지. 첫 실제 재시작 때 C6c 경로 통과·전후 진단·Telegram 수신 확인.
