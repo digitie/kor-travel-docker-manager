@@ -64,7 +64,7 @@ PR511의 공용 daemon interval360/start_interval45와 빌드 bytecode 준비는
 code-server 다섯 개의 healthcheck을 Common heartbeat 래퍼(같은 프로세스) + `find /tmp/kt-heartbeat -mmin +2 -exec false {} +`로 바꿨다 —
 판정 규칙과 주기는 그대로, 점검마다 Python+grpc를 띄우지 않는다. 설명은 compose 머리 "공용 plane code-server의 healthcheck" 주석.
 정지 판정: 래퍼 스레드가 자기 gRPC 포트로 serving 경로를 4초 예산으로 돌아야 갱신하므로 proxy가 멈추면 파일이 낡는다(로컬 Docker
-SIGSTOP 실측 unhealthy → SIGCONT healthy). **배포 게이트**: 각 code-server 이미지가 Common 0.1.0.dev6(#111 병합 커밋) 이상이어야 한다.
+SIGSTOP 실측 unhealthy → SIGCONT healthy). **배포 게이트**: 각 code-server 이미지가 Common 0.1.0.dev7(`088fa94`, #115 병합 커밋) 이상이어야 한다.
 
 **바깥 escalation(적대 리뷰 P1).** GIL을 쥔 채 정지한 code-server는 래퍼 스레드도 멈춰 스스로 PID 1을 끝내지 못하고 Docker는
 unhealthy를 재시작하지 않는다. 그래서 healthcheck은 파일이 2분 넘게 낡았을 때만 `python -I -m kortravelcommon.heartbeat check

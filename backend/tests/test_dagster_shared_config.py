@@ -665,7 +665,7 @@ def test_the_host_image_tag_is_the_content_hash_of_what_goes_into_it() -> None:
     hashed = sorted({"Dockerfile", *_dockerfile_copy_sources(dockerfile)})
     assert hashed == [
         "Dockerfile", "build-bytecode.py", "requirements.txt", "storage-migrate.py",
-        "vendor/kor_travel_common-0.1.0.dev6-py3-none-any.whl",
+        "vendor/kor_travel_common-0.1.0.dev7-py3-none-any.whl",
     ]
     listing = "".join(
         f"{hashlib.sha256((_HOST_IMAGE_DIR / name).read_bytes()).hexdigest()}  {name}\n"

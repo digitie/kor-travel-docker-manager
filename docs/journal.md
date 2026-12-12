@@ -1,3 +1,12 @@
+## 2026-12-12 — 공용 Dagster 호스트 이미지 Common dev6 → dev7(H1 B PR 재핀)
+
+- vendored wheel을 `py-v0.1.0.dev7`(088fa94, PR115 — PR114 포함) 자산으로(SHA256 `bc1b156b…0171`, 176313B). dev6 package 파일 중 바뀐 것은
+  `heartbeat.py`(앞 컨테이너 실행·앞 부팅 파일로 escalation하지 않는 수정)·`http.py`(호출 로그 인자)뿐, 추가는 `ops` 패키지 14개(이 이미지는
+  import하지 않는다). daemon·webserver·plugin 모듈은 byte 같다. 잠금 해시·Dockerfile·`common-source.json`(package 42·RECORD 47)·README·시험 갱신.
+- host 이미지 tag `7062ebd51c8b4ec4` → `88b34d8f0cdcc43c`(내용 해시, Linux coreutils 재현). Manager #685 H1 사전 점검은 escalation healthcheck에
+  dev7(`check_heartbeat(pid1_started=…)`)을 요구하므로 code-server 이미지도 dev7 핀이어야 한다.
+- policy·guard ref는 dev7 릴리스 기록 병합 커밋.
+
 ## 2026-12-12 — 공용 Dagster 호스트 이미지 Common dev3 → dev6(H1 B PR)
 
 - vendored wheel을 `py-v0.1.0.dev6`(cda3c1a, PR111) 자산으로(SHA256 `b85e56d6…7f22`, 117231B). 잠금 해시·Dockerfile·`common-source.json`·

@@ -1,5 +1,23 @@
 # Common core wholewheel 출처
 
+- Origin: https://github.com/digitie/kor-travel-common/tree/088fa9450471b5317580f0c23139633115a1728e/packages/py/kor-travel-common
+- source/product REV: 088fa9450471b5317580f0c23139633115a1728e (Common #115 병합 커밋 — #114 포함, py 0.1.0.dev7 — GitHub prerelease
+  `py-v0.1.0.dev7` 자산, packageTree e43de92a030c98d193af038e68a0d4a5b653bf34)
+- dev7 변경: heartbeat check가 앞 컨테이너 실행·앞 부팅의 파일로 새 writer를 죽이지 않는다(H1 적대 리뷰 P1, `heartbeat.py`)와 운영
+  콘솔 P0 `ops` 패키지·`http.bounded_request` 호출 로그 인자(이 이미지는 import하지 않는다). dev6 package 파일 중 바뀐 것은
+  `heartbeat.py`·`http.py`뿐이고, 이 이미지가 쓰는 모듈(`daemon_pool`·`dagster_webserver`·두 SQLAlchemy plugin 등)은 dev6(=dev3)와 byte
+  같다. entrypoint·plugin·core 의존성(없음)도 같다.
+- 파일: kor_travel_common-0.1.0.dev7-py3-none-any.whl
+- SHA256: bc1b156bf7d80f20d205f25fe360e3e0bfbb346ea10c34ae24328de475220171 (release 자산 digest·SHA256SUMS와 같다)
+- 크기: 176313B
+- SPDX-License-Identifier: GPL-3.0-or-later; 저작권2026 Youn-sok Choi (digitie).
+- Modified: 없음. LICENSE/NOTICE가 dist-info/licenses에 동봉된다.
+- 독립 재빌드: release source(088fa94 git archive)를 python:3.13·uv 0.11.21로 두 번 `uv build`한 wheel이 서로·release 자산과 byte 동일.
+- RECORD nonself 47행 hash/size, package 42개 SHA를 common-source.json에 기록했다.
+- 실제SDK/PG/신호·운영CPU·소비자 배포는 이 정적 검증과 별도다.
+
+## 이전 판(py 0.1.0.dev6)
+
 - Origin: https://github.com/digitie/kor-travel-common/tree/cda3c1a7fcdc64acde9a2ab6b2cfeebf35bc73c1/packages/py/kor-travel-common
 - source/product REV: cda3c1a7fcdc64acde9a2ab6b2cfeebf35bc73c1 (Common #111, py 0.1.0.dev6 — GitHub prerelease `py-v0.1.0.dev6` 자산,
   packageTree 76eee32098318f26afad1fcf9417ad147780598b)

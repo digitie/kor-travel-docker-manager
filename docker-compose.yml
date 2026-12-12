@@ -69,7 +69,7 @@ x-dagster-shared-storage-guard: &dagster-shared-storage-guard |
 # - Geo·Weather: `--grpc-port <port>` — 옛 `kortravelcommon.grpc_health <port> --check live`와 같은 판정.
 # - **정지 판정**: 래퍼 스레드는 자기 gRPC 포트로 serving 경로를 4초 예산으로 한 바퀴 돌아야 갱신한다 — proxy가 멈추면
 #   (worker 고갈·deadlock, SIGSTOP 실측) 파일이 낡는다. 프로세스가 죽으면 쓸 주체가 없다.
-# 이미지에 Common py 0.1.0.dev6(#111) 이상이 있어야 한다.
+# 이미지에 Common py 0.1.0.dev7(#115 — 앞 실행 파일로 escalation하지 않는 수정) 이상이 있어야 한다.
 
 # 상시 서비스의 Docker 로그 상한(ADR-61) — 정의는 여기 하나다. 운영 컨테이너가 모두 `json-file` driver를 상한 없이
 # 써서(호스트 `daemon.json` 기본값도 없다) 로그가 컨테이너를 지울 때까지 자랐다(2026-11 n150 공용 Dagster daemon 887 MB).
@@ -793,12 +793,12 @@ services:
   # 이미지 tag는 **내용 해시**다 — `latest-main`처럼 움직이는 이름이면 옛 이미지가 새 잠금본 행세를
   # 하고, 두 호스트가 같은 tag로 다른 내용을 가진다. 값은 build context에서 이미지에 들어가는 다섯
   # 파일의 해시이고(재현: `cd docker/dagster-host && sha256sum Dockerfile build-bytecode.py
-  # requirements.txt storage-migrate.py vendor/kor_travel_common-0.1.0.dev6-py3-none-any.whl | sha256sum | cut -c1-16`, Linux coreutils), 다섯 중 하나를 고치면 이 tag를
+  # requirements.txt storage-migrate.py vendor/kor_travel_common-0.1.0.dev7-py3-none-any.whl | sha256sum | cut -c1-16`, Linux coreutils), 다섯 중 하나를 고치면 이 tag를
   # 바꿔야 한다 — `backend/tests/test_dagster_shared_config.py`가 대조한다. 새 tag는 운영 박스에서 빌드하지 않는다
   # (ADR-67) — 개발 장비(WSL)에서 `scripts/dagster_host_image.py build`로 만들어 `... load --ssh <host>`로 옮긴다. plane 수렴은
   # 받은 이미지(내용 label·arch)만 쓴다. `build:`는 개발 환경의 `ensure dagster --build`용이다. env override는 두지 않는다(정본이 둘이 된다).
   kor-travel-dagster-storage-migrate:
-    image: kor-travel-dagster-host:7062ebd51c8b4ec4
+    image: kor-travel-dagster-host:88b34d8f0cdcc43c
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_STORAGE_MIGRATE_CONTAINER:-kor-travel-dagster-storage-migrate}
@@ -837,7 +837,7 @@ services:
   # 둘 다 code-server에 `depends_on`하지 않는다 — 어느 code-server가 합류했는지는 workspace가
   # 말하고, 합류한 location이 떴는지는 두 probe가 본다(아래).
   kor-travel-dagster-daemon:
-    image: kor-travel-dagster-host:7062ebd51c8b4ec4
+    image: kor-travel-dagster-host:88b34d8f0cdcc43c
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_DAEMON_CONTAINER:-kor-travel-dagster-daemon}
@@ -941,7 +941,7 @@ services:
   # - gRPC를 부르지 않는다 — `locationOrLoadError`·`dagsterLibraryVersions`는 webserver가 이미 들고 있는
   #   location 상태를 읽을 뿐 code-server에 닿지 않는다. 느린 code-server가 probe를 붙잡지 못한다.
   kor-travel-dagster-webserver:
-    image: kor-travel-dagster-host:7062ebd51c8b4ec4
+    image: kor-travel-dagster-host:88b34d8f0cdcc43c
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_WEBSERVER_CONTAINER:-kor-travel-dagster-webserver}
