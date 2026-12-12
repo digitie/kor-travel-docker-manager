@@ -105,10 +105,42 @@ def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
             assert target in service_secrets
 
 
-def test_the_prometheus_port_is_the_registry_connection_port() -> None:
+def test_the_prometheus_port_is_the_registry_metrics_port() -> None:
     config = _registry()
-    assert prometheus_targets.prometheus_port(config) == int(
-        registry.HOST_URL.fullmatch(config["containers"]["prometheus"]["connection"]).group(1))
+    assert prometheus_targets.prometheus_port(config) == config["containers"]["prometheus"]["metrics_port"] == 12102
+    # 자기 수집 job도 같은 포트다 — 수집 경보와 자기 수집이 다른 포트를 보지 않는다.
+    job = next(job for job in prometheus_targets.derived_scrape_configs(config) if job["job_name"] == "prometheus")
+    assert job["static_configs"] == [{"targets": ["127.0.0.1:12102"], "labels": {"host": "n150"}}]
+
+
+def test_the_prometheus_port_falls_back_to_the_connection_port() -> None:
+    config = copy.deepcopy(_registry())
+    spec = config["containers"]["prometheus"]
+    del spec["metrics_port"]
+    spec["connection"] = "http://{host}:12345"
+    assert prometheus_targets.prometheus_port(config) == 12345
+
+
+def test_prometheus_listens_on_loopback_only_without_the_lifecycle_api() -> None:
+    """ADR-73 후속(적대 리뷰 #691): UI·전체 API·인증 없는 `/-/quit`·`/-/reload`를 LAN·공개 host에 열지 않는다.
+
+    host network라 `ports:`는 문서일 뿐이고 실제 경계는 `--web.listen-address`다 — 둘 다 loopback이어야 한다.
+    """
+    service = _compose_prometheus()["services"]["prometheus"]
+    command = [str(arg) for arg in service["command"]]
+    assert not any(arg.startswith("--web.enable-lifecycle") for arg in command), command
+    assert not any(arg.startswith("--web.enable-admin-api") for arg in command), command
+    listen = [arg for arg in command if arg.startswith("--web.listen-address=")]
+    assert listen == ["--web.listen-address=127.0.0.1:${PROMETHEUS_PORT:-12102}"], listen
+    assert [str(port) for port in service["ports"]] == ["127.0.0.1:${PROMETHEUS_PORT:-12102}:${PROMETHEUS_PORT:-12102}"]
+
+
+def test_the_registry_does_not_advertise_a_lan_or_public_prometheus() -> None:
+    """다른 호스트의 Manager가 원격 HTTP 관측으로 loopback Prometheus를 `unreachable`로 띄우지 않고, 공개 host 링크도 없다."""
+    spec = _registry()["containers"]["prometheus"]
+    assert "http://" not in spec["connection"] and "https://" not in spec["connection"]
+    assert "prod_url_env" not in spec
+    assert spec["expected_ports"] == []
 
 
 @pytest.mark.parametrize("field", ["metrics_job", "metrics_bearer_secret"])

@@ -73,18 +73,23 @@ def prometheus_host(config: Mapping[str, Any]) -> str:
 
 
 def prometheus_port(config: Mapping[str, Any]) -> int:
-    """그 Prometheus가 듣는 포트 — 파일을 마운트하는 컨테이너의 connection 포트(경보 API를 읽는 수집 경보가 쓴다)."""
+    """그 Prometheus가 듣는 포트(경보 API를 읽는 수집 경보가 쓴다) — 파일을 마운트하는 컨테이너의 `metrics_port`, 없으면 connection 포트.
+
+    loopback 전용 Prometheus(ADR-73 후속)는 HTTP connection이 없고 `metrics_port`만 있다 — 자기 수집 job과 같은 규칙이다.
+    """
     services = {
         service
         for service, entries in (config.get("compose_binds") or {}).items()
         if any(entry.get("source") == PROMETHEUS_CONFIG for entry in entries or [])
     }
-    ports = {
-        int(match.group(1))
-        for spec in config["containers"].values()
-        if spec["compose_service"] in services and not spec.get("external_project")
-        and (match := registry.HOST_URL.fullmatch(str(spec["connection"]))) is not None
-    }
+    ports = set()
+    for spec in config["containers"].values():
+        if spec["compose_service"] not in services or spec.get("external_project"):
+            continue
+        if spec.get("metrics_port") is not None:
+            ports.add(int(spec["metrics_port"]))
+        elif (match := registry.HOST_URL.fullmatch(str(spec["connection"]))) is not None:
+            ports.add(int(match.group(1)))
     if len(ports) != 1:
         raise registry.TargetsConfigError(f"the Prometheus that reads {PROMETHEUS_CONFIG} must have one port (found {ports})")
     return next(iter(ports))

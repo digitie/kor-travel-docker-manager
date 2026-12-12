@@ -56,7 +56,9 @@ node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpo
 | 인증 | 없음(ADR-73 근거: 지표는 비밀이 아니고 쓰기 경로가 없다. 출발지 + 읽기 전용이 경계) |
 | 공개 host | 없음 — HAProxy에 붙이지 않는다 |
 
-- Prometheus 자체(`12102`)는 그대로다(UI·Grafana·수집 경보가 쓴다). 앱은 `12102`를 직접 부르지 않는다.
+- Prometheus 자체(`12102`)는 **loopback 전용·lifecycle API 없음**이다(ADR-73 후속, 2026-12-12). 같은 호스트의 Grafana·수집 경보·자기 수집·이 gateway만
+  부른다. 앱은 `12102`를 직접 부르지 않는다. 사람은 Grafana나 SSH 터널(`ssh -L 12102:127.0.0.1:12102 n150`)로 본다. 설정·규칙 변경은
+  `/-/reload`가 아니라 `up -d --no-deps --force-recreate prometheus`다(`docs/weather-alerting.md` §3 4단계).
 - 설정 파일은 `envsubst`로 두 값(`PROM_QUERY_GATEWAY_PORT`·`PROMETHEUS_PORT`)만 푼다. 파일 내용이 바뀌면 compose `PROM_QUERY_GATEWAY_CONF_DIGEST`가
   바뀌어 재생성된다(공용 Dagster gateway와 같은 이유 — 설치본 symlink bind).
 - 앱 쪽 실패 처리: gateway·Prometheus 불통이면 지표만 `unavailable`(설계 §14). 429면 다음 주기까지 기다린다.

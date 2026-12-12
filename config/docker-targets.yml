@@ -278,11 +278,13 @@ containers:
     compose_service: prometheus
     role: prometheus
     display_name: Prometheus 메트릭 저장소
-    connection: http://{host}:12102
+    # loopback 전용(ADR-73 후속). HTTP connection을 두지 않는다 — 다른 호스트의 Manager가 원격 HTTP 관측으로 `unreachable`을
+    # 띄우지 않게(Map Valkey와 같은 꼴). 자기 수집·수집 경보의 포트는 `metrics_port`가 정본이다. 공개 host(옛
+    # `KTDM_PROD_URL_PROMETHEUS`)도 두지 않는다 — 사람은 Grafana(`12104`)나 SSH 터널로 본다.
+    connection: "내부 전용(127.0.0.1:12102, lifecycle API 없음) — 앱 질의는 gateway :12107, 사람은 Grafana·SSH 터널"
     metrics_path: /metrics
-    prod_url_env: KTDM_PROD_URL_PROMETHEUS
-    expected_ports:
-      - "12102:12102"
+    metrics_port: 12102
+    expected_ports: []
   grafana:
     name: kor-travel-grafana
     compose_service: grafana
