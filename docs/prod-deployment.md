@@ -20,6 +20,10 @@
 
 ## 2. 소스·설정 전달
 
+Manager 릴리스는 n150과 odroid에 동일한 병합 리비전을 같은 배포 작업으로 설치한다. 각 호스트의 배포 전 점검을 통과한 뒤
+해당 아키텍처의 오프라인 의존성을 사용한다. 두 호스트에서 설치 리비전과 Manager `/health` 200, 대상 설정 검증을 확인해야
+배포 작업을 닫는다. n150에서는 `pin verify`를 실행하고 Manager 리비전이 어긋나면 실행 바인딩을 재결박한다.
+
 운영 호스트에는 추적된 런타임 소스만 전달한다. `.env`, `frontend/.env.production`,
 `frontend/.env.local`, `docker-compose.override.yml`, `*.local.md`와 같은 운영·민감 파일은
 rsync 대상에 포함하지 않는다. 비밀 설정은 운영 호스트에서 별도로 안전하게 준비한다. 둘 중 하나:
