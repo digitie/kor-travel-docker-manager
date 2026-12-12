@@ -2712,6 +2712,11 @@ def test_targets_validate_does_not_check_coordinates_of_another_hosts_targets(ca
     from pathlib import Path as _Path
 
     monkeypatch.setattr(_Path, "is_dir", lambda self: str(self) == "/opt/kor-travel-host-monitoring")
+    real_is_file = _Path.is_file
+    monkeypatch.setattr(
+        _Path, "is_file",
+        lambda self: str(self) == "/opt/kor-travel-host-monitoring/compose-mon.yml" or real_is_file(self),
+    )
     monkeypatch.delenv("KTDM_HOST", raising=False)
     assert main(["targets", "validate", "--check-coordinates"]) == 0
     assert capsys.readouterr().out.strip() == "OK"
