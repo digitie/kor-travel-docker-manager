@@ -79,7 +79,12 @@ def test_public_start_rejects_before_sdk_or_external_fast_path(config, monkeypat
     from kor_travel_docker_manager.services.docker_service import DockerService
 
     if container_id not in config["containers"]:
-        container_id = next(name for name, spec in config["containers"].items() if spec.get("external_project"))
+        # 이 호스트(default)에 없는 외부 컨테이너 — 호스트 측 node_exporter(`node`, ADR-73)는 모든 호스트에 있어 고르지 않는다.
+        container_id = next(
+            name for name, spec in config["containers"].items()
+            if spec.get("external_project")
+            and registry.default_host(config) not in registry.container_hosts(name, config)
+        )
     service = DockerService.__new__(DockerService)
     monkeypatch.setattr(service, "_control_container_unlocked", lambda *_args, **_kwargs: pytest.fail("SDK mutation reached"))
     with pytest.raises(DeploymentContractError, match="host"):

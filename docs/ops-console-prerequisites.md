@@ -120,7 +120,7 @@ sudo ktdctl ops-monitor verify [--target map] [--json]
 | env | 값(compose) | 뜻 |
 |---|---|---|
 | `KT_OPS_APP` | `map`·`pinvi`·`geo`·`weather`·`transport` | 경보 첫 줄 `[map]` 등 |
-| `KT_OPS_LIVE_ALLOWED_ORIGINS` | `${KTDM_PROD_URL_MAP:-}` 등(관리자 화면 공개 origin) | WS `{ops}/live`의 `Origin` 허용 목록(설계 §5.1·§5.2 4) — 비면 앱이 거부(fail-closed)해야 한다 |
+| `KT_OPS_LIVE_ALLOWED_ORIGINS` | `${KTDM_PROD_URL_MAP:-}` 등(관리자 화면 공개 origin) | WS `{ops}/live`의 `Origin` 허용 목록(설계 §5.1·§5.2 4) — 공백·쉼표로 여럿일 수 있고 끝 `/`는 무시해 비교한다(`KTDM_PROD_URL_*`는 scheme+host 값). 비면 앱이 거부(fail-closed)해야 한다 |
 | `KT_OPS_PROMETHEUS_URL` | `${KT_OPS_PROMETHEUS_URL:-http://127.0.0.1:12107}`(n150) / `…192.168.1.14:12107`(odroid) | §2 gateway |
 | `KT_OPS_TELEGRAM_BOT_TOKEN` | `${KT_OPS_TELEGRAM_BOT_TOKEN:-}` | 공용 운영 bot token(비밀). 비면 경보 꺼짐 |
 | `KT_OPS_TELEGRAM_CHAT_ID` | `${KT_OPS_TELEGRAM_CHAT_ID:-}` | 공용 운영 그룹 chat id(비밀 아님) |

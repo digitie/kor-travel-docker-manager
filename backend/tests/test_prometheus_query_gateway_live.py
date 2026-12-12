@@ -59,7 +59,7 @@ def _start(allowed: str) -> str:
     )
     subprocess.run(
         ["docker", "exec", name, "sh", "-c",
-         f"mkdir -p /tmp/stub && printf '%s' \"$0\" > /tmp/stub/nginx.conf && nginx -c /tmp/stub/nginx.conf", stub],
+         "mkdir -p /tmp/stub && printf '%s' \"$0\" > /tmp/stub/nginx.conf && nginx -c /tmp/stub/nginx.conf", stub],
         check=False, capture_output=True, timeout=30,  # 기동을 거부한 gateway(아래 시험)는 이미 없다
     )
     return name
