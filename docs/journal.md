@@ -10,6 +10,19 @@
 - 시험: `test_runtime_db_roles.py` 정적 + PG18 실컨테이너 7(비밀번호가 통계·로그에 없음, 다른 DB CONNECT 경고 포함), pinned 지문에 새 서비스 둘(의도한 변경)(TCP scram — 이미지 기본 hba의 127.0.0.1 trust로는 비밀번호 회전 시험이 거짓 초록이었다).
 - 곁가지: n150 `pinvi` DB `datacl` NULL(PUBLIC CONNECT 미회수) — ADR-74 후속에 적었다.
 
+## 2026-12-12 — 운영 콘솔 실시간 채널 ticket 서명 비밀(ADR-73 보강)
+
+- common ADR-022의 `kt1.` ticket은 발급자(관리자 세션 쪽 BFF/API)와 검증자(WS API)가 같은 32바이트+ 비밀을 가져야 하는데 Manager가 주입하지
+  않았다(Map compose 1848~1909 근처 API·UI 모두 없음). registry `ops_console`에 `ticket_issuers`·`ticket_verifiers`(map UI→API, pinvi API→API,
+  concierge UI→API, geo UI→API, weather web→API, transport 형제 compose frontend→backend)를 더하고 root `.env` `KT_OPS_LIVE_TICKET_SECRET_<APP>`를
+  `KT_OPS_LIVE_TICKET_SECRET`으로 그 서비스들에만 싣는다(시험이 다른 서비스로 새는 것을 막는다).
+- concierge(#693)의 `KTC_OPS_LIVE_TICKET_SECRET`/`KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`은 별칭 없이 정본 이름으로 옮겼다(activate-concierge
+  상수 포함). 옛 root 키만 있으면 `targets validate` 경고. concierge 앱 PR 필요.
+- `targets validate`: 이 호스트 앱만, 비면 경고, 짧음·자리표시자·이웃 비밀(발급자·검증자 compose env가 참조하는 SECRET/TOKEN/PASSWORD/KEY류)과
+  같음·앱 간 공유는 오류. `ktdctl ops-console env`는 `set/EMPTY`와 발급자·검증자 이름만. 생성(값 비출력)·교체(겹치는 교체 `new,old`) 절차는
+  `ops-console-prerequisites.md` §4.3. 호스트는 건드리지 않았다.
+- 로컬 검증: WSL 불가로 Windows venv(+fcntl/grp/pwd stub, `--noconftest`)에서 `test_ops_console_env_is_derived.py` 53개 통과, ruff 깨끗. 전체는 CI.
+
 ## 2026-12-12 — n150 Prometheus loopback 전용·lifecycle API 제거(ADR-73 후속, 보안 우선)
 
 - 읽기 전용 실측: `12102`는 `*:12102`로 LAN에 열려 있었고 수립된 연결은 loopback(Grafana 등)뿐이었다. 공개 host

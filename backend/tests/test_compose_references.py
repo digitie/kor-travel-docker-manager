@@ -385,7 +385,7 @@ def test_concierge_env_file_allows_only_what_every_loader_or_the_ui_alone_receiv
         "KOR_TRAVEL_CONCIERGE_BACKEND_API_KEY",
         "KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY",
         "NEXT_PUBLIC_VWORLD_API_KEY",
-        "KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET",
+        "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE",
     }
     for c6c_name in (
         # code server 하나만 받는다 — MCP(0.0.0.0)에게 새로 흘러간다(적대 리뷰 MED-1).

@@ -1038,11 +1038,13 @@ def test_concierge_ui_uses_canonical_production_command_and_auth_allowlist() -> 
         "KTC_UI_PUBLIC_ORIGINS": "${KOR_TRAVEL_CONCIERGE_UI_PUBLIC_ORIGINS:-}",
         "NEXT_PUBLIC_API_BASE_URL": "${KOR_TRAVEL_CONCIERGE_UI_PUBLIC_API_BASE_URL:-}",
         # 운영 콘솔 실시간 채널(concierge T-221): BFF ticket 발급 — API와 같은 비밀·같은 허용 origin.
-        "KTC_OPS_LIVE_TICKET_SECRET": "${KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET:-}",
+        "KT_OPS_LIVE_TICKET_SECRET": "${KT_OPS_LIVE_TICKET_SECRET_CONCIERGE:-}",
+        # 이행 별칭(concierge가 정본 이름을 읽기 전까지) — 같은 root 값.
+        "KTC_OPS_LIVE_TICKET_SECRET": "${KT_OPS_LIVE_TICKET_SECRET_CONCIERGE:-}",
         "KT_OPS_LIVE_ALLOWED_ORIGINS": "${KTDM_PROD_URL_CONCIERGE:-}",
         "KTC_OPS_LIVE_URL": "${KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL:-}",
     }
-    assert api_environment["KTC_OPS_LIVE_TICKET_SECRET"] == environment["KTC_OPS_LIVE_TICKET_SECRET"]
+    assert api_environment["KT_OPS_LIVE_TICKET_SECRET"] == environment["KT_OPS_LIVE_TICKET_SECRET"]
     assert api_environment["KT_OPS_LIVE_ALLOWED_ORIGINS"] == environment["KT_OPS_LIVE_ALLOWED_ORIGINS"]
     assert api_environment["KTC_ADMIN_PROXY_SECRET"] == environment[
         "KTC_ADMIN_PROXY_SECRET"
