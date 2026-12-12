@@ -4618,6 +4618,35 @@ def test_prebuilt_only_fails_before_runtime_mutation(
     assert not harness.status_path.exists()
 
 
+@pytest.mark.parametrize("mismatched", ["Map API", "Map Dagster"])
+def test_prebuilt_map_image_requires_pinned_revision_before_static_probe(
+    monkeypatch, tmp_path, mismatched
+):
+    config = tmp_path / "docker" / "dagster.yaml"
+    config.parent.mkdir()
+    config.write_text("{}", encoding="utf-8")
+    source = SimpleNamespace(revision="a" * 40, root=tmp_path)
+    sources = SimpleNamespace(source_for=lambda _: source)
+    monkeypatch.setattr(compose_service_module, "_inspect_local_image_id", lambda image: image)
+    monkeypatch.setattr(
+        compose_service_module,
+        "inspect_c6c_image_source_revision",
+        lambda _id, *, label, cwd: ("b" if label == mismatched else "a") * 40,
+    )
+    static_probe = Mock()
+    monkeypatch.setattr(compose_service_module, "_run_pinned_runtime_static_command", static_probe)
+
+    with pytest.raises(DeploymentContractError, match=f"{mismatched} prebuilt image revision"):
+        compose_service_module._load_application_300_candidate(
+            sources=sources,
+            api_image="sha256:" + "1" * 64,
+            dagster_image="sha256:" + "2" * 64,
+            verify_image_revisions=True,
+        )
+
+    static_probe.assert_not_called()
+
+
 def test_prebuilt_only_with_matching_images_deploys(monkeypatch, tmp_path):
     harness = _forward_harness(monkeypatch, tmp_path)
 

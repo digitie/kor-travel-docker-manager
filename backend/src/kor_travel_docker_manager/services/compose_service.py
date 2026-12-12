@@ -2625,6 +2625,7 @@ def _load_application_300_candidate(
     sources: PinnedRuntimeSourceMaterialization,
     api_image: str,
     dagster_image: str,
+    verify_image_revisions: bool = False,
 ) -> MapApplicationCandidate:
     """빌드된 두 이미지를 관측해서 후보 identity를 만든다."""
 
@@ -2633,6 +2634,16 @@ def _load_application_300_candidate(
         (map_source.root / "docker" / "dagster.yaml").read_bytes()
     ).hexdigest()
     api_image_id = _inspect_local_image_id(api_image)
+    dagster_image_id = _inspect_local_image_id(dagster_image)
+    if verify_image_revisions:
+        for label, image_id in (("Map API", api_image_id), ("Map Dagster", dagster_image_id)):
+            revision = inspect_c6c_image_source_revision(
+                image_id, label=label, cwd=get_project_root()
+            )
+            if revision != map_source.revision:
+                raise DeploymentContractError(
+                    f"{label} prebuilt image revision differs from the release pin"
+                )
     application_head_output = _run_pinned_runtime_static_command(
         api_image_id,
         ("head",),
@@ -2648,7 +2659,7 @@ def _load_application_300_candidate(
         candidate_commit=map_source.revision,
         candidate_git_tree=map_source.tree,
         api_image_id=api_image_id,
-        dagster_image_id=_inspect_local_image_id(dagster_image),
+        dagster_image_id=dagster_image_id,
         dagster_config_sha256=dagster_config_sha256,
         application_head=application_head,
     )
@@ -5460,6 +5471,7 @@ class ComposeService:
                     sources=sources,
                     api_image=paired_build_images["map_api"],
                     dagster_image=paired_build_images["map_dagster"],
+                    verify_image_revisions=prebuilt_only,
                 )
                 build = CandidateRuntimeBuild(
                     sources=sources,
