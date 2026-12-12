@@ -264,15 +264,14 @@ PinVi·concierge fd 고갈은 재현되지 않아 원인이 미확정이다(가�
 ## 7. 발송 — Telegram(소유자 결정 2026-11-24)
 
 Manager에는 기존 알림 발송 수단이 없다(Alertmanager는 두지 않기로 했다, ADR-58 결정 11 부근; Resend 이메일 연동은 소유자
-지시로 보류 #720). 화면·상태 API·로그는 늘 돈다. 외부 채널은 **Telegram 봇**이고 토큰은 **PinVi 시스템 봇을 재사용**한다
-(`services/plane_watchdog_telegram.py`, 설정 `notifiers.telegram`).
+지시로 보류 #720). 화면·상태 API·로그는 늘 돈다. 외부 채널은 **Telegram 봇**이고, 2026-12-12 ADR-73부터 다섯 앱과 같은 **공용 운영 bot·그룹의 정본 두 키**를 읽는다
+(`services/plane_watchdog_telegram.py`, 설정 `notifiers.telegram` — 그 전에는 PinVi 시스템 봇 token과 별도 chat 키를 재사용했다).
 
-- **토큰**: Manager root `.env`의 `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`(PinVi compose에 이미 넘기는 값)를 backend가 `load_dotenv`로 읽는다.
+- **토큰**: Manager root `.env`의 `KT_OPS_TELEGRAM_BOT_TOKEN`(다섯 앱 API에도 같은 이름으로 넘긴다)을 backend가 `load_dotenv`로 읽는다.
   복사하지 않고, 화면·상태 API·로그·상태 파일에 내지 않는다. 토큰이 URL 경로에 들어가므로 httpx 예외 문구는 남기지 않고 종류만 남기며,
   httpx가 INFO로 남기는 요청 URL(`/bot<토큰>/`)은 `httpx` logger의 filter가 가린다.
-- **받는 chat**: root `.env`의 `KTDM_ALERT_TELEGRAM_CHAT_ID`(소유자가 넣는다). PinVi 운영 알림 chat은 PinVi `.env`의
-  `PINVI_TELEGRAM_ADMIN_CHAT_ID`(PinVi `docs/integrations/telegram.md` §3)라 같은 값을 넣거나 소유자 개인 chat id를 넣는다. 토큰이나
-  chat id가 비면 보내지 않고 화면에 "chat이 비어 있어 보내지 않습니다"로 보인다.
+- **받는 chat**: root `.env`의 `KT_OPS_TELEGRAM_CHAT_ID`(공용 운영 그룹 — 2026-12-04부터 `-5132489958`, 옛 키 `KTDM_ALERT_TELEGRAM_CHAT_ID`의
+  값). 토큰이나 chat id가 비면 보내지 않고 화면에 "…이(가) 비어 있습니다"로 보인다.
 발송은 전이(event)가 아니라 **매 평가의 활성 경보와 "받는 사람이 아는 것"을 맞추는 방식**이다(`TelegramNotifier.reconcile`). 그래야
 보내지 못한 경보가 사라지지 않고, 억제 창이 끝났을 때 아직 울리는 경보를 놓치지 않는다. 기본값(억제 분·요약 시각·timeout)의 정본은
 `config/plane-watchdog.yml`이다.
@@ -297,7 +296,8 @@ Manager에는 기존 알림 발송 수단이 없다(Alertmanager는 두지 않�
 일반 webhook(JSON POST)은 그대로 두되 꺼져 있다(`notifiers.webhook.enabled: false`, `KTDM_ALERT_WEBHOOK_URL`). 켜면 전이(firing·escalated·
 resolved)마다 보낸다.
 
-소유자가 정할 것: `KTDM_ALERT_TELEGRAM_CHAT_ID` 값(두 호스트 root `.env`). code-server 자동 재시작은 §9.
+두 호스트 root `.env`에 `KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID`가 같은 값으로 있어야 한다(`bindings.md` U-4,
+옮기는 절차는 `ops-console-prerequisites.md` §5.1). code-server 자동 재시작은 §9.
 
 ## 8. 시험
 

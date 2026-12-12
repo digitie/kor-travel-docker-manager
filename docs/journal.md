@@ -1,3 +1,20 @@
+## 2026-12-12 — 공용 운영 콘솔 Manager 외부 선행 구현(ADR-73, PR #691)
+
+- kor-travel-common ops-console §7.1·§8·§12·§13의 Manager 몫 다섯을 구현했다(호스트는 건드리지 않음 — 적용은 Codex,
+  `docs/ops-console-prerequisites.md` §5).
+- registry target `ops_console` 블록(map·pinvi·geo·weather·transport)이 단일 사실이고, 앱 API compose env `KT_OPS_APP`·`KT_OPS_LIVE_ALLOWED_ORIGINS`
+  (관리자 화면 `KTDM_PROD_URL_*`)·`KT_OPS_PROMETHEUS_URL`(R2)·`KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID`가 그 파생물이다. compose 밖
+  앱은 `ktdctl ops-console env <target>`(token 비출력).
+- 질의 경로: 호스트별 Prometheus 대신 n150 중앙 하나 + 읽기 전용 nginx gateway `12107`(query·query_range만, 출발지 허용 목록 = registry 파생,
+  16 KiB·20 r/s·30초). node_exporter: 정본 `deploy/host-monitoring/compose-mon.yml`, `node` `host: all`, `prometheus.yml`에 n150 static_config.
+- `ktdctl ops-monitor provision|verify`: `kt_ops_monitor`(NOLOGIN·`pg_read_all_stats`·구성원 0) 소유 `ops_monitor` 함수 넷(`SECURITY DEFINER`·
+  `search_path = pg_catalog, pg_temp`), runtime 역할 EXECUTE만, `pg_stat_statements`는 superuser 소유 스키마일 때만. PG18 일회용 컨테이너 시험
+  18건 통과(다른 DB 차단자 제거는 공유 catalog lock으로 재현, 어긋남 넷 탐지·복구, 앱 선점 스키마 거부). WSL Docker bridge가 깨져 있어
+  시험 컨테이너는 `--network none`.
+- 수집 경보 Telegram도 `KT_OPS_TELEGRAM_*`를 읽는다(옛 `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`·`KTDM_ALERT_TELEGRAM_CHAT_ID` 재사용 대체) — 설치 전에
+  두 호스트 `.env`에 넣어야 한다.
+- `decisions.md`가 256 KB라 분리 규칙대로 ADR-51~57을 `decisions-archive-03.md`로 byte 그대로 옮겼다(제목 집합 대조).
+
 ## 2026-12-12 — memswap = 상한 + 1m(ADR-58 8ⅳ 정정, T-MGR-MEMSWAP-SYSTEMD) + odroid 13개 무재생성 적용
 
 - 원인: systemd cgroup driver에서 runc가 swap 0(`memswap == mem`)을 "설정 안 함"으로 보고 scope `MemorySwapMax`를 `infinity`로 남긴다 —
