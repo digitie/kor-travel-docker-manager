@@ -1,3 +1,9 @@
+## 2026-12-12 — 공용 운영 콘솔: concierge `ops_console` 블록(여섯 번째 채택 앱)
+
+- 소유자 결정으로 concierge가 common 운영 콘솔 P1에 들어왔다(common PR #121 §13.2, concierge T-221). registry `conc`에 `ops_console`(app `concierge`, API `kor-travel-concierge-api`, origin `KTDM_PROD_URL_CONCIERGE`, DB `kor_travel_concierge`, runtime `kor_travel_concierge_app` — 역할 하나), API compose env는 그 파생물(KT_OPS_* 다섯).
+- concierge는 세션이 Next BFF에 있어 ticket을 BFF가 발급한다 — UI도 `KT_OPS_LIVE_ALLOWED_ORIGINS`, ticket 비밀(root `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`, API와 같은 값), 브라우저 WS URL(`KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`)을 받는다. 비면 실시간 채널은 꺼진 채다.
+- 시험: `test_ops_console_env_is_derived`(앱 집합·DB/역할 = concierge db-init), `test_compose_references`(ticket 비밀은 API·UI만 — MCP·code server 미수신). 로컬 대상 357 통과(`test_validate_accepts_unset_empty_or_equal_overrides` 3건은 로컬 Dagster host 설정 파일이 없어 실패 — CI 판정).
+
 ## 2026-12-12 — H1 사전 점검 재리뷰 반영(#685)
 
 - P1-1: Concierge 활성화(`concierge_activation._activate_canonical_concierge_locked`)의 재생성이 사전 점검을 거치지 않았다 — 해석한 같은 문서로
@@ -8,12 +14,6 @@
 - P2: `--build`는 `build:` 서비스를 건너뛴다(옛 로컬 tag 판정 방지), docker 시간 초과·실행 불가는 "docker 오류"로 보고하고 캐시하지 않는다,
   entrypoint 휴리스틱의 한계를 `docs/health-cadence.md`에 적었다. CLI `--may-build`.
 - 시험: 새 시험(Concierge 2·컷오버 1·후보 5경로×plan/execute·`--build`·일시 오류 3·CLI 1)과 관련 묶음 514개 통과, ruff 깨끗.
-
-## 2026-12-12 — 공용 운영 콘솔: concierge `ops_console` 블록(여섯 번째 채택 앱)
-
-- 소유자 결정으로 concierge가 common 운영 콘솔 P1에 들어왔다(common PR #121 §13.2, concierge T-221). registry `conc`에 `ops_console`(app `concierge`, API `kor-travel-concierge-api`, origin `KTDM_PROD_URL_CONCIERGE`, DB `kor_travel_concierge`, runtime `kor_travel_concierge_app` — 역할 하나), API compose env는 그 파생물(KT_OPS_* 다섯).
-- concierge는 세션이 Next BFF에 있어 ticket을 BFF가 발급한다 — UI도 `KT_OPS_LIVE_ALLOWED_ORIGINS`, ticket 비밀(root `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`, API와 같은 값), 브라우저 WS URL(`KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`)을 받는다. 비면 실시간 채널은 꺼진 채다.
-- 시험: `test_ops_console_env_is_derived`(앱 집합·DB/역할 = concierge db-init), `test_compose_references`(ticket 비밀은 API·UI만 — MCP·code server 미수신). 로컬 대상 357 통과(`test_validate_accepts_unset_empty_or_equal_overrides` 3건은 로컬 Dagster host 설정 파일이 없어 실패 — CI 판정).
 
 ## 2026-12-12 — 공용 운영 콘솔 Manager 외부 선행 구현(ADR-73, PR #691)
 
