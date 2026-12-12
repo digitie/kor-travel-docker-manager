@@ -839,3 +839,24 @@ def test_weather_cli_base_handler_reports_global_contention(weather_case, monkey
     assert json.loads(capsys.readouterr().out) == {"success": False, "message": str(original)}
     factory.assert_not_called()
     assert not s.calls and not s.steps and not s.new_state.exists()
+
+
+def _refuse_h1(seen):
+    def refuse(prefix, render, names, *, env=None):
+        seen.append((list(prefix), sorted(names)))
+        raise ServiceReleaseError("H1 이미지 능력 사전 점검 실패 — 이미지에 curl이 없다")
+    return refuse
+
+
+@pytest.mark.parametrize("execute", [False, True])
+def test_weather_h1_capability_gap_refused_at_admission_before_stop(weather_case, monkeypatch, execute):
+    """재리뷰 P1-2: 능력 점검이 `up --no-start`(migration 뒤)에서야 돌면 runtime이 멈추고 migration이 적용된 채 남는다.
+    admission에서(plan 모드 포함) 먼저 거절하고 정지·snapshot·backup·migration은 하나도 없어야 한다."""
+    s = weather_case
+    seen = []
+    monkeypatch.setattr(weather.frozen, "preflight_capabilities", _refuse_h1(seen))
+    with pytest.raises(ServiceReleaseError, match="H1"):
+        apply_weather(s, execute)
+    assert seen and seen[0][1] == sorted(weather.RUNTIME)
+    assert not s.calls and not s.new_state.exists()
+    assert release.read_current_release("weather", root=s.root) == s.current

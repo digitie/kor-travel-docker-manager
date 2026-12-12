@@ -52,6 +52,7 @@ os.environ.setdefault(
 )
 
 _REAL_GLOBAL_MUTATION_LOCK_MARKER = "real_global_mutation_lock"
+_REAL_H1_PREFLIGHT_MARKER = "real_h1_preflight"
 
 
 @pytest.fixture(autouse=True)
@@ -91,11 +92,36 @@ def _ensure_preflight_is_not_run_by_default(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(module, "ensure_preflight", lambda *args, **kwargs: None)
 
 
+@pytest.fixture(autouse=True)
+def _h1_preflight_stand_in(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> list[tuple[list[str], object]]:
+    """H1 이미지 능력 사전 점검(`services/h1_preflight.py`)은 compose mutation 경계에서 `docker image inspect`·
+    `docker run`을 부른다. compose subprocess를 대역으로 바꾼 기존 시험의 argv 단언에 섞이거나 실제 Docker에 닿지
+    않도록 기본은 호출만 기록하는 대역이다. 점검 자체와 경계 결박은 `real_h1_preflight` 표지를 단 시험
+    (`test_h1_image_capability_preflight.py`)이 본다."""
+    calls: list[tuple[list[str], object]] = []
+    if request.node.get_closest_marker(_REAL_H1_PREFLIGHT_MARKER):
+        return calls
+    from kor_travel_docker_manager.services import h1_preflight
+
+    def record(command, render, **kwargs):  # type: ignore[no-untyped-def]
+        calls.append((list(command), render))
+        return []
+
+    monkeypatch.setattr(h1_preflight, "assert_render_capabilities", record)
+    return calls
+
+
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
         f"{_REAL_GLOBAL_MUTATION_LOCK_MARKER}: 자동 tmp 격리 없이 실제 host 변경 lock "
         "상수(`/run/lock/...`)와 root 소유자 값을 그대로 본다 — 상수 동일성 검사 전용",
+    )
+    config.addinivalue_line(
+        "markers",
+        f"{_REAL_H1_PREFLIGHT_MARKER}: H1 이미지 능력 사전 점검 대역을 끄고 실제 함수를 쓴다",
     )
 
 

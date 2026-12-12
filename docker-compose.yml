@@ -1301,6 +1301,8 @@ services:
       dockerfile: docker/api.Dockerfile
     container_name: ${KOR_TRAVEL_GEO_API_CONTAINER:-kor-travel-geo-api-latest}
     restart: unless-stopped
+    # H1: npm·sh·uvicorn이 남긴 고아/좀비를 거둔다(n150 실측: map-api 3, map-ui 6, pinvi-web 4, pinvi-api 1).
+    init: true
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     depends_on:
@@ -1366,10 +1368,9 @@ services:
     extra_hosts:
     - host.docker.internal:host-gateway
     healthcheck:
-      test:
-      - CMD-SHELL
-      - >-
-        python -c "import urllib.request; urllib.request.urlopen('http://localhost:${KOR_TRAVEL_GEO_API_CONTAINER_PORT:-12501}/v1/healthz', timeout=5).read()"
+      # H1: 점검마다 Python/Node 인터프리터를 띄우지 않는다 — 이미지의 curl을 exec 형식(셸 없음)으로 부른다.
+      # strict 2xx(`--location --max-redirs 0`이면 3xx는 실패 47), 응답 1MiB(Content-Length가 있을 때만 — bookworm curl 7.88은 chunked 본문에 강제하지 않는다)·전체 시간 상한.
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${KOR_TRAVEL_GEO_API_CONTAINER_PORT:-12501}/v1/healthz"]
       interval: 30s
       timeout: 5s
       retries: 12
@@ -1380,6 +1381,8 @@ services:
       context: ${KOR_TRAVEL_GEO_REPO_DIR:-../kor-travel-geo}/kor-travel-geo-ui
     container_name: ${KOR_TRAVEL_GEO_UI_CONTAINER:-kor-travel-geo-ui-latest}
     restart: unless-stopped
+    # H1: npm·sh·uvicorn이 남긴 고아/좀비를 거둔다(n150 실측: map-api 3, map-ui 6, pinvi-web 4, pinvi-api 1).
+    init: true
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     depends_on:
@@ -1405,12 +1408,9 @@ services:
     extra_hosts:
     - host.docker.internal:host-gateway
     healthcheck:
-      test:
-      - CMD
-      - node
-      - -e
-      - >-
-        const http=require('node:http');const req=http.get('http://127.0.0.1:'+(process.env.PORT||'12505')+'/login',res=>{const ok=res.statusCode>=200&&res.statusCode<300;res.destroy();process.exit(ok?0:1)});req.on('error',()=>process.exit(1));setTimeout(()=>{req.destroy();process.exit(1)},4000).unref();
+      # H1: 점검마다 Python/Node 인터프리터를 띄우지 않는다 — 이미지의 curl을 exec 형식(셸 없음)으로 부른다.
+      # strict 2xx(`--location --max-redirs 0`이면 3xx는 실패 47), 응답 1MiB(Content-Length가 있을 때만 — bookworm curl 7.88은 chunked 본문에 강제하지 않는다)·전체 시간 상한.
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${KOR_TRAVEL_GEO_UI_CONTAINER_PORT:-12505}/login"]
       interval: 30s
       timeout: 5s
       retries: 12
@@ -1422,6 +1422,8 @@ services:
       dockerfile: Dockerfile.python
     container_name: ${KOR_TRAVEL_CONCIERGE_API_CONTAINER:-kor-travel-concierge-api-latest}
     restart: unless-stopped
+    # H1: npm·sh·uvicorn이 남긴 고아/좀비를 거둔다(n150 실측: map-api 3, map-ui 6, pinvi-web 4, pinvi-api 1).
+    init: true
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     command:
@@ -1474,12 +1476,9 @@ services:
     extra_hosts:
     - host.docker.internal:host-gateway
     healthcheck:
-      test:
-      - CMD
-      - python
-      - -c
-      - import urllib.request; urllib.request.urlopen('http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}/health',
-        timeout=2).read()
+      # H1: 점검마다 Python/Node 인터프리터를 띄우지 않는다 — 이미지의 curl을 exec 형식(셸 없음)으로 부른다.
+      # strict 2xx(`--location --max-redirs 0`이면 3xx는 실패 47), 응답 1MiB(Content-Length가 있을 때만 — bookworm curl 7.88은 chunked 본문에 강제하지 않는다)·전체 시간 상한.
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "2", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}/health"]
       # 30초(2026-12-03, 호스트 fork 감축 — `docs/health-cadence.md`). 장애 판정 창(간격 × retries)은 종전 120초 그대로.
       interval: 30s
       timeout: 3s
@@ -1799,6 +1798,8 @@ services:
     image: ${KOR_TRAVEL_MAP_API_IMAGE:-kor-travel-map-api:latest-main}
     container_name: ${KOR_TRAVEL_MAP_API_CONTAINER:-kor-travel-map-api-latest}
     restart: unless-stopped
+    # H1: npm·sh·uvicorn이 남긴 고아/좀비를 거둔다(n150 실측: map-api 3, map-ui 6, pinvi-web 4, pinvi-api 1).
+    init: true
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     # API 프로세스를 swap에서 지킨다(Map 읽기 성능 계획 T-READ-MGR-03, F-02: 한가한 사이 VmSwap 154 MB·RSS 14 MB로
@@ -1912,10 +1913,9 @@ services:
     ports:
     - ${KOR_TRAVEL_MAP_API_PORT:-12701}:${KOR_TRAVEL_MAP_API_CONTAINER_PORT:-12701}
     healthcheck:
-      test:
-      - CMD-SHELL
-      - >-
-        python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('KOR_TRAVEL_MAP_API_PORT', '12701'), timeout=2).read()"
+      # H1: 점검마다 Python/Node 인터프리터를 띄우지 않는다 — 이미지의 curl을 exec 형식(셸 없음)으로 부른다.
+      # strict 2xx(`--location --max-redirs 0`이면 3xx는 실패 47), 응답 1MiB(Content-Length가 있을 때만 — bookworm curl 7.88은 chunked 본문에 강제하지 않는다)·전체 시간 상한.
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${KOR_TRAVEL_MAP_API_CONTAINER_PORT:-12701}/health"]
       # 30초(2026-12-03, 호스트 fork 감축 — `docs/health-cadence.md`). 장애 판정 창 종전 200초 → 210초.
       interval: 30s
       timeout: 5s
@@ -1939,6 +1939,8 @@ services:
         NEXT_PUBLIC_VWORLD_API_KEY: ${NEXT_PUBLIC_VWORLD_API_KEY:-}
     container_name: ${KOR_TRAVEL_MAP_UI_CONTAINER:-kor-travel-map-ui-latest}
     restart: unless-stopped
+    # H1: npm·sh·uvicorn이 남긴 고아/좀비를 거둔다(n150 실측: map-api 3, map-ui 6, pinvi-web 4, pinvi-api 1).
+    init: true
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     depends_on:
@@ -1966,10 +1968,10 @@ services:
     ports:
     - ${KOR_TRAVEL_MAP_UI_PORT:-12705}:${KOR_TRAVEL_MAP_UI_CONTAINER_PORT:-12705}
     healthcheck:
-      test:
-      - CMD-SHELL
-      - >-
-        node -e "fetch('http://127.0.0.1:' + (process.env.PORT || '12705')).then((response) => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1))"
+      # H1(map-ui): `/`는 세션 없으면 middleware가 307(`/login?next=%2F`)이라 strict curl이 47로 실패한다 — 공개 `/login`(200)을 본다.
+      # H1: 점검마다 Python/Node 인터프리터를 띄우지 않는다 — 이미지의 curl을 exec 형식(셸 없음)으로 부른다.
+      # strict 2xx(`--location --max-redirs 0`이면 3xx는 실패 47), 응답 1MiB(Content-Length가 있을 때만 — bookworm curl 7.88은 chunked 본문에 강제하지 않는다)·전체 시간 상한.
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${KOR_TRAVEL_MAP_UI_CONTAINER_PORT:-12705}/login"]
       # 30초(2026-12-03, 호스트 fork 감축 — `docs/health-cadence.md`). 장애 판정 창 종전 200초 → 210초.
       interval: 30s
       timeout: 5s
@@ -2338,6 +2340,8 @@ services:
         PINVI_BUILD_ENVIRONMENT: ${PINVI_BUILD_ENVIRONMENT:-development}
     container_name: ${PINVI_API_CONTAINER:-pinvi-api-latest}
     restart: unless-stopped
+    # H1: npm·sh·uvicorn이 남긴 고아/좀비를 거둔다(n150 실측: map-api 3, map-ui 6, pinvi-web 4, pinvi-api 1).
+    init: true
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     # Map API와 같은 규칙(T-READ-MGR-03) — swap 차단, 상한은 실측 최고치의 몇 배(`KTDM_PINVI_API_MEM_LIMIT`·`..._MEMSWAP_LIMIT` 한 쌍).
@@ -2511,9 +2515,9 @@ services:
     ports:
     - ${PINVI_API_PORT:-12801}:${PINVI_API_PORT:-12801}
     healthcheck:
-      test:
-      - CMD-SHELL
-      - curl -fsS http://localhost:${PINVI_API_PORT:-12801}/health || exit 1
+      # H1: 점검마다 Python/Node 인터프리터를 띄우지 않는다 — 이미지의 curl을 exec 형식(셸 없음)으로 부른다.
+      # strict 2xx(`--location --max-redirs 0`이면 3xx는 실패 47), 응답 1MiB(Content-Length가 있을 때만 — bookworm curl 7.88은 chunked 본문에 강제하지 않는다)·전체 시간 상한.
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${PINVI_API_PORT:-12801}/health"]
       interval: 30s
       timeout: 5s
       # 300초: 2026-10-04 n150 재구축에서 20초 창(+ 3 × 30초)이 부하 속 냉기동(손 기동도 3분)을 못 덮어
@@ -2562,6 +2566,8 @@ services:
         NEXT_PUBLIC_VWORLD_API_KEY: ${NEXT_PUBLIC_VWORLD_API_KEY:-}
     container_name: ${PINVI_WEB_CONTAINER:-pinvi-web-latest}
     restart: unless-stopped
+    # H1: npm·sh·uvicorn이 남긴 고아/좀비를 거둔다(n150 실측: map-api 3, map-ui 6, pinvi-web 4, pinvi-api 1).
+    init: true
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     command:
@@ -2579,6 +2585,29 @@ services:
       NEXT_PUBLIC_PINVI_API_URL: ${PINVI_PUBLIC_API_URL:-http://127.0.0.1:12801}
     ports:
     - ${PINVI_WEB_PORT:-12805}:${PINVI_WEB_PORT:-12805}
+    # H1: 이미지의 HEALTHCHECK(curl, 기본 CMD 포트 3000)는 이 서비스의 listen 포트(`-p ${PINVI_WEB_PORT}`)와 달라 여기서
+    # 덮는다. **전환형**(H1 리뷰 P1 — 배포 순서 교착): 운영 n150의 지금 pinvi-web 이미지에는 curl이 없고, pinvi H1 A
+    # 이미지는 compose healthcheck이 없으면 자기 HEALTHCHECK(3000)으로 unhealthy가 된다. 그래서 이 점검은 curl이 있으면
+    # curl(strict 2xx·redirect 비추종·1MiB·4초)을, 없으면 예전 Node fetch(같은 판정·4초)를 쓴다 — 이 compose를 먼저
+    # 적용해도, 이미지를 먼저 바꿔도 healthy다. 비용은 점검마다 sh(dash) 하나 + curl(새 이미지)이다.
+    # (1MiB 상한은 curl ≥ 8.4이거나 응답에 Content-Length가 있을 때만 걸린다 — bookworm curl 7.88은 chunked 본문에 적용하지 않는다.)
+    # 후속(`docs/tasks.md` T-H1-PINVI-WEB-EXEC): n150 pinvi-web이 curl 이미지로 바뀐 뒤 아래를 curl exec 형식으로 줄인다.
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - >-
+        if command -v curl >/dev/null 2>&1;
+        then exec curl -q --silent --fail --location --max-redirs 0 --max-time 4 --max-filesize 1048576
+        --noproxy '*' --output /dev/null http://127.0.0.1:${PINVI_WEB_PORT:-12805}/;
+        else exec node -e "fetch('http://127.0.0.1:${PINVI_WEB_PORT:-12805}/', {redirect: 'manual',
+        signal: AbortSignal.timeout(4000)}).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"; fi
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # 300초: 재구축은 이 서비스를 `up --wait`한다 — 부하 속 냉기동 창(pinvi-api와 같은 하한,
+      # `backend/tests/test_rebuild_start_budget.py`). start_interval이 빨리 뜬 기동을 바로 healthy로 만든다.
+      start_period: 300s
+      start_interval: 5s
   # PinVi ADR-069 — `pinvi.etl.definitions`를 실제로 import·실행하는 유일한
   # 프로세스. webserver/daemon은 이 컨테이너에 gRPC로만 접속하고(`workspace.yaml`)
   # 유저 코드를 전혀 만지지 않는다 — job 코드의 버그나 무거운 import가 그 둘의
@@ -3348,6 +3377,8 @@ services:
         GIT_COMMIT: ${KOR_TRAVEL_WEATHER_GIT_COMMIT:-unknown}
     container_name: ${KOR_TRAVEL_WEATHER_API_CONTAINER:-kor-travel-weather-api-latest}
     restart: unless-stopped
+    # H1: npm·sh·uvicorn이 남긴 고아/좀비를 거둔다(n150 실측: map-api 3, map-ui 6, pinvi-web 4, pinvi-api 1).
+    init: true
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     depends_on:
@@ -3416,16 +3447,9 @@ services:
     # Common HTTP CLI가 설치된 API 이미지를 먼저 확인한다.
     # HTTP 3초와 별개인 Python 시작 비용을 Docker timeout이 감싼다.
     healthcheck:
-      test:
-      - CMD
-      - python
-      - -I
-      - -m
-      - kortravelcommon.http_health
-      - --port
-      - "${KOR_TRAVEL_WEATHER_API_PORT:-14101}"
-      - --timeout-seconds
-      - "3"
+      # H1: 점검마다 Python/Node 인터프리터를 띄우지 않는다 — 이미지의 curl을 exec 형식(셸 없음)으로 부른다.
+      # strict 2xx(`--location --max-redirs 0`이면 3xx는 실패 47), 응답 1MiB(Content-Length가 있을 때만 — bookworm curl 7.88은 chunked 본문에 강제하지 않는다)·전체 시간 상한.
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "3", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${KOR_TRAVEL_WEATHER_API_PORT:-14101}/health"]
       interval: 90s
       timeout: 12s
       retries: 4

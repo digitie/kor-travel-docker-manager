@@ -315,6 +315,11 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
             for n, r in current.items()} != identities:
         raise ServiceReleaseError("Pinvi 교체 전 singleton identity가 변경되었습니다")
     quiet(cs["Id"])
+    # H1: 첫 재생성 전에(plan 모드 포함) 선택 runtime 전체의 이미지 능력을 본다 — 역할별 순차 재생성 중간에
+    # 멈춰 한쪽만 바뀐 채 남지 않게 한다.
+    frozen.preflight_capabilities(
+        argv, json.dumps(_escape_materialized_compose_environment_values(materialized), ensure_ascii=False),
+        sorted(RUNTIME), env=frozen._environment())
     result = {"service": "pinvi", "source_sha": sha, "images": normal["images"], "success": True,
               "result": "planned", "pinviInstigatorsMustRemainPaused": True, "schemaMigration": False}
     if not execute:
