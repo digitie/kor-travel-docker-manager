@@ -2063,10 +2063,13 @@ concurrency를 쥔 run은 남기고, 재실행 계보(root tag 묶음)는 통째
 ### 후속
 
 - (open) 두 호스트 설치·timer 활성, 첫 실행 결과 기록. 수집 감시가 timer 실패를 보게 할지.
-- (2026-12-12 정정, **소유자 확인 필요**) 보존 일수를 SUCCESS 90→30일, FAILURE·CANCELED 180→90일로 줄인다. n150 timer는 설치·
-  활성이고(매주 일요일, 지금까지 tick만 지움) run은 90일 창이라 한 건도 지우지 않았다. Dagster 태그·커서 조회의 비용이 그 태그를 단
-  run 수에 비례하고(n150 Map 1.8만 run, 평균 116 ms), 90일 정상 상태면 31% 더 커진다(재현 shared 블록 85.6천 → 111.8천, 30일이면
-  37.2천). 근거·잃는 것은 [dagster-storage-retention.md](dagster-storage-retention.md) §6. 되돌림은 설정 두 값.
+- (2026-12-12 정정 — **소유자 결정**) 보존 일수를 SUCCESS 90→30일, FAILURE·CANCELED 180→90일로 줄인다(소유자 승인 2026-12-12).
+  설정은 두 plane 공통이라 **n150과 odroid 모두**에 적용된다(각 호스트의 다음 Manager 설치 뒤 첫 일요일 timer). 근거: Dagster 태그·커서
+  조회 비용이 그 태그를 단 run 수에 비례한다(n150 Map 1.8만 run, 평균 116 ms — 계획기가 1,435행으로 오추정해 커서로 좁히지 못한다).
+  30일 정상 상태 Map run 약 1.05만이면 블록 약 −42%, 90일 정상 상태면 약 +74%. 같은 정정으로 보호를 하나 더한다 — **job별(repository별)
+  최신 SUCCESS run은 나이와 무관하게 남긴다**(창이 월 1회 job 주기보다 짧아져 plane watchdog `schedule_no_success`가 한 번의 실패로
+  critical을 내던 것을 막는다, 적대 리뷰 재현). 첫 실행 예상: n150 SUCCESS 약 5~6만 run, odroid 14,321 run(event_log 약 35만 행);
+  FAILURE·CANCELED는 두 호스트 모두 아직 90일 넘은 것이 없다. 근거·테넌트 후속은 [dagster-storage-retention.md](dagster-storage-retention.md) §6.
 
 ## ADR-67: 운영 박스는 공용 Dagster host 이미지를 빌드하지 않는다 — WSL에서 빌드해 tar로 옮기고 plane 수렴은 받은 이미지만 쓴다
 
@@ -2386,7 +2389,7 @@ odroid 공용 PG의 `-c`를 `max_wal_size=8GB`, `wal_compression=lz4`로 한다.
 
 - 상태: accepted(소스·기록), 운영 적용 대기(n150 공용 PG 재생성 — 소유자 승인 창, Codex)
 - 날짜: 2026-12-12
-- 결정자: 기록·제안은 Claude, 적용 창은 소유자
+- 결정자: 기록·제안은 Claude, 적용 창은 소유자. 같은 날 소유자가 함께 승인한 run 보존 30/90일(두 plane)은 ADR-66 정정에 적는다
 
 ### 컨텍스트
 
@@ -2420,4 +2423,5 @@ Manager `docker-compose.yml`(기본값 = n150)의 공용 PG `-c`: `effective_cac
 
 ### 후속
 
-- (open) n150 적용(onboarding §16 절차, 소유자 승인 창) 뒤 24~48시간: `pg_stat_wal.wal_buffers_full` 증가분, JIT 0, 상위 문장 평균.
+- (open) n150 적용(onboarding §16 절차, 소유자 승인 창) 뒤: `wal_buffers_full` 증가분을 적용 전과 **같은 길이·같은 요일 구성의 창**으로
+  비교(27일 평균은 기준선이 아니다 — 카운터는 대량 적재 때만 몰려 오른다), JIT 0, 상위 문장 평균.

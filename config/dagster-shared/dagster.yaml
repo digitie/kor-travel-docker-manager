@@ -208,8 +208,9 @@ sensors:
 # Dagster는 **RUNNING instigator의 tick만** 그 instigator의 다음 tick에서 지운다 — 멈췄거나 workspace에서 빠진
 # instigator의 옛 tick(n150 약 7.4만 행)은 이 설정으로 지워지지 않는다(`docs/tasks.md`).
 # sensor FAILURE는 14일이다(2026-12-12 30 → 14). daemon은 sensor tick마다 **보존 일수 하나당 DELETE 하나**를 부른다 —
-# 2/14/30이면 셋, 2/14면 둘이다. n150 실측 tick DELETE 하루 약 17.7만 회(평균 0.91 ms, 2026-12-11 13분 표본). 14일은 schedule
-# 보존과 같고 실패 진단에 충분하다(실패 run 자체는 Manager 정리가 90일 남긴다). 자세히 `docs/dagster-tick-index.md`.
+# 2/14/30이면 셋, 2/14면 둘이다(n150 하루 약 17.6만 회). sensor FAILURE tick은 **sensor 평가 자체의 오류**(예외·gRPC 실패)
+# 기록이다 — run의 실패와는 다르다(실패 run은 이 설정과 무관하게 Manager 정리가 남긴다). 14일은 schedule 보존과 같다.
+# 자세히 `docs/dagster-tick-index.md`.
 retention:
   schedule:
     purge_after_days: 14

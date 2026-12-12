@@ -1,23 +1,28 @@
-## 2026-12-12 — n150 공용 Dagster storage 보존·tick 정리·공용 PG 튜닝·rustfs/cAdvisor 좀비(M2)
+## 2026-12-12 — n150 공용 Dagster storage 보존·tick 정리·공용 PG 튜닝·rustfs/cAdvisor 좀비(M2, #686)
 
 - n150 읽기 전용 실측(2026-12-11): `dagster_shared` runs 99,889행(09-30부터, 90일 창이라 run 삭제 0건 — 보존 timer는 설치·활성, tick만
   지움), event_logs 2.2 GB. Dagster 태그·커서 조회(`runs JOIN run_tags … runs.id > 커서`) 7만 회·평균 116 ms — Map code_location run
-  1.8만을 매번 nested loop(운영 EXPLAIN 94~96 ms·83.7천 블록). **run 보존 SUCCESS 30일·FAILURE/CANCELED 90일**(ADR-66 정정, 소유자 확인
-  필요) — 재현 블록 85.6천 → 30일 정상 상태 37.2천(−57%), 90일이면 111.8천(+31%). `docs/dagster-storage-retention.md` §6.
-- tick DELETE 누적 1위(35,857초)는 대부분 11-23 인덱스 이전 — 지금은 호출당 0.91 ms·하루 약 160초. sensor FAILURE tick 보존 30→14일로
-  tick마다 DELETE 3→2(재현 호출 −33%·시간 −15%·블록 −2%). Dagster `idx_job_tick_timestamp`(123 MB, 미사용)는 지워도 1.13.24는 깨지지
-  않지만(만들 때만 생성) Dagster 소유 schema라 두었다 — 지우면 tick 쓰기 블록 −12~15%. `docs/dagster-tick-index.md` 2026-12-12.
-- 큐 확인 15초(#684)는 n150에 override 없이 그대로 간다(원 bytes 렌더). n150은 아직 수렴 전(digest `1a081f8b`, 30초) — 24시간 enqueue→starting
-  p50 11~19초·p95 24~30초가 거의 전부 확인 주기다. 수렴이 tick 보존 변경도 함께 가져간다. `docs/dagster-queue-budget.md` 2026-12-12.
-- 공용 PG(ADR-72, n150 compose 기본값): `effective_cache_size` 1536MB→4GB, `wal_buffers` 64MB(`wal_buffers_full` 27일 18.5만 번),
-  `jit` off(JIT 12종이 컴파일 73초 — 재현 문턱 질의 626→532 ms). `pg_stat_statements.max`는 그대로 — dealloc 1,649의 원인은 Dagster
-  `NOTIFY run_events, '<id>'`(dagster 항목 9,085 중 8,974가 호출 1번)라 상한을 올려도 다시 찬다. C6c GUC 허용 목록에 `wal_buffers`·`jit`.
-  onboarding §16. 적용은 공용 PG 재생성(Codex·소유자 창).
-- 좀비 242개: rustfs 아래 `curl` 222개·cAdvisor 아래 `wget` 6개 — 두 이미지의 PID 1이 자식을 거두지 않는데 CMD-SHELL probe가 timeout되면
-  셸만 죽고 probe가 고아로 남았다. 두 서비스에 `init: true`와 exec 형식 probe(`curl --max-time 4`, busybox `wget -T 4`). 나머지 좀비(Map·PinVi
-  등 프로젝트 컨테이너)는 H1 몫.
-- 로컬 재현은 PG18 tmpfs(WSL). 시간은 같은 호스트의 다른 작업과 겹쳐 흔들려 블록 수를 함께 적었다. WAL 버퍼 효과는 tmpfs에서 재현되지
-  않았다(16MB에서도 full 0) — 적용 뒤 운영 카운터로 본다.
+  1.8만을 매번 nested loop(운영 EXPLAIN 94~96 ms·83.7천 블록). 커서가 좁히지 못하는 원인은 계획기 오추정(1,435 vs 18,214행).
+- **소유자 결정(2026-12-12): run 보존 SUCCESS 30일·FAILURE/CANCELED 90일, n150·odroid 둘 다**(ADR-66 정정). 30일 정상 상태 Map 약 1.05만
+  run → 블록 약 −42%(비례 환산; 처음 적은 −57%는 Map 비율을 낮게 잡은 표라 정정), 90일이면 약 +74%. 첫 실행: n150 SUCCESS 약 5~6만,
+  odroid 14,321 run. `docs/dagster-storage-retention.md` §6.
+- 적대 리뷰 P1(재현): 30일 창이 월 1회 job 주기보다 짧아 plane watchdog `schedule_no_success`(창 3×31일)가 **한 번의 실패로 critical**.
+  정리 SQL에 **job별(repository별) 최신 SUCCESS 보호**를 더했다 — 리뷰 재현 스크립트로 수정 전 critical → 수정 뒤 경보 없음, 실제 Dagster
+  storage 통합 시험에 월 1회 job 사례를 더해 통과(보호를 빼면 `eligible 10 == 9`로 실패). Map MOIS 연속 degraded 판정은 대개 덮이고(전체가
+  아닌 SUCCESS가 끼면 예외), feature operation sensor anchor는 sensor가 30일 넘게 멈출 때만 문제 — 둘 다 Map 후속으로 적었다.
+- tick DELETE 누적 1위(35,857초)는 대부분 11-23 인덱스 이전 — 지금은 호출당 0.09~0.13 ms·하루 약 16~23초(처음 적은 0.91 ms·160초는
+  13분 몰림 표본, 정정). sensor FAILURE tick 보존 30→14일로 tick마다 DELETE 3→2(재현 호출 −33%·시간 −15%·블록 −2%) — 이득은 작다.
+  Dagster `idx_job_tick_timestamp`(123 MB, 미사용)는 Dagster 소유 schema라 두었다. `docs/dagster-tick-index.md` 2026-12-12.
+- 큐 확인 15초(#684)는 n150에 override 없이 그대로 간다. n150은 아직 수렴 전(digest `1a081f8b`, 30초) — 24시간 enqueue→starting p50 11~19초.
+  **#686을 설치한 뒤 수렴**해야 재생성이 한 번이다(odroid 예상 diff에 `failure: 14` 추가). `docs/dagster-queue-budget.md`.
+- 공용 PG(ADR-72, n150 compose 기본값): `effective_cache_size` 1536MB→4GB, `wal_buffers` 64MB, `jit` off(JIT 12종 컴파일 73초 — 재현 문턱
+  질의 626→532 ms). `wal_buffers_full`은 27일 18.5만 번이지만 대량 적재 때만 몰려 오른다(2.4시간 +111) — 적용 효과는 같은 길이 창끼리
+  비교한다. `pg_stat_statements.max`는 그대로(dealloc 원인은 Dagster `NOTIFY`). 설치와 PG 재생성 사이 `--no-deps` 없는 손 명령이 PG를
+  계획 밖에서 재생성하는 drift 위험을 onboarding §16에 적었다.
+- 좀비 242개: rustfs 아래 `curl` 222·cAdvisor 아래 `wget` 6 — `init: true` + exec 형식 probe. 재생성은 다른 drift도 가져온다: rustfs는
+  지금 `/root/rfskey/rustfs-projection.yml`에서 만든 컨테이너라 Manager compose로 재생성하면 project 설정 출처·label이 바뀌고, 둘 다 compose
+  기본 로그 상한이 새로 붙는다. `rustfs:latest`는 움직이는 tag지만 n150 로컬 이미지 = 실행 중 이미지(`fa19210a…`)라 pull하지 않으면 같다.
+  `--dry-run`으로 대상 둘만인지 확인한다. 프로젝트 컨테이너 좀비는 H1 몫.
 
 ## 2026-12-11 — 공용 Dagster 큐 확인 15초·launch thread 2 + odroid 메모리·상태 점검 감사
 

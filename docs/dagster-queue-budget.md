@@ -138,7 +138,9 @@ StartRun 예산(proxy 300 < daemon 360 < 시작 감시 600)과 재제출 횟수�
 **적용 — 절차(소유자·Codex).**
 
 1. `ktdctl dagster-instance-config prepare` 뒤 `show --json`으로 새 파일을 확인하고, `dagster-plane converge --dry-run`이 보여 주는
-   **현재 마운트 파일 대비 diff를 검토**한다. odroid 2026-12-11 기준 예상 diff는 `highway` 상한 3줄 삭제, `run_queue` 세 키, logger 3개뿐이다.
+   **현재 마운트 파일 대비 diff를 검토**한다. odroid 2026-12-11 기준 예상 diff는 `highway` 상한 3줄 삭제, `run_queue` 세 키, logger 3개, 그리고 #686의
+   `retention.sensor.purge_after_days.failure: 14`(30에서)다. **#686이 함께 설치된 뒤 수렴한다** — #684만 담은 release로 먼저 수렴하면
+   #686 설치 뒤 digest가 다시 바뀌어 daemon·webserver를 한 번 더 재생성한다.
    odroid의 weather location 4·`external_weather` 2·batch 3은 `hosts.odroid` override가 그대로 유지한다.
 2. `dagster-plane converge --confirm`. 다시 만드는 것은 **daemon·webserver 둘**이다. queue 설정은 daemon만 읽는다. code-server는 다시
    만들 필요가 없다(`docs/prod-deployment.md` §8.2).
@@ -157,6 +159,9 @@ StartRun 예산(proxy 300 < daemon 360 < 시작 감시 600)과 재제출 횟수�
 `KOR_TRAVEL_DAGSTER_INSTANCE_DIGEST`도 `1a081f8bbce856ee`라 **아직 수렴 전**이다(`dequeue_interval_seconds: 30`, threads 없음). 설치본 대비
 이 저장소 head의 차이는 주석을 빼면 넷이다: `run_group=highway` 상한 3줄 삭제(n150에 transport가 없어 무해), `run_queue` 세 키, sensor
 FAILURE tick 보존 30→14일(`dagster-tick-index.md` 2026-12-12). n150 4코어 — worker 2는 odroid와 같은 이유로 둔다.
+
+**순서.** #686(sensor FAILURE 14)을 담은 release를 **먼저 설치한 뒤** 수렴한다. #684만 담은 release로 수렴하고 나서 #686을 설치하면
+instance digest가 다시 바뀌어 daemon·webserver를 한 번 더 재생성한다.
 
 **n150 대기(24시간, run 1,153, 2026-12-11 `event_logs`).** `PIPELINE_ENQUEUED`→`PIPELINE_STARTING` p50 11.3~18.8초·p95 24~30초(job 8개).
 n150은 run이 짧고(p50 2~6초) 전역 6이 차는 일이 드물어 대기의 거의 전부가 30초 확인 주기다(균등 0~30초, 평균 15초). STARTING→START는

@@ -46,12 +46,15 @@ invalid 인덱스를 지우고 다시 만든다.
 ## 2026-12-12 — sensor FAILURE tick 보존 30→14일, `idx_job_tick_timestamp`는 두기
 
 **인덱스 뒤 실제 비용(n150, 읽기 전용).** `pg_stat_statements`의 tick DELETE 누적 35,857초(11-15 뒤, `dagster_shared` 1위)는 대부분
-11-23 인덱스 **이전**이다(11-15~23만 29,036초, 위 절). 2026-12-11 22:48~23:01Z(796초) 두 스냅샷의 차이: DELETE 1,634회·1,494 ms
-→ **호출당 0.91 ms·16.7 블록**, 하루 약 17.7만 회·약 160초. `ktdm_job_ticks_selector_status_timestamp`는 idx_scan 447만으로 쓰이고 있다.
+11-23 인덱스 **이전**이다(11-15~23만 29,036초, 위 절). 지금 비용은 스냅샷 차이로 쟀다: 2026-12-11 23:01Z~12-12 01:11Z(2.2시간)
+DELETE 15,831회·2,099 ms → **호출당 0.13 ms·39 블록, 하루 약 17.6만 회·약 23초**(적대 리뷰의 별도 창 0.09 ms·하루 약 16초). 처음 적은
+22:48~23:01Z 13분 창의 0.91 ms(하루 160초 환산)는 몰림 구간 표본이라 대표값이 아니다(정정). `ktdm_job_ticks_selector_status_timestamp`는 idx_scan 447만으로 쓰이고 있다.
 
 **설정.** daemon은 sensor tick이 끝날 때마다 `retention.sensor.purge_after_days`의 **보존 일수 하나당 DELETE 하나**를 부른다(Dagster
 1.13.24 `SensorLaunchContext.__exit__` — 같은 일수의 status를 한 `IN`으로 묶는다). 2/14/14/30이면 일수 셋(2·14·30)이라 DELETE 셋이다.
-FAILURE를 14로 두면 둘이다. schedule 보존(14)과 같아지고, 실패 run 자체는 Manager 정리가 90일 남기므로 진단에 충분하다.
+FAILURE를 14로 두면 둘이다. schedule 보존(14)과 같아진다. sensor FAILURE tick은 **sensor 평가 자체가 실패한 기록**(평가 함수 예외·
+code-server gRPC 실패 등)이고 run의 실패와는 별개다 — 실패 run은 이 설정과 무관하게 Manager 정리(`dagster-storage-retention.md`)가 남긴다.
+평가 실패의 진단은 대개 최근 며칠의 tick으로 하며, 이어지는 실패는 plane watchdog `tick_failures`가 실시간으로 본다.
 
 **재현(로컬 PG18 tmpfs, 운영과 같은 `job_ticks` 인덱스 7개, instigator 36개 × 1분 tick 정상 상태 약 21만 행, tick_body 1.2 kB, 6시간
 = tick 12,960개를 3회).** daemon과 같은 INSERT → UPDATE → 보존 DELETE 순서. 합성 표라 호출당 블록은 운영(16.7)보다 크고, 비교만 본다.
@@ -63,7 +66,8 @@ FAILURE를 14로 두면 둘이다. schedule 보존(14)과 같아지고, 실패 r
 | 위 + `idx_job_tick_timestamp` 삭제 | 25,920 | 4,211 ms | 2.548M | 229.9천(−15%) | 285.9천(−12%) |
 
 블록이 거의 그대로인 것은 정리 비용의 대부분이 **실제로 지우는 행**이고(그 수는 같다) 빈 DELETE는 인덱스 덕에 이미 싸기 때문이다. 줄어드는
-것은 호출 수와 문장당 고정비(계획·실행 시작)다 — 운영 기준 하루 약 5.9만 호출, 시간으로는 하루 약 160초의 15% 안팎(약 25초).
+것은 호출 수와 문장당 고정비(계획·실행 시작)다 — 운영 기준 하루 약 5.9만 호출, 시간으로는 하루 16~23초의 15% 안팎(수 초). 비용이
+이미 작아 이 변경의 이득은 작다 — 그래도 보존 의미를 schedule(14일)과 맞추고 호출 수를 1/3 줄이는 값이라 둔다.
 
 **`idx_job_tick_timestamp`(123 MB, idx_scan 0)는 지우지 않는다.** 정의는 `(job_origin_id, "timestamp")`이고 Dagster가 `job_ticks`를
 **만들 때만** 만든다(`dagster/_core/storage/migration/utils.py`) — 1.13.24 alembic에는 그 이름을 참조하는 migration이 없어 지워도 오늘의

@@ -1,6 +1,6 @@
 # 공용 Dagster storage 보존 정리
 
-2026-11-24 소유자 결정(ADR-66), 2026-12-12 창 단축(SUCCESS 90→30일, FAILURE·CANCELED 180→90일 — §6). 두 plane(n150·odroid)의 공용 Dagster storage(`dagster_shared`)에서 오래된 run·event_log와
+2026-11-24 소유자 결정(ADR-66), 2026-12-12 소유자 결정으로 창 단축(SUCCESS 90→30일, FAILURE·CANCELED 180→90일, 두 plane — §6). 두 plane(n150·odroid)의 공용 Dagster storage(`dagster_shared`)에서 오래된 run·event_log와
 멈춘 instigator의 tick을 Manager가 주 1회 지운다. 설정은 두 plane 공통이다.
 
 배경: Dagster의 `retention`(`config/dagster-shared/dagster.yaml`)은 **RUNNING instigator의 tick만** 그 instigator의 다음 tick에서
@@ -21,6 +21,8 @@
 - 자산 상태를 쥔 run: `asset_keys.last_run_id`가 가리키는 run, 자산의 (asset_key, event 종류, partition)별 **최신** event를 가진
   run, asset check (asset_key, check_name, partition)별 최신 실행의 run. 지우면 자산 카탈로그·partition 상태가 바뀐다.
 - 아직 있는 backfill(`bulk_actions`)의 run, concurrency slot·대기 step을 쥔 run.
+- job별(같은 `pipeline_name`·같은 `.dagster/repository` tag) **가장 최근 SUCCESS run**(2026-12-12 — 월 1회 job의 "마지막 성공"을
+  watchdog·테넌트 판정이 읽는다, §6).
 - **계보 묶음은 통째로만 지운다.** Dagster는 재실행·자동 재시도 run에 `dagster/root_run_id`(모든 후손)·`dagster/parent_run_id`
   (직계)를 단다. 묶음(키 = root tag 또는 자기 run_id)의 run이 하나라도 위 이유나 나이로 남아야 하면 묶음 전체를 남긴다 — 남는
   run의 조상이 지워지면 FROM_FAILURE 재실행이 `DagsterRunNotFoundError`로, run group 조회가 예외로 깨진다. 상태가 섞인 묶음(실패
@@ -81,7 +83,7 @@ SQL 재검토를 요구한다. 손대지 않는 표: `snapshots`(job·실행 계
   2026-11-24 30일 가정 실측(계보 묶음 판정 포함): n150 2.5만 run 14초, odroid 5.4천 run 55초). apply의 배치는 계보 묶음 200개씩이라 60초 상한 안이다.
 - 출력: JSON 한 줄씩 — 배치마다 `{"event": "batch", "phase": …}`, 끝에 `{"event": "summary", …}`. journal에 남는다.
 - schema 재확인은 쓰기 트랜잭션의 첫 문장이라, 그것과 DELETE 문장 사이(밀리초)에 storage migrate가 commit하는 경합은 남는다.
-- 성능 관찰: 보호로 남는 계보 묶음이 쌓이면 배치마다 씨앗을 다시 훑는다. 첫 실제 run 삭제(n150 2026-12-29 무렵) 뒤 배치 `elapsed`를
+- 성능 관찰: 보호로 남는 계보 묶음이 쌓이면 배치마다 씨앗을 다시 훑는다. 첫 실제 run 삭제(30/90일 설정이 설치된 뒤 첫 일요일 — §6) 뒤 배치 `elapsed`를
   보고 60초 상한에 다가가면 씨앗 범위를 좁힌다.
 - 디스크: PostgreSQL은 지운 행의 자리를 autovacuum 뒤 재사용한다. 파일 크기를 줄이지는 않는다(VACUUM FULL은 하지 않는다).
   run별 compute log·artifact 파일은 DB 밖이라 이 job이 지우지 않는다(code-server별 compute-log 정리, `dagster-progress-logging.md`).
@@ -123,36 +125,77 @@ job_ticks 184 MB. 두 호스트 모두 partition 있는 asset event·asset check
   읽는지, dry-run 무변경·apply와 같은 수, 두 번째 apply 0. gate는 `KTDM_REQUIRE_DOCKER_INTEGRATION` — **CI에는 fixture 이미지가
   없어 skip된다. 이 SQL을 바꾸면 `KTDM_REQUIRE_DOCKER_INTEGRATION=1` 실행 결과를 PR에 붙인다.**
 
-## 6. 2026-12-12 창 단축 — SUCCESS 30일, FAILURE·CANCELED 90일
+## 6. 2026-12-12 창 단축 — SUCCESS 30일, FAILURE·CANCELED 90일(소유자 결정, 두 plane)
+
+**결정.** 2026-12-12 소유자가 SUCCESS 30일, FAILURE·CANCELED 90일을 승인했다(ADR-66 정정). 설정 파일 하나를 **n150과 odroid가 함께**
+쓴다 — 두 plane 모두 다음 Manager 설치 뒤 첫 일요일 timer부터 이 일수로 지운다.
 
 **왜.** n150 `dagster_shared` 실측(2026-12-11, 읽기 전용): `runs` 99,889행(가장 오래된 run 2026-09-30 — 90일 창이라 아직 한 건도
-지우지 않았다, 첫 삭제 예정 2026-12-29), `event_logs` 2.2 GB, `run_tags` 300 MB. 하루 약 1,450 run이 쌓인다. 90일 창의 정상 상태는
-약 13만 run이다.
+지우지 않았다), `event_logs` 2.2 GB, `run_tags` 300 MB. 하루 약 1,450 run이 쌓인다. 90일 창의 정상 상태는 약 13만 run이다.
 
 비용이 run 수에 비례하는 읽기가 있다. Dagster의 태그·커서 조회
 `SELECT … FROM runs JOIN run_tags ON … key = $1 AND value = $2 WHERE runs.id > (커서 run의 id) ORDER BY runs.id LIMIT $4`가
 n150 `pg_stat_statements`(11-15 뒤) 7만 회·평균 116 ms·합계 8,192초로 `dagster_shared` 3위다. PG 로그의 1초 넘는 표본 72건은
 전부 `dagster/code_location = kortravelmap.dagster.definitions`였다(호출자는 Map 쪽 sensor). 계획은 그 태그를 단 run **전부**
 (1.8만 행)를 `idx_run_tags`로 읽고 run마다 `runs_run_id_key`를 찾은 뒤 커서로 거른다 — 커서가 최근이어도 같은 일을 한다
-(운영 EXPLAIN ANALYZE 94~96 ms, shared hit 83.7천 블록, 커서 두 가지 모두). 그래서 보존 창이 곧 이 조회의 비용이다.
+(운영 EXPLAIN ANALYZE 94~96 ms, shared hit 83.7천 블록).
 
-**재현(로컬 PG18 tmpfs, 운영과 같은 `runs`·`run_tags`·`event_logs` 인덱스, run당 태그 11개, location 비율 n150 그대로).**
-버퍼는 결정적이고, 시간은 같은 WSL 호스트에서 다른 작업과 겹쳐 흔들린다(같은 표의 두 번째 측정 p50 124 → 196 ms).
+**커서가 범위를 좁히지 못하는 진짜 원인은 계획기의 오추정이다.** `idx_run_tags` 조건의 행 수를 **1,435로 추정하고 실제는 18,214**다
+(key와 value를 독립으로 보고 선택도를 곱한다 — `dagster/code_location`인 행의 value는 6개뿐인데 그 상관을 모른다). 몇 행이면
+"태그 행을 다 읽고 run을 찾는" nested loop가 싸 보인다. 추정이 맞으면 `runs_pkey`로 커서 뒤부터 오름차순으로 읽다 LIMIT에서 멈추는
+계획이 이긴다(커서는 대개 최근이라 몇 십 행). 고치는 길은 `run_tags(key, value)`의 확장 통계(`CREATE STATISTICS … (mcv)`)나 호출자
+(Map sensor)의 질의 형태다 — Dagster 소유 표에 통계 객체를 더하는 것과 Map 질의는 이 PR 밖 후속이다(`docs/tasks.md`). 보존 창 단축은
+그 비용의 크기(태그를 단 run 수)를 줄일 뿐이다.
 
-| 창 | run | Map run | shared 블록 | p50 / p95 (50회) |
-| --- | --- | --- | --- | --- |
-| 지금(73일) | 10만 | 1.8만 | 85.6천 | 124~196 / 166~250 ms |
-| 90일 정상 상태 | 13.05만 | 2.35만 | 111.8천(+31%) | 177 / 206 ms |
-| **30일 정상 상태** | 4.35만 | 0.78만 | **37.2천(−57%)** | **86 / 103 ms** |
+**재현(로컬 PG18 tmpfs, 운영과 같은 `runs`·`run_tags`·`event_logs` 인덱스, run당 태그 11개).** 버퍼는 결정적이고 Map run 수에 비례한다
+(측정 3점에서 Map run 하나당 약 4.75 블록). 시간은 같은 WSL 호스트에서 다른 작업과 겹쳐 흔들린다(같은 표 두 번 p50 124 → 196 ms).
+
+| 창 | Map run | shared 블록 | p50 / p95 (50회) |
+| --- | --- | --- | --- |
+| 지금(73일, 측정) | 1.8만 | 85.6천 | 124~196 / 166~250 ms |
+| **30일 정상 상태(n150 실측 Map 30일 10,460 run, 비례 환산)** | 1.05만 | **약 49.7천(약 −42%)** | (측정 안 함) |
+| 90일 정상 상태(같은 비율 × 3, 비례 환산) | 3.14만 | 약 149천(약 +74%) | (측정 안 함) |
+| 참고 측정: Map 0.78만(전체 비율로 만든 30일 표) | 0.78만 | 37.2천 | 86 / 103 ms |
+
+처음 표의 "30일 −57%"는 Map 비율을 전체 기간 평균(18%)으로 만든 표라 과대였다 — 최근 30일 Map은 22%(10,460 / 46,656)다.
+
+**보호 하나를 더했다 — job별 최신 SUCCESS run.** 같은 `pipeline_name`·같은 repository(`.dagster/repository` tag)에서 가장 최근의
+SUCCESS run은 나이와 무관하게 남긴다(§1 "지우지 않는 run"). 30일 창이 월 1회 job의 주기보다 짧아져 생긴 문제를 막는다.
+비용(로컬 PG18, 10만 run·run당 event 19행, 배치 200묶음 3회): 배치 126~223 ms → 118~149 ms(같은 수준), dry-run 전체 집계 2.4~2.7초 →
+4.2~4.9초. 같은 job의 더 새 SUCCESS를 `idx_runs_by_job`으로 찾아 첫 하나에서 멈추는 형태다(전체 DISTINCT ON은 배치마다 runs heap을 다
+읽어 약 5배 느렸다). 측정 중 이 문장의 비용 추정이 JIT 문턱을 넘어 **JIT 컴파일만 약 1초**(배치 약 1.9~2.2초)였다 — odroid는 서버
+`jit`이 on이므로 정리 job의 트랜잭션에 `SET LOCAL jit = off`를 넣었다(n150은 ADR-72로 서버 전체 off). 시험: 실제 Dagster 1.13.24 storage
+통합 시험(`KTDM_REQUIRE_DOCKER_INTEGRATION=1`)에 월 1회 job 사례를 더해 통과, 보호를 빼면 `eligible 10 == 9`로 실패함을 확인했다.
+
+- **plane watchdog `schedule_no_success`**(`plane_watchdog.py`, 창 = cycles 3 × cron 최대 간격 + grace — 월 1회면 약 93일): 이번 달 run이
+  한 번 실패하면 창 안 성공이 30일 넘은 지난달 run뿐인데 그것이 지워져 **한 번의 실패로 critical**이 났다(적대 리뷰 재현 —
+  transport `public_parking_reference_job`). 보호 뒤 지난달 성공이 남아 창 안에 있다. 세 번 연속 실패하면 최신 성공이 93일 밖이라 그때는 정상적으로 경보한다.
+- **Map MOIS 연속 degraded 판정**(`_degraded_full_run_since_last_complete`): 최신부터 직전 "완료" 전체 run까지 거슬러 본다. 직전 완료 run이
+  그 job의 최신 SUCCESS면 보호로 남는다. 다만 그 사이에 같은 job의 **전체가 아닌** SUCCESS run이 끼면 최신 SUCCESS는 그 run이고 직전 완료
+  전체 run은 30일 뒤 지워질 수 있다 — 그러면 판정이 "완료 run 못 찾음 → degraded 아님"으로 열린다. 테넌트 후속(Map): 판정 기준을 Map DB에
+  남기거나, 못 찾을 때 닫힌 쪽으로.
+- **Map feature operation sensor의 커서 anchor**(`feature_operation_sensors._dagster_run_page`): watermark run이 지워지면
+  `FeatureOperationObservationError`. watermark는 sensor가 따라가는 최신 Map run(분 단위로 앞으로 간다)이라 정상 상태에서는 며칠 안의 run이고,
+  최신 SUCCESS 보호와 무관하게 남는다. sensor가 30일 넘게 멈춘 뒤 재개하면 anchor가 지워져 있을 수 있다(90일 창에서도 같은 성질, 기간만 다르다).
+  테넌트 후속(Map): anchor가 없을 때 watermark를 다시 잡는 복구.
 
 **값.** SUCCESS 30일, FAILURE·CANCELED 90일. 30일은 Dagster UI에서 한 달 치 실행 이력을 남기고, 실패는 원인 조사에 석 달을 둔다.
-보호 규칙(자산 최신 event·backfill·계보 묶음)은 그대로라 자산 카탈로그·partition 상태는 창과 무관하다. 주기(주 1회)·배치·시간 상한도
-그대로다.
+보호 규칙(자산 최신 event·backfill·계보 묶음·job별 최신 SUCCESS)으로 자산 카탈로그·partition 상태와 "마지막 성공"은 창과 무관하다.
+주기(주 1회)·배치·시간 상한은 그대로다.
 
-**첫 실행.** 다음 일요일 실행이 그 시점 30일보다 오래된 SUCCESS run(2026-12-13이면 11-13 이전, 약 5~6만 run, event_log 약 100만 행)을 지운다. 배치는 계보 묶음 200개·
-45분 상한이라 한 번에 다 못 지우면 `budget_exhausted: true`로 다음 주에 이어 지운다(실패 아님). 지운 자리는 autovacuum 뒤
-재사용되고 파일은 줄지 않는다(§3). 첫 apply 전 dry-run으로 양을 확인한다(`… dagster_storage_retention`, `--apply` 없이).
+**첫 실행 예상량(2026-12-12 읽기 전용).**
 
-**잃는 것.** 30일 넘은 SUCCESS run의 로그·event를 UI에서 볼 수 없다(compute log 파일은 code-server별 정리 몫). run_key로 중복을 막는
-sensor가 지운 run의 key를 다시 낼 수 있는 창이 90일에서 30일로 짧아진다(§3 마지막 항목) — Map·PinVi·Concierge sensor 중 30일 넘은
+| | n150 | odroid |
+| --- | --- | --- |
+| 가장 오래된 run | 2026-09-30 | 2026-10-14 |
+| SUCCESS 30일 넘음 | 약 5~6만 run(2026-12-13 기준 11-13 이전) | **14,321 run**(전체 40,363 중) |
+| FAILURE·CANCELED 90일 넘음 | 0(첫 삭제 2026-12-29 무렵) | 0(첫 삭제 2027-01-12 무렵, 30일 넘은 것은 4,641) |
+| event_log | run당 약 19행 → 약 100만 행 | run당 약 25행 → 약 35만 행(event_logs 1.39 GB 중) |
+
+보호(job별 최신 SUCCESS 등)로 남는 run이 빠지므로 실제 수는 조금 적다. 배치는 계보 묶음 200개·45분 상한이라 n150 첫 회는
+`budget_exhausted: true`로 다음 주에 이어 지울 수 있다(실패 아님). 지운 자리는 autovacuum 뒤 재사용되고 파일은 줄지 않는다(§3).
+첫 apply 전 각 호스트에서 dry-run으로 양을 확인한다(`… dagster_storage_retention`, `--apply` 없이).
+
+**잃는 것.** 30일 넘은 SUCCESS run(job별 최신 하나 제외)의 로그·event를 UI에서 볼 수 없다(compute log 파일은 code-server별 정리 몫).
+run_key로 중복을 막는 sensor가 지운 run의 key를 다시 낼 수 있는 창이 90일에서 30일로 짧아진다(§3 마지막 항목) — 테넌트 sensor가 30일 넘은
 run_key를 다시 내는지는 이 작업에서 확인하지 않았다(테넌트 저장소 몫).

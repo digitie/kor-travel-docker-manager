@@ -196,6 +196,8 @@ def test_apply_deletes_ticks_then_runs_in_bounded_batches() -> None:
         if "DELETE FROM" in script:
             assert script.startswith("BEGIN;\nSET LOCAL statement_timeout = '60s';\nSET LOCAL lock_timeout = '5s';\n")
             assert script.rstrip().endswith("COMMIT;")
+            # 배치의 비용 추정이 JIT 문턱을 넘어 컴파일(약 1초)이 실행(약 0.1초)보다 길었다 — 트랜잭션 안에서 끈다.
+            assert "SET LOCAL jit = off;" in script
             # schema 판을 배치마다 같은 트랜잭션 안에서 다시 본다 — 본문보다 앞에.
             assert script.index(retention._SCHEMA_GUARD) < script.index("DELETE FROM")
             assert f"IS DISTINCT FROM '{retention.DAGSTER_STORAGE_REVISION}'" in retention._SCHEMA_GUARD
@@ -290,7 +292,10 @@ def test_dry_run_and_apply_share_the_same_lineage_group_rule() -> None:
     assert retention._expired("mm").strip() in rule
     for needle in ("asset_keys", "bulk_actions", "asset_check_executions", "n.partition = e.partition",
                    "n.partition IS NOT DISTINCT FROM c.partition", "concurrency_slots", "pending_steps",
-                   "dagster/root_run_id", ":success_days", ":failure_days"):
+                   "dagster/root_run_id", ":success_days", ":failure_days",
+                   # job별(repository별) 최신 SUCCESS — 월 1회 job의 "마지막 성공"(watchdog·Map MOIS 판정)을 남긴다
+                   "n.pipeline_name = mm.pipeline_name AND n.id > mm.id AND n.status = 'SUCCESS'",
+                   "'.dagster/repository'"):
         assert needle in rule, needle
 
 
@@ -407,3 +412,19 @@ def test_single_instance_lock_excludes_a_second_holder(tmp_path: Path) -> None:
             assert second is False
     with retention.single_instance(path) as again:
         assert again is True
+
+
+def test_monthly_schedule_watchdog_window_is_covered_by_the_newest_success_protection() -> None:
+    """watchdog `schedule_no_success`의 창(cycles × cron 최대 간격, 월 1회면 cycles × 31일)이 SUCCESS 보존보다 길면, 창 안의
+    "마지막 성공"은 job별 최신 SUCCESS 보호만이 남긴다(2026-12-12 적대 리뷰 P1 — 한 번 실패한 월 1회 job이 critical).
+    보존을 줄이거나 cycles를 늘릴 때 이 보호를 빼면 빨강."""
+
+    watchdog = yaml.safe_load((ROOT / "config/plane-watchdog.yml").read_text(encoding="utf-8"))
+    rule = watchdog["rules"]["schedule_no_success"]
+    monthly_window_days = int(rule["cycles"]) * 31
+    policy = retention.load_policy(ROOT / "config/dagster-storage-retention.yml")
+    assert monthly_window_days > policy.success_days  # 오늘 93 > 30 — 보호가 필요한 조건
+    rule_sql = " ".join(retention._GROUP_IS_DELETABLE.split())
+    assert ("mm.status = 'SUCCESS' AND NOT EXISTS ( SELECT 1 FROM runs n WHERE n.pipeline_name = mm.pipeline_name"
+            " AND n.id > mm.id AND n.status = 'SUCCESS'") in rule_sql
+    assert "IS NOT DISTINCT FROM" in rule_sql and "'.dagster/repository'" in rule_sql

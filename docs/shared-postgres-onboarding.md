@@ -17,7 +17,7 @@
 > **튜닝(ADR-53 D4).** Map DB를 이 instance로 옮기려고 튜닝을 Map의 값으로 바꾼다 —
 > `shared_preload_libraries=pg_prewarm,pg_stat_statements` + `pg_prewarm.autoprewarm=on`,
 > `shared_buffers=1GB`, `work_mem=64MB`, `maintenance_work_mem=256MB`,
-> `effective_cache_size=1536MB`, `random_page_cost=1.1`, `max_wal_size=2GB`,
+> `effective_cache_size=1536MB`(2026-12-12 4GB, 그리고 `wal_buffers=64MB`·`jit=off` — §16·ADR-72), `random_page_cost=1.1`, `max_wal_size=2GB`,
 > `pg_stat_statements.track=all`·`.max=10000`, 그리고 2026-10-13에 더한
 > `max_locks_per_transaction=256`(§6.1 C10 — 공유 lock table 넘침 stopgap). 값은 compose `command:`의 리터럴이 정본이다
 > (`KOR_TRAVEL_SHARED_POSTGRES_*` env 우회는 없앴다). `shm_size`는 1gb이고, 이미지는
@@ -965,9 +965,15 @@ compose 기본값이 그대로 들어간다.
 
 공용 Dagster 큐 변경(#684)·보존 변경(ADR-66 정정)의 plane 수렴과는 **다른 창**에 둔다(효과를 따로 잰다).
 
+**설치와 재생성 사이의 drift 위험(§7.3).** 1번 설치 뒤 3번까지 이 release의 compose는 실행 중인 PG와 정의가 다르다. 그 사이 PG를
+`depends_on`하는 서비스(20개가 넘는다)를 `--no-deps` 없이 `up`·`create`·`run`하면 Compose가 PG를 **계획 밖에서** 재생성한다(전 tenant 순단,
+STARTED run 실패). 그 창에는 모든 손 명령에 `--no-deps`를 붙이고, 설치와 재생성 사이를 짧게 둔다. Manager의 재구축·수렴 경로는 이미
+`--no-deps`를 쓴다(`test_rebuild_no_postgres_restart_integration.py`).
+
 **확인.** ① `SELECT name, setting, unit, source FROM pg_settings WHERE name IN ('effective_cache_size','wal_buffers','jit')` → `524288`·`8kB`
-(=4GB) / `8192`·`8kB`(=64MB) / `off`, source 모두 `command line`. ② 24~48시간 뒤 `pg_stat_wal.wal_buffers_full` 증가분(적용 전 하루 평균 약
-6,900번)과 `wal_bytes` 증가분. ③ `pg_stat_statements`의 `jit_functions` 합이 그 뒤 0. ④ 상위 문장(`dagster_shared` tick DELETE·runs 태그
+(=4GB) / `8192`·`8kB`(=64MB) / `off`, source 모두 `command line`. ② `pg_stat_wal.wal_buffers_full`·`wal_bytes` 증가분을 **같은 길이·같은 요일 구성의 창끼리** 비교한다. 27일 평균(하루 약
+6,900번)은 기준선이 아니다 — 카운터는 Map 대량 적재 때만 몰려 오른다(2026-12-11 22:48~12-12 01:11Z 2.4시간에 +111번, 거의 평평).
+적용 직전 며칠 동안 같은 시각에 스냅샷을 찍어 두고(WAL 바이트당 full 횟수로도 정규화), 적용 뒤 같은 시각과 비교한다. ③ `pg_stat_statements`의 `jit_functions` 합이 그 뒤 0. ④ 상위 문장(`dagster_shared` tick DELETE·runs 태그
 조회, Map upsert)의 평균 시간이 나빠지지 않았는지 — 통계를 적용 직전에 `pg_stat_statements_reset()`하지 말고 전후 스냅샷의 차이로 본다.
 
 **되돌림.** root `.env`에 `KTDM_PG_EFFECTIVE_CACHE_SIZE=1536MB`·`KTDM_PG_WAL_BUFFERS=-1`·`KTDM_PG_JIT=on`(해당 키만) + 재생성.

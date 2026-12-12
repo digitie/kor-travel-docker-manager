@@ -176,6 +176,9 @@ _NOW = "(now() AT TIME ZONE 'UTC')"
 #: `DagsterRunNotFoundError`로, `get_run_group`이 예외로 깨진다(2026-11-24 적대 리뷰 P1, Dagster `plan/state.py`·
 #: `sql_run_storage.get_run_group`).
 _ROOT_TAG = "'dagster/root_run_id'"
+#: run의 repository(`이름@code location`) — job 이름은 location마다 겹칠 수 있어 "job별 최신 SUCCESS"를 이 값과 함께 가른다.
+_REPOSITORY_TAG = "'.dagster/repository'"
+
 
 
 def _expired(m: str) -> str:
@@ -211,6 +214,18 @@ def _member_must_stay(m: str) -> str:
             SELECT 1 FROM asset_check_executions n
             WHERE n.asset_key = c.asset_key AND n.check_name = c.check_name
               AND n.partition IS NOT DISTINCT FROM c.partition AND n.id > c.id))
+      -- job별(같은 code location) 가장 최근 SUCCESS run — 보존 창(30일)보다 긴 주기의 job(월 1회 schedule 등)이 "마지막
+      -- 성공"을 잃지 않게 한다. plane watchdog `schedule_no_success`(창 = cycles × cron 간격)가 한 번 놓친 월 1회 run을
+      -- "성공 없음"으로 읽고, Map MOIS 연속 degraded 판정이 직전 완료 run을 못 찾는다(2026-12-12 적대 리뷰 P1).
+      -- 같은 job의 더 새 SUCCESS를 `idx_runs_by_job`으로 앞에서부터 찾아 첫 하나에서 멈춘다(`LIMIT 1` — anti-join으로 풀려 runs
+      -- 전체를 훑지 않게). 전체를 한 번에 DISTINCT ON으로 구하면 배치마다 runs heap을 다 읽어 약 5배 느렸다(로컬 10만 run).
+      OR ({m}.status = 'SUCCESS' AND NOT EXISTS (
+        SELECT 1 FROM runs n
+        WHERE n.pipeline_name = {m}.pipeline_name AND n.id > {m}.id AND n.status = 'SUCCESS'
+          AND (SELECT t.value FROM run_tags t WHERE t.run_id = n.run_id AND t.key = {_REPOSITORY_TAG} LIMIT 1)
+              IS NOT DISTINCT FROM
+              (SELECT t.value FROM run_tags t WHERE t.run_id = {m}.run_id AND t.key = {_REPOSITORY_TAG} LIMIT 1)
+        LIMIT 1))
       -- 아직 있는 backfill의 run
       OR ({m}.backfill_id IS NOT NULL AND EXISTS (SELECT 1 FROM bulk_actions b WHERE b.key = {m}.backfill_id))
       -- concurrency slot·대기 step을 쥔 run(종료 run이면 Dagster가 이미 풀었어야 한다 — 손대지 않는다)
@@ -402,6 +417,9 @@ class Storage:
             + f"SET LOCAL statement_timeout = '{int(statement)}s';\n"
             + f"SET LOCAL lock_timeout = '{int(policy.lock_timeout_seconds)}s';\n"
             + f"SET LOCAL idle_in_transaction_session_timeout = '{int(statement)}s';\n"
+            # 이 문장들의 계산 비용 추정은 JIT 문턱을 넘는다 — 실제 배치는 약 0.1초인데 JIT 컴파일만 약 1초였다(로컬 10만 run,
+            # jit on인 odroid 기본). 짧은 배치에 JIT는 손해라 트랜잭션 안에서 끈다(n150은 ADR-72로 서버 전체가 off).
+            + "SET LOCAL jit = off;\n"
             # 쓰기 배치마다 같은 트랜잭션 안에서 schema 판을 다시 본다 — 45분 실행 중 storage migrate가 Dagster를 올리면
             # 그 뒤 배치는 검토하지 않은 schema에서 지우게 된다(2026-11-24 적대 리뷰 P2).
             + (_SCHEMA_GUARD if write else "")

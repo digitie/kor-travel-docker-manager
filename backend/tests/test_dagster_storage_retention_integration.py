@@ -6,6 +6,7 @@ asset materialization·observation·instigator·tick을 만들고 나이를 SQL�
 - 지울 것만 지우는가 — 보호마다 **그 보호 하나로만** 남는 run을 둔다(한 보호를 빼면 그 run이 지워져 시험이 실패한다):
   자산 최신 materialization·observation·partition별 최신 event, `asset_keys.last_run_id`, asset check 최신 실행,
   살아 있는 backfill, concurrency slot·대기 step, 계보 묶음(다른 보호로 남는 자식·최근 후손·전부 만료된 묶음),
+  job별 최신 SUCCESS(월 1회 job의 직전 성공 — 2026-12-12),
 - 고아가 남지 않는가(event_logs·run_tags·asset_event_tags·asset_check_executions의 run/event 참조),
 - 정리 뒤 Dagster가 storage를 그대로 읽는가(run·로그·자산 최신 materialization·partition·run group·tick 조회),
 - dry-run이 아무것도 바꾸지 않고 apply와 같은 수를 세는가, 두 번째 apply가 0인가
@@ -49,13 +50,13 @@ from dagster._core.test_utils import create_run_for_test
 
 ids = {}
 with DagsterInstance.get() as instance:
-    def run(name, status, parent=None, root=None):
+    def run(name, status, parent=None, root=None, job="retention_probe"):
         kw = {}
         if parent is not None:
             # 재실행·자동 재시도(`create_reexecuted_run`)는 계보를 필드와 tag 둘 다에 둔다 — 같은 모양으로 만든다.
             kw = dict(parent_run_id=parent.run_id, root_run_id=root.run_id,
                       tags={"dagster/parent_run_id": parent.run_id, "dagster/root_run_id": root.run_id})
-        r = create_run_for_test(instance, job_name="retention_probe", status=status, **kw)
+        r = create_run_for_test(instance, job_name=job, status=status, **kw)
         instance.report_engine_event(f"{name} step", r)
         instance.report_engine_event(f"{name} done", r)
         ids[name] = r.run_id
@@ -114,6 +115,10 @@ with DagsterInstance.get() as instance:
     w = run("recent_success", S)
     materialize(w, "w")
     run("started_200_days", ST)
+    # 월 1회 job: 옛 성공(지움) → 직전 성공(job별 최신 SUCCESS 보호 하나로만 남는다) → 이번 달 실패(최근)
+    run("monthly_older_success", S, job="monthly_probe")
+    run("monthly_latest_success_only", S, job="monthly_probe")
+    run("monthly_recent_failure", F, job="monthly_probe")
 
     location = GrpcServerCodeLocationOrigin(host="127.0.0.1", port=4000, location_name="probe.location")
     repository = RemoteRepositoryOrigin(code_location_origin=location, repository_name="__repository__")
@@ -191,11 +196,11 @@ _AGES = {
     "pending_step_holder": 100, "lineage1_parent": 200, "lineage1_child_latest_z": 100,
     "lineage2_root": 200, "lineage2_b": 200, "lineage2_c": 200, "lineage3_root": 200, "lineage3_rerun": 100,
     "old_plain": 91, "failure_100_days": 100, "failure_200_days": 200, "canceled_200_days": 200,
-    "started_200_days": 200,
+    "started_200_days": 200, "monthly_older_success": 130, "monthly_latest_success_only": 100,
 }
 _DELETED = {
     "old_materialization", "old_observation", "old_check_only", "lineage3_root", "lineage3_rerun",
-    "old_plain", "failure_200_days", "canceled_200_days",
+    "old_plain", "failure_200_days", "canceled_200_days", "monthly_older_success",
 }
 
 
@@ -276,7 +281,8 @@ def test_retention_deletes_only_expired_runs_and_stale_ticks_without_orphans(
     runs = seeded["runs"]
     _age_and_attach(plane, seeded)
 
-    policy = retention.load_policy()
+    # 나이(`_AGES`)는 90/180일 경계로 짰다 — 커밋된 일수(30/90, 단위 시험이 결박)와 무관하게 SQL 의미만 본다.
+    policy = retention.Policy(**{**retention.load_policy().__dict__, "success_days": 90, "failure_days": 180})
     storage = _storage(plane, policy)
     before = _json(plane, _COUNTS)
 
