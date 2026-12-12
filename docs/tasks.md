@@ -1,3 +1,20 @@
+## 2026-12-12 — n150 공용 Dagster storage·공용 PG·좀비(M2, #686)
+
+- [x] run 보존 30/90일(소유자 결정, n150·odroid — ADR-66 정정) + job별 최신 SUCCESS 보호, sensor FAILURE tick 보존 30→14일, n150 PG
+  `effective_cache_size` 4GB·`wal_buffers` 64MB·`jit` off(ADR-72), rustfs·cAdvisor `init: true`+exec 형식 점검(소스·테스트·기록).
+  `pg_stat_statements.max`·Dagster `idx_job_tick_timestamp`는 근거와 함께 그대로 둔다. [보존](dagster-storage-retention.md) §6·[tick](dagster-tick-index.md)·[PG](shared-postgres-onboarding.md) §16
+- [ ] 적용(Codex·소유자) ① 두 호스트 Manager 설치(보존은 다음 일요일 timer부터 — 첫 apply 전 각 호스트 dry-run) ② **그 뒤** n150 plane 수렴 —
+  #684 큐 세 키와 sensor tick 보존이 함께 간다(daemon·webserver; odroid는 #684 게이트대로) ③ n150 공용 PG 재생성(§16, 다른 창 — 설치와
+  재생성 사이 손 명령은 `--no-deps`) ④ rustfs·cAdvisor 재생성 `up -d --no-deps rustfs cadvisor`(`--dry-run` 먼저 — rustfs는 지금
+  `/root/rfskey/rustfs-projection.yml` 출처라 label·설정 출처가 Manager compose로 바뀌고, 둘 다 로그 상한이 붙는다; `--pull never`로 로컬
+  `rustfs:latest`(=실행 중 이미지) 유지; 1주 뒤 두 컨테이너 아래 좀비 0 확인).
+- [ ] 확인: 48시간 뒤 n150 enqueue→starting p50(11~19초 → 6~10초 기대), tick DELETE 호출 수(하루 약 17.6만 → 약 2/3), `wal_buffers_full`은
+  같은 길이 창끼리, JIT 0. 첫 run 삭제 뒤 `runs JOIN run_tags` 조회 평균(116 ms)과 runs·run_tags·event_logs live 행, watchdog
+  `schedule_no_success` 오경보 0.
+- [ ] 후속(Map 저장소): ① MOIS 연속 degraded 판정이 직전 완료 전체 run을 Dagster run에서 찾는다 — 사이에 전체가 아닌 SUCCESS가 끼면 30일 뒤
+  못 찾아 "degraded 아님"으로 열린다 ② feature operation sensor가 30일 넘게 멈춘 뒤 anchor run이 지워져 있으면 복구 경로가 없다
+  ③ code_location 태그·커서 조회의 계획기 오추정(1,435 vs 18,214) — 질의 형태 또는 `run_tags(key, value)` 확장 통계(Dagster 소유 표라 Manager
+  storage 준비 단계에서 할지 결정).
 ## 2026-12-12 — H1 healthcheck 인터프리터 제거
 
 - [ ] **배포 게이트(Codex)**: 1단계(HTTP curl·init) 적용 전에 geo·weather·map·concierge H1 A 이미지(curl 포함)가 각 호스트에 배포됐는지
@@ -300,7 +317,7 @@ kor-travel-common의 공통화 재조사 계획(`docs/plan/commonization-plan-20
 - [ ] **T-READ-MGR-04 — 보류**: 읽기 적중 99.4%·평균 0.4~1 ms, 읽기 비용 1위가 Dagster `job_ticks` 정리. 그 비용을 먼저 줄인 뒤 다시 판단.
 - [x] **후속 ① job_ticks 정리 인덱스 — 운영 적용 완료(2026-11-23, #631·#632, journal 같은 날)**: n150 DELETE 평균 28.0 → 0.40 ms(status 하나)·24.7 → 0.10 ms(여럿). 남은 것: #632 설치(다음 정상 설치), MGR-04 재판단.
 - [ ] **UI 메모리 상한(Map UI·PinVi web) — 보류**: Node heap 한도가 cgroup 상한을 따라 줄어드는 영향부터 정한다.
-- [ ] 후속(2026-11-23 실측): ① Dagster `DELETE FROM job_ticks` 비용(69.6만 회·19,297초·78.8 GB 읽기) — 보존 설정·색인 검토 ② `pg_stat_statements.max` 10000 근처(9.5~9.9천 행, dealloc 685) — 상한 상향 또는 문장 정규화 ③ n150 cAdvisor가 컨테이너별 시계열을 내지 않음(`id="/"`만, odroid 정상) ④ freeze 스크립트 unfreeze의 `startSchedule` HTTP 500(수렴 직후 code location 재적재 중으로 추정 — 수동 재실행으로 RUNNING 복원, 재시도·대기 추가) ⑤ Valkey docker 로그가 11-15 디스크 가득참 이후 멈춤.
+- [ ] 후속(2026-11-23 실측): ① Dagster `DELETE FROM job_ticks` 비용(69.6만 회·19,297초·78.8 GB 읽기) — 보존 설정·색인 검토 ② `pg_stat_statements.max` 10000 근처(9.5~9.9천 행, dealloc 685) — 상한 상향 또는 문장 정규화 ③ n150 cAdvisor가 컨테이너별 시계열을 내지 않음(`id="/"`만, odroid 정상) ④ freeze 스크립트 unfreeze의 `startSchedule` HTTP 500(수렴 직후 code location 재적재 중으로 추정 — 수동 재실행으로 RUNNING 복원, 재시도·대기 추가) ⑤ Valkey docker 로그가 11-15 디스크 가득참 이후 멈춤. (2026-12-12 ①②는 M2에서 정리 — ① 11-23 인덱스 뒤 호출당 0.09~0.13 ms·하루 약 16~23초, sensor FAILURE 보존 14일로 호출 1/3 감소 ② dealloc 원인은 Dagster `NOTIFY` — 상한 유지, `shared-postgres-onboarding.md` §16)
 - 보류(2026-11-18): `02`(Map `T-READ-02` 운영 반영과 `03`의 metrics token이 먼저), `03`(한도가 한 시점 RSS 표본에서 나왔고 계획 스스로 위험 "중간(OOM)" — 지표 켜기는 n150 token secret 준비가 먼저, 켜고 token이 없으면 운영 profile Map API가 기동을 거부한다), `04`·`06`(값이 조용한 창의 새 측정에 달렸다 — 따로 잡는 창 뒤), `05`(운영 작업).
 
 ## 2026-11-13 — Weather 최신 main 전체 스택 후보

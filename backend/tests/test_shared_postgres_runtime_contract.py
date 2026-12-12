@@ -152,14 +152,15 @@ def test_the_shared_postgres_command_is_the_d4_tuning() -> None:
     n150 값이다 — 그래서 여기서는 기본값으로 푼 명령을 대조한다. 끝의 여섯 키는 PG 16 서버 기본값이라 n150 효과가 0이다
     (`test_postgres_host_tuning.py`). 그 뒤 다섯 키(2026-11-18, T-READ-MGR-01)는 질의 관측을 **켜는**
     값이다. preload·`pg_stat_statements.*`·`max_locks_per_transaction`(#471, 두 호스트 같은
-    리터럴 — 결정 8 ⅰ)은 env로 바꿀 수 없다.
+    리터럴 — 결정 8 ⅰ)은 env로 바꿀 수 없다. 2026-12-12: `effective_cache_size` 기본 1536MB→4GB, `wal_buffers` 64MB·`jit` off를
+    더했다(n150 실측, `shared-postgres-onboarding.md` §16).
     """
     raw = _service()["command"]
     command = [compose_default(token) if token.startswith(("shared_buffers=", "work_mem=", "maintenance_work_mem=",
                "effective_cache_size=", "random_page_cost=", "max_wal_size=", "max_parallel_workers",
                "effective_io_concurrency=", "checkpoint_timeout=", "wal_compression=", "autovacuum_max_workers=",
                "log_min_duration_statement=", "log_parameter_max_length=", "track_io_timing=", "log_lock_waits=",
-               "log_temp_files=", "idle_in_transaction_session_timeout="))
+               "log_temp_files=", "idle_in_transaction_session_timeout=", "wal_buffers=", "jit="))
                else token for token in raw]
     assert command == [
         "postgres",
@@ -178,7 +179,7 @@ def test_the_shared_postgres_command_is_the_d4_tuning() -> None:
         "-c",
         "maintenance_work_mem=256MB",
         "-c",
-        "effective_cache_size=1536MB",
+        "effective_cache_size=4GB",
         "-c",
         "random_page_cost=1.1",
         "-c",
@@ -213,6 +214,10 @@ def test_the_shared_postgres_command_is_the_d4_tuning() -> None:
         "pg_stat_statements.max=10000",
         "-c",
         "max_locks_per_transaction=256",
+        "-c",
+        "wal_buffers=64MB",
+        "-c",
+        "jit=off",
     ]
     settings = [raw[index + 1] for index, token in enumerate(raw) if token == "-c"]
     fixed = [s for s in settings if s.startswith(("shared_preload_libraries=", "pg_prewarm.", "pg_stat_statements.",

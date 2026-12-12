@@ -90,6 +90,21 @@ def test_idle_in_transaction_sessions_are_cut_after_ten_minutes_by_default():
         assert key not in settings, key
 
 
+def test_n150_memory_and_jit_tuning_defaults():
+    """2026-12-12 n150 실측(`shared-postgres-onboarding.md` §16): 계획기 캐시 힌트를 실제 page cache에 맞추고(1536MB→4GB),
+    WAL 버퍼를 넓히고(`wal_buffers_full` 27일 18.5만 번), 짧은 OLTP 문장의 JIT 컴파일을 끈다. 셋 다 호스트가 `.env`로 바꾼다."""
+    settings = _settings(_compose()["services"][_PG])
+    assert settings["effective_cache_size"] == "${KTDM_PG_EFFECTIVE_CACHE_SIZE:-4GB}"
+    assert settings["wal_buffers"] == "${KTDM_PG_WAL_BUFFERS:-64MB}"
+    assert settings["jit"] == "${KTDM_PG_JIT:-off}"
+    env_example = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    for key in ("KTDM_PG_WAL_BUFFERS=", "KTDM_PG_JIT="):
+        assert key in env_example, key
+    # pg_stat_statements 상한은 그대로다 — dealloc의 원인은 정규화되지 않는 Dagster `NOTIFY run_events, '<id>'`라 상한을 올려도
+    # 다시 찬다(§16).
+    assert settings["pg_stat_statements.max"] == "10000"
+
+
 def test_max_connections_is_not_set():
     # compose에 없다(서버 기본 100) — 결정 8 ⅰ은 추가하지 않는다.
     assert "max_connections" not in _settings(_compose()["services"][_PG])

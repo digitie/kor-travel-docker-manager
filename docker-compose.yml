@@ -338,8 +338,11 @@ services:
     - work_mem=${KTDM_PG_WORK_MEM:-64MB}
     - -c
     - maintenance_work_mem=${KTDM_PG_MAINTENANCE_WORK_MEM:-256MB}
+    # 2026-12-12 1536MB → 4GB(n150 실측: RAM 15 GB, page cache 약 4.5 GB + shared_buffers 1 GB, available 9.5 GB) — 계획기 힌트일
+    # 뿐 메모리를 잡지 않는다. 1.5 GB는 인덱스 반복 조회의 캐시 적중을 낮게 쳐 큰 nested loop를 비싸게 봤다
+    # (`shared-postgres-onboarding.md` §16).
     - -c
-    - effective_cache_size=${KTDM_PG_EFFECTIVE_CACHE_SIZE:-1536MB}
+    - effective_cache_size=${KTDM_PG_EFFECTIVE_CACHE_SIZE:-4GB}
     - -c
     - random_page_cost=${KTDM_PG_RANDOM_PAGE_COST:-1.1}
     - -c
@@ -396,6 +399,16 @@ services:
     # (shared-postgres-onboarding.md §6.1 C10).
     - -c
     - max_locks_per_transaction=256
+    # WAL 버퍼(2026-12-12, `shared-postgres-onboarding.md` §16). 기본(-1)은 shared_buffers/32의 상한 16MB다. n150은 27일에
+    # `wal_buffers_full` 18.5만 번 — 버퍼가 차서 backend가 직접 WAL을 써야 했다(Map 적재의 큰 행·FPI 몰림). 64MB는 공유
+    # 메모리 +48MB다. 재생성 때만 반영된다.
+    - -c
+    - wal_buffers=${KTDM_PG_WAL_BUFFERS:-64MB}
+    # JIT 끄기(2026-12-12, §16). 공용 instance의 문장은 짧은 OLTP다. n150 27일 JIT를 탄 문장 12종(1,206회)이 컴파일에 73초를
+    # 썼다 — 실행 183 ms 문장에 JIT 100 ms, 2.1초 문장에 648 ms. 비용 문턱(`jit_above_cost`)이 행 수 추정에 달려 짧은 문장도
+    # 탄다. 긴 분석 질의가 JIT로 이득을 본다는 측정이 생기면 그 세션에서 `SET jit = on`.
+    - -c
+    - jit=${KTDM_PG_JIT:-off}
     secrets:
     - kor-travel-shared-postgres-password
     volumes:
@@ -1005,7 +1018,7 @@ services:
       # `x-` 키로 두지 않은 것은 `compose config` 렌더가 그 키를 그대로 내보내 n150 렌더가 한 줄 늘기 때문이다 — 여기 두면
       # 렌더는 종전과 byte 같다. 파일을 바꾸면 이 값을 함께 바꾼다(`test_workspace_digest_validate.py`가 대조한다).
       # 이 서비스를 alias 사용처(`*dagster-instance-digest`)보다 아래로 옮기지 말 것 — YAML은 정의 전 alias를 거부한다.
-      KOR_TRAVEL_DAGSTER_INSTANCE_DIGEST: &dagster-instance-digest "${KTDM_DAGSTER_INSTANCE_DIGEST:-76b47e5259fa58b1}"
+      KOR_TRAVEL_DAGSTER_INSTANCE_DIGEST: &dagster-instance-digest "${KTDM_DAGSTER_INSTANCE_DIGEST:-940edcead46d0ccb}"
       KOR_TRAVEL_DAGSTER_WORKSPACE_DIGEST: ${KTDM_DAGSTER_WORKSPACE_DIGEST:-4461abc13cce9c4f}
     volumes:
     - ${KTDM_DAGSTER_INSTANCE_CONFIG:-./config/dagster-shared/dagster.yaml}:/opt/dagster/dagster_home/dagster.yaml:ro
@@ -1239,11 +1252,21 @@ services:
     - ${RUSTFS_CONSOLE_PORT:-12105}:${RUSTFS_CONSOLE_CONTAINER_PORT:-12105}
     volumes:
     - ${RUSTFS_DATA_DIR:-/home/digitie/kor-travel-geo-data/rustfs}:/data
+    # healthcheck·exec의 고아를 거둔다(ADR-52와 같은 이유). 이미지의 PID 1은 `rustfs`이고 자식을 거두지 않는다 — 옛
+    # CMD-SHELL probe가 timeout되면 docker가 `sh`만 죽이고 그 아래 `curl`이 고아로 rustfs에 입양돼 좀비로 남았다(n150
+    # 2026-12-11 좀비 242개 중 rustfs 아래 curl 222개, 6주 가동). exec 형식이라 중간 셸도 없다 — timeout에 죽는 것이 curl
+    # 자신이고, `--max-time 4`가 docker timeout(5초)보다 먼저 끝낸다.
+    init: true
     healthcheck:
       test:
-      - CMD-SHELL
-      - curl -fsS http://localhost:${RUSTFS_API_CONTAINER_PORT:-12101}/health/live
-        || exit 1
+      - CMD
+      - curl
+      - -fsS
+      - --max-time
+      - "4"
+      - -o
+      - /dev/null
+      - http://localhost:${RUSTFS_API_CONTAINER_PORT:-12101}/health/live
       interval: 30s
       timeout: 5s
       retries: 5
@@ -2887,10 +2910,19 @@ services:
     - --housekeeping_interval=${CADVISOR_HOUSEKEEPING_INTERVAL:-15s}
     - --disable_metrics=percpu,sched,tcp,udp,disk,diskIO,hugetlb,referenced_memory,cpu_topology,resctrl,memory_numa,advtcp,process,cpuset
     - --port=${CADVISOR_PORT:-12103}
+    # PID 1이 `cadvisor`라 timeout된 probe의 `wget`이 좀비로 남았다(n150 2026-12-11 6개) — rustfs와 같은 처방: docker-init이
+    # 고아를 거두고, exec 형식이라 timeout에 죽는 것이 wget 자신이다(busybox wget `-T 4` < docker timeout 5초).
+    init: true
     healthcheck:
       test:
-      - CMD-SHELL
-      - wget -qO- http://127.0.0.1:${CADVISOR_PORT:-12103}/healthz >/dev/null || exit 1
+      - CMD
+      - wget
+      - -q
+      - -T
+      - "4"
+      - -O
+      - /dev/null
+      - http://127.0.0.1:${CADVISOR_PORT:-12103}/healthz
       # 30초(2026-12-03, 호스트 fork 감축 — `docs/health-cadence.md`). 장애 판정 창(간격 × retries)은 종전 120초 그대로.
       interval: 30s
       timeout: 5s
