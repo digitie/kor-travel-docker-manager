@@ -142,6 +142,7 @@ x-runtime-role-command: &runtime-role-command
   PGPASSWORD="$$(cat /run/secrets/kor-travel-shared-postgres-password)"
   export PGPASSWORD
   umask 077
+  trap 'rm -f /tmp/runtime-role-password' EXIT
   pw="$$(cat)"
   case "$$pw" in
     ''|*[!A-Za-z0-9._~-]*) pw_ok=no ;;
@@ -167,6 +168,7 @@ x-runtime-role-command: &runtime-role-command
   psql -X -v ON_ERROR_STOP=1 -q -1 -d "$$PGDATABASE" -v db="$$APP_DB" -v rt="$$RUNTIME_ROLE" -f - <<'SQL'
   \set rp `cat /tmp/runtime-role-password`
   SET LOCAL pg_stat_statements.track_utility = off;
+  SET LOCAL log_statement = 'none';
   SET LOCAL log_min_duration_statement = -1;
   SET LOCAL log_lock_waits = off;
   SET LOCAL log_min_error_statement = panic;

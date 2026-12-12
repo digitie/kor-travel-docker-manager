@@ -111,8 +111,7 @@ def test_the_runtime_passwords_are_not_a_compose_reference_anywhere() -> None:
     assert not any(str(spec.get("environment", "")).endswith("_SHARED_RUNTIME_PASSWORD")
                    for spec in document["secrets"].values())
     text = COMPOSE.read_text(encoding="utf-8")
-    assert "${KOR_TRAVEL_GEO_SHARED_RUNTIME_PASSWORD" not in text
-    assert "${KOR_TRAVEL_CONCIERGE_SHARED_RUNTIME_PASSWORD" not in text
+    assert not re.search(r"\$\{?KOR_TRAVEL_(GEO|CONCIERGE)_SHARED_RUNTIME_PASSWORD", text)
 
 
 def test_env_example_declares_the_passwords_empty() -> None:
@@ -139,7 +138,8 @@ def test_the_script_grants_only_connect_and_extension_usage_and_never_puts_the_p
     assert "REVOKE %I FROM %I GRANTED BY %I" in script
     # 리뷰(#700 보안 1): ALTER ROLE … PASSWORD 앞에서 pg_stat_statements·로그 경로를 끈다(문장 평문이 PGDATA·로그에 남지 않게).
     before = script.split("ALTER ROLE")[0]
-    for line in ("SET LOCAL pg_stat_statements.track_utility = off;", "SET LOCAL log_min_duration_statement = -1;",
+    assert "trap 'rm -f /tmp/runtime-role-password' EXIT" in script
+    for line in ("SET LOCAL pg_stat_statements.track_utility = off;", "SET LOCAL log_statement = 'none';", "SET LOCAL log_min_duration_statement = -1;",
                  "SET LOCAL log_lock_waits = off;", "SET LOCAL log_min_error_statement = panic;"):
         assert line in before, line
 

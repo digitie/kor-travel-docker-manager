@@ -56,11 +56,11 @@ Manager가 **주지 않는** 것: 앱 표·시퀀스·함수·원장 권한, `AL
 |---|---|
 | 서비스 | `kor-travel-shared-db-init-geo-runtime`, `kor-travel-shared-db-init-concierge-runtime`(본문 하나 = compose `x-runtime-role-command`) |
 | 위치 | **어느 target에도 없다**(registry `unowned_services`), compose profile `runtime-role` — `ensure`·`up`이 돌리지 않는다 |
-| 실행 | 앱 DB가 있는 호스트의 설치 루트에서 `sudo docker compose run --rm --no-deps kor-travel-shared-db-init-<app>-runtime` |
+| 실행 | 앱 DB가 있는 호스트의 설치 루트에서 비밀번호를 stdin으로 파이프해 `docker compose run --rm --no-deps -T kor-travel-shared-db-init-<app>-runtime`(아래 명령 — 파이프·`-T` 없이 치면 입력을 기다린다) |
 | 비밀번호 | root `.env` `KOR_TRAVEL_GEO_SHARED_RUNTIME_PASSWORD` / `KOR_TRAVEL_CONCIERGE_SHARED_RUNTIME_PASSWORD`를 운영자가 **stdin으로 파이프**한다(`run -T`) → 컨테이너 안 0600 임시 파일 → psql이 `\set rp \`cat …\``로 직접 읽는다(명령줄·env·compose secret 미노출). 32~256자 URI unreserved(`[A-Za-z0-9._~-]`)만 — DSN에 그대로 들어간다 |
-| 문장 흔적 | `ALTER ROLE … PASSWORD`를 담은 transaction에서 `pg_stat_statements.track_utility`·`log_min_duration_statement`·`log_lock_waits`·`log_min_error_statement`를 `SET LOCAL`로 끈다 — 공용 instance는 `pg_stat_statements.track=all`이라 그대로 두면 평문 문장이 통계(PGDATA dump로 영속)·느린 문장/lock 대기 로그에 남는다 |
+| 문장 흔적 | `ALTER ROLE … PASSWORD`를 담은 transaction에서 `pg_stat_statements.track_utility`·`log_statement`·`log_min_duration_statement`·`log_lock_waits`·`log_min_error_statement`를 `SET LOCAL`로 끈다 — 공용 instance는 `pg_stat_statements.track=all`이라 그대로 두면 평문 문장이 통계(PGDATA dump로 영속)·느린 문장/lock 대기 로그에 남는다 |
 | 거부(아무것도 안 바꿈) | 비밀번호가 비었거나 형식이 틀림 · 앱 DB가 없거나 소유자가 db-init 소유 역할이 아님(앱 db-init 전) · runtime 역할이 무엇이든 소유 |
-| 멱등·회전 | 다시 돌리면 같은 상태이고 비밀번호는 secret 값으로 바뀐다 |
+| 멱등·회전 | 다시 돌리면 같은 상태이고 비밀번호는 stdin 값으로 바뀐다 |
 | 관리 접속 | 다른 db-init과 같다 — `127.0.0.1:${KOR_TRAVEL_SHARED_DB_PORT}`에 `shared_admin` + `kor-travel-shared-postgres-password` |
 
 **compose secret을 쓰지 않는 이유**(적대 리뷰 #700): 최상위 `secrets:`는 Manager의 compose 변경 검사(`c6c_deployment.
@@ -119,10 +119,12 @@ runtime 역할이다. `ktdctl ops-monitor provision`이 둘 다에 `ops_monitor`
    cd /opt/kor-travel-docker-manager
    sudo sh -ec 'umask 077; t=$(mktemp); trap "rm -f $t" EXIT
      pw=$(sed -n "s/^KOR_TRAVEL_CONCIERGE_SHARED_APP_PASSWORD=//p" .env | tail -n 1)
+     # 소유 비밀번호가 URI unreserved가 아니면 percent-encoding해서 넣는다.
      printf "DATABASE_URL=postgresql+asyncpg://kor_travel_concierge_app:%s@127.0.0.1:11000/kor_travel_concierge\n" "$pw" > "$t"
      docker compose run --rm --no-deps -T --env-from-file "$t" kor-travel-concierge-api alembic upgrade head'
    ```
-   Manager 쪽 후속(별도 PR): 이 실행을 profile 뒤 one-shot(`kor-travel-concierge-migrate`, 소유 DSN만 받음)으로 굳힌다. geo의 DDL·적재 경로도 같은 방식.
+   `--env-from-file`과 서비스 `environment:`의 `DATABASE_URL` 중 어느 쪽이 이기는지는 앱 저장소가 확정할 때 실측한다(runtime DSN이 이기면 42501로
+   안전하게 실패한다). Manager 쪽 후속(별도 PR): 이 실행을 profile 뒤 one-shot(`kor-travel-concierge-migrate`, 소유 DSN만 받음)으로 굳힌다. geo의 DDL·적재 경로도 같은 방식.
 5. **정리**(전환 7일 뒤): Manager PR로 registry `ops_console.runtime_roles`에서 소유 역할을 빼고 `ops-monitor provision`(EXECUTE 회수). 앱의 원장
    `LedgerConfig.runtime_roles`에 소유 역할이 남아 있으면 뺀다.
 
