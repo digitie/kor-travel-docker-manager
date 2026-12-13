@@ -1,3 +1,8 @@
+# Common 자원 화면 배포본
+
+- Python dev13 제작 커밋은 `4b82bbe2ab5b5c241e37823a75721954820a1f1f`다. UI 0.2.15와 tokens 0.1.16의 제작 커밋은 `4afdeb4c59e9a380c3f59dabbb6940a02ea2bfbf`다.
+- 카탈로그와 정책은 `b50b63a6ffc5add90d2226ce86f68ecc3ce9f650`에 고정했다. [제작 워크플로](https://github.com/digitie/kor-travel-common/actions/runs/49080515305)의 산출물 16661574042를 SHA256SUMS와 대조했다.
+
 # 공통 산출물 채택 출처
 
 고정 catalog/policy C는 kor-travel-common main 병합 PR #84(309b881f8fd6d657b448f43b6fc61939fde742c2)이다. pack은 PR #83 병합(05d7f91a4151a69d72b8bf1dc0007291c6ab2a61)의 main docs run artifact에서 받았고, SHA256SUMS와 SRI가 catalog와 같음을 확인했다. 운영 적용은 별도다.
