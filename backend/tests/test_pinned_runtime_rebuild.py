@@ -4106,7 +4106,7 @@ def test_an_all_own_rebuild_never_touches_the_plane(
 def test_a_shared_target_is_on_the_plane_before_the_smoke(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
 ) -> None:
-    """smoke(PinVi `/admin/etl/summary`, Map `/v1/ops/pipeline/*`)는 공용 webserver에 자기 location을 묻는다 —
+    """smoke(PinVi `/admin/ops/pinvi/etl-summary`, Map `/v1/ops/pipeline/*`)는 공용 webserver에 자기 location을 묻는다 —
     그 전에 carrier가 떠 있고 plane이 `up --wait`로 맞춰져 있다. 그 직전에 retired 컨테이너를 다시 본다."""
 
     carrier, legacy, companions = _FLIP_CASES[target]

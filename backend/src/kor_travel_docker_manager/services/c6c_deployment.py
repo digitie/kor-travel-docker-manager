@@ -322,7 +322,7 @@ _MANAGER_ONLY_CREDENTIAL_NAMES = frozenset(
         _PINVI_ADMIN_PASSWORD_ENV,
     }
 )
-#: 인증된 smoke의 **본문 없는 GET**(PinVi `/admin/etl/summary`·`/admin/provider-sync`)만 재시도한다 — 전체 경로
+#: 인증된 smoke의 **본문 없는 GET**(PinVi `/admin/ops/pinvi/etl-summary`·`/admin/provider-sync`)만 재시도한다 — 전체 경로
 #: 재구축 직후 Map·PinVi가 이미지 빌드 부하 속에서 막 떠, 첫 호출이 timeout이나 upstream 미준비(PinVi 503
 #: `FEATURE_SERVICE_UNAVAILABLE`)로 끝나는 창이 있다(2026-09-30 PinVi 전환: provider-sync가
 #: `kor_travel_map_admin.unavailable` 뒤 timeout). 시도 사이 대기는 5→30초다. 상한 180초는 **대기의 시작**을 묶는다 —
@@ -5182,7 +5182,7 @@ def _run_pinvi_canonical_smoke(
 
     results: list[dict[str, int | str]] = [{"name": "pinvi_login", "status": 200}]
     for name, path in (
-        ("pinvi_etl_summary", "/admin/etl/summary"),
+        ("pinvi_etl_summary", "/admin/ops/pinvi/etl-summary"),
         ("pinvi_provider_sync", "/admin/provider-sync"),
     ):
         response = _session_request(

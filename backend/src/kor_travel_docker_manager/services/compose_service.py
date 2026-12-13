@@ -6717,7 +6717,7 @@ class ComposeService:
             frozen_recovery=True,
         )
         # 공용 plane에 합류한 target이 있으면 smoke 전에 그 code-server와 plane을 맞춘다 — PinVi admin
-        # (`/admin/etl/summary`)과 Map ops(`/v1/ops/pipeline/*`, PinVi provider-sync가 부른다)는 공용
+        # (`/admin/ops/pinvi/etl-summary`)과 Map ops(`/v1/ops/pipeline/*`, PinVi provider-sync가 부른다)는 공용
         # webserver에 자기 location을 묻는다. 모두 `own`이면 아무것도 하지 않는다(호출 순서가 파생 이전과 같다).
         shared_slots = topology.shared_dagster_slots
         if shared_slots:

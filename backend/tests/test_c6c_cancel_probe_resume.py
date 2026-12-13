@@ -497,6 +497,7 @@ def test_consumed_fixture_resume_reads_map_and_finalizes_without_second_cancel_p
     finalizer.assert_called_once_with()
     assert state.fixture == finalized
     assert not any("/cancel" in url for _method, url in requests)
+    assert ("GET", "http://pinvi.test/admin/ops/pinvi/etl-summary") in requests
 
 
 def test_finalized_fixture_resume_reads_map_without_second_finalize_post(
