@@ -1,3 +1,7 @@
+## 2026-12-13 — 공용 Dagster 호스트 Common Python dev12 적용
+
+digitie/kor-travel-common#140 및 digitie/kor-travel-common#144 병합본을 반영한다. n150과 odroid의 공용 웹서버·데몬 및 스토리지 마이그레이션 이미지에 같은 버전을 적용한다. 프론트엔드 버전은 유지한다. 릴리스 검증은 digitie/kor-travel-common#145를 따른다.
+
 ## 2026-12-13 — #696 인계 후 Common UI 0.2.14와 Dagster 호스트 dev11 적용
 
 - 최신 main과 합치고 양쪽 작업 기록을 보존했다. 아래 0.2.10·dev8은 초안 단계 기록이다.
