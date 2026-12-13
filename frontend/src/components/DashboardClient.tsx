@@ -2036,13 +2036,13 @@ function EnvironmentSettings({ model }: { model: DashboardModel }) {
                             required
                           />
                           {locked && (
-                            <p id={`env-locked-${key}`} className="text-secondary text-[11px]">
+                            <p id={`env-locked-${key}`} className="text-secondary text-kt-sm">
                               배포 계약이 고정한 값입니다. 바꾸려면 계약 자체를 수정해야 하며,
                               여기서 바꾸면 다음 재구축이 거부됩니다.
                             </p>
                           )}
                           {envError && (
-                            <p id={`env-error-${key}`} className="text-danger text-[11px]">{envError}</p>
+                            <p id={`env-error-${key}`} className="text-danger text-kt-sm">{envError}</p>
                           )}
                         </div>
                       );
@@ -2100,7 +2100,7 @@ function NetworkSettings({ model }: { model: DashboardModel }) {
                         </Button>
                       </div>
                       {configValidation.networkErrors[idx] && (
-                        <p id={`network-error-${idx}`} className="text-danger text-[11px] mt-1 pl-1">
+                        <p id={`network-error-${idx}`} className="text-danger text-kt-sm mt-1 pl-1">
                           {configValidation.networkErrors[idx]}
                         </p>
                       )}
@@ -2192,7 +2192,7 @@ function PortSettings({ model }: { model: DashboardModel }) {
                         </Button>
                       </div>
                       {configValidation.portErrors[idx] && (
-                        <p id={`port-error-${idx}`} className="text-danger text-[11px] mt-1 pl-1">
+                        <p id={`port-error-${idx}`} className="text-danger text-kt-sm mt-1 pl-1">
                           {configValidation.portErrors[idx]}
                         </p>
                       )}
