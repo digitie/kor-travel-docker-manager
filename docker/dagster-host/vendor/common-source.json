@@ -9,7 +9,7 @@
   "native_submit_product": "89291f36d731ab906161b96757522e1cd833b4ef",
   "wheel_sha256": "8d991496bc4a50e6238bff8ad66a88ab0740902b848009d45530f25711ef2343",
   "wheel_bytes": 221949,
-  "sdist_sha256": "44269dac1de543d989dcb7517fd6429a426beeee39f00a7ad5044052939aee56",
+  "sdist_sha256": "d33bee6ca62d4f9bb10969593515efdfffe58fe26df729dd64954c58e3191ed4",
   "package_files": {
     "kortravelcommon/__init__.py": "5f044636451a4cad9874bc2563c0fc86d7509ef863adf2e41833ee6b8b134476",
     "kortravelcommon/_daemon_pool_plugin.py": "9db612e4dbc24c7bbf1cc91f7a5bb45299135391f41a06374f310fdcf826fba0",
@@ -66,7 +66,7 @@
   "record_rows_checked": 56,
   "rebuild_exit": 0,
   "rebuild_sha256": "8d991496bc4a50e6238bff8ad66a88ab0740902b848009d45530f25711ef2343",
-  "reproduction": "60630ba7의 패키지 트리를 git archive로 두 번 추출했다. WSL ext4에서 SOURCE_DATE_EPOCH=1797128642 uv build --offline --python 3.13 (uv 0.11.21)을 각각 실행했다. 두 sdist와 각 sdist로 만든 wheel은 각각 바이트 단위로 일치한다.",
+  "reproduction": "GitHub py-v0.1.0.dev12 원본 wheel과 sdist의 SHA-256을 SHA256SUMS 및 GitHub 자산 정보와 대조했다. WSL ext4에서 발행된 sdist를 두 번 풀고 SOURCE_DATE_EPOCH=1797128642 uv build --offline --python 3.13 --wheel (uv 0.11.21)을 각각 실행했다. 두 wheel과 60630ba7의 패키지 트리로 빌드한 wheel이 모두 발행된 wheel과 바이트 단위로 일치한다.",
   "workspace_refresh_product": "29d6e7dacc49b9578822fe88d18205bafa238867",
   "heartbeat_product": "088fa9450471b5317580f0c23139633115a1728e"
 }
