@@ -23,14 +23,26 @@ def require(ok: bool, message: str) -> None:
 def check(name: str, raw: bytes) -> None:
     require(bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md", name)), name)
     text = raw.decode()
-    require("\r" not in text and text.lstrip("\n").startswith("## "), name)
+    require("\r" not in text and "\0" not in text, name)
     require(bool(re.match(r"\n*## \S", text)), name)
-    require(not re.search(r"^(# |<{7}|>{7}|\|{7}|={7}(?: |$))", text, re.MULTILINE), name)
+    fence = ""
+    for line in text.splitlines():
+        if fence:
+            if re.fullmatch(
+                r" {0,3}" + fence[0] + "{" + str(len(fence)) + r",}\s*", line
+            ):
+                fence = ""
+        elif match := re.match(r" {0,3}(`{3,}|~{3,})", line):
+            fence = match[1]
+        else:
+            require(
+                not re.match(r" {0,3}(#(?:\s|$)|<{7}|>{7}|\|{7}|={7}(?: |$))", line),
+                name,
+            )
+    require(not fence, name)
 
 
-def ordered(ref: str, entries: dict[str, bytes]) -> bytes:
-    if not entries:
-        return b""
+def order(ref: str, entries: dict[str, bytes]) -> list[str]:
     history = git(
         "log",
         "--first-parent",
@@ -38,7 +50,7 @@ def ordered(ref: str, entries: dict[str, bytes]) -> bytes:
         "--no-renames",
         "--diff-filter=A",
         "--name-only",
-        "--format=%x00%ct",
+        "--format=%x00%H",
         ref,
         "--",
         DIR,
@@ -47,15 +59,20 @@ def ordered(ref: str, entries: dict[str, bytes]) -> bytes:
     stamp = 0
     for line in history.decode().splitlines():
         if line.startswith("\0"):
-            stamp = int(line[1:])
+            stamp -= 1
         elif line:
             times.setdefault(line, stamp)
-    paths = sorted(entries, key=lambda p: (p in times, -times.get(p, 0), p))
+    return sorted(entries, key=lambda p: (p in times, -times.get(p, 0), p))
+
+
+def ordered(ref: str, entries: dict[str, bytes]) -> bytes:
+    paths = order(ref, entries)
     return b"".join(entries[p].strip(b"\n") + b"\n\n" for p in paths)
 
 
 def policy(base: str) -> None:
     # CI는 GitHub의 시험 병합 커밋을 기준 브랜치와 비교한다.
+    base = git("merge-base", base, "HEAD").decode().strip()
     fields = (
         git("diff", "--name-status", "--no-renames", "-z", base, "HEAD")
         .decode()
@@ -75,6 +92,16 @@ def policy(base: str) -> None:
                 added = True
     if removed:
         require(set(changes) <= {LOG, SUMMARY, *removed}, "접기 PR을 분리하세요")
+        names = (
+            git("ls-tree", "-r", "--name-only", "-z", base, "--", DIR)
+            .decode()
+            .split("\0")[:-1]
+        )
+        paths = order(base, dict.fromkeys(names, b""))
+        require(
+            set(paths[-len(removed) :]) == set(removed),
+            "오래된 조각부터 연속으로 접으세요",
+        )
         expected = ordered(base, removed) + git("show", f"{base}:{LOG}")
         require(
             git("show", f"HEAD:{LOG}") == expected,
@@ -85,10 +112,13 @@ def policy(base: str) -> None:
         require(added, "새 작업 기록 조각이 필요합니다")
         if SUMMARY in changes:
             require(changes[SUMMARY] == "A", "인계 요약 변경은 별도 PR로 분리하세요")
-    if SUMMARY in changes:
-        require(
-            (ROOT / SUMMARY).is_file() and (ROOT / SUMMARY).stat().st_size > 0, SUMMARY
-        )
+    summary = ROOT / SUMMARY
+    require(
+        not summary.is_symlink()
+        and summary.is_file()
+        and bool(summary.read_bytes().strip()),
+        SUMMARY,
+    )
 
 
 def main() -> None:
@@ -100,6 +130,7 @@ def main() -> None:
     parser.add_argument("--base", default="origin/main")
     args = parser.parse_args()
     folder = ROOT / DIR
+    require(not folder.is_symlink(), DIR)
     entries = {}
     for path in folder.iterdir() if folder.exists() else ():
         require(not path.is_symlink() and path.is_file(), str(path))
@@ -127,7 +158,11 @@ def main() -> None:
         if entries:
             journal = ROOT / LOG
             require(not journal.is_symlink(), LOG)
-            journal.write_bytes(ordered("HEAD", entries) + journal.read_bytes())
+            data = ordered("HEAD", entries) + journal.read_bytes()
+            temporary = journal.with_suffix(".md.tmp")
+            with temporary.open("xb") as stream:
+                stream.write(data)
+            temporary.replace(journal)
             for path in entries:
                 (ROOT / path).unlink()
     elif args.preview:

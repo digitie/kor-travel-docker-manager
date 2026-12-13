@@ -37,8 +37,8 @@ python3 scripts/assemble_fragments.py --print journal
 python3 scripts/assemble_fragments.py --apply
 ```
 
-첫 부모 이력에서 main에 추가된 커밋 시각이 최신인 순으로 기존 일지 앞에 붙인다.
-같은 시각이면 파일명 순이다. 조각의 앞뒤 빈 줄만 정리하며 본문은 유지한다.
+main의 첫 부모 이력에서 최근에 병합된 순으로 기존 일지 앞에 붙인다.
+같은 커밋이면 파일명 순이다. 조각의 앞뒤 빈 줄만 정리하며 본문은 유지한다.
 각 조각의 후속 작업을 대조해 `docs/resume.md`에 현재 상태와 다음 한 작업을 요약한다.
 일지, 접은 조각 삭제, 인계 요약만 커밋하고 `docs: fold journal fragments (YYYY-MM-DD)` PR을 연다.
 그사이 들어온 다른 조각은 다음 접기까지 그대로 둔다.
