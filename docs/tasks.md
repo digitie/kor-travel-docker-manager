@@ -82,6 +82,11 @@
 - [ ] 후속(H1 범위 밖): 공용 daemon(360초)·webserver(90초) probe는 아직 `python -I -c`다(분당 약 0.83회). digest 대조를 Manager 감시로
   옮기거나 dagster-host 이미지에 Common heartbeat를 넣는 방안.
 
+## 2026-12-14 — 공용 Dagster 중복 시작 방지
+
+- [x] [StartRun 시간 초과 재제출 방지](dagster-queue-budget.md)와 실제 큐 회귀 시험
+- [ ] 병합 후 소유자 적용 및 48시간 중복 시작·시작 감시 실패 비교
+
 ## 2026-12-11 — 공용 Dagster 큐 확인·launch 병렬화, odroid 메모리·상태 점검 감사
 
 - [x] `run_queue` 15초·`dequeue_use_threads`·`dequeue_num_workers: 2`(소스·테스트·digest). [자세히](dagster-queue-budget.md)

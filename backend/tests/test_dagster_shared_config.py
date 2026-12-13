@@ -658,13 +658,13 @@ def test_the_host_image_tag_is_the_content_hash_of_what_goes_into_it() -> None:
     """tag는 이미지에 들어가는 파일의 내용 해시다 — 움직이는 이름은 옛 이미지를 새 잠금본으로 속인다.
 
     해시에 드는 파일은 Dockerfile과 그것이 COPY하는 파일이다. COPY가 늘면 이 집합도 늘어야 한다 —
-    그렇지 않으면 새 파일을 고쳐도 tag가 그대로다. 재현은 compose 주석의 coreutils 한 줄과 같다.
+    그렇지 않으면 새 파일을 고쳐도 tag가 그대로다. compose 주석의 tag 명령과 대조한다.
     """
 
     dockerfile = (_HOST_IMAGE_DIR / "Dockerfile").read_text(encoding="utf-8")
     hashed = sorted({"Dockerfile", *_dockerfile_copy_sources(dockerfile)})
     assert hashed == [
-        "Dockerfile", "build-bytecode.py", "requirements.txt", "storage-migrate.py",
+        "Dockerfile", "build-bytecode.py", "daemon.py", "requirements.txt", "storage-migrate.py",
         "vendor/kor_travel_common-0.1.0.dev13-py3-none-any.whl",
     ]
     listing = "".join(
@@ -714,4 +714,6 @@ def test_cold_start_rpc_budget_preserves_specialized_deadlines() -> None:
     inner = int(_resolve(proxy["DAGSTER_GRPC_TIMEOUT_SECONDS"], overrides))
     outer = int(_resolve(daemon["DAGSTER_GRPC_TIMEOUT_SECONDS"], overrides))
     assert inner == 300 and outer == 360
-    assert inner < outer < _instance_config()["run_monitoring"]["start_timeout_seconds"]
+    monitoring = _instance_config()["run_monitoring"]
+    assert monitoring["enabled"] is True
+    assert inner < outer < monitoring["start_timeout_seconds"] == 600

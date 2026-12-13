@@ -170,3 +170,71 @@ n150은 run이 짧고(p50 2~6초) 전역 6이 차는 일이 드물어 대기의 
 **기대·확인.** 수렴 뒤 같은 질의로 p50 약 6~10초·p95 약 15초(확인 주기 15초의 균등 대기 + launch). 큐 확인 비용(진행·대기 run 조회)은
 호출 수가 2배가 될 뿐이며 공용 PG에서 `runs` 상태 조회는 문장당 0.1 ms 수준이다. 절차·되돌림은 위와 같다(n150은 호스트 compose
 사본이 없어 3번이 없다).
+
+## 2026-12-14 — StartRun 시간 초과 뒤 같은 실행을 다시 보내지 않기
+
+Dagster 1.13.24의 코드 서버는 응답 전에 프로세스를 시작한다. 두 번째 요청이 오면
+`_executions[run_id]`가 덮인다. 뒤 워커가 중복을 보고 정상 종료해도
+`_check_for_orphaned_runs`는 미완료 실행을 실패 처리한다. 프록시의 `StartRun`은
+자식 RPC 예외를 그대로 내보내므로 바깥에서는 `UNKNOWN`과 내부 시간 초과 상태가 함께 보인다.
+
+Manager 호스트 이미지의 `kor-travel-dagster-daemon run`만 Common 진입점 앞에서
+`DefaultRunLauncher.launch_run_from_grpc_client`를 감싼다. 직접 시간 초과와 프록시 내부
+시간 초과는 원래 IPC 오류 이벤트와 데몬 경고를 남기고 큐에 되넣지 않는다. 실행 상태를
+덮어쓰지 않는다. 워커가 끝내 시작하지 않으면 시작 감시가 STARTING 기준 600초 뒤
+START_TIMEOUT으로 실패시킨다. 그동안 슬롯을 쓴다. 연결 불가·위치 로드 오류의
+10회·60초 재시도와 명시적 거부의 실패 처리는 유지한다. 이 방어는 다른 호출자가
+보낸 중복 요청을 막지 않는다. 코드 서버에서 원자적으로 중복을 거부하려면 각 이미지 소유자의 작업이 필요하다.
+
+### 응답 유실과 시작 감시의 경합
+
+- `UNAVAILABLE`만으로 전송 전 장애와 응답 유실을 구별할 수 없다. 직접 또는 프록시 내부에서
+  이 상태를 받으면 같은 코드 서버에 읽기 전용 `CanCancelExecution`을 최대 3초간 요청한다.
+  1.13.24의 자식은 실행 잠금 안에서 해당 ID의 등록과 종료 요청 여부를 확인한다.
+  등록이 확인된 경우에만 재제출을 막는다. 이 조회는 워커를 취소하거나 성공을 판정하지 않는다.
+- 확인할 수 없거나 미등록이면 10회·60초 정책을 유지한다. 기본 런처가 첫 RPC 전에 저장한
+  `GRPC_INFO_TAG`가 있으면 재연결 후 다음 StartRun 직전에도 다시 확인한다. 태그 자체는 수신 증거가 아니다.
+  두 번 모두 조회가 실패하거나 프록시의 자식이 교체된 경우, 등록 직전의 경합에는 여전히 중복 위험이 있다.
+- 감시는 여러 실행을 한 번에 읽는다. 그 뒤 시작하거나 종료한 실행을 잘못 실패시키지 않도록
+  데몬의 `monitor_starting_run` 한 호출에만 조회 객체를 전달한다. SDK가 디버그 정보를 수집한 뒤
+  `report_run_failed`를 호출하는 시점에 상태를 다시 읽고 여전히 STARTING일 때만 기록한다.
+  다른 스레드의 instance, NOT_STARTED 감시와 다른 실패 경로는 바꾸지 않는다.
+- **원자적 보장 범위**를 구분해야 한다. 최종 조회 이후 쓰기 사이에는 경합이 남는다.
+  1.13.24 `event_methods.handle_new_event`가 실패 이벤트를 먼저 저장하고
+  `SqlRunStorage.handle_run_event`가 실패 사유 태그와 실행 행을 각기 별도 쓰기로 반영한다.
+  PostgreSQL은 AUTOCOMMIT이며 실행 갱신 조건은 run_id뿐이다. 데몬에서 행 잠금을 잡고 SDK를
+  호출하면 SDK의 다른 연결이 그 잠금을 기다린다. 상태 행만 조건부 갱신하면 실패 이벤트와 태그가
+  남을 수 있다. 완전한 원자성은 워커와 감시가 공유하는 SDK 저장 경로의 변경이 필요하다.
+
+### 시험과 적용
+
+- `backend`에서 `python -m pytest -q tests/test_dagster_shared_storage_integration.py::test_start_run_timeout_prevents_resubmission`을 실행한다.
+  로컬 Docker와 공용 PostgreSQL 시험 이미지가 필요하다. 호스트 이미지 안에서
+  `scripts/check_dagster_start_run.py`가 임시 SQLite와 루프백 gRPC를 쓴다. 실제 큐·런처와
+  프록시 메서드에 오류를 주입한다. 늦은 워커의 시작·성공 이벤트와 감시 시각은 시험이 제공한다.
+  워커 등록 직후 응답 유실, 재연결 때만 등록 확인, 실제 연결 전 실패, 감시 판정 중 시작,
+  정상 응답, 명시적 거부, 일반 UNKNOWN, 연결 복구와 재시도 소진도 확인한다.
+- 판정은 잠금본의 gRPC 예외 형식에 의존한다. 외부 상태가 UNKNOWN이면 내부 상태 줄
+  `status = StatusCode.DEADLINE_EXCEEDED`가 있어야 한다. 두 상태 이외의 통신 오류나 프록시의
+  오류 형식 변경에는 기존 재시도가 적용돼 중복 가능성이 남는다. 버전 변경 때 같은 시험을 반복한다.
+- 소유자가 병합본에서 `python3 scripts/dagster_host_image.py tag`로 두 해시 일치를 확인한다.
+  WSL ext4와 로컬 Docker 캐시를 확인한 뒤 Odroid용은
+  `python3 scripts/dagster_host_image.py build --platform linux/arm64`로 만들고
+  `python3 scripts/dagster_host_image.py load --ssh <호스트> <tar>`로 전달한다.
+  n150에 적용할 때는 별도로 `linux/amd64`를 쓴다. 기존 설치본과 이미지 태그를 보관한다.
+- 적용 전에 이전 데몬이 보낸 StartRun이 정리됐는지, 같은 ID의 재제출 대기 건이 없는지 확인한다.
+  새 데몬은 이미 큐로 돌아간 실행의 과거 요청까지 판별하지 못한다. 시작 감시가 켜져 있고
+  제한이 600초인지 확인한다. 이번 변경은 instance YAML과 작업 공간을 바꾸지 않는다.
+- Manager가 관리하는 호스트는 설치본과 이미지를 맞추고 `ktdctl dagster-plane converge --dry-run`에서
+  예상한 변경만 있는지 확인한 뒤 `ktdctl dagster-plane converge --confirm`으로 반영한다.
+  Odroid 별도 호스트 Compose를 쓰는 경우 해당 파일을 백업하고 공용 호스트 이미지 참조를
+  같은 태그로 맞춘다. 웹서버·데몬을 재생성하고 일회성 마이그레이션 서비스도 같은 태그를 참조하게 한다.
+  코드 서버 재빌드나 재시작은 필요 없다.
+- **진입점 확인**은 데몬 컨테이너에서 `command -v kor-travel-dagster-daemon`이
+  `/opt/ktdm/bin/kor-travel-dagster-daemon`을 가리키고 실행 명령도 이 진입점을 쓰는지 본다.
+  `dagster-daemon run`이나 기존 Common 실행 파일의 절대 경로는 이 방어를 건너뛴다.
+  데몬 생존 검사와 감시 하트비트를 확인한다. 48시간 동안 `StartRun deadline exceeded run_id=`
+  및 `StartRun response lost`·`StartRun already registered` 경고별로 재등록·중복 시작 유무, 정상 진행 또는 START_TIMEOUT, 큐 대기와 슬롯 점유를 대조한다.
+- 감시가 멈추거나 시작 실패·큐 적체가 늘면 진행 중인 실행을 확인하고 기존 설치본과 호스트 이미지
+  참조를 함께 복원해 같은 절차로 수렴한다. 이전 이미지에는 중복 재제출 위험이 다시 생긴다.
+  시간 초과 건을 일괄 재제출하지 않는다.

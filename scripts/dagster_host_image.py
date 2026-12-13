@@ -77,7 +77,7 @@ def dockerfile_copy_sources(dockerfile: str) -> list[str]:
 def content_tag(context: Path | None = None) -> str:
     """이미지에 들어가는 파일(Dockerfile + COPY 원본)의 내용 해시 앞 16자.
 
-    compose 주석의 재현 한 줄(`sha256sum <파일...> | sha256sum | cut -c1-16`, 이름순)과 같은 값이다.
+    이름순으로 `sha256sum <파일...> | sha256sum | cut -c1-16`을 실행한 값과 같다.
     """
 
     context = context or CONTEXT
