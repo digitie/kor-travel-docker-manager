@@ -1,5 +1,14 @@
 # Common core wholewheel 출처
 
+- [GitHub 사전 릴리스 py-v0.1.0.dev12](https://github.com/digitie/kor-travel-common/releases/tag/py-v0.1.0.dev12)에서 받은 원본 파일은 `kor_travel_common-0.1.0.dev12-py3-none-any.whl`(221949바이트)이다.
+- SHA256 `8d991496bc4a50e6238bff8ad66a88ab0740902b848009d45530f25711ef2343`은 GitHub 발행 자산 및 SHA256SUMS와 일치한다.
+- [Common #144 병합 소스](https://github.com/digitie/kor-travel-common/tree/60630ba77514cca51330f52975485543ae51abc1/packages/py/kor-travel-common)와 [#145 정책](https://github.com/digitie/kor-travel-common/pull/145)의 소스 커밋은 `60630ba77514cca51330f52975485543ae51abc1`이며 패키지 트리는 `0d93c274683820afa32b4b6ec6c0f8d3c83d3ebc`이다.
+- dev11에서 ops/alert_delivery.py와 ops/dagster_bridge.py만 바뀌었다. 호스트 진입점과 의존성은 동일하며 추가 DB 마이그레이션은 없다.
+- WSL ext4에서 발행된 sdist로 wheel을 두 번 재빌드해 원본과 바이트 단위로 대조했다. common-source.json에 재현 방법, RECORD 검증 행 수(56개)와 소스에 대조한 패키지 파일 51개의 해시를 기록했다.
+- GPL-3.0-or-later, Copyright 2026 Youn-sok Choi (digitie). dist-info/licenses에 LICENSE와 NOTICE가 포함된다.
+
+## 이전 판(py 0.1.0.dev11)
+
 - [GitHub 사전 릴리스 py-v0.1.0.dev11](https://github.com/digitie/kor-travel-common/releases/tag/py-v0.1.0.dev11)에서 받은 원본 파일은 `kor_travel_common-0.1.0.dev11-py3-none-any.whl`(221510바이트)이다.
 - SHA256 `bdbcd9815f0b950f4952ae4a9bc44fd7e354e646cac499fe5f3a46e1f2e9f909`은 GitHub 자산, SHA256SUMS 및 [Common 발행 기록](https://github.com/digitie/kor-travel-common/blob/f980f25ff41ac7f59d3df5fada771bd680308b26/docs/evidence/releases/py-0.1.0.dev11.md)과 일치한다.
 - [태그의 소스](https://github.com/digitie/kor-travel-common/tree/7094ab8473282b5bb6443fde0a57171f3cb87ccc/packages/py/kor-travel-common)는 Common #134 병합 커밋 `7094ab8473282b5bb6443fde0a57171f3cb87ccc`이다. Python 정책의 `1f839239affa23217bfd9f0f0a19d1cb9b542fa3`과 패키지 트리 `90e2c0599ed8cefc7ddfe56def01e897ab2128f8`가 같다.
