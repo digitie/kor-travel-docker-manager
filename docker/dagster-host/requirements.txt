@@ -552,8 +552,8 @@ jinja2==3.1.6 \
     # via
     #   -c requirements.txt
     #   dagster
-kor-travel-common==0.1.0.dev12 \
-    --hash=sha256:8d991496bc4a50e6238bff8ad66a88ab0740902b848009d45530f25711ef2343
+kor-travel-common==0.1.0.dev13 \
+    --hash=sha256:f89dbdf869b5d2bd9dfc83fcbe6b6fa0f35c09448a10548d79f3ad6a4a8a97e5
     # via
     #   -c requirements.txt
     #   -r requirements.in

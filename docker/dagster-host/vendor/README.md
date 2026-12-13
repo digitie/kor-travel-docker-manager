@@ -1,3 +1,10 @@
+# Common Python dev13
+
+[공식 배포본](https://github.com/digitie/kor-travel-common/releases/tag/py-v0.1.0.dev13)의 wheel과 소스 배포판을 SHA256SUMS로 검증했다.
+커밋 `4b82bbe2ab5b5c241e37823a75721954820a1f1f`에서 재빌드한 wheel의 SHA256도 `f89dbdf869b5d2bd9dfc83fcbe6b6fa0f35c09448a10548d79f3ad6a4a8a97e5`로 일치한다. 패키지 파일 53개를 원본과 대조했다.
+
+## 이전 판 dev12
+
 # Common core wholewheel 출처
 
 - [GitHub 사전 릴리스 py-v0.1.0.dev12](https://github.com/digitie/kor-travel-common/releases/tag/py-v0.1.0.dev12)에서 받은 원본 파일은 `kor_travel_common-0.1.0.dev12-py3-none-any.whl`(221949바이트)이다.
