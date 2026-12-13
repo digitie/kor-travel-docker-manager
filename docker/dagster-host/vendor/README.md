@@ -1,5 +1,14 @@
 # Common core wholewheel 출처
 
+- [GitHub 사전 릴리스 py-v0.1.0.dev11](https://github.com/digitie/kor-travel-common/releases/tag/py-v0.1.0.dev11)에서 받은 원본 파일은 `kor_travel_common-0.1.0.dev11-py3-none-any.whl`(221510바이트)이다.
+- SHA256 `bdbcd9815f0b950f4952ae4a9bc44fd7e354e646cac499fe5f3a46e1f2e9f909`은 GitHub 자산, SHA256SUMS 및 [Common 발행 기록](https://github.com/digitie/kor-travel-common/blob/f980f25ff41ac7f59d3df5fada771bd680308b26/docs/evidence/releases/py-0.1.0.dev11.md)과 일치한다.
+- [태그의 소스](https://github.com/digitie/kor-travel-common/tree/7094ab8473282b5bb6443fde0a57171f3cb87ccc/packages/py/kor-travel-common)는 Common #134 병합 커밋 `7094ab8473282b5bb6443fde0a57171f3cb87ccc`이다. Python 정책의 `1f839239affa23217bfd9f0f0a19d1cb9b542fa3`과 패키지 트리 `90e2c0599ed8cefc7ddfe56def01e897ab2128f8`가 같다.
+- dev8 대비 dagster_ops.py, http.py와 ops 패키지가 바뀌었다. 호스트의 daemon_pool, dagster_webserver, 두 SQLAlchemy 플러그인, heartbeat 및 진입점은 동일하다. 추가 기능이나 새 DB 스키마는 활성화하지 않는다.
+- WSL ext4에서 같은 트리로 두 번 재빌드해 원본 해시와 대조했다. common-source.json에 재현 방법, RECORD 검증 행 수(56개)와 소스에 대조한 패키지 파일 51개의 해시를 기록했다.
+- GPL-3.0-or-later, Copyright 2026 Youn-sok Choi (digitie). 원본을 수정하지 않았으며 dist-info/licenses에 LICENSE와 NOTICE가 포함된다.
+
+## 이전 판(py 0.1.0.dev8)
+
 - Origin: https://github.com/digitie/kor-travel-common/tree/060ee844b6e57db68b17a32344201e41b9316315/packages/py/kor-travel-common
 - source/product REV: 060ee844b6e57db68b17a32344201e41b9316315 (Common #116 병합 커밋, py 0.1.0.dev8 — GitHub prerelease
   `py-v0.1.0.dev8` 자산, packageTree a2344e4d3cae2608d21db4747c2f1c4fa0e7c16c, 릴리스 기록 Common #119 `02d08af8`)

@@ -1,3 +1,10 @@
+## 2026-12-13 — #696 인계 후 Common UI 0.2.14와 Dagster 호스트 dev11 적용
+
+- 최신 main과 합치고 양쪽 작업 기록을 보존했다. 아래 0.2.10·dev8은 초안 단계 기록이다.
+- Common #142의 UI 0.2.14와 tokens 0.1.15를 채택했다. 관리자 메뉴를 닫는 즉시 화면 폭을 바꿔도 본문이 다시 활성화되는 수정이 포함된다.
+- 공용 Dagster 호스트는 정식 py-v0.1.0.dev11을 사용한다. 호스트 태그는 `e0806a11b5ea29bd`다.
+  WSL에서 두 아키텍처의 이미지를 제작해 운반한 뒤 n150과 odroid의 Manager와 Dagster를 함께 검증한다.
+
 ## 2026-12-12 — Common ui 0.2.10·tokens 0.1.11 채택, 공용 Dagster 호스트 이미지 Common dev7 → dev8
 
 - frontend consumer guard·`common-ref`를 dev6 릴리스 기록(`e6f3d50f`)에서 Common #119 릴리스 기록 병합 커밋(`02d08af8`)으로, Python policy
