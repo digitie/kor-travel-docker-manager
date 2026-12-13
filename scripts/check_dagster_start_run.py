@@ -20,6 +20,7 @@ from dagster._core.remote_origin import (
     RemoteRepositoryOrigin,
 )
 from dagster._core.remote_representation.code_location import GrpcServerCodeLocation
+from dagster._core.storage.tags import RUN_FAILURE_REASON_TAG
 from dagster._core.test_utils import create_run_for_test, instance_for_test
 from dagster._daemon.monitoring import run_monitoring
 from dagster._daemon.run_coordinator.queued_run_coordinator_daemon import (
@@ -50,26 +51,39 @@ def server(service):
 
 class StartRunTest(unittest.TestCase):
     def setUp(self):
-        self.instance = self.enterContext(instance_for_test(
-            overrides={key: CONFIG[key] for key in ("run_queue", "run_monitoring")}
-        ))
+        self.instance = self.enterContext(
+            instance_for_test(
+                overrides={key: CONFIG[key] for key in ("run_queue", "run_monitoring")}
+            )
+        )
         self.child = dagster_api_pb2_grpc.DagsterApiServicer()
         self.child.StartRun = Mock()
         self.location = Mock(spec=GrpcServerCodeLocation)
         self.location.client = self.enterContext(server(self.child))
         self.workspace = Mock()
         self.workspace.get_code_location.return_value = self.location
-        origin = GrpcServerCodeLocationOrigin("127.0.0.1", port=self.location.client.port)
-        self.run = create_run_for_test(
-            self.instance, job_name="probe",
-            remote_job_origin=RemoteJobOrigin(RemoteRepositoryOrigin(origin, "repo"), "probe"),
+        origin = GrpcServerCodeLocationOrigin(
+            "127.0.0.1", port=self.location.client.port
         )
-        self.instance.report_dagster_event(DagsterEvent.job_enqueue(self.run), run_id=self.run.run_id)
+        self.run = create_run_for_test(
+            self.instance,
+            job_name="probe",
+            remote_job_origin=RemoteJobOrigin(
+                RemoteRepositoryOrigin(origin, "repo"), "probe"
+            ),
+        )
+        self.instance.report_dagster_event(
+            DagsterEvent.job_enqueue(self.run), run_id=self.run.run_id
+        )
         self.daemon = QueuedRunCoordinatorDaemon(interval_seconds=1)
 
     def dequeue(self, now):
         self.daemon._dequeue_run(
-            self.instance, self.workspace, self.run, self.instance.get_concurrency_config(), now
+            self.instance,
+            self.workspace,
+            self.run,
+            self.instance.get_concurrency_config(),
+            now,
         )
 
     @property
@@ -77,7 +91,9 @@ class StartRunTest(unittest.TestCase):
         return self.instance.get_run_by_id(self.run.run_id).status
 
     def abort(self, code):
-        self.child.StartRun.side_effect = lambda request, context: context.abort(code, "probe")
+        self.child.StartRun.side_effect = lambda request, context: context.abort(
+            code, "probe"
+        )
 
     def test_direct_timeout_then_late_worker(self):
         self.abort(grpc.StatusCode.DEADLINE_EXCEEDED)
@@ -85,9 +101,22 @@ class StartRunTest(unittest.TestCase):
         self.dequeue(200)
         self.child.StartRun.assert_called_once()
         self.assertEqual(self.status, DagsterRunStatus.STARTING)
-        for event in (DagsterEventType.PIPELINE_START, DagsterEventType.PIPELINE_SUCCESS):
+        records = self.instance.get_records_for_run(
+            self.run.run_id, of_type=DagsterEventType.ENGINE_EVENT
+        ).records
+        self.assertTrue(
+            any(
+                "Unexpected error in IPC client" in r.event_log_entry.message
+                for r in records
+            )
+        )
+        for event in (
+            DagsterEventType.PIPELINE_START,
+            DagsterEventType.PIPELINE_SUCCESS,
+        ):
             self.instance.report_dagster_event(
-                DagsterEvent(event_type_value=event.value, job_name="probe"), run_id=self.run.run_id
+                DagsterEvent(event_type_value=event.value, job_name="probe"),
+                run_id=self.run.run_id,
             )
         self.assertEqual(self.status, DagsterRunStatus.SUCCESS)
 
@@ -105,9 +134,15 @@ class StartRunTest(unittest.TestCase):
         self.assertEqual(self.status, DagsterRunStatus.STARTING)
         record = self.instance.get_run_record_by_id(self.run.run_id)
         launch = self.instance.get_run_stats(self.run.run_id).launch_time
-        with patch.object(run_monitoring, "get_current_timestamp", return_value=launch + 601):
-            run_monitoring.monitor_starting_run(self.instance, record, logging.getLogger())
+        with patch.object(
+            run_monitoring, "get_current_timestamp", return_value=launch + 601
+        ):
+            run_monitoring.monitor_starting_run(
+                self.instance, record, logging.getLogger()
+            )
         self.assertEqual(self.status, DagsterRunStatus.FAILURE)
+        failed = self.instance.get_run_by_id(self.run.run_id)
+        self.assertEqual(failed.tags[RUN_FAILURE_REASON_TAG], "START_TIMEOUT")
 
     def test_unavailable_retries_after_pause(self):
         self.abort(grpc.StatusCode.UNAVAILABLE)
@@ -115,8 +150,30 @@ class StartRunTest(unittest.TestCase):
         self.dequeue(159)
         self.child.StartRun.assert_called_once()
         self.assertEqual(self.status, DagsterRunStatus.QUEUED)
+        self.child.StartRun.side_effect = None
+        self.child.StartRun.return_value = dagster_api_pb2.StartRunReply(
+            serialized_start_run_result=serialize_value(
+                StartRunResult(success=True, message=None, serializable_error_info=None)
+            )
+        )
         self.dequeue(161)
         self.assertEqual(self.child.StartRun.call_count, 2)
+        self.assertEqual(self.status, DagsterRunStatus.STARTING)
+        self.instance.report_dagster_event(
+            DagsterEvent(
+                event_type_value=DagsterEventType.PIPELINE_SUCCESS.value,
+                job_name="probe",
+            ),
+            run_id=self.run.run_id,
+        )
+
+    def test_unavailable_exhausts_retry_budget(self):
+        self.abort(grpc.StatusCode.UNAVAILABLE)
+        for attempt in range(11):
+            self.assertEqual(self.status, DagsterRunStatus.QUEUED)
+            self.dequeue(100 + attempt * 61)
+        self.assertEqual(self.child.StartRun.call_count, 11)
+        self.assertEqual(self.status, DagsterRunStatus.FAILURE)
 
     def test_other_unknown_requeues(self):
         self.abort(grpc.StatusCode.UNKNOWN)
@@ -125,7 +182,11 @@ class StartRunTest(unittest.TestCase):
 
     def test_explicit_rejection_fails(self):
         self.child.StartRun.return_value = dagster_api_pb2.StartRunReply(
-            serialized_start_run_result=serialize_value(StartRunResult(success=False, message="probe", serializable_error_info=None))
+            serialized_start_run_result=serialize_value(
+                StartRunResult(
+                    success=False, message="probe", serializable_error_info=None
+                )
+            )
         )
         self.dequeue(100)
         self.assertEqual(self.status, DagsterRunStatus.FAILURE)
@@ -138,5 +199,8 @@ if __name__ == "__main__":
     def exercise():
         unittest.main(module=module, argv=["probe"])
 
-    with patch("kortravelcommon.daemon_pool.main", exercise), patch.object(sys, "argv", [ENTRY, "run"]):
+    with (
+        patch("kortravelcommon.daemon_pool.main", exercise),
+        patch.object(sys, "argv", [ENTRY, "run"]),
+    ):
         runpy.run_path(ENTRY, run_name="__main__")

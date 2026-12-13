@@ -185,3 +185,35 @@ Manager 호스트 이미지의 `kor-travel-dagster-daemon run`만 Common 진입�
 START_TIMEOUT으로 실패시킨다. 그동안 슬롯을 쓴다. 연결 불가·위치 로드 오류의
 10회·60초 재시도와 명시적 거부의 실패 처리는 유지한다. 이 방어는 다른 호출자가
 보낸 중복 요청을 막지 않는다. 코드 서버에서 원자적으로 중복을 거부하려면 각 이미지 소유자의 작업이 필요하다.
+
+### 시험과 적용
+
+- `backend`에서 `python -m pytest -q tests/test_dagster_shared_storage_integration.py::test_start_run_timeout_prevents_resubmission`을 실행한다.
+  로컬 Docker와 공용 PostgreSQL 시험 이미지가 필요하다. 호스트 이미지 안에서
+  `scripts/check_dagster_start_run.py`가 임시 SQLite와 루프백 gRPC를 쓴다. 실제 큐·런처와
+  프록시 메서드에 오류를 주입한다. 늦은 워커의 시작·성공 이벤트와 감시 시각은 시험이 제공한다.
+  정상 응답, 명시적 거부, 일반 UNKNOWN, 연결 복구와 재시도 소진도 확인한다.
+- 판정은 잠금본의 gRPC 예외 형식에 의존한다. 외부 상태가 UNKNOWN이면 내부 상태 줄
+  `status = StatusCode.DEADLINE_EXCEEDED`가 있어야 한다. 다른 통신 오류나 프록시의
+  오류 형식 변경에는 기존 재시도가 적용돼 중복 가능성이 남는다. 버전 변경 때 같은 시험을 반복한다.
+- 소유자가 병합본에서 `python3 scripts/dagster_host_image.py tag`로 두 해시 일치를 확인한다.
+  WSL ext4와 로컬 Docker 캐시를 확인한 뒤 Odroid용은
+  `python3 scripts/dagster_host_image.py build --platform linux/arm64`로 만들고
+  `python3 scripts/dagster_host_image.py load --ssh <호스트> <tar>`로 전달한다.
+  n150에 적용할 때는 별도로 `linux/amd64`를 쓴다. 기존 설치본과 이미지 태그를 보관한다.
+- 적용 전에 이전 데몬이 보낸 StartRun이 정리됐는지, 같은 ID의 재제출 대기 건이 없는지 확인한다.
+  새 데몬은 이미 큐로 돌아간 실행의 과거 요청까지 판별하지 못한다. 시작 감시가 켜져 있고
+  제한이 600초인지 확인한다. 이번 변경은 instance YAML과 작업 공간을 바꾸지 않는다.
+- Manager가 관리하는 호스트는 설치본과 이미지를 맞추고 `ktdctl dagster-plane converge --dry-run`에서
+  예상한 변경만 있는지 확인한 뒤 `ktdctl dagster-plane converge --confirm`으로 반영한다.
+  Odroid 별도 호스트 Compose를 쓰는 경우 해당 파일을 백업하고 공용 호스트 이미지 참조를
+  같은 태그로 맞춘다. 웹서버·데몬을 재생성하고 일회성 마이그레이션 서비스도 같은 태그를 참조하게 한다.
+  코드 서버 재빌드나 재시작은 필요 없다.
+- **진입점 확인**은 데몬 컨테이너에서 `command -v kor-travel-dagster-daemon`이
+  `/opt/ktdm/bin/kor-travel-dagster-daemon`을 가리키고 실행 명령도 이 진입점을 쓰는지 본다.
+  `dagster-daemon run`이나 기존 Common 실행 파일의 절대 경로는 이 방어를 건너뛴다.
+  데몬 생존 검사와 감시 하트비트를 확인한다. 48시간 동안 `StartRun deadline exceeded run_id=`
+  경고별로 재등록·중복 시작 유무, 정상 진행 또는 START_TIMEOUT, 큐 대기와 슬롯 점유를 대조한다.
+- 감시가 멈추거나 시작 실패·큐 적체가 늘면 진행 중인 실행을 확인하고 기존 설치본과 호스트 이미지
+  참조를 함께 복원해 같은 절차로 수렴한다. 이전 이미지에는 중복 재제출 위험이 다시 생긴다.
+  시간 초과 건을 일괄 재제출하지 않는다.

@@ -583,6 +583,17 @@ def _queue_probe(plane: _Plane, request: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def test_start_run_timeout_prevents_resubmission(isolated_plane: _Plane) -> None:
+    """실제 호스트 이미지의 PATH와 데몬 진입점으로 큐와 gRPC를 검증한다."""
+    plane = isolated_plane
+    probe = _run(
+        *plane.compose, "run", "--rm", "--no-deps", _MIGRATE, "python", "-I", "-c",
+        (_REPO_ROOT / "scripts/check_dagster_start_run.py").read_text(encoding="utf-8"),
+        "/opt/dagster/dagster_home/dagster.yaml", env=plane.env, timeout=_RUN_TIMEOUT,
+    )
+    assert probe.returncode == 0, probe.stderr[-3000:]
+
+
 def test_the_location_cap_blocks_the_next_run_of_that_location_only(
     isolated_plane: _Plane,
 ) -> None:
@@ -593,12 +604,6 @@ def test_the_location_cap_blocks_the_next_run_of_that_location_only(
     """
 
     plane = isolated_plane
-    probe = _run(
-        *plane.compose, "run", "--rm", "--no-deps", _MIGRATE, "python", "-I", "-c",
-        (_REPO_ROOT / "scripts/check_dagster_start_run.py").read_text(encoding="utf-8"),
-        "/opt/dagster/dagster_home/dagster.yaml", env=plane.env, timeout=_RUN_TIMEOUT,
-    )
-    assert probe.returncode == 0, probe.stderr[-3000:]
     _wait_healthy(plane.postgres)
     for service in (_DB_INIT, _MIGRATE):
         prepared = _one_shot(plane, service)

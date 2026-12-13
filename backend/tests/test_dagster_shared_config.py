@@ -714,4 +714,6 @@ def test_cold_start_rpc_budget_preserves_specialized_deadlines() -> None:
     inner = int(_resolve(proxy["DAGSTER_GRPC_TIMEOUT_SECONDS"], overrides))
     outer = int(_resolve(daemon["DAGSTER_GRPC_TIMEOUT_SECONDS"], overrides))
     assert inner == 300 and outer == 360
-    assert inner < outer < _instance_config()["run_monitoring"]["start_timeout_seconds"]
+    monitoring = _instance_config()["run_monitoring"]
+    assert monitoring["enabled"] is True
+    assert inner < outer < monitoring["start_timeout_seconds"] == 600
