@@ -2006,7 +2006,7 @@ function EnvironmentSettings({ model }: { model: DashboardModel }) {
                       // 두면 "저장했는데 다음 재구축이 실패"하는 경로가 열린다.
                       const locked = configValidation.lockedEnv.has(key);
                       return (
-                        <div key={key} className="flex flex-col gap-1.5">
+                        <div key={key} className="flex min-w-0 flex-col gap-1.5 wrap-anywhere">
                           <label className="text-xs text-secondary font-mono font-light" htmlFor={`env-input-${key}`}>
                             {key}
                             {locked ? <span className="ml-2 font-sans">· 읽기 전용</span> : null}
@@ -2100,7 +2100,7 @@ function NetworkSettings({ model }: { model: DashboardModel }) {
                         </Button>
                       </div>
                       {configValidation.networkErrors[idx] && (
-                        <p id={`network-error-${idx}`} className="text-danger text-kt-sm mt-1 pl-1">
+                        <p id={`network-error-${idx}`} className="text-danger text-kt-sm wrap-anywhere mt-1 pl-1">
                           {configValidation.networkErrors[idx]}
                         </p>
                       )}
@@ -2192,7 +2192,7 @@ function PortSettings({ model }: { model: DashboardModel }) {
                         </Button>
                       </div>
                       {configValidation.portErrors[idx] && (
-                        <p id={`port-error-${idx}`} className="text-danger text-kt-sm mt-1 pl-1">
+                        <p id={`port-error-${idx}`} className="text-danger text-kt-sm wrap-anywhere mt-1 pl-1">
                           {configValidation.portErrors[idx]}
                         </p>
                       )}

@@ -121,7 +121,7 @@
   },
   "font": {
     "display": { "$type": "fontFamily", "$value": "Pretendard Variable, Noto Sans KR" },
-    "body": { "$type": "fontFamily", "$value": "Noto Sans KR, Pretendard Variable" },
+    "body": { "$type": "fontFamily", "$value": "Pretendard Variable, Noto Sans KR" },
     "mono": { "$type": "fontFamily", "$value": "IBM Plex Mono" }
   }
 }

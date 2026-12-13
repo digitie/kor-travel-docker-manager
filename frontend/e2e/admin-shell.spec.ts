@@ -207,3 +207,20 @@ test('버튼 변형별 Tab 포커스·hover·active·disabled에서 테두리가
   expect(disabledHover.shadow).toBe(disabledRest.shadow);
   expect(backend.errors).toEqual([]);
 });
+
+test('좁은 헤더에서 제목 전체와 두 동작을 표시한다', async ({ page }, testInfo) => {
+  await mockBackend(page, testInfo);
+  await login(page);
+  const header = page.locator('[data-slot="admin-shell-header"]');
+  const title = header.getByRole('heading', { level: 1 });
+  for (const width of [320, 375, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(title).toHaveText('Docker Manager - 대시보드');
+    await expect.poll(() => title.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    for (const name of ['새로고침', '빠른 명령']) {
+      const action = header.getByRole('button', { name, exact: true });
+      await expect(action).toBeInViewport({ ratio: 1 });
+      await action.click({ trial: true });
+    }
+  }
+});
