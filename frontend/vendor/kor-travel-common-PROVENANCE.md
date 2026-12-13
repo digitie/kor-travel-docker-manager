@@ -17,3 +17,11 @@ ui 0.2.6·tokens 0.1.7의 의존 그래프는 0.2.5·0.1.6과 같아(tgz package
 ## UI 0.2.9 및 tokens 0.1.10
 
 Common #104의 main 제작 SHA는 `6aacddb4c5622a87a7c6be0761166491e2358084`이고 카탈로그 머지 SHA는 `b1367d7d74b01aa0a2748b558ca5ee974f1dc0e5`이다. main docs CI run 47231857361의 artifact 15787600427을 다운로드해 ZIP digest, 두 tarball의 SHA256 및 catalog/SRI 일치를 확인했다.
+
+## UI 0.2.10 및 tokens 0.1.11
+
+Common #114(운영 콘솔 P0)의 main 제작 SHA는 `060ee844b6e57db68b17a32344201e41b9316315`(PR116 머지 — py 0.1.0.dev8과 같은 소스)이고 카탈로그 머지 SHA(guard·`common-ref`)는 `02d08af847a4994e7a9e76f5c66b8dc7ecc2e871`(Common #119 릴리스 기록)이다. main frontend CI run 48943277284의 artifact 16603492602를 내려받아 ZIP digest(`852da6a7…e130`), 세 tarball의 `SHA256SUMS`, 다시 계산한 sha512와 catalog/SRI 일치를 확인했다. 두 tgz의 `package/package.json` 차이는 version, ui peer tokens, ui `exports`의 `./ops`·`./ops-ticket`뿐이라 lock은 두 항목의 version·resolved·integrity와 peer만 바뀐다. Manager 화면은 새 export를 쓰지 않는다(toast 0.1.10은 같은 release에 있지만 Manager가 쓰지 않는다).
+
+## UI 0.2.14 및 tokens 0.1.15
+
+Common #137의 제작 커밋은 `ce983eb8420c7197474569f500108b6e224ac57b`이다. [main 패키지 워크플로](https://github.com/digitie/kor-travel-common/actions/runs/49050205143)의 산출물 16649472089에서 나온 두 패키지의 SHA256과 SHA512 무결성 값을 확인했다. 카탈로그와 정책 워크플로는 `3f1e4b782ebf88b2e4ba830661481a7f8e15fa51`로 고정했다. 같은 카탈로그의 toast 0.1.14는 Manager에서 사용하지 않는다.

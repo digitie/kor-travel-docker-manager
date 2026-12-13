@@ -1,3 +1,24 @@
+## 2026-12-13 — #696 인계 후 Common UI 0.2.14와 Dagster 호스트 dev11 적용
+
+- 최신 main과 합치고 양쪽 작업 기록을 보존했다. 아래 0.2.10·dev8은 초안 단계 기록이다.
+- Common #142의 UI 0.2.14와 tokens 0.1.15를 채택했다. 관리자 메뉴를 닫는 즉시 화면 폭을 바꿔도 본문이 다시 활성화되는 수정이 포함된다.
+- 공용 Dagster 호스트는 정식 py-v0.1.0.dev11을 사용한다. 호스트 태그는 `e0806a11b5ea29bd`다.
+  WSL에서 두 아키텍처의 이미지를 제작해 운반한 뒤 n150과 odroid의 Manager와 Dagster를 함께 검증한다.
+
+## 2026-12-12 — Common ui 0.2.10·tokens 0.1.11 채택, 공용 Dagster 호스트 이미지 Common dev7 → dev8
+
+- frontend consumer guard·`common-ref`를 dev6 릴리스 기록(`e6f3d50f`)에서 Common #119 릴리스 기록 병합 커밋(`02d08af8`)으로, Python policy
+  checkout ref도 dev7 기록(`d564519c`)에서 같은 `02d08af8`로 옮겼다. Common T-320a(ui 0.2.10 미발행)가 #119로 풀렸다.
+- `frontend/`: vendored ui 0.2.9 → 0.2.10, tokens 0.1.10 → 0.1.11(main pack artifact 16603492602 — ZIP digest·SHA256SUMS·SRI 확인).
+  `common-artifacts.json`은 `02d08af8`의 `frontend-artifacts.json`과 같다. 두 tgz의 package.json 차이는 version·peer tokens·ui `./ops`·
+  `./ops-ticket` export뿐이라 lock은 두 항목만 바뀌고 화면 코드는 바꾸지 않았다(toast는 쓰지 않는다).
+- dagster-host vendored wheel을 `py-v0.1.0.dev8`(060ee84, PR116) 자산으로(SHA256 `50b77b84…e376`, 194632B, python:3.13·uv 0.11.21 두 번
+  재빌드 byte 동일). dev7 대비 바뀐 것은 `ops/` 패키지뿐(`calllog.py`·`live.py` 변경, 6개 추가 — 이 이미지는 import하지 않는다)이고
+  daemon·webserver·plugin·heartbeat 모듈은 byte 같다. core 의존성(없음)·entrypoint 같음. 잠금 해시·Dockerfile·`common-source.json`(package 48·
+  RECORD 53, heartbeat 제작 커밋은 dev7 그대로)·README·시험 갱신.
+- host 이미지 tag `88b34d8f0cdcc43c` → `d2f470c5a010ccd9`(내용 해시). 운영 반영은 ADR-67대로 개발 장비에서 빌드해 운반한 뒤다 — 이미지가
+  없는 호스트에 이 compose를 수렴시키지 않는다.
+
 ## 2026-12-13 — Map·PinVi 운영 콘솔 배포 환경 전달
 
 - Map API에 Dagster 브리지 활성화 값을 전달하고, Map 로그 및 요청 타임라인 전용 자격을 Map·PinVi API에 전달한다. 다른 서비스에는 전달하지 않는다.
