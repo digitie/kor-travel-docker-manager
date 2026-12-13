@@ -231,7 +231,8 @@ ADR-58은 geo·weather·transport와 그들의 PostgreSQL·Dagster plane을 odro
 ### Prometheus 질의 gateway `12107`(ADR-73)
 
 n150의 읽기 전용 nginx(`kor-travel-prometheus-query-gateway`, `prom` target). 앱 API(운영 콘솔 leader)가 호스트·컨테이너 지표를 고정
-PromQL로 읽는 유일한 경로다 — `/api/v1/query`·`/api/v1/query_range`만 `127.0.0.1:12102`로 넘기고, 출발지는 loopback + 운영 콘솔 앱이 도는
+PromQL로 읽는 유일한 경로다 — `/api/v1/query`·`/api/v1/query_range`만 `127.0.0.1:12102`(Prometheus 자체는 2026-12-12부터 loopback 전용·lifecycle
+API 없음 — LAN·공개 host 없음)로 넘기고, 출발지는 loopback + 운영 콘솔 앱이 도는
 다른 호스트의 addr(오늘 odroid `192.168.1.13`, registry 파생)만 허용한다. 공개 host 없음. 계약은 `docs/ops-console-prerequisites.md` §2.
 odroid 방화벽(아래 집합)은 이 포트와 무관하다(n150 쪽 포트이고, 경계는 gateway의 출발지 허용 목록이다).
 

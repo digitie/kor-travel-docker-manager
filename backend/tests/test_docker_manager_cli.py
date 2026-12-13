@@ -524,7 +524,19 @@ def test_cli_rebuilds_pinned_runtime(mock_compose_service):
 
     assert main(["pinvi-pair", "rebuild-pinned", "--confirm", "--json"]) == 0
 
-    mock_compose_service.rebuild_pinned_runtime.assert_called_once_with()
+    mock_compose_service.rebuild_pinned_runtime.assert_called_once_with(
+        restart_reason=None, adopt_reason=None, prebuilt_only=False
+    )
+
+
+@patch("kor_travel_docker_manager.cli.compose_service")
+def test_cli_rebuild_with_prebuilt_only(mock_compose_service):
+    mock_compose_service.rebuild_pinned_runtime.return_value = {"success": True, "returncode": 0}
+
+    assert main(["pinvi-pair", "rebuild-pinned", "--confirm", "--prebuilt-only", "--json"]) == 0
+    mock_compose_service.rebuild_pinned_runtime.assert_called_once_with(
+        restart_reason=None, adopt_reason=None, prebuilt_only=True
+    )
 
 
 def _staged(exc: BaseException, stage: str) -> BaseException:
@@ -2780,7 +2792,7 @@ def test_cli_rebuild_pinned_passes_the_restart_reason(mock_compose_service, caps
     )
 
     mock_compose_service.rebuild_pinned_runtime.assert_called_once_with(
-        restart_reason="rebuild from empty databases"
+        restart_reason="rebuild from empty databases", adopt_reason=None, prebuilt_only=False
     )
 
 
@@ -2795,7 +2807,9 @@ def test_cli_rebuild_pinned_without_restart_never_asks_for_a_reset(
 
     assert main(["pinvi-pair", "rebuild-pinned", "--confirm", "--json"]) == 0
 
-    mock_compose_service.rebuild_pinned_runtime.assert_called_once_with()
+    mock_compose_service.rebuild_pinned_runtime.assert_called_once_with(
+        restart_reason=None, adopt_reason=None, prebuilt_only=False
+    )
 
 
 @patch("kor_travel_docker_manager.cli.compose_service")
@@ -2821,7 +2835,7 @@ def test_cli_rebuild_pinned_passes_the_adoption_reason(mock_compose_service, cap
     )
 
     mock_compose_service.rebuild_pinned_runtime.assert_called_once_with(
-        adopt_reason="restored from backup"
+        restart_reason=None, adopt_reason="restored from backup", prebuilt_only=False
     )
 
 

@@ -278,11 +278,13 @@ containers:
     compose_service: prometheus
     role: prometheus
     display_name: Prometheus 메트릭 저장소
-    connection: http://{host}:12102
+    # loopback 전용(ADR-73 후속). HTTP connection을 두지 않는다 — 다른 호스트의 Manager가 원격 HTTP 관측으로 `unreachable`을
+    # 띄우지 않게(Map Valkey와 같은 꼴). 자기 수집·수집 경보의 포트는 `metrics_port`가 정본이다. 공개 host(옛
+    # `KTDM_PROD_URL_PROMETHEUS`)도 두지 않는다 — 사람은 Grafana(`12104`)나 SSH 터널로 본다.
+    connection: "내부 전용(127.0.0.1:12102, lifecycle API 없음) — 앱 질의는 gateway :12107, 사람은 Grafana·SSH 터널"
     metrics_path: /metrics
-    prod_url_env: KTDM_PROD_URL_PROMETHEUS
-    expected_ports:
-      - "12102:12102"
+    metrics_port: 12102
+    expected_ports: []
   grafana:
     name: kor-travel-grafana
     compose_service: grafana
@@ -308,8 +310,8 @@ containers:
     expected_ports:
       - "12103:12103"
   # 호스트 메트릭(swap·메모리·디스크 여유·시계 — ADR-58 핵심 위험). Manager compose 밖의 호스트 측 stack이다(`node` target).
-  # 앱 운영 콘솔이 호스트 지표를 읽는 읽기 전용 Prometheus 질의 gateway(ADR-73). Prometheus 자체(`12102`)는 UI·lifecycle·전체
-  # API를 가진다 — 앱(특히 odroid의 geo·weather·transport)에는 고정 PromQL을 보낼 두 경로만 연다.
+  # 앱 운영 콘솔이 호스트 지표를 읽는 읽기 전용 Prometheus 질의 gateway(ADR-73). Prometheus 자체(`12102`)는 UI·전체 API를 가진
+  # loopback 전용이다(ADR-73 후속) — 앱(특히 odroid의 geo·weather·transport)에는 고정 PromQL을 보낼 두 경로만 연다.
   kor-travel-prometheus-query-gateway:
     name: kor-travel-prometheus-query-gateway
     compose_service: kor-travel-prometheus-query-gateway
@@ -616,12 +618,20 @@ targets:
     # `admin_origin_env`(관리자 화면의 공개 origin을 가진 root `.env` 키 — WS `Origin` 허용 목록, R6), `database`·`runtime_roles`
     # (`ktdctl ops-monitor provision`이 `ops_monitor` 함수를 만들고 EXECUTE를 주는 앱 DB와 runtime 역할). compose env는 이
     # 블록의 커밋된 파생물이다(`services/ops_console.py`, `test_ops_console_env_is_derived.py`).
+    # `runtime_roles`의 첫 항목은 오늘 앱 DSN 사용자(= DB 소유 역할), 둘째는 ADR-74 runtime LOGIN 역할
+    # (`kor-travel-shared-db-init-geo-runtime`이 만든다 — 그 one-shot 전에는 이 DB의 `ops-monitor provision`이
+    # "runtime role(s) … do not exist"로 멈춘다). 앱이 DSN을 runtime 역할로 옮긴 뒤 첫 항목을 뺀다(docs/runtime-db-roles.md §6).
     ops_console:
       app: geo
       api_service: kor-travel-geo-api
       admin_origin_env: KTDM_PROD_URL_GEO
       database: kor_travel_geo
-      runtime_roles: [kor_travel_geo_app]
+      runtime_roles: [kor_travel_geo_app, kor_travel_geo_runtime]
+      # 실시간 채널 ticket(common ADR-022 결정 2): 관리자 세션을 가진 쪽이 발급하고 WS `{ops}/live`를 여는 API가 검증한다. 둘이
+      # root `.env` `KT_OPS_LIVE_TICKET_SECRET_<APP>`를 `KT_OPS_LIVE_TICKET_SECRET`으로 받는다(`services/ops_console.py`). geo는
+      # 세션이 geo-ui BFF에 있다(`KTG_UI_SESSION_SECRET`) — 채택 PR이 발급 위치를 바꾸면 이 줄을 같은 커밋에서 고친다.
+      ticket_issuers: [kor-travel-geo-ui]
+      ticket_verifiers: [kor-travel-geo-api]
     # 공용 Dagster 제어 평면(ADR-54)에 합류했는가. code-server(`dagster code-server start`)를 가진 target은 모두
     # 이 필드를 적는다. `own`은 자기 webserver·daemon·메타DB, `shared`는 공용 plane이다.
     # `shared`로 바꾸는 PR은 같은 커밋에서 compose를 그 모양으로 바꾼다 — code-server가 공용 URL 앵커와
@@ -678,14 +688,18 @@ targets:
       - kor-travel-concierge-ui
     init_steps: []
     # 공용 운영 콘솔(필드 설명은 geo target). concierge는 2026-12-12 소유자 결정으로 P1 채택 앱(common ops-console §13.2).
-    # DB 역할이 하나(소유자 = runtime)라 runtime 역할도 그 하나다 — `ops-monitor provision`은 EXECUTE만 준다.
+    # 오늘은 DB 역할이 하나(소유자 = 앱 DSN 사용자)이고, ADR-74 runtime 역할이 둘째로 붙는다 — `ops-monitor provision`은 둘 다에 EXECUTE만 준다.
     # 관리자 화면 origin은 UI 공개 링크(`KTDM_PROD_URL_CONCIERGE`)다.
     ops_console:
       app: concierge
       api_service: kor-travel-concierge-api
       admin_origin_env: KTDM_PROD_URL_CONCIERGE
       database: kor_travel_concierge
-      runtime_roles: [kor_travel_concierge_app]
+      # 두 역할의 뜻은 geo target의 주석(ADR-74).
+      runtime_roles: [kor_travel_concierge_app, kor_travel_concierge_runtime]
+      # ticket 필드 설명은 geo target에 있다. 세션이 UI BFF에 있어 UI가 발급한다(concierge `backend/ktc/api/ops.py`).
+      ticket_issuers: [kor-travel-concierge-ui]
+      ticket_verifiers: [kor-travel-concierge-api]
     dagster:
       control_plane: shared
       consumers:
@@ -744,6 +758,9 @@ targets:
       admin_origin_env: KTDM_PROD_URL_MAP
       database: kor_travel_map
       runtime_roles: [ktm_feature_service]
+      # ticket 필드 설명은 geo target에 있다. Map은 admin UI BFF가 발급한다(Map 현행 `POST /api/auth/live-ticket`).
+      ticket_issuers: [kor-travel-map-ui]
+      ticket_verifiers: [kor-travel-map-api]
     # 필드 설명은 geo target에 있다. Map API의 `KOR_TRAVEL_MAP_API_DAGSTER_ALLOWED_HOSTS`(host
     # allowlist, URL이 아니다)는 여기 적지 않는다.
     #
@@ -826,6 +843,10 @@ targets:
       admin_origin_env: KTDM_PROD_URL_PINVI
       database: pinvi
       runtime_roles: [pinvi_application_runtime]
+      # ticket 필드 설명은 geo target에 있다. PinVi는 세션(JWT 쿠키)이 API에 있어 API가 발급·검증한다(`POST {ops}/live/ticket`,
+      # PinVi `docs/integrations/kor-travel-common-ops-console.md`). pinvi-web은 ticket을 만들지 않는다.
+      ticket_issuers: [pinvi-api]
+      ticket_verifiers: [pinvi-api]
     # 필드 설명은 geo target에 있다.
     dagster:
       control_plane: shared
@@ -992,6 +1013,10 @@ targets:
       admin_origin_env: KTDM_PROD_URL_TRANSPORT
       database: kor_travel_transport
       runtime_roles: [kor_travel_transport_app]
+      # ticket 필드 설명은 geo target에 있다. 형제 저장소 compose의 서비스 이름이다 — 세션이 Next BFF(`frontend`)에 있다
+      # (transport `docs/architecture/transport-admin.md`). 값은 `ktdctl ops-console env transport`가 가리키는 키를 옮긴다.
+      ticket_issuers: [frontend]
+      ticket_verifiers: [backend]
     # 공용 Dagster 제어 평면(ADR-54). 필드 설명은 geo target에 있다. 형제 프로젝트라 compose가 이 저장소 밖이다 —
     # Manager는 그 모양을 파생할 수 없어 `external`에 적는다(code-server·옛 webserver·daemon·gateway의 compose
     # 서비스 이름, code-server의 `--location-name`과 literal `-p`). 공용 workspace의 항목과 공용 `dagster.yaml`의
@@ -1071,6 +1096,9 @@ targets:
       admin_origin_env: KTDM_PROD_URL_WEATHER
       database: kor_travel_weather
       runtime_roles: [kor_travel_weather_app]
+      # ticket 필드 설명은 geo target에 있다. 세션이 weather-web BFF에 있다(weather `docs/integration-map.md`).
+      ticket_issuers: [kor-travel-weather-web]
+      ticket_verifiers: [kor-travel-weather-api]
     # 필드 설명은 geo target에 있다. weather의 gateway(14102)는 webserver에 기대므로 전환 때 함께
     # `legacy-dagster`로 내려간다.
     dagster:
@@ -1295,8 +1323,13 @@ compose_binds:
 # `services/host_edges.py`)는 소유자(`compose_service.compose_service_owners` — target `services`·`init_steps`·pinned
 # 재구축 one-shot·Dagster family) 없는 서비스를 거부한다 — 이 목록만 예외다. compose에서 사라진 이름이 남아 있어도 거부한다.
 #   kor-travel-shared-db-init-transport: 운영자가 설치 루트에서 1회 run한다(prod-deployment §9.2 4a′) — target 밖
+#   kor-travel-shared-db-init-{geo,concierge}-runtime: 앱 runtime LOGIN 역할 one-shot(ADR-74, profile `runtime-role`) — 운영자가
+#     앱 DB가 있는 호스트의 설치 루트에서 run한다(`docs/runtime-db-roles.md`). target에 넣으면 `ensure`가 비밀번호 없는 호스트에서 멈춘다
 unowned_services:
   - kor-travel-shared-db-init-transport
+  - kor-travel-shared-db-init-geo-runtime
+  - kor-travel-shared-db-init-concierge-runtime
+  - kor-travel-shared-db-init-concierge-ops-maintenance
 
 # 현재 release 소유 image의 배포 좌표. target의 lifecycle/depends_on/legacy 범위와 별개다.
 # D-568: services/runtime_services에는 공용 DB·구 monitoring이 있으므로 복사하지 않는다.

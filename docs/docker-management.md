@@ -118,7 +118,7 @@ Pinvi 사용자별 요청 상한 환경 전달은 [설정 계약](pinvi-user-rat
 | `rustfs` | `kor-travel-rustfs` | Kor Travel/PinVi 계열 미디어 및 원천 데이터용 S3 호환 오브젝트 스토리지 | `12101`, `12105` |
 | `grafana` | `kor-travel-grafana` | 다른 앱과도 공통 연계하는 Grafana 시각화 도구 | `12104`(ADR-48) |
 | `cadvisor` | `kor-travel-cadvisor` | Docker 컨테이너 리소스 메트릭을 노출하는 cAdvisor Exporter | `12103`(ADR-48) |
-| `prometheus` | `kor-travel-prometheus` | cAdvisor Exporter와 앱 메트릭을 수집하고 저장하는 Prometheus | `12102`(ADR-48) |
+| `prometheus` | `kor-travel-prometheus` | cAdvisor Exporter와 앱 메트릭을 수집하고 저장하는 Prometheus | `127.0.0.1:12102`(ADR-48, loopback 전용 — ADR-73 후속) |
 | `kor-travel-geo-api` | `kor-travel-geo-api-latest` | `kor-travel-geo` REST API | `12501` |
 | `kor-travel-geo-ui` | `kor-travel-geo-ui-latest` | `kor-travel-geo` admin Web UI | `12505` |
 | `kor-travel-concierge-api` | `kor-travel-concierge-api-latest` | `kor-travel-concierge` API | `12601` |
@@ -2098,7 +2098,7 @@ cron의 root를 보기 시작하면 UI "만들기"가 cron의 자리에 쓰게 �
    `docs/journal.md`의 운영 절차). 그러면 `/home/digitie/backups/transport{,_dagster}`와 그 안의
    `.backup.lock`이 digitie 소유로 생긴다. `stat -c '%U:%G %a %n'`으로 확인한다. `.env`는 아직 그대로라
    이 사이의 UI 생성은 backend의 `/root/backups`에 떨어지고 cron과 무관하다.
-3. 머지 커밋을 **`.env`를 그대로 둔 채** 설치하고 확인한다(`~/install-mgr.sh <sha>` → rebind → verify).
+3. 머지 커밋을 **`.env`를 그대로 둔 채** 설치하고 확인한다(`prod-deployment.md` §3 정본 설치 블록 → `pin rebind-execution` → verify).
    이제 가드가 떠 있고 backend는 아직 `/root/backups`를 본다.
 4. host mutation lock(G, `/run/lock/kor-travel-docker-manager/global-mutation.lock`) 아래에서 live `.env`에
    `KTDM_BACKUP_ROOT=/home/digitie/backups` 한 줄을 넣고 **같은 커밋을 다시** 설치한다. 같은 release라

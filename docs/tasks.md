@@ -1,3 +1,21 @@
+## 2026-12-12 — 앱 runtime DB 역할 분리(ADR-74)
+
+- [x] 저장소 구현: geo·concierge runtime LOGIN one-shot, registry `ops_console.runtime_roles` 둘째 항목, PG18 실컨테이너 시험
+  ([runtime-db-roles.md](runtime-db-roles.md)).
+- [ ] 적용: n150 concierge(Claude) §7.1 · odroid geo(Codex) §7.2 — `.env` 비밀번호 → one-shot → `ops-monitor provision`·`verify`.
+- [ ] 앱 전환(geo·concierge 에이전트) §6 — migration 권한 → runtime smoke → DSN 전환. 전환 7일 뒤 registry에서 소유 역할 제거(Manager PR).
+- [ ] 후속: weather·transport·pinvi는 원장 채택 때 one-shot 추가 · n150 `pinvi` DB PUBLIC CONNECT 미회수 확인 · `ops-monitor verify`에 소유자 구성원
+  드리프트 검사 · concierge migration one-shot · 기존 db-init `ALTER ROLE … PASSWORD` 통계·로그 끄기(그 문서 §9).
+
+## 2026-12-12 — 공용 PostgreSQL 접속 예산(운영 콘솔 연결 추가 전)
+
+- [x] 두 호스트 공용 instance 읽기 전용 실측·앱별 pool 인벤토리·예산표 — [pg-connection-budget.md](pg-connection-budget.md). `max_connections` 100,
+  비-superuser 자리 97, 15일 최고 n150 59·odroid 56. pool 상한 합은 이미 자리를 넘는다(과다 약정). `targets validate` 정적 합계 검사는 넣지 않는다(§6, ADR-50).
+- [ ] 수집 경보: instance 전체 client 연결 / 자리 규칙(최근 3회 연속 80% 주의·95% 위험) — 지표 `ktdm_shared_postgres_client_connections`는 이미 있다(§5).
+- [ ] 앱 후속(각 저장소, 문서 §4): 운영 콘솔 pool 프로세스당 5(2+2 + leader 1, geo 기본 4+4 → 2+2) · Concierge MCP 2+2·API 5+5 · PinVi API 5+5 ·
+  weather API·run worker pool을 env로 조정 가능하게(권장 5+5·2+2) · geo code-server `KTG_PG_POOL_SIZE=2`·`KTG_PG_MAX_OVERFLOW=2`(odroid env, Codex).
+- [ ] 소유자 결정: n150 `max_connections` 150(C6c 허용 목록 변경 + 공용 postgres 재기동 창). 서두르지 않는다 — §4 권장으로 실측 최고 + 새 몫이 80% 안이다.
+
 ## 2026-12-12 — 공용 운영 콘솔 외부 선행(kor-travel-common ops console)
 
 - [ ] common 운영 콘솔(common PR #112, `docs/architecture/ops-console.md`·ADR-022·023)의 Manager 소유 외부 선행 — 요약
@@ -10,9 +28,20 @@
   - [ ] 운영 적용(Codex) — 그 문서 §5: 두 호스트 `.env`에 `KT_OPS_TELEGRAM_*` → 설치 → n150 node_exporter → n150 `prometheus`·gateway 재생성 →
     두 호스트 `ops-monitor provision`·`verify` → 확인(§5.2).
   - [ ] 소유자(OPNsense): 다섯 앱 API backend `timeout tunnel` ≥ 60초 확인(§4.2) — 앱 WS 채택 전.
-  - [ ] **우선(보안, 적대 리뷰 #691)**: n150 Prometheus `12102`의 LAN 노출과 `--web.enable-lifecycle`(인증 없는 `/-/quit`·`/-/reload`)을 닫는다 —
+  - [x] 실시간 채널 ticket 서명 비밀(2026-12-12, ADR-73 보강 — 그 문서 §4.3): registry `ticket_issuers`·`ticket_verifiers`, root `.env`
+    `KT_OPS_LIVE_TICKET_SECRET_<APP>` → 컨테이너 `KT_OPS_LIVE_TICKET_SECRET`(여섯 앱), `targets validate` 판정, concierge 정본 이름 이전.
+  - [ ] 운영 적용: n150(Claude) `MAP`·`PINVI`·`CONCIERGE` 키 생성, odroid(Codex) `GEO`·`WEATHER`·`TRANSPORT` 키 생성 — §4.3 스니펫. concierge 앱이
+    `KT_OPS_LIVE_TICKET_SECRET`을 읽는 concierge PR(조정자). 각 앱 채택 PR이 그 이름을 읽는다.
+  - [x] **우선(보안, 적대 리뷰 #691)** 저장소(2026-12-12): `12102` loopback·lifecycle 제거·registry `metrics_port`·공개 host 제거
+    ([ADR-73 후속](decisions.md)). 실측: 공개 host가 인증 없이 인터넷에서 닿았고 lifecycle이 켜져 있었다.
+  - [ ] 적용: n150 `prometheus` 재생성(Claude) → 소유자 OPNsense HAProxy의 `prometheus.digitie.mywire.org` backend 제거 → n150 root `.env`
+    `KTDM_PROD_URL_PROMETHEUS` 삭제. 아래 원문은 기록이다.
+  - 원문: n150 Prometheus `12102`의 LAN 노출과 `--web.enable-lifecycle`(인증 없는 `/-/quit`·`/-/reload`)을 닫는다 —
     `12102`를 `127.0.0.1`로 묶고 lifecycle을 뺀다. 그 전에 `12102`를 LAN으로 부르는 쪽(공개 host `KTDM_PROD_URL_PROMETHEUS`의 HAProxy backend,
     운영자 PC)을 확인해 질의 gateway(`12107`) 또는 SSH 터널로 옮긴다. Grafana·수집 경보·Prometheus 자기 수집은 이미 loopback이다.
+  - [x] 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID` 퇴역(2026-12-12 저장소) — `targets validate` 경고 기간. [ ] 적용: n150 root `.env`에서 그 줄 삭제(Claude,
+    설치 뒤 경고 확인 → 삭제 → 경고 없음). [ ] 후속: 경고를 거부로 올리기(두 호스트에서 사라진 것 확인 뒤).
+  - [x] 설치 정본 경로를 `prod-deployment.md` §3 블록 하나로(2026-12-12). [ ] 적용: n150 `~/install-mgr.sh` 퇴역(소유자/Claude — 지우거나 이름 바꾸기).
   - [ ] 후속: odroid compose-mon.yml 정본 수렴(T-OPS-01b), node_exporter `0.0.0.0:12106` 노출 축소 여부(odroid 방화벽 exporter 집합과 함께),
     앱 채택 뒤 Prometheus `--query.timeout`·`--query.max-samples` 실측 조정, geo·weather·transport 콘솔 채택 때 `ktdctl ops-console env` 줄 반영(앱 P2).
 
@@ -21,6 +50,8 @@
 - [x] run 보존 30/90일(소유자 결정, n150·odroid — ADR-66 정정) + job별 최신 SUCCESS 보호, sensor FAILURE tick 보존 30→14일, n150 PG
   `effective_cache_size` 4GB·`wal_buffers` 64MB·`jit` off(ADR-72), rustfs·cAdvisor `init: true`+exec 형식 점검(소스·테스트·기록).
   `pg_stat_statements.max`·Dagster `idx_job_tick_timestamp`는 근거와 함께 그대로 둔다. [보존](dagster-storage-retention.md) §6·[tick](dagster-tick-index.md)·[PG](shared-postgres-onboarding.md) §16
+  - [ ] Map P1 회전 때 브리지 활성화 확인. Map 공용 로그 배포 확인 뒤 Map·PinVi API에 로그 읽기 비밀 연결.
+
 - [ ] 적용(Codex·소유자) ① 두 호스트 Manager 설치(보존은 다음 일요일 timer부터 — 첫 apply 전 각 호스트 dry-run) ② **그 뒤** n150 plane 수렴 —
   #684 큐 세 키와 sensor tick 보존이 함께 간다(daemon·webserver; odroid는 #684 게이트대로) ③ n150 공용 PG 재생성(§16, 다른 창 — 설치와
   재생성 사이 손 명령은 `--no-deps`) ④ rustfs·cAdvisor 재생성 `up -d --no-deps rustfs cadvisor`(`--dry-run` 먼저 — rustfs는 지금
@@ -89,7 +120,7 @@
   (`test_prometheus_rules.py`·`test_plane_watchdog_prometheus.py`), CI promtool 검사, `docs/weather-alerting.md`·plane-watchdog §3.4.
 - [ ] **n150 적용(Codex)**: `docs/weather-alerting.md` §5 — token 해시 일치 확인 → Manager 설치 → `targets validate` → `prometheus`
   재생성 → targets·rules·alerts·패널 확인.
-- [ ] **소유자**: n150 root `.env` `KTDM_ALERT_TELEGRAM_CHAT_ID`(사람·그룹 chat id — 봇 자신의 id면 403).
+- [x] **소유자**: chat id — ADR-73으로 `KT_OPS_TELEGRAM_CHAT_ID`가 정본이 됐고 두 호스트에 들어가 있다(2026-12-12 확인, 옛 키는 퇴역).
 - [x] **규칙 사본**: weather #328 머지본 `c4af8706`으로 맞췄다(상태 기반 SyncFailed·SchemaDrift·SyncStateUnknown).
 - [ ] **적용 순서 게이트**: weather `c4af8706`이 odroid에서 돌고 있음을 확인한 **뒤에만** n150 적용(`docs/weather-alerting.md` §5 0단계) —
   먼저면 `KorTravelWeatherSyncStateUnknown`(`absent(ktw_sync_state_pairs)`)이 거짓으로 울린다.
@@ -259,7 +290,7 @@
 - [ ] n150 설치(부모), odroid 설치(Codex) 뒤 첫 평가 확인: 화면 "수집 경보" 점검 항목이 "확인 불가" 없이 채워지는지, `/metrics`의 fd 지표.
 - [ ] 두 호스트 py-spy 설치(진단 스택용). 없으면 /proc 스레드 상태만 남는다.
 - [x] 외부 발송 채널 = Telegram(PinVi 시스템 봇 토큰 재사용): 위험 즉시·주의 하루 1회 요약·반복 억제·해소 1회.
-- [ ] 소유자: 두 호스트 Manager root `.env`에 `KTDM_ALERT_TELEGRAM_CHAT_ID`(그리고 odroid에는 `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`도 — odroid
+- [x] (ADR-73으로 대체 — 두 호스트 `KT_OPS_TELEGRAM_*` 살아 있음, 2026-12-12 확인) 소유자: 두 호스트 Manager root `.env`에 `KTDM_ALERT_TELEGRAM_CHAT_ID`(그리고 odroid에는 `PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`도 — odroid
   root `.env`에 있는지 Codex가 이름으로만 확인). 넣은 뒤 첫 위험 경보·09시 요약 수신 확인.
 - [x] code-server 자동 재시작(소유자 승인, 제한적: grpc fd ≥90%·launch 연속 실패, 실행 중 run 0, 6시간 1회, n150만, C6c 정식 경로).
 - [ ] n150 설치 뒤: 화면 "자동 재시작" 줄이 "grpc fd ≥ 90% …"로 보이는지. 첫 실제 재시작 때 C6c 경로 통과·전후 진단·Telegram 수신 확인.

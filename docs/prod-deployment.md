@@ -20,6 +20,10 @@
 
 ## 2. 소스·설정 전달
 
+Manager 릴리스는 n150과 odroid에 동일한 병합 리비전을 같은 배포 작업으로 설치한다. 각 호스트의 배포 전 점검을 통과한 뒤
+해당 아키텍처의 오프라인 의존성을 사용한다. 두 호스트에서 설치 리비전과 Manager `/health` 200, 대상 설정 검증을 확인해야
+배포 작업을 닫는다. n150에서는 `pin verify`를 실행하고 Manager 리비전이 어긋나면 실행 바인딩을 재결박한다.
+
 운영 호스트에는 추적된 런타임 소스만 전달한다. `.env`, `frontend/.env.production`,
 `frontend/.env.local`, `docker-compose.override.yml`, `*.local.md`와 같은 운영·민감 파일은
 rsync 대상에 포함하지 않는다. 비밀 설정은 운영 호스트에서 별도로 안전하게 준비한다. 둘 중 하나:
@@ -244,6 +248,21 @@ sudo git -C "$CLONE" fetch -q origin && sudo git -C "$CLONE" checkout -q -f "$SH
 WHEELHOUSE=<this-release's-root-owned-offline-wheelhouse>   # 예: /var/lib/kor-travel-docker-manager/manager627-offline-<sha12>-<host>/wheelhouse
 sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$SHA" --wheelhouse "$WHEELHOUSE" "$CLONE"
 ```
+
+배포 호스트에서 backend 빌드가 금지된 경우에도 같은 설치기를 사용한다. 깨끗한 WSL ext4에서
+동일한 병합 revision을 archive로 풀어, 저장소 루트 기준 `python -m pip wheel --no-deps ./backend`로
+`kor_travel_docker_manager_backend-…-py3-none-any.whl`을 만든다. SHA-256을 확인하고 운영 호스트의
+root 소유·group/other 쓰기 금지 경로로 전달한 뒤 위 명령에
+`--backend-wheel <절대 경로> --expected-backend-wheel-sha256 <SHA-256>`을 추가한다.
+설치기는 digest와 archive 대비 설치한 backend 소스를 확인하고, wheelhouse의 바이너리만 설치한다.
+
+**이 블록이 유일한 정본 설치 경로다**(두 호스트 같음). 홈 디렉터리 래퍼(n150 `~/install-mgr.sh` 등)는 정본이 아니고 문서도 그것을
+가리키지 않는다 — 래퍼는 wheelhouse 경로를 기본값으로 박아 두기 쉬워, release마다 바뀌는 wheelhouse를 놓친다(2026-12-12 n150 사본의
+기본값 `wheelhouse-9cb7e972b9db`에는 constraints의 `pip==26.3`이 없었다). 한 설치는 **위 블록 + 아래 "설치 뒤 확인과 실행 레지스트리
+반영" 블록(rebind·verify)이 한 묶음**이다 — `SHA`·`WHEELHOUSE` 두 값만 바꿔 둘을 그대로 붙인다. `WHEELHOUSE`는 그 release용으로 발행한
+root 소유 디렉터리이고, constraints가 고정한 pip wheel이 있는지로 고른다:
+`pin=$(sed -n 's/^pip==//p' "$CLONE/backend/constraints.txt"); ls "$WHEELHOUSE"/pip-"$pin"-*.whl`(없으면 그 wheelhouse가 아니다 —
+installer도 같은 이유로 멈춘다, §3.1).
 
 실행되는 installer는 clone 작업 트리의 것이다 — 설치할 commit을 checkout한 뒤 그 installer를
 돌린다. installer는 `cd /`로 시작하므로 어디서 실행해도 현재 디렉터리의 파일을 읽지 않는다. **`--wheelhouse`는 필수다**(또는 env
@@ -938,6 +957,11 @@ pinned 재구축은 기존 중지된 daemon을 보존하고 webserver와 필요�
 이 절의 managed mutation은 `rebuild-pinned` 하나와, 그 안의 공용 Dagster plane 수렴만 따로 도는
 `dagster-plane converge`(§8.2 — generation·pin을 바꾸지 않고 같은 G 아래에서 plane daemon·webserver만 다시 만든다) 둘이다.
 
+빌드가 금지된 운영 호스트에는 WSL에서 만든 pair 후보 이미지를 먼저 옮긴다.
+`scripts/run-pinned-rebuild-once <Manager SHA> <새 결과 경로> --prebuilt-only`는 Map API·Dagster
+이미지 태그가 빠졌거나 Compose 후보 이미지의 입력이 현재 설정과 다를 때 런타임 교체와
+DB 마이그레이션 전에 종료한다. 준비된 이미지가 일치하면 기존 소스 검증과 배포를 진행한다.
+
 ### 8.1 비운영 pinned runtime 배포
 
 실제 운영 환경에는 이 절을 적용하지 않는다. typed 환경 pair
@@ -1166,8 +1190,8 @@ geo·weather·transport의 `host: odroid` 전환(registry, 2026-10-14~15)도 이
 7. **방화벽(추천 (가) — §14-28 소유자 결정; (나)면 보존 서비스 TCP+UDP 허용 행 필수, `ports.md`)**: root `nft list ruleset`·`iptables-save` 기록 → `table inet ktm`만 적용(`flush ruleset` 금지) →
    `nftables.service` enable(docker.service보다 먼저) → n150·제3 LAN 호스트에서 `nc -z` 매트릭스(열림·닫힘 둘 다) + 보존 효과
    (재부팅 전후 TCP+UDP listen 집합 동일 ∧ Plex 자동 검색 ∧ `nc -zu` 137/1900) + `iptables -t nat -S DOCKER` 존재 — **재부팅 뒤 한 번 더**.
-8. **Manager 설치**(전제 = 5의 compose·buildx): 호스트 래퍼 스크립트 사본(§14-30 — 추천: n150 홈의 `~/install-mgr.sh`·`~/preflight.sh`·
-   `~/guarded-rb.sh`와 같은 모델로 odroid 홈에 사본; `preflight.sh`는 n150 특유 검사를 §9.5의 odroid 효과 검사로 바꾼다; ADR-58 결정 10)
+8. **Manager 설치**(전제 = 5의 compose·buildx): 호스트 래퍼 스크립트 사본(§14-30 — 추천: n150 홈의 `~/preflight.sh`·
+   `~/guarded-rb.sh`와 같은 모델로 odroid 홈에 사본; 설치 자체는 래퍼가 아니라 §3 블록(2026-12-12 정정); `preflight.sh`는 n150 특유 검사를 §9.5의 odroid 효과 검사로 바꾼다; ADR-58 결정 10)
    → root clone → 현지 root 소유 wheelhouse 발행(§3.1, aarch64) → `scripts/install-ktdm-trusted-release --expected-source-revision <sha>`
    → `ktdm-backend` systemd(`MemoryMax=300M`; `After=time-sync.target` drop-in은 11에서) → `/health`. **frontend(대시보드 `12905`)는
    §14-29 결정 전 설치하지 않는다**(추천 (가) backend만). 형제 체크아웃 `/home/digitie/kor-travel-geo`·`…/kor-travel-weather`·

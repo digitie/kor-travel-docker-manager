@@ -376,9 +376,10 @@ cutover는 root 환경을 별도 파싱하지 않고 기존 frozen/resolved moun
     Map→transport service token 둘 — 동기화 기제 없이 효과(401/404)로 드러난다(B U-2). `offbox-sync`는 push 모델(S8) 그대로 두되
     **odroid→n150 push만**, n150 쪽 `authorized_keys`를 forced-command(`rrsync` 쓰기 전용 경로 `<backup root>/odroid/`)로 묶는다 —
     LAN에 열린 호스트가 n150(백업·pin registry의 집)에 들어가는 상시 키를 갖지 않게. n150→odroid push는 하지 않는다.
-    **호스트 래퍼 스크립트의 정본 위치**: n150 홈의 `~/install-mgr.sh`·`~/preflight.sh`·`~/guarded-rb.sh`는 저장소 밖 호스트 사본이다
+    **호스트 래퍼 스크립트의 정본 위치**(2026-12-12 정정: 설치는 래퍼가 아니라 `prod-deployment.md` §3 블록만 정본이다 — `install-mgr.sh`가
+    박은 wheelhouse 기본값이 pin된 pip를 놓쳤다): n150 홈의 `~/preflight.sh`·`~/guarded-rb.sh`(옛 `~/install-mgr.sh`는 퇴역)는 저장소 밖 호스트 사본이다
     (메모리 `manager-site-packages-lags-source`·`preflight-before-n150-mutations`). odroid에는 **같은 모델로 홈 사본**을 두는 것을
-    추천한다(최소 변경; `install-mgr.sh`는 root clone + `scripts/install-ktdm-trusted-release` 호출이라 호스트 무관, `preflight.sh`는
+    추천한다(최소 변경; `preflight.sh`는
     n150 특유의 검사(공용 plane·Map/PinVi)를 빼고 §9.5의 odroid 효과 검사로 바꾼 사본). 저장소 `scripts/`로 승격(두 호스트가 같은
     파일을 설치본에서 실행)은 대안 — 선택은 §14-30(이 ADR에서 추가). 어느 쪽이든 ADR-51대로 installer 자체에는 로직을 더하지 않는다.
 11. **관측은 (b) n150 중앙 Prometheus + 1단계 federate.** odroid에는 exporter만(cAdvisor 12103, node_exporter 신설 — 포트는
@@ -1244,13 +1245,13 @@ ADR-58 결정 11은 odroid로 옮긴 뒤 그 Prometheus를 n150이 `/federate`�
 - 경보 평가·발송이 n150 하나에 기댄다 — n150 Prometheus·Manager가 멈추면 weather 경보도 멈춘다(`prometheus_unreachable`은 Manager가 살아
   있을 때만 운다).
 - odroid weather API `/metrics`는 수집마다 DB를 읽는다 — 그래서 그 job만 `metrics_interval: 30s`(weather 자체 Prometheus와 같은 주기)다.
-- Telegram chat id(`KTDM_ALERT_TELEGRAM_CHAT_ID`)가 비거나 틀리면 화면에만 남는다 — 소유자가 넣을 값이다.
+- Telegram chat id(`KTDM_ALERT_TELEGRAM_CHAT_ID` → ADR-73부터 `KT_OPS_TELEGRAM_CHAT_ID`)가 비거나 틀리면 화면에만 남는다 — 소유자가 넣을 값이다.
 
 ### 후속
 
 - (open) n150 적용 — **weather `c4af8706`(규칙 사본의 source, #328)이 odroid에서 돈 뒤에만**: `KOR_TRAVEL_WEATHER_METRICS_TOKEN` 값 일치 확인 → Manager 설치 → `prom` 재생성 → targets·rules 확인
   ([weather-alerting.md](weather-alerting.md) §5).
-- (open) 소유자: `KTDM_ALERT_TELEGRAM_CHAT_ID`(n150 root `.env`).
+- (done 2026-12-12 — ADR-73으로 대체: `KT_OPS_TELEGRAM_CHAT_ID`, 두 호스트에 있음. 옛 키는 퇴역했고 다시 넣지 않는다) 소유자: chat id.
 - (done 2026-12-03) T-MGR-06p: registry weather target의 `kor-travel-weather-prometheus`·reload init step·compose 서비스·
   `config/kor-travel-weather/prometheus.yml`(멈춘 n150 `127.0.0.1:14101`을 긁던 사본)·C6c 특권 예외를 지웠다.
 - (done 2026-12-03) #673 리뷰 후속: for-grace-period의 `d`·`w`·`y`(Prometheus `model.Duration`) 읽기, Manager·Prometheus 동시 재시작에서
@@ -1412,12 +1413,106 @@ common ADR-022·023). 설계 §7.1·§8·§12·§13 P3·§13.1 11·12가 Manager
 - `ops_monitor`·`ops_monitor_ext`는 앱 DB 안의 Manager 소유 객체다 — 앱 자체 백업을 비-superuser로 복원하면 두 스키마는 실패한다. 복원
   절차는 두 스키마를 빼고 복원한 뒤 `ktdctl ops-monitor provision`을 다시 돌린다(`docs/ops-console-prerequisites.md` §3.5).
 - n150 Prometheus `12102`의 LAN 노출·lifecycle API는 그대로다(이 결정은 새 표면을 좁게 만들 뿐 기존 표면을 닫지 않는다 — 후속).
+  → 2026-12-12 후속에서 닫았다(아래 후속 둘째 줄).
 - odroid의 geo·weather·transport는 Manager compose 밖에서 돈다 — env는 렌더한 줄을 호스트 compose·형제 배포 env에 붙이는 손 단계다.
 
 ### 후속
 
 - (open) n150·odroid 배포(Codex) — `docs/ops-console-prerequisites.md` §5.
-- (open, **우선** — 적대 리뷰 #691) `12102`를 loopback으로 좁히고 `--web.enable-lifecycle`을 뺀다(공개 host `KTDM_PROD_URL_PROMETHEUS`의 backend·
-  운영자 PC가 무엇을 쓰는지 확인 뒤). gateway가 생겼으니 LAN 질의는 `12107`로 옮길 수 있다.
+- (done 2026-12-12 저장소, 적용은 n150 재생성) `12102`를 `127.0.0.1`로 묶고 `--web.enable-lifecycle`을 뺐다. 실측(읽기 전용): `12102`의
+  수립된 연결은 loopback뿐이었고, 공개 host `prometheus.digitie.mywire.org`(OPNsense HAProxy → `192.168.1.14:12102`)가 **인증 없이
+  인터넷에서** `/api/v1/*`에 닿았고 command에 `--web.enable-lifecycle`이 있었다(= POST `/-/quit`·`/-/reload`가 열려 있었다). LAN 질의는 gateway `12107`, 사람은 Grafana·SSH 터널. 설정 변경은
+  `--force-recreate`(reload는 release symlink 때문에 원래도 옛 경로를 읽었다). registry `prometheus`는 HTTP connection·`prod_url_env`를
+  버리고 `metrics_port`를 정본으로 한다(다른 호스트 Manager의 원격 관측이 `unreachable`을 띄우지 않게). **잃는 것**: 공개 Prometheus UI
+  링크(대시보드 카드의 공개 URL)와 odroid 대시보드의 n150 Prometheus 원격 HTTP 관측(`remote`로 보인다).
 - (open) node_exporter `0.0.0.0:12106` 노출(의도한 절충 — 한 정본 파일·odroid 수집) 축소, Prometheus `--query.timeout`·`--query.max-samples` 실측 조정.
 - (open) odroid 호스트 compose-mon.yml을 정본으로 수렴(T-OPS-01b — cAdvisor 회수와 같은 창).
+
+### 보강(2026-12-12): 실시간 채널 ticket 서명 비밀
+
+- 결정 1의 "ticket 비밀은 앱 소유라 Manager env에 없다"를 바꾼다: ticket 발급자(관리자 세션을 가진 BFF 또는 API)와 검증자(WS를 여는 API)가 같은
+  32바이트 이상 비밀을 가져야 하고, 두 컨테이너 모두 Manager compose가 만든다 — 같은 값을 두 곳에 손으로 맞추게 두면 갈라진다. registry
+  `ops_console`에 `ticket_issuers`·`ticket_verifiers`를 더하고, root `.env`의 앱별 키 `KT_OPS_LIVE_TICKET_SECRET_<APP>` 하나를 그 서비스들에만
+  컨테이너 이름 `KT_OPS_LIVE_TICKET_SECRET`(여섯 앱 공통)으로 싣는다. 이 이름은 common이 아니라 **이 플랫폼의 Manager 정본**이다(common ADR-022
+  결정 8은 비밀을 앱 소유로 둔다) — 각 앱 채택 PR이 이 이름과 읽는 규칙(쉼표 분리·32바이트·자리표시자 거부)을 따르는 것이 채택 항목이다.
+  앱마다 다른 키 — 한 앱 키가 새도 다른 앱 WS는 열리지 않는다.
+- concierge(#693)의 root 키 `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`은 정본 `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE`로 옮긴다. 컨테이너에는
+  concierge가 새 이름을 읽을 때까지 이행 별칭 `KTC_OPS_LIVE_TICKET_SECRET`(같은 root 값)을 함께 싣고, concierge PR 배포 뒤 지운다.
+- `targets validate`가 이 호스트 앱의 값을 본다: 비면 경고(polling), 키 하나라도 32바이트 미만·자리표시자·compose가 넘기는 다른 비밀(다른 앱 것 포함)과
+  같음·앱 간 공유면 오류. 값은 출력하지 않는다. 교체·생성 절차는 `docs/ops-console-prerequisites.md` §4.3.
+
+## ADR-74: 공용 PostgreSQL 앱 DB에 소유 역할과 갈린 runtime LOGIN 역할을 Manager가 만든다 — geo·concierge부터, 앱 객체 권한은 앱 migration
+
+- 상태: accepted
+- 날짜: 2026-12-12
+- 결정자: agent(Claude) — Manager 후속 배치 항목 2(역할 분리), common ADR-022 결정 3·설계 §5.7 "권한 강제"를 강제 가능하게 하는 Manager 몫
+
+### 컨텍스트
+
+common 운영 콘솔의 이벤트 원장(common ADR-022 결정 3, 설계 §5.7)은 "원장 우회는 문서가 아니라 **권한으로** 막는다"를 정확성 조건으로 둔다 — 앱
+runtime 역할은 `SECURITY DEFINER` `emit_event` EXECUTE와 SELECT만 받고 원장 표·시퀀스에 직접 쓰지 못해야 "`seq` 순서 = commit 순서"가 선다(우회하면
+tailer가 이벤트를 조용히 건너뛴다). 그런데 2026-12-12 읽기 전용 실측(`docs/runtime-db-roles.md` §1)에서 공용 instance의 앱 DB는 **전부 앱 프로세스가
+DB 소유 역할 그대로 붙는다**: geo·concierge·weather·transport는 `kor_travel_<app>_app` 하나, pinvi는 `pinvi_application_runtime`이 DB·스키마·표를
+모두 소유, Map은 소유 역할을 따로 두지만 같은 LOGIN(`ktm_feature_service`)이 `SET ROLE`로 소유자가 된다(Map ADR-100). 소유자에게 GRANT·REVOKE는
+아무것도 막지 못하므로 §5.7의 권한 부여는 오늘 장식이다 — concierge는 이미 원장(`ops_console`)을 만들었고 그 함수 ACL은 자기 자신뿐이다. common
+§13.2는 이 상태를 "코드 규칙 + CI grep으로만 지킨다 — 역할 분리는 Manager db-init 변경이 필요한 별도 결정"으로 남겼다.
+
+이 결정은 ADR-50(과결박 금지)과 정면으로 부딪친다: "role 분리·상호 배타 게이트… 를 겹겹이 쌓지 않는다. 단일 scoped 주체(geo 패턴)가 기본형이다."
+ADR-46은 같은 이유로 PinVi의 다중 역할 모델(M05)을 geo 패턴으로 접었다.
+
+### 결정
+
+1. **앱 DB마다 LOGIN 역할 하나를 더한다 — `kor_travel_<app>_runtime`**. 소유 역할(`kor_travel_<app>_app`)은 그대로 두고 migration·DDL만 맡는다.
+   runtime 역할은 `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, **어느 역할의 구성원도 아니고 아무것도 소유하지 않으며**,
+   앱 DB 하나에 CONNECT(+ geo는 admin 소유 `x_extension` USAGE)만 Manager에게서 받는다.
+2. **Manager는 역할·비밀번호까지만 만든다**: 앱별 one-shot `kor-travel-shared-db-init-<app>-runtime`(본문 하나 `x-runtime-role-command`)이 root `.env`
+   `KOR_TRAVEL_<APP>_SHARED_RUNTIME_PASSWORD` 값을 운영자가 **stdin으로 파이프**해 멱등하게 맞춘다(재실행 = 회전, 구성원 관계는 떼어 내고, 무엇이든
+   소유하면 거부, `ALTER ROLE … PASSWORD` transaction에서 문장 통계·로그를 끈다). compose는 이 비밀번호를 secret·보간 어디로도 참조하지 않는다.
+   이 one-shot은 **어느 target에도 속하지 않는 profile 뒤 서비스**라 `ensure`·`up`·설치가 돌리지 않는다 — 운영자가 앱 DB 호스트에서 손으로 한 번 run한다.
+3. **앱 객체 권한(원장·표·시퀀스·기본 권한)은 앱 migration이 소유 역할로 준다**(common §13.1 2). Manager는 앱 표를 모르고 같은 GRANT를 나눠 갖지 않는다.
+4. registry `ops_console.runtime_roles`에 runtime 역할을 둘째로 더한다(첫째 = 오늘 DSN 사용자). 앱 전환 뒤 첫째를 뺀다.
+5. **범위는 geo·concierge**(원장을 채택하는 두 앱). weather·transport·pinvi는 원장 채택 때 같은 one-shot을 하나씩 더한다. Map은 자기 모델(ADR-100)을
+   유지한다 — 이 결정은 다른 앱의 역할 모델을 바꾸지 않는다.
+
+### 근거 — ADR-50과의 긴장을 어떻게 푸나
+
+- **ADR-50이 금지한 것은 "같은 것을 여러 겹으로 지키는 층"과 영구 고착을 낳는 게이트다.** 여기서 역할 분리는 겹이 아니라 **유일한 집행 수단**이다:
+  common 계약이 정확성 조건을 권한으로 강제하라고 정했고, 소유자가 곧 실행 주체면 PostgreSQL에는 그것을 강제할 다른 방법이 없다(코드 규칙·grep은 동적
+  SQL·다른 프로세스(Dagster run worker·MCP)·운영자 psql을 보지 못한다). 위반은 화면에서 이벤트가 조용히 빠지는 모양으로 나타나 진단도 어렵다.
+- **ADR-50이 기본형이라 한 "단일 scoped 주체"는 프로세스마다 지켜진다.** 각 프로세스는 여전히 DSN 하나·역할 하나다 — 앱 프로세스는 runtime,
+  migration runner는 소유 역할. 바뀌는 것은 "migration과 요청 처리가 같은 주체"라는 결합 하나다.
+- **최소형이다.** 겹을 만들지 않았다: NOLOGIN 그룹 역할·실행자 역할·`SET ROLE` 구성원(M05·Map 모양)·상호 배타 게이트·봉인·설치/`ensure` 게이트
+  없음. 역할 둘, 구성원 관계 0. 새 검사는 one-shot 안의 거부 셋(비밀번호 형식 · 앱 DB/소유자 · runtime이 무엇이든 소유) — 모두 **그 one-shot만**
+  멈추고 다른 명령·배포를 막지 않으며, 셋 다 "분리가 무의미해지는 상태에서 비밀번호를 바꾸지 않는다"를 위한 것이다.
+- **`SET ROLE` 모양(Map ADR-100)을 택하지 않았다** — 같은 LOGIN이 소유자가 될 수 있으면 탈취된 세션·버그가 경계를 넘는다(권한 경계가 기본값일 뿐 강제가
+  아니다). 또 구성원 관계는 `ops_monitor`의 "구성원 0" 불변 조건(ADR-73)과 같은 이유로 늘 드리프트 대상이다.
+- **one-shot을 target 밖에 두고 비밀번호를 stdin으로 받는 이유** — 앱 db-init에 넣으면 `ensure geo`가 새 비밀번호가 없는 호스트에서 멈추고, 최상위
+  compose secret으로 받으면 Manager의 compose 변경 검사(`_validate_candidate_external_resource_references`)가 문서 전체의 secret을 풀어 보므로 그 앱 DB가
+  없는 호스트에도 키가 있어야 한다(적대 리뷰 #700이 잡았다 — #318 weather token 사고와 같은 모양). 전역 전제를 새로 만들지 않는 것이 ADR-50·onboarding
+  §6.5의 규칙이다. stdin이면 키는 그 앱 DB 호스트의 root `.env`에만 있으면 된다. 대가: 자동 수렴이 없다(손 실행, 파이프 한 줄).
+
+### 결과(긍정)
+
+- §5.7 권한이 실제로 집행된다 — runtime 세션은 원장에 `emit_event`로만 쓰고, 직접 INSERT·DELETE·`SET ROLE` 소유자·함수 교체가 42501이다(PG18 실컨테이너 시험).
+- 앱 요청 경로가 DDL을 못 한다(실수로 인한 스키마 변경·`DROP`이 권한으로 막힌다).
+
+### 결과(부정)·새 실패 모드·잃는 것
+
+- **새 실패 모드**(자세히 `docs/runtime-db-roles.md` §5): DSN 전환 직후 권한 누락 42501(F1), 다음 migration의 새 객체 권한 누락(F2 — 기본 권한으로
+  막음), 소유자 전용 동작(DDL·`TRUNCATE`·`REFRESH MATERIALIZED VIEW` — F3, PG17+ `MAINTAIN`이나 `SECURITY DEFINER` 감싸기), 소유 DSN이 다시 긴 수명
+  컨테이너로 새면 경계가 조용히 장식이 된다(F4), 비밀번호 둘의 회전 — one-shot부터 DSN 교체까지 새 연결 실패(F5), one-shot 전 `ops-monitor
+  provision/verify` 그 DB 빨강(F6), 다른 instance로 복원할 때 역할 먼저(F7), runtime 세션의 TEMP 표가 있으면 회전이 거부된다(F9).
+- **강제하지 않는 것**: 다른 DB의 PUBLIC CONNECT(그 DB db-init 몫 — one-shot은 경고만), 소유자 구성원 드리프트의 상시 감시(one-shot 재실행이 고친다).
+- **잃는 것**: "앱 하나 = DSN 하나"의 단순함, 앱 컨테이너 안에서 바로 DDL·데이터 수선을 하던 경로(이제 소유 DSN one-shot), Manager의 자동 수렴(이
+  역할은 손 실행 one-shot이다).
+- **되돌리기**: 앱 DSN을 소유 역할로 되돌리고 재생성하면 끝이다(역할·권한은 두어도 무해). 역할 삭제는 앱 migration이 그 이름을 참조하지 않게 된 뒤에만
+  (`DROP OWNED BY` → `DROP ROLE`).
+
+### 후속
+
+- (open) n150 concierge(Claude)·odroid geo(Codex) 적용 — `docs/runtime-db-roles.md` §7.
+- (open) geo·concierge 앱 전환(각 에이전트) — 같은 문서 §6. 전환 7일 뒤 registry에서 소유 역할 제거(Manager PR).
+- (open) weather·transport·pinvi는 원장 채택 때 one-shot 추가. Map의 `SET ROLE` 모양은 Map 저장소 결정.
+- (open, 곁가지) n150 `pinvi` DB의 PUBLIC CONNECT가 회수되지 않았다(`datacl` NULL) — pinvi db-init과 운영 ACL 대조.
+- (open) `ops-monitor verify`에 "runtime 역할이 DB 소유자의 구성원이면 위반" 검사, concierge migration one-shot(소유 DSN만, profile 뒤), 기존 앱
+  db-init `ALTER ROLE … PASSWORD`에도 문장 통계·로그 끄기(`docs/runtime-db-roles.md` §9).

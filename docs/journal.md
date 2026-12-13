@@ -12,6 +12,73 @@
 - host 이미지 tag `88b34d8f0cdcc43c` → `d2f470c5a010ccd9`(내용 해시). 운영 반영은 ADR-67대로 개발 장비에서 빌드해 운반한 뒤다 — 이미지가
   없는 호스트에 이 compose를 수렴시키지 않는다.
 
+## 2026-12-13 — Map·PinVi 운영 콘솔 배포 환경 전달
+
+- Map API에 Dagster 브리지 활성화 값을 전달하고, Map 로그 및 요청 타임라인 전용 자격을 Map·PinVi API에 전달한다. 다른 서비스에는 전달하지 않는다.
+
+## 2026-12-13 — WSL 빌드 backend wheel을 Manager 신뢰 설치기에 전달
+
+- 운영 호스트에서 Manager backend를 빌드하지 않는 설치 경로를 추가했다. 오프라인 의존성 wheelhouse와 함께 WSL에서 만든 backend wheel을 받으며, root 소유 경로·SHA-256·release archive 대비 설치 소스를 검사한다. 기존 설치 경로도 검증했다.
+
+## 2026-12-12 — 앱 runtime DB 역할 분리: geo·concierge runtime LOGIN one-shot(ADR-74)
+
+- 읽기 전용 실측(두 호스트 공용 PG — 역할·소유자·컨테이너 DSN 사용자 이름만): geo·concierge·weather·transport는 앱 프로세스가 DB 소유 역할 그대로,
+  pinvi는 `pinvi_application_runtime`이 DB·스키마·표 전부 소유, Map은 소유 역할이 따로지만 `ktm_feature_service`가 `SET ROLE`(SET true·INHERIT false)로
+  소유자가 된다. common §5.7 "원장 우회는 권한으로 막는다"가 어느 앱에서도 집행되지 않는다(concierge 원장 함수 ACL은 자기 자신뿐).
+- 결정(ADR-74, 정본 [runtime-db-roles.md](runtime-db-roles.md)): `kor_travel_<app>_runtime` LOGIN 하나 — 구성원 0·소유 0·앱 DB CONNECT(+geo
+  `x_extension` USAGE)만. one-shot `kor-travel-shared-db-init-{geo,concierge}-runtime`(본문 `x-runtime-role-command`, profile `runtime-role`, target 밖 —
+  `ensure`가 돌리지 않는다), 비밀번호는 root `.env` `KOR_TRAVEL_<APP>_SHARED_RUNTIME_PASSWORD`를 stdin으로 파이프 → psql `\set`(명령줄·compose secret 미노출 — 최상위 secret은 Manager compose 변경 검사가 모든 호스트에 키를 요구하게 만든다, 리뷰 #700). `ALTER ROLE … PASSWORD` transaction에서 pg_stat_statements·로그를 끈다. 앱 객체 권한은
+  앱 migration. registry `ops_console.runtime_roles`에 둘째로 추가. ADR-50 긴장은 ADR 근거 절(유일한 집행 수단·프로세스당 주체 하나·최소형).
+- 시험: `test_runtime_db_roles.py` 정적 + PG18 실컨테이너 7(비밀번호가 통계·로그에 없음, 다른 DB CONNECT 경고 포함), pinned 지문에 새 서비스 둘(의도한 변경)(TCP scram — 이미지 기본 hba의 127.0.0.1 trust로는 비밀번호 회전 시험이 거짓 초록이었다).
+- 곁가지: n150 `pinvi` DB `datacl` NULL(PUBLIC CONNECT 미회수) — ADR-74 후속에 적었다.
+
+## 2026-12-12 — 운영 콘솔 실시간 채널 ticket 서명 비밀(ADR-73 보강)
+
+- common ADR-022의 `kt1.` ticket은 발급자(관리자 세션 쪽 BFF/API)와 검증자(WS API)가 같은 32바이트+ 비밀을 가져야 하는데 Manager가 주입하지
+  않았다(Map compose 1848~1909 근처 API·UI 모두 없음). registry `ops_console`에 `ticket_issuers`·`ticket_verifiers`(map UI→API, pinvi API→API,
+  concierge UI→API, geo UI→API, weather web→API, transport 형제 compose frontend→backend)를 더하고 root `.env` `KT_OPS_LIVE_TICKET_SECRET_<APP>`를
+  `KT_OPS_LIVE_TICKET_SECRET`으로 그 서비스들에만 싣는다(시험이 다른 서비스로 새는 것을 막는다).
+- concierge(#693)의 `KTC_OPS_LIVE_TICKET_SECRET`/`KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`은 별칭 없이 정본 이름으로 옮겼다(activate-concierge
+  상수 포함). 옛 root 키만 있으면 `targets validate` 경고. concierge 앱 PR 필요.
+- `targets validate`: 이 호스트 앱만, 비면 경고, 짧음·자리표시자·이웃 비밀(발급자·검증자 compose env가 참조하는 SECRET/TOKEN/PASSWORD/KEY류)과
+  같음·앱 간 공유는 오류. `ktdctl ops-console env`는 `set/EMPTY`와 발급자·검증자 이름만. 생성(값 비출력)·교체(겹치는 교체 `new,old`) 절차는
+  `ops-console-prerequisites.md` §4.3. 호스트는 건드리지 않았다.
+- 로컬 검증: WSL 불가로 Windows venv(+fcntl/grp/pwd stub, `--noconftest`)에서 `test_ops_console_env_is_derived.py` 53개 통과, ruff 깨끗. 전체는 CI.
+
+## 2026-12-12 — n150 Prometheus loopback 전용·lifecycle API 제거(ADR-73 후속, 보안 우선)
+
+- 읽기 전용 실측: `12102`는 `*:12102`로 LAN에 열려 있었고 수립된 연결은 loopback(Grafana 등)뿐이었다. 공개 host
+  `prometheus.digitie.mywire.org`(OPNsense HAProxy → n150 `12102`)는 **인증 없이 인터넷에서** `/api/v1/status/buildinfo` 200이었고,
+  command에 `--web.enable-lifecycle`이 있었다(POST `/-/quit` 한 번이면 Prometheus가 내려간다; GET 405는 lifecycle 여부와 무관한 응답이라 증거가 아니다).
+- compose `prometheus`: `--web.listen-address=127.0.0.1:${PROMETHEUS_PORT}`, `--web.enable-lifecycle` 제거, `ports:`도 `127.0.0.1:`(host
+  network라 문서일 뿐). Grafana·수집 경보·자기 수집·질의 gateway(`12107`)는 원래 loopback이다. 설정·규칙 변경은 원래 정본인
+  `up -d --no-deps --force-recreate prometheus`(reload는 release symlink 때문에 옛 경로를 다시 읽었다 — `weather-alerting.md` §3).
+- registry `prometheus`: HTTP connection·`prod_url_env`를 버리고(`expected_ports: []`) `metrics_port: 12102`(Map Valkey처럼 내부 전용 문구).
+  `prometheus_targets.prometheus_port()`는 `metrics_port`를 먼저 본다(자기 수집 job과 같은 규칙). 잃는 것: 대시보드의 공개 Prometheus 링크,
+  odroid Manager의 n150 Prometheus 원격 HTTP 관측(이제 `remote`).
+- 시험: `test_prometheus_rules.py` — loopback listen·lifecycle/admin API 없음·registry에 LAN/공개 URL 없음·`metrics_port` 우선과 connection 폴백.
+
+## 2026-12-12 — 옛 Telegram chat 키 퇴역(경고 기간)·설치 정본 경로 하나로
+
+- 읽기 전용 실측(값 길이만): 두 호스트 root `.env`에 `KT_OPS_TELEGRAM_BOT_TOKEN`·`KT_OPS_TELEGRAM_CHAT_ID`가 들어 있다(ADR-73 정본, 살아 있음).
+  n150에는 옛 `KTDM_ALERT_TELEGRAM_CHAT_ID`가 아직 남아 있고 odroid에는 없다. 코드에서 그 키를 읽는 곳은 이전 경고 목록뿐이었다.
+- `ops_console.TELEGRAM_MIGRATION`에서 chat 키를 빼고 `RETIRED_TELEGRAM_KEYS`로 옮겼다 — `ktdctl targets validate`는 그 키에 값이 남아
+  있으면 `warning: root .env still has retired KTDM_ALERT_TELEGRAM_CHAT_ID …`(정본이 비었으면 그 사실도 같은 줄)을 stderr에 낸다. 종료
+  코드는 0(경고 기간 — 거부로 올리는 것은 후속). PinVi token 이전 경고는 남는다(`PINVI_TELEGRAM_BOT_TOKEN_DEFAULT`는 PinVi 사용자 알림이
+  계속 쓰는 살아 있는 키). 회귀 시험은 퇴역 키를 읽는 코드·설정이 다시 생기면 빨갛다. frontend 고정값도 정본 키 이름으로.
+- 설치: n150 `~/install-mgr.sh`의 기본 `WH=…/wheelhouse-9cb7e972b9db`에 `pip==26.3`이 없다. 래퍼를 고치지 않고(호스트 파일) 문서가
+  가리키는 설치 경로를 `prod-deployment.md` §3 블록 하나로 했다 — 그 래퍼를 가리키던 runbook 다섯 곳과 installer 롤백 안내 줄을 고쳤다.
+
+## 2026-12-12 — 공용 PostgreSQL 접속 예산(문서)
+
+- 운영 콘솔이 앱 API 프로세스마다 연결을 더 열기 전에 두 호스트 공용 instance를 읽기 전용으로 쟀다: PostgreSQL 18.6, `max_connections` 100(`postgresql.conf`),
+  자리 97, 지금 client 27(n150)·28(odroid), Manager 지표 15일 최고 59·56. 유한 한도는 공용 Dagster role(n150 60·odroid 45 — odroid는 host compose 리터럴)과
+  Map DB 55뿐.
+- 형제 저장소 `origin/main` 코드 기본값과 운영 컨테이너 env로 앱별 pool 상한을 셌다 — 상한 합 n150 140·odroid 206으로 이미 과다 약정. geo `main`의 운영
+  엔진 넷(프로세스당 15)을 다섯 앱이 따르면 odroid가 56 + 45 = 101 > 97이 된다 → 권장 프로세스당 5(2+2 + leader 1). 정리는 `docs/pg-connection-budget.md`.
+- `targets validate` 합계 검사는 넣지 않았다(ADR-50): pool 크기는 앱 저장소에 있어 registry 숫자는 실제를 결박하지 못하고, 오늘 구성으로 이미 빨강이라 거짓
+  숫자를 강요한다. 대신 instance 전체 연결 경보를 후속으로 남겼다.
+
 ## 2026-12-12 — 공용 Dagster 호스트 이미지 Common dev6 → dev7(H1 B PR 재핀)
 
 - vendored wheel을 `py-v0.1.0.dev7`(088fa94, PR115 — PR114 포함) 자산으로(SHA256 `bc1b156b…0171`, 176313B). dev6 package 파일 중 바뀐 것은

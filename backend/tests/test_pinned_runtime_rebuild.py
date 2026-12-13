@@ -3915,7 +3915,8 @@ def _own_fingerprint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[st
     같은 두 항목에서 그 서비스 한 줄씩이 빠졌다(의도한 변경). 같은 날 1회성 legacy override 이관(stage/retire)을 지워
     그것이 알아보던 옛 Geo override 서비스 목록 항목(`geo_override_services`)도 지문에서 빠졌다(의도한 변경).
     2026-12-03 T-MGR-06p가 weather 자체 Prometheus(`kor-travel-weather-prometheus`, ADR-70이 중앙 Prometheus로 대신)를 지워
-    `c6c_describe`·`mutation_parse_up`에서 그 서비스 한 줄씩이 빠졌다(의도한 변경).
+    `c6c_describe`·`mutation_parse_up`에서 그 서비스 한 줄씩이 빠졌다(의도한 변경). 2026-12-12 ADR-74가 runtime 역할 one-shot 둘
+    (`kor-travel-shared-db-init-{geo,concierge}-runtime`, profile 뒤·target 밖)을 더해 같은 두 항목에 한 줄씩 생겼다(의도한 변경).
     의도한 변경 셋은 빠져 있다 — M05 이미지 역할 키(`pinvi-app-dagster`), 보존 namespace가 알아보는
     이름(family 전부, 적대 리뷰 MED-3), 그리고 seed에 묶인 generation sha256.
     """
@@ -4584,6 +4585,76 @@ def test_a_failing_infrastructure_up_stops_nothing_and_writes_no_deploy_record(
     after = harness.status_path.read_bytes() if harness.status_path.exists() else None
     assert after == before
     harness.mocks.reset.assert_not_called()
+
+@pytest.mark.parametrize(
+    ("map_image_present", "stale_services", "stage"),
+    [
+        (False, (), "application_builder"),
+        (True, ("pinvi-web",), "candidate_compose_build"),
+    ],
+)
+def test_prebuilt_only_fails_before_runtime_mutation(
+    monkeypatch, tmp_path, map_image_present, stale_services, stage
+):
+    harness = _forward_harness(monkeypatch, tmp_path)
+    monkeypatch.setattr(compose_service_module, "_local_image_present", lambda _: map_image_present)
+    monkeypatch.setattr(
+        compose_service_module, "_stale_candidate_build_services", lambda *_: stale_services
+    )
+
+    def unexpected_build(*_args, **_kwargs):
+        pytest.fail("prebuilt-only attempted an image build")
+
+    monkeypatch.setattr(
+        compose_service_module, "_ensure_map_application_300_python_base_images", unexpected_build
+    )
+    monkeypatch.setattr(compose_service_module, "_build_map_application_300_images", unexpected_build)
+
+    with pytest.raises(DeploymentContractError, match="prebuilt") as error:
+        harness.service.rebuild_pinned_runtime(prebuilt_only=True)
+
+    assert compose_service_module.rebuild_failure_stage(error.value) == stage
+    assert not harness.operations
+    assert not harness.status_path.exists()
+
+
+@pytest.mark.parametrize("mismatched", ["Map API", "Map Dagster"])
+def test_prebuilt_map_image_requires_pinned_revision_before_static_probe(
+    monkeypatch, tmp_path, mismatched
+):
+    config = tmp_path / "docker" / "dagster.yaml"
+    config.parent.mkdir()
+    config.write_text("{}", encoding="utf-8")
+    source = SimpleNamespace(revision="a" * 40, root=tmp_path)
+    sources = SimpleNamespace(source_for=lambda _: source)
+    monkeypatch.setattr(compose_service_module, "_inspect_local_image_id", lambda image: image)
+    monkeypatch.setattr(
+        compose_service_module,
+        "inspect_c6c_image_source_revision",
+        lambda _id, *, label, cwd: ("b" if label == mismatched else "a") * 40,
+    )
+    static_probe = Mock()
+    monkeypatch.setattr(compose_service_module, "_run_pinned_runtime_static_command", static_probe)
+
+    with pytest.raises(DeploymentContractError, match=f"{mismatched} prebuilt image revision"):
+        compose_service_module._load_application_300_candidate(
+            sources=sources,
+            api_image="sha256:" + "1" * 64,
+            dagster_image="sha256:" + "2" * 64,
+            verify_image_revisions=True,
+        )
+
+    static_probe.assert_not_called()
+
+
+def test_prebuilt_only_with_matching_images_deploys(monkeypatch, tmp_path):
+    harness = _forward_harness(monkeypatch, tmp_path)
+
+    result = harness.service.rebuild_pinned_runtime(prebuilt_only=True)
+
+    assert result["outcome"] == "deployed"
+    assert not any(operation[0] == "build" for operation in harness.operations)
+
 
 def test_rebuild_three_capture_stages_request_same_pinned_scope(tmp_path, monkeypatch):
     harness = _forward_harness(monkeypatch, tmp_path)

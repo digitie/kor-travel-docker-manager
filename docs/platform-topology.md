@@ -567,7 +567,7 @@ False라 daemon은 STARTED run의 worker 생사를 묻지 않고 `max_runtime`(�
      남는다. Map 이미지(`dagster-entrypoint.sh`·`runtime_preflight`·code-server)는 그 env를 읽지 않는다.
    - 회귀 방지: `backend/tests/test_old_dagster_meta_db_retired.py`.
 
-   **안전한 순서.** (1) 이 release를 설치한다(`~/install-mgr.sh <sha>` → rebind → verify). 설치 뒤 첫
+   **안전한 순서.** (1) 이 release를 설치한다(`prod-deployment.md` §3 정본 설치 블록 → `pin rebind-execution` → verify). 설치 뒤 첫
    `ensure`·재구축은 code-server 넷(Map·PinVi·geo·weather)을 **다시 만든다** — env가 바뀌었다(옛 metadata URL 제거).
    `ensure`와 재구축은 **하나씩** 돌리고, 공용 plane에 진행 중인 run이 없을 때만 돌린다. (2) 같은 pair pinned
    재구축을 한 번 돌린다. 지금 상태 파일이 `committed`면 결과는 `converged`다. **`in_progress`나 실패 뒤면**
@@ -747,7 +747,8 @@ geo·map·transport·weather·pinvi 다섯 앱이 각자 관리자 화면 안에
 > `KTDM_PROD_URL_CONCIERGE`, DB `kor_travel_concierge`, runtime 역할 `kor_travel_concierge_app`)과 n150 `ops-monitor provision`.
 > 다른 점 둘: (1) DB 역할이 하나(소유자 = runtime)라 그 역할이 `ops_monitor` EXECUTE를 받는다(모니터 역할 구성원은 아니다). (2) 관리자 세션이
 > Next BFF에 있어 ticket을 BFF가 발급한다 — UI 컨테이너도 `KT_OPS_LIVE_ALLOWED_ORIGINS`와 ticket 비밀
-> (root `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`, API와 같은 값)·브라우저 WS URL(`KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`)을 받는다.
+> (컨테이너 `KT_OPS_LIVE_TICKET_SECRET` ← root `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE`, API와 같은 값 — 여섯 앱 공용 정본 이름,
+> `ops-console-prerequisites.md` §4.3)·브라우저 WS URL(`KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL`)을 받는다.
 
 > **구현(2026-12-12, ADR-73)**: 아래 다섯은 저장소에 구현됐다 — 계약·명령·배포 노트는 [`ops-console-prerequisites.md`](ops-console-prerequisites.md).
 > 요약: ① 정본 `deploy/host-monitoring/compose-mon.yml` + `node` target `host: all` ② 읽기 전용 질의 gateway `12107`(앱 env `KT_OPS_PROMETHEUS_URL`)
