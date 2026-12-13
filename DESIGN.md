@@ -47,8 +47,8 @@
 
 | 용도 | 서체 | 규칙 |
 | --- | --- | --- |
-| 표시 제목 | Pretendard Variable → Noto Sans KR | 대시보드 제목·섹션 제목. `650`~`700` 중심, 약한 음수 자간 |
-| 본문·폼 | Noto Sans KR → Pretendard Variable | 14px 이상을 기본으로 하며 긴 문장은 1.5 이상의 행간 |
+| 표시 제목 | Pretendard Variable → Noto Sans KR | 대시보드 제목·섹션 제목. 17px·15px, 굵기 `600` 중심, 약한 음수 자간 |
+| 본문·폼 | Pretendard Variable → Noto Sans KR | 15px를 기본으로 하며 긴 문장은 1.5 이상의 행간 |
 | 데이터·코드 | IBM Plex Mono | 컨테이너명, 포트, 해시, 수치, 동기화 상태 |
 
 한글 레이블에는 대문자 변환과 과도한 자간을 적용하지 않는다. 데이터·코드에만 모노 서체를 쓴다.
@@ -121,7 +121,7 @@
   },
   "font": {
     "display": { "$type": "fontFamily", "$value": "Pretendard Variable, Noto Sans KR" },
-    "body": { "$type": "fontFamily", "$value": "Noto Sans KR, Pretendard Variable" },
+    "body": { "$type": "fontFamily", "$value": "Pretendard Variable, Noto Sans KR" },
     "mono": { "$type": "fontFamily", "$value": "IBM Plex Mono" }
   }
 }
