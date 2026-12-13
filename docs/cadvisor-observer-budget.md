@@ -101,7 +101,15 @@ sudo docker compose -p kor-travel-odroid-monitoring -f /opt/kor-travel-odroid/co
 n150 cAdvisor와 중앙 Prometheus는 Manager compose다 — 이 PR 머지 뒤 Manager release를 설치하고 `cadvisor`·`prometheus` 두 서비스만
 재생성한다(Codex 몫; n150은 이 작업에서 읽기 전용).
 
-**함께 본 것(고치지 않음).** n150 cAdvisor는 컨테이너 series를 내지 못한다(sample 360, root·machine뿐) — `/var/lib/docker` mount를 뺀
-뒤(`docker-management.md`) housekeeping마다 컨테이너별 `failed to identify the read-write layer ID` 오류다(03:09 UTC 기준 10분에 230건 —
-리뷰 측정 약 257건/10분; 로그 양·재시도 비용도 후속 범위). 넣으면 C6c system bind 허용 목록
-(`_CANDIDATE_ALLOWED_SYSTEM_BINDS`)과 금지 목록을 함께 바꿔야 하는 보안 경계라 별도 task로 남긴다 — 지금 소비자가 없어 기능 손실은 없다.
+## Docker 29의 컨테이너 표본 복구
+
+n150의 Docker는 containerd 기반 overlayfs 저장소를 사용한다. cAdvisor 0.52.1은 존재하지 않는
+layerdb의 mount-id를 읽으려다 컨테이너 등록에 실패했다. Docker 데이터 디렉터리를 추가해도 이 경로가 생기지 않는다.
+
+0.55.1에서 cAdvisor에만 `/run/containerd/containerd.sock`을 같은 경로로 연결한다.
+호스트 소켓은 root:root 0660이어야 한다. 읽기 전용 마운트로도 관리 API를 호출할 수 있으므로
+상위 디렉터리나 다른 서비스에는 허용하지 않는다. Odroid의 별도 수집기는 변경하지 않는다.
+
+두 호스트에 동일 Manager를 설치한 뒤 n150에서 cAdvisor만 재생성한다.
+수집 주기가 두 번 이상 지난 뒤 중앙 Prometheus에서 Concierge 네 컨테이너와 Dagster 웹서버·데몬의
+최신 표본, CPU 증가율과 메모리 사용량을 확인하고 Concierge 자원 API와 대조한다.

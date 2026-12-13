@@ -1631,9 +1631,9 @@ byte를 원자 복원한다. `docker` group 구성원은 Docker daemon을 통해
 이 경계의 보호 대상이 아니다. Docker socket을 `0600`으로 바꾸는 별도 운영 전제는 두지 않는다.
 
 cAdvisor는 더 이상 `/:/rootfs`, `/var/run`, `/var/lib/docker`, `/dev/disk`를 mount하지 않는다.
-`--docker_only=true`와 read-only `/var/run/docker.sock`, `/sys`, `/dev/kmsg` device를 사용해 container CPU·memory·I/O 지표를
-노출한다. host root filesystem/disk inventory는 제공하지 않지만 manager 대시보드의 Docker SDK 기반 container
-상태·stats와 Prometheus의 container metric 수집은 유지한다.
+`--docker_only=true`와 `/sys`, Docker·containerd 소켓의 읽기 전용 마운트 및 `/dev/kmsg` 장치를 사용한다.
+Docker의 overlayfs 저장소에는 기존 layerdb가 없으므로 cAdvisor 0.55.1이 containerd에서 컨테이너를 식별한다.
+소켓의 마운트 옵션은 API 호출을 제한하지 않는다. C6c는 cAdvisor에만 정확한 경로와 소켓 소유권·권한을 허용한다.
 ## PostgreSQL 백업
 
 2026-08-17 전용 instance 분리(ADR-37)로 백업 주체가 **넷**이 됐다. 그전까지 절차가 있던

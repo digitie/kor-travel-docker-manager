@@ -2385,12 +2385,14 @@ def test_cadvisor_config_rejects_writable_system_bind_without_mutation(
 ) -> None:
     baseline = [
         "/var/run/docker.sock:/var/run/docker.sock:ro",
+        "/run/containerd/containerd.sock:/run/containerd/containerd.sock:ro",
         "/sys:/sys:ro",
     ]
+    volumes = [*volumes, "/run/containerd/containerd.sock:/run/containerd/containerd.sock:ro"]
     compose_config = _compose_with_canonical_c6c_services(
         {
             "cadvisor": {
-                "image": "gcr.io/cadvisor/cadvisor:v0.52.1",
+                "image": "gcr.io/cadvisor/cadvisor:v0.55.1",
                 "volumes": baseline,
             }
         }

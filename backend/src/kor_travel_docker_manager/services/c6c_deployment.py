@@ -2057,7 +2057,7 @@ _ALLOWED_PRIVILEGE_KEY_PAIRS: Final = frozenset(
 #: F3 실측). 그래서 그 서비스의 **신원**까지 본다.
 #:
 #: 발행자/이름 접두로 묶고 버전은 묶지 않는다 — 버전 bump는 정당한 변경이고, 막으려는
-#: 것은 **임의 이미지**다. 정본은 `${CADVISOR_IMAGE:-gcr.io/cadvisor/cadvisor:v0.52.1}`
+#: 것은 **임의 이미지**다. 정본은 `${CADVISOR_IMAGE:-gcr.io/cadvisor/cadvisor:v0.55.1}`
 #: 처럼 placeholder 안에 기본값을 담으므로 raw·resolved 양쪽에서 이 접두가 보인다.
 _PRIVILEGE_EXCEPTION_IMAGE_PREFIXES: Final = MappingProxyType(
     {
@@ -2606,6 +2606,7 @@ _CANDIDATE_ALLOWED_EXTERNAL_RESOURCE_REFERENCES: frozenset[
 ] = frozenset()
 _CANDIDATE_ALLOWED_SYSTEM_BINDS = {
     ("cadvisor", "/sys", True): "/sys",
+    ("cadvisor", "/run/containerd/containerd.sock", True): "/run/containerd/containerd.sock",
     ("cadvisor", "/var/run/docker.sock", True): "/var/run/docker.sock",
 }
 #: operator bind의 host source가 **절대 될 수 없는** 자리. GM-17 A 적대 리뷰가
@@ -7647,8 +7648,9 @@ def _assert_candidate_cadvisor_mount_set(
     resolved_document: bool,
 ) -> None:
     expected_sources = {
-        "/sys": "/sys",
-        "/var/run/docker.sock": "/var/run/docker.sock",
+        source: target
+        for (service, target, read_only), source in _CANDIDATE_ALLOWED_SYSTEM_BINDS.items()
+        if service == "cadvisor" and read_only
     }
     expected = {
         ("bind", source, target, True)
@@ -7679,7 +7681,7 @@ def _assert_candidate_cadvisor_mount_set(
         actual.add((mount.kind, source, target, mount.read_only))
     if actual != expected or len(mounts) != len(expected):
         raise ComposeCandidateContractError(
-            "compose candidate cAdvisor mounts must be exactly read-only /sys and Docker socket"
+            "compose candidate cAdvisor mounts must be exactly read-only /sys, Docker and containerd sockets"
         )
 
 
@@ -7920,6 +7922,16 @@ def _capture_candidate_system_bind_snapshot(
         if not os.path.ismount(resolved):
             raise ComposeCandidateContractError(
                 "compose candidate cAdvisor /sys bind is not a mountpoint"
+            )
+    elif source == "/run/containerd/containerd.sock":
+        if (
+            resolved != Path(source)
+            or not stat.S_ISSOCK(source_stat.st_mode)
+            or source_stat.st_gid != 0
+            or stat.S_IMODE(source_stat.st_mode) != 0o660
+        ):
+            raise ComposeCandidateContractError(
+                "compose candidate containerd socket must be root:root 0660"
             )
     elif source == "/var/run/docker.sock":
         if not stat.S_ISSOCK(source_stat.st_mode):
