@@ -593,6 +593,12 @@ def test_the_location_cap_blocks_the_next_run_of_that_location_only(
     """
 
     plane = isolated_plane
+    probe = _run(
+        *plane.compose, "run", "--rm", "--no-deps", _MIGRATE, "python", "-I", "-c",
+        (_REPO_ROOT / "scripts/check_dagster_start_run.py").read_text(encoding="utf-8"),
+        "/opt/dagster/dagster_home/dagster.yaml", env=plane.env, timeout=_RUN_TIMEOUT,
+    )
+    assert probe.returncode == 0, probe.stderr[-3000:]
     _wait_healthy(plane.postgres)
     for service in (_DB_INIT, _MIGRATE):
         prepared = _one_shot(plane, service)

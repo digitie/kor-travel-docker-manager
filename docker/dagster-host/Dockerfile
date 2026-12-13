@@ -41,3 +41,7 @@ COPY --chmod=0755 storage-migrate.py /usr/local/bin/kor-travel-dagster-storage-m
 
 USER dagster
 WORKDIR /opt/dagster
+
+# 기존 daemon 명령만 감싸고 Common wheel과 webserver·migrate 진입점은 그대로 둔다.
+COPY --chmod=0755 daemon.py /opt/ktdm/bin/kor-travel-dagster-daemon
+ENV PATH="/opt/ktdm/bin:${PATH}"
