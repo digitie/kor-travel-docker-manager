@@ -3059,7 +3059,7 @@ services:
     - ${GRAFANA_DATA_DIR:-/home/digitie/kor-travel-geo-data/grafana}:/var/lib/grafana
     - ./config/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
   cadvisor:
-    image: ${CADVISOR_IMAGE:-gcr.io/cadvisor/cadvisor:v0.52.1}
+    image: ${CADVISOR_IMAGE:-gcr.io/cadvisor/cadvisor:v0.55.1}
     container_name: ${CADVISOR_CONTAINER:-kor-travel-cadvisor}
     restart: unless-stopped
     logging: *default-logging
@@ -3109,6 +3109,8 @@ services:
     - ${CADVISOR_PORT:-12103}:${CADVISOR_PORT:-12103}
     volumes:
     - /var/run/docker.sock:/var/run/docker.sock:ro
+    # Docker의 containerd 저장소에서 컨테이너별 표본을 읽는다. 소켓 API 권한은 ro로 제한되지 않는다.
+    - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
     - /sys:/sys:ro
   # --- geo 독립 Dagster (T-290, ADR-066) ---------------------------------------
   # geo 전용 Dagster code-server + webserver + daemon. 앱 DB(kor_travel_geo)는

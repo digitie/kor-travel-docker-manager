@@ -11,7 +11,7 @@ _DISABLED = (
 )
 
 
-# v0.52.1 cmd/cadvisor.go의 ignoreMetrics 기본집합. 명시 Set은 추가가 아니라 교체다.
+# v0.55.1 cmd/cadvisor.go의 ignoreMetrics 기본집합. 명시 Set은 추가가 아니라 교체다.
 _DEFAULT_DISABLED = {
     "memory_numa", "tcp", "udp", "advtcp", "sched", "process",
     "hugetlb", "referenced_memory", "cpu_topology", "resctrl", "cpuset",
@@ -53,3 +53,67 @@ def test_only_the_declared_metric_families_are_disabled() -> None:
 def test_explicit_metrics_retain_every_default_disabled_family() -> None:
     disabled = next(argument.split("=", 1)[1] for argument in _command() if argument.startswith("--disable_metrics="))
     assert _DEFAULT_DISABLED <= set(disabled.split(",")), "명시 목록이 기본 off 항목을 다시 켜면 안 된다"
+
+
+def test_cadvisor_socket_scope_and_mount_contract() -> None:
+    import pytest
+
+    from kor_travel_docker_manager.services import c6c_deployment as contract
+
+    socket = "/run/containerd/containerd.sock"
+    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    volumes = compose["services"]["cadvisor"]["volumes"]
+    assert set(volumes) == {
+        "/var/run/docker.sock:/var/run/docker.sock:ro",
+        "/sys:/sys:ro",
+        f"{socket}:{socket}:ro",
+    }
+    assert [k for k, v in contract._CANDIDATE_ALLOWED_SYSTEM_BINDS.items() if v == socket] == [
+        ("cadvisor", socket, True)
+    ]
+
+    def check(items: list[str]) -> None:
+        mounts = tuple(contract._candidate_volume_mounts(items, environment={}))
+        contract._assert_candidate_cadvisor_mount_set(
+            mounts, compose_directory=None, resolved_document=False
+        )
+
+    check(volumes)
+    others = [item for item in volumes if socket not in item]
+    for invalid in [[], [f"{socket}:{socket}:rw"], [f"/run:{socket}:ro"], [f"{socket}:/run:ro"]]:
+        with pytest.raises(contract.ComposeCandidateContractError):
+            check(others + invalid)
+
+
+def test_containerd_socket_identity_must_be_exact(monkeypatch) -> None:
+    import os
+    import stat
+
+    import pytest
+
+    from kor_travel_docker_manager.services import c6c_deployment as contract
+
+    socket = "/run/containerd/containerd.sock"
+    original = Path.stat
+
+    def inspect(mode: int, uid: int, gid: int) -> None:
+        def metadata(path, **kwargs):
+            if path == Path(socket):
+                return os.stat_result((mode, 1, 1, 1, uid, gid, 0, 0, 0, 0))
+            return original(path, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "stat", metadata)
+            patch.setattr(Path, "resolve", lambda path, **kwargs: path)
+            contract._capture_candidate_system_bind_snapshot(
+                service="cadvisor", source=socket, target=socket, read_only=True
+            )
+
+    for mode, uid, gid in (
+        (stat.S_IFREG | 0o660, 0, 0),
+        (stat.S_IFSOCK | 0o666, 0, 0),
+        (stat.S_IFSOCK | 0o660, 1, 0),
+        (stat.S_IFSOCK | 0o660, 0, 1),
+    ):
+        with pytest.raises(contract.ComposeCandidateContractError):
+            inspect(mode, uid, gid)

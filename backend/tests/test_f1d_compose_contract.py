@@ -5521,7 +5521,7 @@ def test_the_declared_set_comes_from_the_trusted_document() -> None:
 
 #: 정본 특권 예외 서비스의 이미지. 예외는 이름만으로 성립하지 않는다.
 _PRIVILEGE_EXCEPTION_IMAGES = {
-    "cadvisor": "${CADVISOR_IMAGE:-gcr.io/cadvisor/cadvisor:v0.52.1}",
+    "cadvisor": "${CADVISOR_IMAGE:-gcr.io/cadvisor/cadvisor:v0.55.1}",
     "prometheus": "${PROMETHEUS_IMAGE:-prom/prometheus:v2.53.1}",
     "grafana": "${GRAFANA_IMAGE:-grafana/grafana:11.1.4}",
 }
