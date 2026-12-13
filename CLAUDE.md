@@ -175,8 +175,15 @@ npm run build
 
 ## 작업 후 의무사항
 
-1. `docs/journal.md`에 항목 추가 (역시간순 작업 기록)
+1. `docs/journal.d/<브랜치>.md` 새 조각 추가
 2. `docs/tasks.md`의 태스크 상태(T-NNN) 갱신
 3. 새로운 주요 아키텍처 결정이 있을 시 `docs/decisions.md`에 ADR 문서 추가
 4. PR 작성 또는 변경 내용 완료 시 fast lint 및 build 통과 확인
 5. Docker 관리 기능 변경 시 `docs/docker-management.md`와 CLI/API target 정의 동기화
+
+## 작업 기록과 인계
+
+[작업 기록 규칙](docs/journal-guide.md)에 따라 먼저 `python3 scripts/assemble_fragments.py --print journal`과
+`docs/resume.md`를 함께 읽는다. 일반 PR은 `docs/journal.d/<브랜치>.md`에 새 조각을 추가한다.
+브랜치의 `/`는 `-`로 바꾸고 후속 작업은 `- 다음:`에 쓴다. `docs/journal.md`는 접기 PR에서만,
+`docs/resume.md`는 접기 또는 소유자 우선순위 변경 때만 갱신한다.

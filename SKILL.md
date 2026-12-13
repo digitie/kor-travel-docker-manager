@@ -143,7 +143,7 @@ docs/
 - [ ] 백엔드 `pytest` 통과
 - [ ] 프론트엔드 `npm run type-check` 통과
 - [ ] 프론트엔드 `npm run build` 통과 (Next.js 빌드 성공 확인)
-- [ ] `docs/journal.md`에 작업 항목 추가 (역시간순)
+- [ ] `docs/journal.d/<브랜치>.md` 새 조각 추가
 - [ ] `docs/tasks.md`의 태스크 상태 갱신
 - [ ] 새로운 구조나 설계 추가 시 `docs/decisions.md`에 ADR 추가
 - [ ] **새 기능을 추가했으면 기능 레퍼런스 문서를 함께 작성/갱신한다** (§3.1 표에 등재).
@@ -156,3 +156,10 @@ docs/
 Concierge 공용 Dagster(ADR-55): `conc` 기본 runtime은 `kor-travel-concierge-dagster-code-server`를
 사용한다. 공유 제어 평면·기존 child-health/reaper를 재사용한다. old APScheduler의
 `legacy-scheduler` rollback profile은 2026-11-02에 compose에서 지웠다. 앱 migration/backend 전환은 Concierge 적용 가이드를 따른다.
+
+## 작업 기록과 인계
+
+[작업 기록 규칙](docs/journal-guide.md)에 따라 먼저 `python3 scripts/assemble_fragments.py --print journal`과
+`docs/resume.md`를 함께 읽는다. 일반 PR은 `docs/journal.d/<브랜치>.md`에 새 조각을 추가한다.
+브랜치의 `/`는 `-`로 바꾸고 후속 작업은 `- 다음:`에 쓴다. `docs/journal.md`는 접기 PR에서만,
+`docs/resume.md`는 접기 또는 소유자 우선순위 변경 때만 갱신한다.

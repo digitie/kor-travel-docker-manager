@@ -492,7 +492,7 @@ kor-travel-common의 공통화 재조사 계획(`docs/plan/commonization-plan-20
 이 문서는 완료되지 않은 작업만 순서대로 한 줄씩 나열한다. lane, 담당자 구분,
 계층형 하위 작업과 완료 이력은 두지 않는다. 완료 이력은
 [`docs/tasks-done.md`](tasks-done.md), 실행 근거와 현재 상태는
-[`docs/journal.md`](journal.md)가 정본이다.
+[일지](journal.md)와 [미정리 조각 및 인계 요약](journal-guide.md)을 함께 본다.
 
 - [ ] **T-MGR-PINVI-VWORLD — PinVi 지도 키 빌드 연결**. 정본 공개 키를 Web build/runtime ARG 소비와 맞추고 raw/resolved 검증·회귀를 추가한다. 소스 검증 뒤 두 독립 리뷰·CI·일반 설치·공식 pair rebuild·공개 지도 확인은 별도다. [범위](pinvi-vworld-build.md).
 

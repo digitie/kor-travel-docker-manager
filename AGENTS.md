@@ -188,3 +188,10 @@ PinVi M05의 half-cutover 결함 다섯 — 전부 ADR-50에 근거와 함께 �
     그리고 **결박은 그 사실이 깨질 수 있는 가장 이른 지점**에 둔다. 소비 시점(빌드·배포·e2e)이 아니라 선언 시점(회전·커밋·설정)이다. 2026-09-02에 회전 시점에 0초로 판정 가능한 모순이 71분짜리 rebuild를 태운 뒤에야 드러났다.
 
     도구 수준에서 **애매하면 실패하게** 하는 것이 결박 하나 추가보다 강하다: `npm install` 대신 `npm ci`, 태그 대신 digest 핀, lockfile 없으면 하드 실패.
+
+## 작업 기록과 인계
+
+[작업 기록 규칙](docs/journal-guide.md)에 따라 먼저 `python3 scripts/assemble_fragments.py --print journal`과
+`docs/resume.md`를 함께 읽는다. 일반 PR은 `docs/journal.d/<브랜치>.md`에 새 조각을 추가한다.
+브랜치의 `/`는 `-`로 바꾸고 후속 작업은 `- 다음:`에 쓴다. `docs/journal.md`는 접기 PR에서만,
+`docs/resume.md`는 접기 또는 소유자 우선순위 변경 때만 갱신한다.
