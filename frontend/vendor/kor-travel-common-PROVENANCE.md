@@ -1,9 +1,26 @@
-# Common 자원 화면 배포본
+# Common 1.0.0 운영 콘솔 후보
+
+- 프런트 제작 커밋 `c0001652f24c51ab06c81183c116f28db0c7470e`
+- Python 제작 커밋 `c0001652f24c51ab06c81183c116f28db0c7470e`
+- 카탈로그와 정책 커밋 `2a2fbb8cab5ab21e5c19d117e9d9deba3d56d746`
+
+[Common 제작 작업 49301033805](https://github.com/digitie/kor-travel-common/actions/runs/49301033805)의 산출물 `16759318640`에서 UI와 토큰만 채택했다. 두 파일은 공개 릴리스 전 후보이며, 로컬 제작본과 바이트가 같다. SHA256은 제작본 목록과, SHA512 무결성 값은 제작본·카탈로그·`common-artifacts.json`·`package-lock.json`과 대조했다.
+
+| 파일 | SHA256 |
+| --- | --- |
+| `kor-travel-ui-1.0.0.tgz` | `388dfef5a491008d7a82c086a350bc84d1f66585aefd9792e68870a964266f3b` |
+| `kor-travel-tokens-1.0.0.tgz` | `e6d304bcac06d85cc23acff9702d41fc2b545c937d1dcdd2cebaae057c8af452` |
+
+두 패키지의 의존성 목록과 기존 공개 경로는 유지된다. UI가 요구하는 `@kor-travel/tokens` 버전도 함께 1.0.0으로 올렸다. React와 React DOM은 기존 19.3.1을 사용한다. Manager는 `@kor-travel/toast`를 설치하지 않아 원장의 해당 항목은 종전 기록을 유지한다.
+
+Common #194의 정상 종료 협상은 공용 운영 콘솔 실시간 연결에서 서버가 `disconnect_supported`를 알릴 때만 사용한다. Manager 대시보드는 자체 `createManagedWebSocket`을 사용하므로 이번 패키지 교체로 해당 종료 절차가 바뀌지 않는다.
+
+## 이전 자원 화면 배포본
 
 - Python dev13 제작 커밋은 `4b82bbe2ab5b5c241e37823a75721954820a1f1f`다. UI 0.2.15와 tokens 0.1.16의 제작 커밋은 `4afdeb4c59e9a380c3f59dabbb6940a02ea2bfbf`다.
 - 카탈로그와 정책은 `b50b63a6ffc5add90d2226ce86f68ecc3ce9f650`에 고정했다. [제작 워크플로](https://github.com/digitie/kor-travel-common/actions/runs/49080515305)의 산출물 16661574042를 SHA256SUMS와 대조했다.
 
-# 공통 산출물 채택 출처
+## 이전 UI 0.2.6 및 토큰 0.1.7 채택 기록
 
 고정 catalog/policy C는 kor-travel-common main 병합 PR #84(309b881f8fd6d657b448f43b6fc61939fde742c2)이다. pack은 PR #83 병합(05d7f91a4151a69d72b8bf1dc0007291c6ab2a61)의 main docs run artifact에서 받았고, SHA256SUMS와 SRI가 catalog와 같음을 확인했다. 운영 적용은 별도다.
 

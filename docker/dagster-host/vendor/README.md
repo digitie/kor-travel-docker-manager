@@ -1,16 +1,23 @@
 # Common Python 1.0.0 후보
 
+[제작 커밋 c0001652f24c51ab06c81183c116f28db0c7470e](https://github.com/digitie/kor-travel-common/tree/c0001652f24c51ab06c81183c116f28db0c7470e/packages/py/kor-travel-common)의 패키지 트리는 `83ea8d94de3bff80e6da7b059a90099f8adbec15`다. 커밋 시각으로 재빌드한 wheel은 제공본과 바이트가 일치한다.
+패키지 파일 72개와 RECORD 해시 78개를 검증했다. wheel SHA256은 `c1196ad2294f927bcddaa7a0c0c5b836a0b6dbfd001db7cdd9a25dd9a76ca883`, 재빌드한 소스 배포본 SHA256은 `c6f298b819fb0cab0a95015a7894ee5751c51b6a7c36953bebb225d0bcfd5ebc`다.
+
+Common #193·#194를 포함한 미발행 후보다. [카탈로그와 CI 정책](https://github.com/digitie/kor-travel-common/tree/2a2fbb8cab5ab21e5c19d117e9d9deba3d56d746)의 Python 제작 커밋과 패키지 트리를 `common-source.json`에 대조했다.
+직전 후보와 비교하면 패키지 안에서 바뀐 파일은 `ops/` 아래의 이벤트·가림 처리와 실시간 연결 계약에 한정된다. 데몬 연결 풀, 웹서버 진입점, 하트비트와 의존성은 그대로다.
+저장소 마이그레이션·데몬·웹서버가 같은 wheel을 포함하므로 세 서비스의 이미지 태그는 모두 `08c4cfb2131cd7ab`로 바뀐다. 이 기록은 이미지 제작이나 운영 적용을 뜻하지 않는다.
+
+## 이전 1.0.0 후보
+
 [제작 커밋 459a50724984e2c7e5df5d9cabded11d997f8abd](https://github.com/digitie/kor-travel-common/tree/459a50724984e2c7e5df5d9cabded11d997f8abd/packages/py/kor-travel-common)의 패키지 트리는 `5ad9e705c4c372d0b078aad0779fe48b02933496`다. 커밋 시각으로 재빌드한 wheel은 제공본과 바이트가 일치한다.
 패키지 파일 72개와 RECORD 해시 78개를 검증했다. wheel SHA256은 `ccf8ac66b7ce19bb7cacff5099d1e3fa230836e0739017700b673bd4f89f0212`, 재빌드한 소스 배포본 SHA256은 `ac1849dd55d6efe20837098065c3f00bd196412c5738af41ecc7c0d66662dade`다.
 
-# Common Python dev13
+## Common Python dev13 이전 판
 
 [공식 배포본](https://github.com/digitie/kor-travel-common/releases/tag/py-v0.1.0.dev13)의 wheel과 소스 배포판을 SHA256SUMS로 검증했다.
 커밋 `4b82bbe2ab5b5c241e37823a75721954820a1f1f`에서 재빌드한 wheel의 SHA256도 `f89dbdf869b5d2bd9dfc83fcbe6b6fa0f35c09448a10548d79f3ad6a4a8a97e5`로 일치한다. 패키지 파일 53개를 원본과 대조했다.
 
-## 이전 판 dev12
-
-# Common core wholewheel 출처
+## 이전 판 dev12 전체 wheel 출처
 
 - [GitHub 사전 릴리스 py-v0.1.0.dev12](https://github.com/digitie/kor-travel-common/releases/tag/py-v0.1.0.dev12)에서 받은 원본 파일은 `kor_travel_common-0.1.0.dev12-py3-none-any.whl`(221949바이트)이다.
 - SHA256 `8d991496bc4a50e6238bff8ad66a88ab0740902b848009d45530f25711ef2343`은 GitHub 발행 자산 및 SHA256SUMS와 일치한다.

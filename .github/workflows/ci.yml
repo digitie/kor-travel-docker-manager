@@ -121,7 +121,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: digitie/kor-travel-common
-          ref: 45206dfdb754fe19197d98abbb1acb7135b4fd57
+          ref: 2a2fbb8cab5ab21e5c19d117e9d9deba3d56d746
           path: common-policy
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:

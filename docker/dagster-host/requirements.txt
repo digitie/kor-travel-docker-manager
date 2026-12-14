@@ -553,7 +553,7 @@ jinja2==3.1.6 \
     #   -c requirements.txt
     #   dagster
 kor-travel-common==1.0.0 \
-    --hash=sha256:ccf8ac66b7ce19bb7cacff5099d1e3fa230836e0739017700b673bd4f89f0212
+    --hash=sha256:c1196ad2294f927bcddaa7a0c0c5b836a0b6dbfd001db7cdd9a25dd9a76ca883
     # via
     #   -c requirements.txt
     #   -r requirements.in
