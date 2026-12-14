@@ -30,9 +30,9 @@ def test_vendor_whole_record_source_and_official_metadata() -> None:
     proof = json.loads((_VENDOR / "common-source.json").read_text())
     assert hashlib.sha256(_WHEEL.read_bytes()).hexdigest() == proof["wheel_sha256"]
     assert _WHEEL.stat().st_size == proof["wheel_bytes"]
-    assert proof["common"] == "a1ae470acbaa1909016bfd644fac368c77e33688"
+    assert proof["common"] == "459a50724984e2c7e5df5d9cabded11d997f8abd"
     assert proof["release"] == "candidate-1.0.0"
-    assert proof["package_tree"] == "44933b06339457c04ecf2dc3cc59a5d9e02da913"
+    assert proof["package_tree"] == "5ad9e705c4c372d0b078aad0779fe48b02933496"
     assert proof["product"] == proof["common"]
     # 호스트의 heartbeat 모듈은 dev7과 동일하다.
     assert proof["heartbeat_product"] == "088fa9450471b5317580f0c23139633115a1728e"

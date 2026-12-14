@@ -1,7 +1,7 @@
 # Common Python 1.0.0 후보
 
-[제작 커밋 a1ae470acbaa1909016bfd644fac368c77e33688](https://github.com/digitie/kor-travel-common/tree/a1ae470acbaa1909016bfd644fac368c77e33688/packages/py/kor-travel-common)의 패키지 트리는 `44933b06339457c04ecf2dc3cc59a5d9e02da913`다. 커밋 시각으로 재빌드한 wheel은 제공본과 바이트가 일치한다.
-패키지 파일 72개와 RECORD 해시 78개를 검증했다. wheel SHA256은 `5dfadb22ce464251f78ddeb5dc6ac5aeb0e0fa7da51a8a0ac26e8a19e50c23dc`, 재빌드한 소스 배포본 SHA256은 `1e68676a237b07e3e87e613c4810be04dfa8862fe17fafbdcee5d2cee30be2a3`다.
+[제작 커밋 459a50724984e2c7e5df5d9cabded11d997f8abd](https://github.com/digitie/kor-travel-common/tree/459a50724984e2c7e5df5d9cabded11d997f8abd/packages/py/kor-travel-common)의 패키지 트리는 `5ad9e705c4c372d0b078aad0779fe48b02933496`다. 커밋 시각으로 재빌드한 wheel은 제공본과 바이트가 일치한다.
+패키지 파일 72개와 RECORD 해시 78개를 검증했다. wheel SHA256은 `ccf8ac66b7ce19bb7cacff5099d1e3fa230836e0739017700b673bd4f89f0212`, 재빌드한 소스 배포본 SHA256은 `ac1849dd55d6efe20837098065c3f00bd196412c5738af41ecc7c0d66662dade`다.
 
 # Common Python dev13
 
