@@ -153,13 +153,14 @@ def test_docker_created_offset_matches_repeated_utc_observation(setup, created, 
 
 
 @pytest.mark.parametrize(("stored", "offset", "second"), [
-    ("07:18:50.189903906+00:00", "16:18:50.189903906+09:00", "07:18:50.1899039060-00:00"),
-    ("07:18:50.1200-00:00", "03:48:50.12-03:30", "07:18:50.120+00:00"),
-    ("07:18:50Z", "16:18:50.000000000+09:00", "07:18:50.00+00:00"),
+    ("T07:18:50.189903906+00:00", "T16:18:50.189903906+09:00", "T07:18:50.1899039060-00:00"),
+    ("T07:18:50.1200-00:00", "T03:48:50.12-03:30", "T07:18:50.120+00:00"),
+    ("T07:18:50Z", "T16:18:50.000000000+09:00", "T07:18:50.00+00:00"),
+    ("t07:18:50.123456789+00:00", "T07:18:50.123456789z", "t07:18:50.123456789Z"),
 ])
 def test_docker_created_equivalent_across_both_passes(setup, stored, offset, second):
     client = setup[2]
-    day = "2026-12-14T"
+    day = "2026-12-14"
     times = iter([stored, offset, offset, second])
 
     def observe(docker):

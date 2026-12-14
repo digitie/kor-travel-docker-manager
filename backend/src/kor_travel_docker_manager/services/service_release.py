@@ -274,8 +274,8 @@ def _comparison_fields(image: dict[str, Any]) -> dict[str, Any]:
     created = fields.get("image_created_at")
     if isinstance(created, str) and (match := _DOCKER_TIME.fullmatch(created)):
         seconds, fraction, zone = match.groups()
-        if zone in {"Z", "+00:00", "-00:00"}:
-            fields["image_created_at"] = seconds + (fraction or "").rstrip("0").rstrip(".") + "Z"
+        if zone.upper() in {"Z", "+00:00", "-00:00"}:
+            fields["image_created_at"] = seconds.upper() + (fraction or "").rstrip("0").rstrip(".") + "Z"
     return fields
 
 
