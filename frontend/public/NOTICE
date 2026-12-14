@@ -1,0 +1,10 @@
+Kor Travel Docker Manager
+Copyright (c) 2026 Youn-sok Choi
+SPDX-License-Identifier: GPL-3.0-or-later
+
+자체 작성 코드는 GNU 일반 공중 사용 허가서 제3판 또는 수령자가 선택한
+이후 판으로 제공한다. 제7조의 추가 허가는 부여하지 않는다.
+기존 MIT 허가와 외부 구성 요소의 저작권 및 허가 조건은 그대로 유지된다.
+
+소스와 배포본별 LICENSE, THIRD_PARTY_NOTICES.md
+https://github.com/digitie/kor-travel-docker-manager
