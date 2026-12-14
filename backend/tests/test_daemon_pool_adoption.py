@@ -30,7 +30,7 @@ def test_vendor_whole_record_source_and_official_metadata() -> None:
     proof = json.loads((_VENDOR / "common-source.json").read_text())
     assert hashlib.sha256(_WHEEL.read_bytes()).hexdigest() == proof["wheel_sha256"]
     assert _WHEEL.stat().st_size == proof["wheel_bytes"]
-    assert proof["common"] == "a780dfbdbe3a5ad20a173e3758b3af59fcfc8dd6"
+    assert proof["common"] == "a1ae470acbaa1909016bfd644fac368c77e33688"
     assert proof["release"] == "candidate-1.0.0"
     assert proof["package_tree"] == "44933b06339457c04ecf2dc3cc59a5d9e02da913"
     assert proof["product"] == proof["common"]
