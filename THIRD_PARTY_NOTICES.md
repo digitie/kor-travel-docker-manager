@@ -29,3 +29,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ```
+
+## 외부 구성 요소
+
+아래 구성 요소에는 각 원본에 포함된 고지가 적용된다.
+
+- [프런트엔드 배포본](frontend/vendor/kor-travel-common-PROVENANCE.md)의 `@kor-travel/ui`와 `@kor-travel/tokens`는 각 압축 파일의 `package/`에 `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`와 `SHADCN_LICENSE`(MIT, Copyright (c) 2023 shadcn)를 포함한다.
+- [Dagster 호스트의 Common 배포본](docker/dagster-host/vendor/README.md)은 wheel의 `.dist-info/licenses/`에 `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`를 포함한다.
+- [프런트엔드 보관본](frontend/vendor/) 중 `@radix-ui/react-focus-scope`는 `package/LICENSE`(MIT, Copyright (c) 2022 WorkOS), `lightningcss`는 `package/LICENSE`(MPL-2.0)와 `package/wasm/NAPI-WASM-NOTICE`(napi-wasm, MIT, Devon Govett)를 포함한다.
+- `.claude/skills/`와 `.opencode/skills/`의 PostgreSQL 자료에는 원본의 `Apache-2.0` 표기를 유지한다.

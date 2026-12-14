@@ -1,5 +1,8 @@
 # Kor Travel Docker Manager
 
+자체 작성 코드는 [GNU 일반 공중 사용 허가서 제3판](LICENSE) 또는 수령자가 선택한 이후 판(`GPL-3.0-or-later`)으로 제공합니다. 제7조의 추가 허가는 부여하지 않습니다.
+기존 MIT 허가와 외부 구성 요소의 조건은 [저작권 및 허가 고지](THIRD_PARTY_NOTICES.md)에 보존합니다.
+
 PinVi 구동에 필요한 공용 기반 서비스(PostgreSQL / PostGIS, RustFS 등)를 관리하고 실시간으로 모니터링하기 위한 관리 소프트웨어입니다.
 
 `pinvi`, `kor-travel-concierge`, `kor-travel-map`, `kor-travel-geo` 등 포스트그레스와 파일 스토리지를 활용하는 여러 서비스에서 이 인프라를 안정적으로 공용하여 사용할 수 있게 돕습니다.
