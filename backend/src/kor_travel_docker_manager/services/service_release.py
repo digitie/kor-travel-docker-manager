@@ -242,17 +242,19 @@ def read_current_release(service: str, *, root: Path) -> dict[str, Any]:
         raise ServiceReleaseError("현재 release를 안전하게 읽을 수 없습니다") from exc
 
 
+_DOCKER_TIME = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2})"
+    r"(\.[0-9]+)?([Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+)
+
+
 def _docker_created(value: Any) -> str | None:
-    """Docker Created의 시차만 UTC로 변환한다. 기존 UTC 표기는 그대로 비교한다."""
+    """Docker Created의 시차만 UTC로 변환한다. 기존 UTC 표기는 그대로 보존한다."""
     if value is None:
         return None
     if not isinstance(value, str):
         raise ServiceReleaseError("Docker Created 시각이 올바르지 않습니다")
-    match = re.fullmatch(
-        r"([0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2})"
-        r"(\.[0-9]+)?([Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
-        value,
-    )
+    match = _DOCKER_TIME.fullmatch(value)
     if match is None:
         raise ServiceReleaseError("Docker Created 시각이 올바르지 않습니다")
     seconds, fraction, zone = match.groups()
@@ -267,6 +269,31 @@ def _docker_created(value: Any) -> str | None:
     return utc.isoformat() + (fraction or "") + "Z"
 
 
+def _comparison_fields(image: dict[str, Any]) -> dict[str, Any]:
+    fields = dict(image)
+    created = fields.get("image_created_at")
+    if isinstance(created, str) and (match := _DOCKER_TIME.fullmatch(created)):
+        seconds, fraction, zone = match.groups()
+        if zone in {"Z", "+00:00", "-00:00"}:
+            fields["image_created_at"] = seconds + (fraction or "").rstrip("0").rstrip(".") + "Z"
+    return fields
+
+
+class _ObservedImage(dict[str, Any]):
+    """등록 전후 관측과 candidate의 직접 비교에만 UTC 표기 차이를 허용한다."""
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, dict):
+            return NotImplemented
+        return _comparison_fields(self) == _comparison_fields(other)
+
+    def __ne__(self, other: object) -> bool:
+        # dict는 __eq__와 __ne__를 독립적으로 구현한다.
+        if not isinstance(other, dict):
+            return NotImplemented
+        return not self == other
+
+
 def _metadata(client: Any, image_id: str) -> dict[str, Any]:
     image = client.images.get(image_id)
     attrs = image.attrs
@@ -276,7 +303,7 @@ def _metadata(client: Any, image_id: str) -> dict[str, Any]:
     revision = revision.get("org.opencontainers.image.revision")
     revision = revision if isinstance(revision, str) and _SHA.fullmatch(revision) else None
     created = _docker_created(attrs.get("Created"))
-    return {"id": image_id, "source_sha": revision, "image_created_at": created}
+    return _ObservedImage(id=image_id, source_sha=revision, image_created_at=created)
 
 
 def _observe(profile: dict[str, Any], client: Any) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
@@ -400,7 +427,8 @@ def adopt_release(profile: dict[str, Any], *, root: Path, client: Any,
             if current is not None and not replace_current:
                 raise ServiceReleaseError("현재 release와 실행 이미지가 다릅니다. 명시적 replace_current가 필요합니다")
             now = datetime.now(UTC).isoformat()
-            manifest = {"schema": _SCHEMA, **profile, "images": images, "source_sha": _common_sha(images),
+            manifest = {"schema": _SCHEMA, **profile, "source_sha": _common_sha(images),
+                        "images": {name: dict(image) for name, image in images.items()},
                         "adopted_at": now, "previous": str(previous) if previous else None,
                         "health": {"checked_at": now, "result": "healthy"}}
             _manifest(manifest, profile["service"], root)

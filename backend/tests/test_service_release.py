@@ -152,6 +152,54 @@ def test_docker_created_offset_matches_repeated_utc_observation(setup, created, 
     assert verify(setup)["result"] == "healthy"
 
 
+@pytest.mark.parametrize(("stored", "offset", "second"), [
+    ("07:18:50.189903906+00:00", "16:18:50.189903906+09:00", "07:18:50.1899039060-00:00"),
+    ("07:18:50.1200-00:00", "03:48:50.12-03:30", "07:18:50.120+00:00"),
+    ("07:18:50Z", "16:18:50.000000000+09:00", "07:18:50.00+00:00"),
+])
+def test_docker_created_equivalent_across_both_passes(setup, stored, offset, second):
+    client = setup[2]
+    day = "2026-12-14T"
+    times = iter([stored, offset, offset, second])
+
+    def observe(docker):
+        docker.metadata[A]["Created"] = day + next(times)
+
+    client.on_list = observe
+    first = adopt(setup)
+    path = Path(first["release_directory"]) / "manifest.json"
+    original = path.read_bytes()
+    image = read(setup)["images"]["api"]
+    assert image["image_created_at"] == day + stored
+    observed = release._metadata(client, A)
+    assert not (observed != image)  # candidate 직접 비교
+    assert observed != {**image, "id": B}
+    assert observed != {**image, "source_sha": None}
+    assert observed != {**image, "image_created_at": None}
+    assert adopt(setup) == first
+    assert list(times) == []
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(("existing", "changed_pass"), [(False, 2), (True, 1), (True, 2)])
+def test_docker_created_one_nanosecond_drift_refused(setup, existing, changed_pass):
+    root, _, client = setup
+    first = adopt(setup) if existing else None
+    times = iter(["2026-10-28T00:00:00.123456789+00:00"] * (changed_pass - 1)
+                 + ["2026-10-28T09:00:00.123456788+09:00"])
+
+    def observe(docker):
+        docker.metadata[B]["Created"] = next(times)
+
+    client.on_list = observe
+    with pytest.raises(release.ServiceReleaseError, match="replace_current" if changed_pass == 1 else "관측 도중"):
+        adopt(setup)
+    if existing:
+        assert read(setup) == first
+    else:
+        assert not (root / "current" / "sample").exists()
+
+
 @pytest.mark.parametrize("created", [None, "2026-01-02T03:04:05Z",
                                      "2026-01-02T03:04:05.123456700+00:00"])
 def test_docker_created_preserves_existing_utc_and_missing(setup, created):
