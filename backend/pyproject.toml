@@ -1,6 +1,7 @@
 [tool.poetry]
 name = "kor-travel-docker-manager-backend"
 version = "0.1.0"
+license = "GPL-3.0-or-later"
 description = "FastAPI backend for managing PostgreSQL and RustFS docker containers"
 authors = ["digitie <digitie@gmail.com>"]
 readme = "../README.md"
