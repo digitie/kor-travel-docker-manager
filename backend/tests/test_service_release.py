@@ -131,6 +131,107 @@ def test_adopt_read_verify_and_no_raw_metadata(setup):
     assert profile["groups"]["core"]["config_files"] == ["compose.yml"]
 
 
+@pytest.mark.parametrize(("created", "utc"), [
+    ("2026-12-14T16:18:50.189903906+09:00", "2026-12-14T07:18:50.189903906Z"),
+    ("2024-03-01T00:15:00.000000010+05:30", "2024-02-29T18:45:00.000000010Z"),
+    ("2026-12-31T22:40:00.1200-03:30", "2027-01-01T02:10:00.1200Z"),
+    ("2026-01-01T00:00:00+00:45", "2025-12-31T23:15:00Z"),
+])
+def test_docker_created_offset_matches_repeated_utc_observation(setup, created, utc):
+    client = setup[2]
+    client.metadata[A]["Created"] = created
+    client.metadata[B]["Created"] = utc
+    first = adopt(setup)
+    assert read(setup) == first
+    assert first["images"]["api"]["image_created_at"] == utc
+    client.metadata[A]["Created"] = utc
+    client.metadata[B]["Created"] = created
+    for role, image in (("api", A), ("migrate", B)):
+        assert release._metadata(client, image) == first["images"][role]
+    assert adopt(setup) == first
+    assert verify(setup)["result"] == "healthy"
+
+
+@pytest.mark.parametrize(("stored", "offset", "second"), [
+    ("T07:18:50.189903906+00:00", "T16:18:50.189903906+09:00", "T07:18:50.1899039060-00:00"),
+    ("T07:18:50.1200-00:00", "T03:48:50.12-03:30", "T07:18:50.120+00:00"),
+    ("T07:18:50Z", "T16:18:50.000000000+09:00", "T07:18:50.00+00:00"),
+    ("t07:18:50.123456789+00:00", "T07:18:50.123456789z", "t07:18:50.123456789Z"),
+])
+def test_docker_created_equivalent_across_both_passes(setup, stored, offset, second):
+    client = setup[2]
+    day = "2026-12-14"
+    times = iter([stored, offset, offset, second])
+
+    def observe(docker):
+        docker.metadata[A]["Created"] = day + next(times)
+
+    client.on_list = observe
+    first = adopt(setup)
+    path = Path(first["release_directory"]) / "manifest.json"
+    original = path.read_bytes()
+    image = read(setup)["images"]["api"]
+    assert image["image_created_at"] == day + stored
+    observed = release._metadata(client, A)
+    assert not (observed != image)  # candidate 직접 비교
+    assert observed != {**image, "id": B}
+    assert observed != {**image, "source_sha": None}
+    assert observed != {**image, "image_created_at": None}
+    assert adopt(setup) == first
+    assert list(times) == []
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(("existing", "changed_pass"), [(False, 2), (True, 1), (True, 2)])
+def test_docker_created_one_nanosecond_drift_refused(setup, existing, changed_pass):
+    root, _, client = setup
+    first = adopt(setup) if existing else None
+    times = iter(["2026-10-28T00:00:00.123456789+00:00"] * (changed_pass - 1)
+                 + ["2026-10-28T09:00:00.123456788+09:00"])
+
+    def observe(docker):
+        docker.metadata[B]["Created"] = next(times)
+
+    client.on_list = observe
+    with pytest.raises(release.ServiceReleaseError, match="replace_current" if changed_pass == 1 else "관측 도중"):
+        adopt(setup)
+    if existing:
+        assert read(setup) == first
+    else:
+        assert not (root / "current" / "sample").exists()
+
+
+@pytest.mark.parametrize("created", [None, "2026-01-02T03:04:05Z",
+                                     "2026-01-02T03:04:05.123456700+00:00"])
+def test_docker_created_preserves_existing_utc_and_missing(setup, created):
+    setup[2].metadata[A]["Created"] = created
+    assert adopt(setup)["images"]["api"]["image_created_at"] == created
+
+
+@pytest.mark.parametrize("created", [
+    123, "", "2026-01-01T00:00:00", "2026-02-29T00:00:00+09:00",
+    "2026-01-01T24:00:00Z", "2026-01-01T00:00:00+24:00",
+    "2026-01-01T00:00:00-09:60", "2026-01-01T00:00:00+09",
+    "2026-01-01T00:00:00+0900", "2026-01-01T00:00:00.Z",
+    "2026-01-01T00:00:00.1Z ", "2026-01-01 00:00:00+09:00",
+    "0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-00:30",
+])
+def test_invalid_docker_created_rejected(setup, created):
+    setup[2].metadata[A]["Created"] = created
+    with pytest.raises(release.ServiceReleaseError):
+        release._metadata(setup[2], A)
+
+
+def test_manifest_still_rejects_non_utc_image_created_at(setup):
+    leaf = Path(adopt(setup)["release_directory"])
+    path = leaf / "manifest.json"
+    data = json.loads(path.read_text())
+    data["images"]["api"]["image_created_at"] = "2026-12-14T16:18:50.189903906+09:00"
+    path.write_text(json.dumps(data))
+    with pytest.raises(release.ServiceReleaseError, match="UTC"):
+        read(setup)
+
+
 @pytest.mark.parametrize("count", [0, 2])
 def test_missing_or_duplicate_runtime_is_rejected(setup, count):
     root, _, client = setup
