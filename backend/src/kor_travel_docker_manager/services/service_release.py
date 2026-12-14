@@ -242,6 +242,31 @@ def read_current_release(service: str, *, root: Path) -> dict[str, Any]:
         raise ServiceReleaseError("현재 release를 안전하게 읽을 수 없습니다") from exc
 
 
+def _docker_created(value: Any) -> str | None:
+    """Docker Created의 시차만 UTC로 변환한다. 기존 UTC 표기는 그대로 비교한다."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ServiceReleaseError("Docker Created 시각이 올바르지 않습니다")
+    match = re.fullmatch(
+        r"([0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2})"
+        r"(\.[0-9]+)?([Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])",
+        value,
+    )
+    if match is None:
+        raise ServiceReleaseError("Docker Created 시각이 올바르지 않습니다")
+    seconds, fraction, zone = match.groups()
+    # datetime은 마이크로초까지만 보존하므로 소수부는 파싱하지 않는다.
+    try:
+        instant = datetime.fromisoformat(seconds + zone.upper())
+        if zone in {"Z", "+00:00", "-00:00"}:
+            return value
+        utc = instant.astimezone(UTC).replace(tzinfo=None)
+    except (ValueError, OverflowError) as exc:
+        raise ServiceReleaseError("Docker Created 시각이 올바르지 않습니다") from exc
+    return utc.isoformat() + (fraction or "") + "Z"
+
+
 def _metadata(client: Any, image_id: str) -> dict[str, Any]:
     image = client.images.get(image_id)
     attrs = image.attrs
@@ -250,9 +275,7 @@ def _metadata(client: Any, image_id: str) -> dict[str, Any]:
     revision = (attrs.get("Config") or {}).get("Labels") or {}
     revision = revision.get("org.opencontainers.image.revision")
     revision = revision if isinstance(revision, str) and _SHA.fullmatch(revision) else None
-    created = attrs.get("Created")
-    if created is not None:
-        _timestamp(created)
+    created = _docker_created(attrs.get("Created"))
     return {"id": image_id, "source_sha": revision, "image_created_at": created}
 
 
