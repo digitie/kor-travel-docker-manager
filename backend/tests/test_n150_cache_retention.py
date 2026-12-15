@@ -39,7 +39,7 @@ def docker(monkeypatch):
 
 
 def build(**changes):
-    row = dict(ID=KEY, Type="regular", Reclaimable=True, Shared=False, Mutable=False)
+    row = dict(ID=KEY, Parents=[], Type="regular", Reclaimable=True, Shared=False, Mutable=False)
     return json.dumps(row | changes)
 
 
@@ -399,3 +399,9 @@ def test_revalidate_twin_after_hash(local_volumes, docker, monkeypatch, mutation
         (retained / "pkg/cli.js").write_text("other")
     monkeypatch.setattr(cache, "digest", concurrent)
     assert cache.candidate(MODULES, time.time()) is (mutation == "earlier-mismatch")
+
+
+def test_defer_parent_layers_even_if_buildx_reports_them_as_reclaimable(docker):
+    child = "b" * 25
+    docker.side_effect = ["\n".join([build(Parents=None), build(ID=child, Parents=[KEY])])]
+    assert cache.build_ids() == [child]

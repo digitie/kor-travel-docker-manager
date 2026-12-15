@@ -70,8 +70,10 @@ def ready() -> bool:
 def build_ids(*filters: str) -> list[str]:
     rows = docker("buildx", "du", *FILTERS, *filters, "--format", "{{json .}}")
     ids = []
+    parents = set()
     for line in rows.splitlines():
         record = json.loads(line)
+        parents.update(record["Parents"] or [])
         if (
             record["Type"] == "regular"
             and record["Reclaimable"] is True
@@ -80,7 +82,8 @@ def build_ids(*filters: str) -> list[str]:
             and re.fullmatch("[a-z0-9]{25}", record["ID"])
         ):
             ids.append(record["ID"])
-    return ids
+    # 다른 레이어가 참조하는 부모는 다음 회차에 다시 평가한다.
+    return [key for key in ids if key not in parents]
 
 
 def referenced(path: Path) -> bool:
