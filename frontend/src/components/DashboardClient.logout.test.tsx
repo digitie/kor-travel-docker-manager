@@ -2,11 +2,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
+import { AdminLogoutButton } from '@kor-travel/ui/admin-shell';
 
 vi.mock('next/dynamic', () => ({ default: () => () => null }));
 vi.mock('./layout/AppShell', () => ({
-  default: ({ children, onLogout, isLoggingOut }: { children: ReactNode; onLogout: () => void; isLoggingOut: boolean }) =>
-    <div><button disabled={isLoggingOut} onClick={onLogout}>로그아웃</button>{children}</div>,
+  default: ({ children, onLogout, isLoggingOut }: { children: ReactNode; onLogout: () => Promise<void>; isLoggingOut: boolean }) =>
+    <div><AdminLogoutButton pending={isLoggingOut} onLogout={onLogout} />{children}</div>,
 }));
 
 import DashboardClient from './DashboardClient';
@@ -123,13 +124,28 @@ it('로그아웃 실패 뒤 실제 세션이 살아 있으면 읽기·WS와 재�
   fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
   await waitFor(() => expect(steps).toContain('logout_post'));
   await act(async () => { logout.resolve(json({ detail: '합성 실패' }, 503)); });
+  const message = '로그아웃하지 못했습니다. 다시 시도해 주세요.';
+  const alert = (await screen.findByText(message)).closest('[role="alert"]');
+  expect(alert).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '로그아웃' })).toHaveAccessibleDescription(message);
+  expect(document.body).not.toHaveTextContent('합성 실패');
   await waitFor(() => expect(Socket.instances).toHaveLength(2));
-  expect(screen.getByRole('button', { name: '로그아웃' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '로그아웃' })).toHaveAttribute('aria-disabled', 'false');
   const recovered = containerCalls();
   await act(async () => { await client.invalidateQueries({ queryKey: ['containers'] }); });
   expect(containerCalls()).toBeGreaterThan(recovered);
   await act(async () => { Socket.instances[1].open(); });
   expect(calls.filter(path => path === '/api/v1/auth/logout')).toHaveLength(1);
+
+  const retry = deferred<Response>();
+  logoutQueue = [retry];
+  authenticated = false;
+  fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
+  await waitFor(() => expect(steps).toEqual(['logout_post', 'logout_post']));
+  expect(alert).not.toBeInTheDocument();
+  await act(async () => { retry.resolve(json({ ok: true })); });
+  await screen.findByLabelText('비밀번호');
+  expect(Socket.instances).toHaveLength(2);
 });
 
 it('인증 재확인도 실패하면 이전 세션 캐시로 읽기를 재개하지 않고 로그아웃 재시도는 허용한다', async () => {
@@ -139,7 +155,7 @@ it('인증 재확인도 실패하면 이전 세션 캐시로 읽기를 재개하
   await waitFor(() => expect(steps).toContain('logout_post'));
   await act(async () => { logout.resolve(json({ ok: true })); });
   await act(async () => { authNext!.resolve(json({ detail: '합성 재확인 실패' }, 503)); });
-  await waitFor(() => expect(screen.getByRole('button', { name: '로그아웃' })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole('button', { name: '로그아웃' })).toHaveAttribute('aria-disabled', 'false'));
   const before = containerCalls();
   await act(async () => { await client.invalidateQueries({ queryKey: ['containers'] }); });
   expect(containerCalls()).toBe(before);
@@ -180,7 +196,7 @@ it('로그아웃 재확인 장애 뒤 로그인 화면으로 전환됐다가 새
   await waitFor(() => expect(containerCalls()).toBeGreaterThan(before));
 });
 
-it.each([503, 200])('새 로그인 뒤 인증 재확인이 %s이면 읽기 차단을 성공으로 해제하지 않는다', async (status) => {
+it.each([503, 401, 200])('새 로그인 뒤 인증 재확인이 %s이면 읽기 차단을 성공으로 해제하지 않는다', async (status) => {
   await mount();
   authNext = deferred<Response>();
   fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
@@ -193,6 +209,8 @@ it.each([503, 200])('새 로그인 뒤 인증 재확인이 %s이면 읽기 차�
   await act(async () => { await client.invalidateQueries({ queryKey: ['auth-me'] }); });
   await screen.findByLabelText('비밀번호');
   const before = containerCalls();
+  const invalidate = vi.spyOn(client, 'invalidateQueries');
+  const loginStart = calls.length;
   authNext = deferred<Response>();
   fireEvent.change(screen.getByLabelText('아이디'), { target: { value: 'test-user' } });
   fireEvent.change(screen.getByLabelText('비밀번호'), { target: { value: 'fixture-only' } });
@@ -200,6 +218,10 @@ it.each([503, 200])('새 로그인 뒤 인증 재확인이 %s이면 읽기 차�
   await waitFor(() => expect(calls.filter(path => path === '/api/v1/auth/me')).toHaveLength(4));
   await act(async () => { authNext!.resolve(json({ authenticated: false, detail: '합성 미확인' }, status)); });
   await waitFor(() => expect(screen.getByRole('button', { name: '로그인' })).toBeEnabled());
+  expect(screen.getByRole('alert')).toHaveTextContent('로그인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+  expect(calls.slice(loginStart)).toEqual(['/api/v1/auth/login', '/api/v1/auth/me']);
+  expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ['containers'] });
+  invalidate.mockRestore();
   // 이후 별도 인증 캐시 갱신이 오더라도 실패한 onLogin이 latch를 미리 풀면 안 된다.
   authNext = null;
   await act(async () => { await client.invalidateQueries({ queryKey: ['auth-me'] }); });
@@ -233,7 +255,7 @@ it('버튼 뒤 빠른 명령 재진입을 막고 인증 재확인이 끝난 뒤 
   expect(containerCalls()).toBe(before);
   expect(Socket.instances).toHaveLength(1);
   await act(async () => { authNext!.resolve(json({ authenticated: true, username: 'test-user', expires_at: '2099-01-01T00:00:00Z' })); });
-  await waitFor(() => expect(screen.getByRole('button', { name: '로그아웃' })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole('button', { name: '로그아웃' })).toHaveAttribute('aria-disabled', 'false'));
   await waitFor(() => expect(Socket.instances).toHaveLength(2));
   authNext = deferred<Response>();
   fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
@@ -245,6 +267,17 @@ it('버튼 뒤 빠른 명령 재진입을 막고 인증 재확인이 끝난 뒤 
   expect(Socket.instances).toHaveLength(2);
   await act(async () => { authNext!.resolve(json({ detail: '미인증' }, 401)); });
   await screen.findByLabelText('비밀번호');
+});
+
+it('빠른 명령에서도 로그아웃 거절을 처리하고 서버 원문을 노출하지 않는다', async () => {
+  await mount();
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+  fireEvent.click(within(await screen.findByRole('dialog', { name: '빠른 명령' })).getByText('로그아웃'));
+  await waitFor(() => expect(steps).toEqual(['logout_post']));
+  await act(async () => { logout.resolve(json({ detail: '합성 명령 실패' }, 503)); });
+  await screen.findByText('로그아웃하지 못했습니다.');
+  expect(document.body).not.toHaveTextContent('합성 명령 실패');
+  await waitFor(() => expect(Socket.instances).toHaveLength(2));
 });
 
 it('같은 렌더 프레임에서 빠른 명령을 두 번 실행해도 로그아웃은 한 번만 보낸다', async () => {
