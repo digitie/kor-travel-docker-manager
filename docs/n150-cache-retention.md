@@ -21,7 +21,7 @@ for dir in /etc/kor-travel-docker-manager /usr/local/libexec
 do
   if [ ! -d "$dir" ]; then sudo install -d -m 0755 "$dir"; fi
 done
-sudo install -m 0600 /etc/machine-id /etc/kor-travel-docker-manager/n150-cache-host
+sudo install -m 0600 /etc/machine-id /etc/kor-travel-docker-manager/cache-retention.machine-id
 sudo install -m 0644 scripts/n150_cache_retention.py /usr/local/libexec/ktdm-n150-cache-retention.py
 sudo install -m 0644 deploy/systemd/ktdm-n150-cache-retention.{service,timer} /etc/systemd/system/
 sudo systemd-analyze verify /etc/systemd/system/ktdm-n150-cache-retention.{service,timer}

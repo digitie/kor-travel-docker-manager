@@ -17,7 +17,7 @@ from kor_travel_docker_manager.services.c6c_deployment import (
     manager_mutation_lock,
 )
 
-HOST = Path("/etc/kor-travel-docker-manager/n150-cache-host")
+HOST = Path("/etc/kor-travel-docker-manager/cache-retention.machine-id")
 VOLUMES = Path("/var/lib/docker/volumes")
 RUNNER = re.compile(r"pinvi-pw-[a-z0-9][a-z0-9-]{0,39}-(npm-cache|node-modules)")
 EXPORTER = "prom/node-exporter:v1.9.1@sha256:d00a542e409ee618a4edc67da14dd48c5da66726bbd5537ab2af9c1dfc442c8a"

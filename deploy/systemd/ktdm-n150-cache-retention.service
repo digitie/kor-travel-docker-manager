@@ -1,7 +1,7 @@
 [Unit]
 Description=Kor Travel N150 cache retention
 After=docker.service
-ConditionPathExists=/etc/kor-travel-docker-manager/n150-cache-host
+ConditionPathExists=/etc/kor-travel-docker-manager/cache-retention.machine-id
 
 [Service]
 Type=oneshot
