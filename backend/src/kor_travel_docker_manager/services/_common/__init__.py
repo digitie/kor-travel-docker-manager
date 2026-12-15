@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 """독립 실행용 Common 사본. 두 파일의 원본과 내용은 test_deploy_runs_copy로 검증한다.
 
-원본은 kor-travel-common@74d99ae02e747bb467ba22c1ec65b1b7b1bb017e의
+원본은 kor-travel-common@52fab28e32f3caa629ef3532165cb8e02c93fe7b의
 packages/py/kor-travel-common/src/kortravelcommon/ 아래 같은 이름의 파일이다.
 갱신할 때는 해당 커밋의 git show 결과를 그대로 쓰고 원본의 SHA-256을 대조한다.
 """
