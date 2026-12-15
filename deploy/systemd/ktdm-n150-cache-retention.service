@@ -1,0 +1,13 @@
+[Unit]
+Description=Kor Travel N150 cache retention
+After=docker.service
+ConditionPathExists=/etc/kor-travel-docker-manager/cache-retention.machine-id
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/kor-travel-docker-manager/backend/.venv/bin/python -IB /usr/local/libexec/ktdm-n150-cache-retention.py --apply
+TimeoutStartSec=10min
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
