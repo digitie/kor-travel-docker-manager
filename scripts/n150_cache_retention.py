@@ -1,6 +1,7 @@
 """N150 전용. 기본은 조회, 운영 변경은 Manager 잠금 안에서만 수행한다."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -19,6 +20,7 @@ from kor_travel_docker_manager.services.c6c_deployment import (
 HOST = Path("/etc/kor-travel-docker-manager/n150-cache-host")
 VOLUMES = Path("/var/lib/docker/volumes")
 RUNNER = re.compile(r"pinvi-pw-[a-z0-9][a-z0-9-]{0,39}-(npm-cache|node-modules)")
+EXPORTER = "prom/node-exporter:v1.9.1@sha256:d00a542e409ee618a4edc67da14dd48c5da66726bbd5537ab2af9c1dfc442c8a"
 FILTERS = ("--builder", "default", "--filter", "type=regular", "--filter", "until=240h")
 
 
@@ -85,15 +87,23 @@ def referenced(path: Path) -> bool:
     ids = docker("ps", "-aq", "--no-trunc").split()
     if not ids:
         return True
-    mounts = docker("container", "inspect", "--format", "{{json .Mounts}}", *ids)
+    mounts = docker(
+        "container", "inspect", "--format", "{{json .Config.Image}} {{json .Mounts}}", *ids
+    )
     if len(mounts.splitlines()) != len(ids):
         return True
     for line in mounts.splitlines():
-        for mount in json.loads(line):
+        image, entries = line.split(" ", 1)
+        for mount in json.loads(entries):
             if not mount.get("Source"):
                 continue
             src = Path(mount["Source"]).resolve()
-            if src == Path("/") and not mount["RW"] and mount["Destination"] == "/host":
+            if (
+                json.loads(image) == EXPORTER
+                and src == Path("/")
+                and not mount["RW"]
+                and mount["Destination"] == "/host"
+            ):
                 continue  # node-exporter의 호스트 읽기 전용 관측
             if src.is_relative_to(path) or path.is_relative_to(src):
                 return True
@@ -110,49 +120,110 @@ def referenced(path: Path) -> bool:
     return False
 
 
-def cold_tree(path: Path, cutoff: float, npm: bool) -> bool:
-    def fail(exc: OSError):
-        raise exc
+NPM_DIR = re.compile(
+    r"_logs|_pinvi-node|_cacache(?:/tmp|/(?:content-v2(?:/sha512)?|index-v5)(?:/[0-9a-f]{2}){0,2})?"
+)
+NPM_FILE = re.compile(
+    r"_cacache/(?:CACHEDIR\.TAG|content-v2/sha512/[a-f0-9]{2}/[a-f0-9]{2}/[a-f0-9]{124}"
+    r"|index-v5/[a-f0-9]{2}/[a-f0-9]{2}/[a-f0-9]{60})|_pinvi-node/node-v[0-9.]+-linux-x64\.tar\.gz"
+    r"|_logs/[0-9TZ_.-]+-debug-[0-9]+\.log|_update-notifier-last-checked|\.pinvi-runner\.lock"
+)
 
+
+def fail(exc: OSError):
+    raise exc
+
+
+def cold_tree(path: Path, cutoff: float, npm: bool) -> bool:
     def old(st: os.stat_result) -> bool:
         return st.st_dev == dev and max(st.st_ctime, st.st_mtime) < cutoff
 
     dev = Path("/").stat().st_dev
-    if not old(path.stat()) or path.stat().st_uid != 0:
+    if not old(path.lstat()) or path.lstat().st_uid != 0:
         return False
-    if npm:
-        allowed = {"_cacache", "_logs", "_pinvi-node", "_update-notifier-last-checked"}
-        if any(p.name not in allowed for p in path.iterdir()):
-            return False
-        if not (path / "_cacache/CACHEDIR.TAG").is_file():
-            return False
-    else:
-        stamp = path / ".pinvi-install-key"
-        if not (path / ".package-lock.json").is_file() or not (path / ".bin").is_dir():
-            return False
-        if not stat.S_ISREG(stamp.lstat().st_mode) or stamp.stat().st_size != 64:
-            return False
-        if not re.fullmatch(b"[0-9a-f]{64}", stamp.read_bytes()):
-            return False
-    for _, dirs, files, fd in os.fwalk(path, onerror=fail, follow_symlinks=False):
+    marker = "_cacache/CACHEDIR.TAG" if npm else ".pinvi-install-key"
+    found = False
+    for root, dirs, files, fd in os.fwalk(path, onerror=fail, follow_symlinks=False):
         for name in dirs + files:
             item = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if not old(item):
                 return False
-            if stat.S_ISDIR(item.st_mode):
-                continue
-            if not npm and stat.S_ISLNK(item.st_mode):
+            rel = os.path.relpath(os.path.join(root, name), path)
+            folder = stat.S_ISDIR(item.st_mode)
+            if npm:
+                if not (NPM_DIR if folder else NPM_FILE).fullmatch(rel):
+                    return False
+                if rel == ".pinvi-runner.lock" and item.st_size:
+                    return False
+            elif root == str(path):
+                if name in {".package-lock.json", marker}:
+                    if not stat.S_ISREG(item.st_mode):
+                        return False
+                elif name == ".bin":
+                    if not folder:
+                        return False
+                elif name.startswith(".") or not (folder or stat.S_ISLNK(item.st_mode)):
+                    return False
+            if folder or (not npm and stat.S_ISLNK(item.st_mode)):
                 continue
             if not stat.S_ISREG(item.st_mode) or item.st_nlink != 1:
                 return False
-    return True
+            if rel == marker:
+                with os.fdopen(
+                    os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb"
+                ) as f:
+                    data = f.read(256)
+                found = (
+                    data.startswith(b"Signature: 8a477f597d28d172789f06886806bc55")
+                    if npm
+                    else bool(re.fullmatch(b"[a-f0-9]{64}\n", data))
+                )
+    return found and (npm or ((path / ".package-lock.json").is_file() and (path / ".bin").is_dir()))
 
 
-def candidate(name: str, cutoff: float) -> bool:
-    match = RUNNER.fullmatch(name)
-    if not match:
-        return False
-    path = VOLUMES / name / "_data"
+def digest(path: Path) -> bytes:
+    result = hashlib.sha256()
+    for root, dirs, files, fd in os.fwalk(path, onerror=fail, follow_symlinks=False):
+        dirs.sort()
+        for name in sorted(dirs + files):
+            st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            value = None
+            if stat.S_ISLNK(st.st_mode):
+                value = os.readlink(name, dir_fd=fd)
+            elif stat.S_ISREG(st.st_mode):
+                with os.fdopen(
+                    os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb"
+                ) as stream:
+                    value = hashlib.file_digest(stream, "sha256").hexdigest()
+            elif not stat.S_ISDIR(st.st_mode):
+                raise ValueError("unexpected file type")
+            result.update(
+                json.dumps(
+                    [os.path.relpath(root, path), name, st.st_mode, st.st_uid, st.st_gid, value]
+                ).encode()
+                + b"\n"
+            )
+    return result.digest()
+
+
+def duplicate(path: Path, cutoff: float) -> bool:
+    # 사전순으로 앞선 보존본만 비교한다. 같은 회차에 두 복사본 모두 지울 수 없다.
+    name = path.parent.name
+    others = sorted(
+        n
+        for n in docker("volume", "ls", "-qf", "dangling=true").splitlines()
+        if n < name and RUNNER.fullmatch(n) and n.endswith("-node-modules")
+    )
+    for other in others:
+        twin = VOLUMES / other / "_data"
+        if not local_volume(other, twin, cutoff) or not cold_tree(twin, cutoff, False):
+            continue
+        if (path / ".pinvi-install-key").read_bytes() == (twin / ".pinvi-install-key").read_bytes():
+            return not referenced(twin) and digest(path) == digest(twin)
+    return False
+
+
+def local_volume(name: str, path: Path, cutoff: float) -> bool:
     (info,) = json.loads(docker("volume", "inspect", name))
     if (
         info["Name"] != name
@@ -165,8 +236,22 @@ def candidate(name: str, cutoff: float) -> bool:
         or path.resolve(strict=True) != path
     ):
         return False
+    return True
+
+
+def candidate(name: str, cutoff: float) -> bool:
+    match = RUNNER.fullmatch(name)
+    if not match:
+        return False
+    path = VOLUMES / name / "_data"
+    npm = match[1] == "npm-cache"
     try:
-        return cold_tree(path, cutoff, match[1] == "npm-cache") and not referenced(path)
+        return (
+            local_volume(name, path, cutoff)
+            and cold_tree(path, cutoff, npm)
+            and (npm or duplicate(path, cutoff))
+            and not referenced(path)
+        )
     except FileNotFoundError:
         return False
 
@@ -201,12 +286,10 @@ def clean(apply: bool) -> None:
     for name in volumes:
         if not ready():
             break
-        if candidate(name, cutoff):
+        if candidate(name, cutoff) and ready():
             docker("volume", "rm", name)
             removed += 1
-    print(
-        f"build_requests={builds} runner_removed={removed} available_delta={available()-before}"
-    )
+    print(f"build_requests={builds} runner_removed={removed} available_delta={available()-before}")
 
 
 def main() -> None:
@@ -225,9 +308,7 @@ def main() -> None:
     ):
         raise SystemExit("N150 host check failed")
     if (
-        docker(
-            "context", "inspect", "default", "--format", "{{.Endpoints.docker.Host}}"
-        )
+        docker("context", "inspect", "default", "--format", "{{.Endpoints.docker.Host}}")
         != "unix:///var/run/docker.sock"
     ):
         raise SystemExit("local Docker required")
