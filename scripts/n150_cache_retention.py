@@ -181,12 +181,20 @@ def cold_tree(path: Path, cutoff: float, npm: bool) -> bool:
     return found and (npm or ((path / ".package-lock.json").is_file() and (path / ".bin").is_dir()))
 
 
-def digest(path: Path) -> bytes:
+def digest(path: Path, *, metadata_only: bool = False) -> tuple[bytes, bytes]:
     result = hashlib.sha256()
+    metadata = hashlib.sha256()
     for root, dirs, files, fd in os.fwalk(path, onerror=fail, follow_symlinks=False):
+        directory = os.fstat(fd)
+        metadata.update(f"{directory.st_ino}:{directory.st_ctime_ns}\n".encode())
         dirs.sort()
         for name in sorted(dirs + files):
             st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            metadata.update(
+                json.dumps([name, st.st_ino, st.st_ctime_ns, st.st_size]).encode() + b"\n"
+            )
+            if metadata_only:
+                continue
             value = None
             if stat.S_ISLNK(st.st_mode):
                 value = os.readlink(name, dir_fd=fd)
@@ -203,7 +211,7 @@ def digest(path: Path) -> bytes:
                 ).encode()
                 + b"\n"
             )
-    return result.digest()
+    return result.digest(), metadata.digest()
 
 
 def duplicate(path: Path, cutoff: float) -> bool:
@@ -218,25 +226,32 @@ def duplicate(path: Path, cutoff: float) -> bool:
         twin = VOLUMES / other / "_data"
         if not local_volume(other, twin, cutoff) or not cold_tree(twin, cutoff, False):
             continue
-        if (path / ".pinvi-install-key").read_bytes() == (twin / ".pinvi-install-key").read_bytes():
-            return not referenced(twin) and digest(path) == digest(twin)
+        if referenced(twin):
+            continue
+        content, identity = digest(path)
+        retained, reference = digest(twin)
+        if content != retained:
+            continue
+        return (
+            not referenced(twin)
+            and identity == digest(path, metadata_only=True)[1]
+            and reference == digest(twin, metadata_only=True)[1]
+        )
     return False
 
 
 def local_volume(name: str, path: Path, cutoff: float) -> bool:
     (info,) = json.loads(docker("volume", "inspect", name))
-    if (
-        info["Name"] != name
-        or info["Scope"] != "local"
-        or info["Driver"] != "local"
-        or info["Options"]
-        or info["Labels"]
-        or info["Mountpoint"] != str(path)
-        or datetime.fromisoformat(info["CreatedAt"]).timestamp() >= cutoff
-        or path.resolve(strict=True) != path
-    ):
-        return False
-    return True
+    return (
+        info["Name"] == name
+        and info["Scope"] == "local"
+        and info["Driver"] == "local"
+        and not info["Options"]
+        and not info["Labels"]
+        and info["Mountpoint"] == str(path)
+        and datetime.fromisoformat(info["CreatedAt"]).timestamp() < cutoff
+        and path.resolve(strict=True) == path
+    )
 
 
 def candidate(name: str, cutoff: float) -> bool:
@@ -289,11 +304,13 @@ def clean(apply: bool) -> None:
         if candidate(name, cutoff) and ready():
             docker("volume", "rm", name)
             removed += 1
-    print(f"build_requests={builds} runner_removed={removed} available_delta={available()-before}")
+    print(
+        f"build_requests={builds} runner_removed={removed} available_delta={available() - before}"
+    )
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
     st = HOST.lstat()
