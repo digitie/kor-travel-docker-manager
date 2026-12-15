@@ -1,0 +1,11 @@
+[Unit]
+Description=Twice-daily Kor Travel N150 cache retention
+
+[Timer]
+OnCalendar=*-*-* 04:32:00 Asia/Seoul
+OnCalendar=*-*-* 16:32:00 Asia/Seoul
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
