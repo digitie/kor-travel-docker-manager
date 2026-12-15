@@ -1,15 +1,15 @@
 {
-  "common": "786849af9df78b69ff38a9521f3c4a03e09f177d",
-  "product": "786849af9df78b69ff38a9521f3c4a03e09f177d",
+  "common": "51691c4120f47f480f2f84f287ae6ef9236711a6",
+  "product": "51691c4120f47f480f2f84f287ae6ef9236711a6",
   "release": "candidate-1.2.0",
   "package_tree": "827889dfed7d19de6d2e53e9cdac8b772593bae7",
-  "dagster_ops_product": "786849af9df78b69ff38a9521f3c4a03e09f177d",
+  "dagster_ops_product": "51691c4120f47f480f2f84f287ae6ef9236711a6",
   "pool_wait_outside_lock_product": "f1faf56365854cefcc9e1f02f51c5b9c7e6a13ae",
   "daemon_pool_product": "92d5cf16ad85c2b6cdd0140226066374ae345917",
   "native_submit_product": "89291f36d731ab906161b96757522e1cd833b4ef",
-  "wheel_sha256": "475430fef3f45c47b341be7723f94fc6f74b6fcfc5eb35ebe9b9926f8e0fc0b9",
+  "wheel_sha256": "7afb1140ac49937683331f0bad698257c2afbd6e58f2c3238480ba2b5a64e48e",
   "wheel_bytes": 299689,
-  "sdist_sha256": "b914dc3e45f847809d23e04e0faa051bf4d4d7dc0b0215493f8a82523f970e0d",
+  "sdist_sha256": "f4495b6842548b36e53bff24d128b5a95c29681a5868a15d2d6083e56fd678ac",
   "package_files": {
     "kortravelcommon/__init__.py": "5f044636451a4cad9874bc2563c0fc86d7509ef863adf2e41833ee6b8b134476",
     "kortravelcommon/_daemon_pool_plugin.py": "9db612e4dbc24c7bbf1cc91f7a5bb45299135391f41a06374f310fdcf826fba0",
@@ -94,7 +94,7 @@
     "kortravelcommon/validation.py": "bbba481c4c43de85189deaa0c3f19ba64389fb8dc90713f16040212e88f73cc3"
   },
   "record_rows_checked": 87,
-  "reproduction": "재빌드 미실행. 제공된 두 배포본의 SHA-256과 Git 소스, wheel RECORD를 대조했다.",
+  "reproduction": "독립 제작본 두 쌍과 공식 묶음의 바이트, Git 트리 및 wheel RECORD 대조.",
   "workspace_refresh_product": "29d6e7dacc49b9578822fe88d18205bafa238867",
   "heartbeat_product": "088fa9450471b5317580f0c23139633115a1728e"
 }

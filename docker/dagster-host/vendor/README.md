@@ -1,3 +1,12 @@
+# Common Python 1.2.0 후보 갱신
+
+- 제작 커밋 51691c4120f47f480f2f84f287ae6ef9236711a6, 트리 827889dfed7d19de6d2e53e9cdac8b772593bae7
+- wheel SHA-256 7afb1140ac49937683331f0bad698257c2afbd6e58f2c3238480ba2b5a64e48e, sdist SHA-256 f4495b6842548b36e53bff24d128b5a95c29681a5868a15d2d6083e56fd678ac
+- Git 패키지 파일 81개, RECORD 해시 87개 대조. 호스트 입력 태그 ef45c57a8c7ab2a1.
+- 미발행 #203 제작본을 교체했다. 이미지 제작·배포는 제외한다.
+
+## 이전 기록
+
 # Common Python 1.2.0 후보
 
 - 제작 커밋 786849af9df78b69ff38a9521f3c4a03e09f177d, 트리 827889dfed7d19de6d2e53e9cdac8b772593bae7
