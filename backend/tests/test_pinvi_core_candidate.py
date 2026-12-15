@@ -298,17 +298,20 @@ def test_g_busy_retains_typed_code_before_client(pinvi_case, monkeypatch):
     assert not s.steps and not s.mutations
 
 
-@pytest.mark.parametrize("kind", ["active", "running_instigator", "ambiguous", "worker"])
+@pytest.mark.parametrize("kind", ["active", "running_instigator", "ambiguous", "duplicate-run", "worker"])
 def test_pinvi_not_quiet_cannot_select_images_or_mutate(pinvi_case, monkeypatch, kind):
     s = pinvi_case
     if kind == "active":
-        s.runs = [{"repositoryOrigin": {"repositoryLocationName": pinvi.LOCATION}, "tags": []}]
+        s.runs = [{"runId": "active", "repositoryOrigin": {"repositoryLocationName": pinvi.LOCATION}, "tags": []}]
     elif kind == "running_instigator":
         s.live_instigators[0]["status"] = "RUNNING"
+    elif kind == "duplicate-run":
+        s.runs = [{"runId": "duplicate", "repositoryOrigin": None,
+                   "tags": [{"key": "dagster/code_location", "value": "other"}] * 2}]
     elif kind == "worker":
         s.workers = [123]
     else:
-        s.runs = [{"repositoryOrigin": None, "tags": []}]
+        s.runs = [{"runId": "active", "repositoryOrigin": None, "tags": []}]
     def forbidden(*a, **k): raise AssertionError("selection before quiet")
     monkeypatch.setattr(pinvi, "_images", forbidden)
     with pytest.raises(ServiceReleaseError):
@@ -345,7 +348,7 @@ def test_pinvi_live_schema_mismatch_refuses_mutation(pinvi_case):
 def test_late_pinvi_run_never_recreates_unchanged_cs_during_api_rollback(pinvi_case):
     s = pinvi_case
     def started():
-        s.runs = [{"repositoryOrigin": {"repositoryLocationName": pinvi.LOCATION}, "tags": []}]
+        s.runs = [{"runId": "active", "repositoryOrigin": {"repositoryLocationName": pinvi.LOCATION}, "tags": []}]
     s.hooks["after_mutation"] = started
     result = apply_pinvi(s, execute=True)
     assert not result["success"] and result["rollbackImagesRestored"]
@@ -407,7 +410,7 @@ def test_new_cs_worker_defers_cs_rollback_without_termination(pinvi_case):
     s = pinvi_case
     def started():
         if len(s.mutations) == 2:
-            s.runs = [{"repositoryOrigin": {"repositoryLocationName": pinvi.LOCATION}, "tags": []}]
+            s.runs = [{"runId": "active", "repositoryOrigin": {"repositoryLocationName": pinvi.LOCATION}, "tags": []}]
     s.hooks["after_mutation"] = started
     result = apply_pinvi(s, execute=True)
     assert not result["success"] and not result["rollbackImagesRestored"]

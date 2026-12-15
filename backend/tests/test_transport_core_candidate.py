@@ -835,9 +835,9 @@ def test_live_admission_refuses_without_snapshot_or_mutation(core_case, change):
     elif change == "live_schema":
         s.schema = ["0036"]
     elif change == "active_run":
-        s.runs = [{"repositoryOrigin": {"repositoryLocationName": core.LOCATION}, "tags": []}]
+        s.runs = [{"runId": "active", "repositoryOrigin": {"repositoryLocationName": core.LOCATION}, "tags": []}]
     elif change == "unknown_run":
-        s.runs = [{"tags": []}]
+        s.runs = [{"runId": "unknown", "tags": []}]
     elif change == "worker":
         s.workers = [1]
     elif change == "schedule":
@@ -1175,4 +1175,113 @@ def test_core_h1_capability_gap_refused_at_admission_before_snapshot(core_case, 
         apply_core(s, execute=execute)
     assert seen and seen[0] == sorted(core.RUNTIME)
     assert not s.calls and "snapshot" not in s.steps
+    assert release.read_current_release("transport", root=s.root) == s.current
+
+
+def test_deploy_runs_copy(tmp_path):
+    import sys
+
+    # 별도 Python에서도 패키지 상대 경로의 고정 사본만 허용한다.
+    source = Path(core.__file__).parent / "_common"
+    package = tmp_path / "_common"
+    package.mkdir()
+    for name in ("__init__.py", "dagster_deploy_runs.py"):
+        shutil.copyfile(source / name, package / name)
+    module = package / "dagster_deploy_runs.py"
+
+    def load():
+        return subprocess.run(
+            [sys.executable, "-IB", "-c",
+             "import sys; sys.path.insert(0, sys.argv[1]); from _common.dagster_deploy_runs import assess_active_runs",
+             str(tmp_path)], capture_output=True,
+        )
+
+    assert load().returncode == 0
+    module.write_bytes(module.read_bytes() + b"\n")
+    assert load().returncode != 0
+    module.unlink()
+    assert load().returncode != 0
+    module.symlink_to(source / module.name)
+    assert load().returncode != 0
+
+
+@pytest.mark.parametrize("kind", [
+    "empty", "other", "target", "tag", "conflict", "reverse", "duplicate", "unknown",
+    "missing", "invalid", "truncated", "worker", "lease",
+])
+def test_deploy_runs_gate(monkeypatch, kind):
+    location = "tenant"
+    row = {"runId": "r", "repositoryOrigin": {"repositoryLocationName": "other"}, "tags": []}
+    rows = [row]
+    if kind == "empty":
+        rows = []
+    elif kind in {"target", "conflict"}:
+        row["repositoryOrigin"]["repositoryLocationName"] = location
+    elif kind in {"unknown", "tag"}:
+        row["repositoryOrigin"] = None
+    elif kind == "invalid":
+        del row["runId"]
+    elif kind == "truncated":
+        rows = [dict(row, runId=str(i)) for i in range(1000)]
+    if kind in {"tag", "reverse", "conflict", "duplicate"}:
+        tag = location if kind in {"tag", "reverse"} else "other"
+        row["tags"] = [{"key": "dagster/code_location", "value": tag}] * (2 if kind == "duplicate" else 1)
+
+    def graphql(query, records, config):
+        if query.startswith("{repositoriesOrError"):
+            repo = {"name": "repo", "location": {"name": location}, "sensors": [],
+                    "schedules": [{"name": "s", "scheduleState": {"status": "STOPPED"}}]}
+            return {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [repo]}}
+        assert "statuses:[NOT_STARTED,QUEUED,STARTING,STARTED,CANCELING]},limit:1000" in query
+        assert "runId repositoryOrigin{repositoryLocationName} tags{key value}" in query
+        return {} if kind == "missing" else {"runsOrError": {"__typename": "Runs", "results": rows}}
+
+    probes = []
+
+    def probe(cid, script, fd, *, docker_host):
+        assert (cid, script, fd, docker_host) == ("cs", core._WORKER_PROBE, 42, "local")
+        probes.append(cid)
+        if kind == "lease":
+            raise ServiceReleaseError("lease")
+        return [123] if kind == "worker" else []
+
+    monkeypatch.setattr(core, "_graphql", graphql)
+    monkeypatch.setattr(core, "_probe", probe)
+    runtime = {"instigators": [{"location": location, "repository": "repo", "kind": "schedule",
+                                 "name": "s", "status": "RUNNING"}]}
+    if kind in {"empty", "other"}:
+        core._quiet(runtime, "cs", [], {}, 42, location=location, docker_host="local")
+    else:
+        with pytest.raises(ServiceReleaseError):
+            core._quiet(runtime, "cs", [], {}, 42, location=location, docker_host="local")
+    assert probes == (["cs"] if kind in {"empty", "other", "worker", "lease"} else [])
+
+
+def test_deploy_runs_partial_graphql_error(monkeypatch):
+    body = {"errors": [{"message": "error"}], "data": {"runsOrError": {"__typename": "Runs", "results": []}}}
+    monkeypatch.setattr(core.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(json.dumps(body).encode()))
+    monkeypatch.setattr(core, "listen_address", lambda _: ("127.0.0.1", 11002))
+    records = [{"Config": {"Labels": {"com.docker.compose.service": "web"}, "Cmd": []}}]
+    config = {"containers": {"web": {"role": "dagster-shared-webserver", "compose_service": "web"}}}
+    with pytest.raises(ServiceReleaseError, match="GraphQL"):
+        core._graphql("{runsOrError}", records, config)
+
+
+def test_last_admission_run_blocks_replacement_and_publication(core_case, monkeypatch):
+    s = core_case
+    original = core._graphql
+    reads = []
+
+    def graphql(query, records, config):
+        if query.startswith("{runsOrError"):
+            reads.append(query)
+            if len(reads) == 2:
+                s.runs = [{"runId": "late", "repositoryOrigin": None,
+                           "tags": [{"key": "dagster/code_location", "value": core.LOCATION}]}]
+        return original(query, records, config)
+
+    monkeypatch.setattr(core, "_graphql", graphql)
+    with pytest.raises(ServiceReleaseError, match="active run"):
+        apply_core(s)
+    assert len(reads) == 2 and "snapshot" not in s.steps and not s.calls
     assert release.read_current_release("transport", root=s.root) == s.current
