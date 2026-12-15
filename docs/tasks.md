@@ -1,3 +1,8 @@
+## 2026-12-16 — 공용 1.3.0 전환
+
+- [x] [공개 API 키 발급과 대화상자 초점 복귀](proposals/2026-12-16-common-shared-next.md)를 공용 모듈에 연결하고 격리 사본에서 회귀 시험을 마쳤다.
+- [ ] 정식 배포본을 고정하고 독립 실행용 파이썬 사본의 무결성과 UI 패키지를 통합 검증한다.
+
 ## 2026-12-12 — 앱 runtime DB 역할 분리(ADR-74)
 
 - [x] 저장소 구현: geo·concierge runtime LOGIN one-shot, registry `ops_console.runtime_roles` 둘째 항목, PG18 실컨테이너 시험
