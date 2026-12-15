@@ -1178,31 +1178,36 @@ def test_core_h1_capability_gap_refused_at_admission_before_snapshot(core_case, 
     assert release.read_current_release("transport", root=s.root) == s.current
 
 
-def test_deploy_runs_copy(tmp_path):
+@pytest.mark.parametrize("module_name", ["dagster_deploy_runs", "public_api_keys"])
+def test_deploy_runs_copy(tmp_path, module_name):
     import sys
 
-    # 별도 Python에서도 패키지 상대 경로의 고정 사본만 허용한다.
+    # 별도 Python에서도 모듈 실행 전에 패키지 상대 경로의 고정 사본만 허용한다.
     source = Path(core.__file__).parent / "_common"
     package = tmp_path / "_common"
-    package.mkdir()
-    for name in ("__init__.py", "dagster_deploy_runs.py"):
-        shutil.copyfile(source / name, package / name)
-    module = package / "dagster_deploy_runs.py"
+    shutil.copytree(source, package, ignore=shutil.ignore_patterns("__pycache__"))
+    module = package / f"{module_name}.py"
 
     def load():
         return subprocess.run(
             [sys.executable, "-IB", "-c",
-             "import sys; sys.path.insert(0, sys.argv[1]); from _common.dagster_deploy_runs import assess_active_runs",
-             str(tmp_path)], capture_output=True,
+             "import importlib, sys; sys.path.insert(0, sys.argv[1]); "
+             "importlib.import_module('_common.' + sys.argv[2])",
+             str(tmp_path), module_name], capture_output=True,
         )
+
+    def refused():
+        result = load()
+        assert result.returncode != 0
+        assert f"ImportError: Common 승인본과 다른 파일입니다: {module.name}".encode() in result.stderr
 
     assert load().returncode == 0
     module.write_bytes(module.read_bytes() + b"\n")
-    assert load().returncode != 0
+    refused()
     module.unlink()
-    assert load().returncode != 0
+    refused()
     module.symlink_to(source / module.name)
-    assert load().returncode != 0
+    refused()
 
 
 @pytest.mark.parametrize("kind", [

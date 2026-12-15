@@ -2,6 +2,7 @@
 
 import re
 from hashlib import sha256
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -11,6 +12,7 @@ from sqlalchemy.orm import sessionmaker
 from kor_travel_docker_manager import database
 from kor_travel_docker_manager.models import Base, PublicApiKey
 from kor_travel_docker_manager.services import public_api_key_service as keys
+from kor_travel_docker_manager.services._common import public_api_keys
 
 
 @pytest.fixture(autouse=True)
@@ -25,6 +27,14 @@ def isolated_keys(monkeypatch):
         yield
     finally:
         engine.dispose()
+
+
+def test_service_uses_the_bundled_common_module():
+    # 별도 설치한 Common이나 데몬 호스트의 휠로 대체되지 않아야 한다.
+    expected = Path(keys.__file__).parent / "_common" / "public_api_keys.py"
+    assert Path(public_api_keys.__file__) == expected
+    assert keys.generate_public_api_key is public_api_keys.generate_public_api_key
+    assert keys.hash_public_api_key is public_api_keys.hash_public_api_key
 
 
 def test_existing_fingerprint_is_accepted_until_revoked():
