@@ -1,3 +1,4 @@
+import { expectAdminShellNavigation } from '@kor-travel/ui/ops-browser-test';
 import { test, expect } from '@playwright/test';
 import { login, mockBackend, openMenu } from './mock-backend';
 
@@ -32,7 +33,7 @@ test('공통 로그인·표·확인·모달·설정 행과 로그아웃', async 
   await page.setViewportSize(originalViewport);
   if (testInfo.project.name === 'mobile') {
     // 좁은 폭에서는 rail 대신 한 줄 상단 바의 메뉴 버튼만 남는다.
-    await expect(page.locator('[data-slot="admin-shell-rail"]')).toBeHidden();
+    await expectAdminShellNavigation(page, 'mobile');
     const header = await page.locator('[data-slot="admin-shell-header"]').boundingBox();
     expect(header?.height).toBeLessThan(64);
   }

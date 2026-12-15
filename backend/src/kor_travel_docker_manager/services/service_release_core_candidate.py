@@ -427,8 +427,11 @@ def _graphql(query: str, records: list[dict], config: dict) -> dict:
         raw = response.read(4 * 1024 * 1024 + 1)
     if len(raw) > 4 * 1024 * 1024:
         raise ServiceReleaseError("공용 GraphQL 응답 상한을 넘었습니다")
-    payload = json.loads(raw)
-    if payload.get("errors") or not isinstance(payload.get("data"), dict):
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        raise ServiceReleaseError("공용 GraphQL 조회가 실패했습니다") from None
+    if not isinstance(payload, dict) or payload.get("errors") or not isinstance(payload.get("data"), dict):
         raise ServiceReleaseError("공용 GraphQL 조회가 실패했습니다")
     return payload["data"]
 
@@ -456,6 +459,11 @@ def _probe(
 
 def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd: int, *,
            location: str = LOCATION, docker_host: str | None = None) -> None:
+    try:
+        from ._common.dagster_deploy_runs import IncompleteActiveRuns, assess_active_runs
+    except (ImportError, OSError):
+        raise ServiceReleaseError("Common 활성 실행 판정 파일 검증이 실패했습니다") from None
+
     repos = _graphql(
         "{repositoriesOrError{__typename ... on RepositoryConnection{nodes{name location{name} schedules{name scheduleState{status}} sensors{name sensorState{status}}}}}}",
         records,
@@ -490,19 +498,13 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
         + "]},limit:1000){__typename ... on Runs{results{runId repositoryOrigin{repositoryLocationName} tags{key value}}}}}",
         records,
         config,
-    )["runsOrError"]
-    if runs["__typename"] != "Runs" or len(runs["results"]) >= 1000:
-        raise ServiceReleaseError("active run 관측이 불완전합니다")
-    for row in runs["results"]:
-        origin = (row.get("repositoryOrigin") or {}).get("repositoryLocationName")
-        tags = [t["value"] for t in row.get("tags", []) if t["key"] == "dagster/code_location"]
-        if (
-            len(tags) > 1
-            or not (origin or tags)
-            or (origin and tags and origin != tags[0])
-            or (origin or tags[0]) == location
-        ):
-            raise ServiceReleaseError("Transport active run 또는 불명확한 run이 있습니다")
+    ).get("runsOrError")
+    try:
+        verdicts = assess_active_runs(runs, location=location, limit=1000)
+    except IncompleteActiveRuns:
+        raise ServiceReleaseError("active run 관측이 불완전합니다") from None
+    if any(verdict != "other" for verdict in verdicts):
+        raise ServiceReleaseError("대상 위치의 active run 또는 불명확한 run이 있습니다")
     probe_options = {} if docker_host is None else {"docker_host": docker_host}
     if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
         raise ServiceReleaseError("Transport worker가 실행 중입니다")

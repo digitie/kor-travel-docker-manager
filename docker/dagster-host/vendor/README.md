@@ -1,3 +1,21 @@
+# Common Python 1.2.0 후보 갱신
+
+- 제작 커밋 51691c4120f47f480f2f84f287ae6ef9236711a6, 트리 827889dfed7d19de6d2e53e9cdac8b772593bae7
+- wheel SHA-256 7afb1140ac49937683331f0bad698257c2afbd6e58f2c3238480ba2b5a64e48e, sdist SHA-256 f4495b6842548b36e53bff24d128b5a95c29681a5868a15d2d6083e56fd678ac
+- Git 패키지 파일 81개, RECORD 해시 87개 대조. 호스트 입력 태그 ef45c57a8c7ab2a1.
+- 미발행 #203 제작본을 교체했다. 이미지 제작·배포는 제외한다.
+
+## 이전 기록
+
+# Common Python 1.2.0 후보
+
+- 제작 커밋 786849af9df78b69ff38a9521f3c4a03e09f177d, 트리 827889dfed7d19de6d2e53e9cdac8b772593bae7
+- wheel SHA-256 475430fef3f45c47b341be7723f94fc6f74b6fcfc5eb35ebe9b9926f8e0fc0b9, sdist SHA-256 b914dc3e45f847809d23e04e0faa051bf4d4d7dc0b0215493f8a82523f970e0d
+- Git 패키지 파일 81개, RECORD 해시 87개 대조. 호스트 입력 태그 f4dfb7de51e28017.
+- 배포본 재빌드·이미지 제작·배포는 이 기록의 범위에서 제외한다.
+
+## 이전 기록
+
 # Common Python 1.0.0 후보
 
 [제작 커밋 c0001652f24c51ab06c81183c116f28db0c7470e](https://github.com/digitie/kor-travel-common/tree/c0001652f24c51ab06c81183c116f28db0c7470e/packages/py/kor-travel-common)의 패키지 트리는 `83ea8d94de3bff80e6da7b059a90099f8adbec15`다. 커밋 시각으로 재빌드한 wheel은 제공본과 바이트가 일치한다.

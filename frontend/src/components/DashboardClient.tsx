@@ -883,11 +883,11 @@ function useDashboardModel(initialService?: string) {
     },
   });
 
-  const requestLogout = () => {
+  const requestLogout = async () => {
     // React 재렌더 전의 같은 tick와 빠른 명령 진입도 하나의 요청으로 묶는다.
     if (logoutInFlight.current) return;
     logoutInFlight.current = true;
-    logoutMutation.mutate();
+    await logoutMutation.mutateAsync();
   };
 
   const commandItems = [
@@ -925,7 +925,12 @@ function useDashboardModel(initialService?: string) {
       id: 'logout',
       label: '로그아웃',
       hint: '세션',
-      run: requestLogout,
+      run: () => {
+        // 빠른 명령은 공통 버튼을 거치지 않으므로 서버 원문 없이 실패를 알린다.
+        void requestLogout().catch(() => {
+          pushToast(errorToast({ title: '로그아웃하지 못했습니다.', hint: '다시 시도해 주세요.', raw: '' }));
+        });
+      },
     },
   ].filter((item) => item.label.includes(commandQuery.trim()) || item.hint.includes(commandQuery.trim()));
 
@@ -1089,7 +1094,8 @@ if (isAuthLoading) {
       <LoginScreen
         onLogin={async () => {
           const verified = await refetchAuth({ throwOnError: true });
-          if (verified.data?.authenticated === true) setIsLoggingOut(false);
+          if (verified.data?.authenticated !== true) throw new Error('세션 인증 확인 실패');
+          setIsLoggingOut(false);
           queryClient.invalidateQueries({ queryKey: ['containers'] });
         }}
       />

@@ -272,7 +272,7 @@ def test_weather_transaction_migrates_only_approved_role_and_preserves_nonselect
 
 @pytest.mark.parametrize("kind", [
     "source", "tree", "architecture", "flag", "api-id", "cs-id", "public", "schema-before", "target",
-    "state-cid", "worker", "active-run", "instigator", "migration-command", "db", "password",
+    "state-cid", "worker", "active-run", "duplicate-run", "instigator", "migration-command", "db", "password",
     "normal-COPY", "old-public-image",
 ])
 def test_weather_bad_admission_has_no_backup_stop_ddl_or_publish(weather_case, kind):
@@ -297,6 +297,9 @@ def test_weather_bad_admission_has_no_backup_stop_ddl_or_publish(weather_case, k
         s.runtime["schema_target"] = ["0039_page_liveness"]
     elif kind == "state-cid":
         s.runtime["state"]["source_container"] = "0" * 64
+    elif kind == "duplicate-run":
+        s.runs = [{"runId": "duplicate", "repositoryOrigin": None,
+                   "tags": [{"key": "dagster/code_location", "value": "other"}] * 2}]
     elif kind == "worker":
         s.workers = [42]
     elif kind == "active-run":

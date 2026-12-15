@@ -1,8 +1,7 @@
 'use client';
 
-import { AdminShell, formatAdminTitle } from '@kor-travel/ui/admin-shell';
+import { AdminBrandLink, AdminLogoutButton, AdminShell, formatAdminTitle } from '@kor-travel/ui/admin-shell';
 import { AppMenu, type AppMenuGroup, type AppMenuItem } from '@kor-travel/ui/app-menu';
-import { Button } from '@kor-travel/ui/button';
 import {
   Activity,
   BellRing,
@@ -11,7 +10,6 @@ import {
   GitCompare,
   KeyRound,
   LayoutDashboard,
-  LogOut,
   Pin,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -72,32 +70,6 @@ function toMenuGroups(groups: NavGroup[]): AppMenuGroup[] {
       return item.onClick ? { ...base, onSelect: item.onClick } : { ...base, href: item.href ?? HOME_HREF };
     }),
   }));
-}
-
-function BrandMark({ collapsed }: { collapsed: boolean }) {
-  return (
-    <a aria-label={`${APP_AREA} 홈`} className="manager-brand" href={HOME_HREF} title={APP_AREA}>
-      {collapsed ? <span aria-hidden="true">DM</span> : APP_AREA}
-    </a>
-  );
-}
-
-function LogoutButton({ iconOnly, disabled, onLogout }: { iconOnly: boolean; disabled: boolean; onLogout: () => void }) {
-  return (
-    <Button
-      aria-label={iconOnly ? '로그아웃' : undefined}
-      className={iconOnly ? undefined : 'w-full justify-start'}
-      disabled={disabled}
-      onClick={onLogout}
-      size={iconOnly ? 'icon-lg' : 'lg'}
-      title={iconOnly ? '로그아웃' : undefined}
-      type="button"
-      variant="ghost"
-    >
-      <LogOut aria-hidden="true" size={16} />
-      {iconOnly ? null : <span>로그아웃</span>}
-    </Button>
-  );
 }
 
 export default function AppShell({
@@ -161,7 +133,17 @@ export default function AppShell({
     <AdminShell
       actions={actions}
       area={APP_AREA}
-      brand={({ collapsed }) => <BrandMark collapsed={collapsed} />}
+      brand={({ collapsed }) => (
+        <AdminBrandLink
+          ariaLabel={`${APP_AREA} 홈`}
+          brand={APP_AREA}
+          className="manager-brand"
+          collapsed={collapsed}
+          compact="DM"
+          href={HOME_HREF}
+          title={APP_AREA}
+        />
+      )}
       collapsedStorageKey={SIDEBAR_COLLAPSED_KEY}
       description={description}
       mainClassName="manager-main"
@@ -169,7 +151,7 @@ export default function AppShell({
       menu={<AppMenu activeItemId={activeHref} groups={toMenuGroups(navGroups)} label="관리" />}
       navigationKey={activeHref}
       railFooter={({ collapsed }) => (
-        <LogoutButton disabled={isLoggingOut} iconOnly={collapsed} onLogout={onLogout} />
+        <AdminLogoutButton collapsed={collapsed} pending={isLoggingOut} onLogout={onLogout} />
       )}
       title={pageTitle}
     >

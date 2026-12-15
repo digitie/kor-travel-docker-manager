@@ -1,11 +1,13 @@
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import {
+  expectAdminDrawerClosed,
+  expectAdminShellHeader,
+  expectAdminShellNavigation,
+  expectAdminShellWidth,
+} from '@kor-travel/ui/ops-browser-test';
+import { test, expect, type Locator } from '@playwright/test';
 import { login, mockBackend, openMenu } from './mock-backend';
 
 const STORAGE_KEY = 'kor-travel-docker-manager:sidebar-collapsed';
-
-async function noHorizontalScroll(page: Page) {
-  return page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1);
-}
 
 test('관리자 셸: 한 줄 "영역 - 페이지" 상단 바와 좌측 rail·drawer', async ({ page }, testInfo) => {
   // 기존 Manager rail이 남긴 "0" 저장값을 그대로 읽고 같은 형식으로 갱신해야 한다.
@@ -27,21 +29,18 @@ test('관리자 셸: 한 줄 "영역 - 페이지" 상단 바와 좌측 rail·dra
   await expect(description).toBeVisible();
   expect((await description.boundingBox())!.width).toBeGreaterThan(160);
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-  const headerBox = (await header.boundingBox())!;
-  expect(headerBox.height).toBeLessThanOrEqual(56);
+  const headerBox = await expectAdminShellHeader(header);
   // 제목·설명·동작이 한 줄에 있다(세로로 쌓이지 않는다).
   for (const part of [heading, header.getByRole('button', { name: '새로고침' })]) {
     const box = (await part.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(headerBox.y - 1);
     expect(box.y + box.height).toBeLessThanOrEqual(headerBox.y + headerBox.height + 1);
   }
-  expect(await noHorizontalScroll(page)).toBe(true);
+  await expectAdminShellWidth(page, { width: 'clientWidth', tolerance: 1 });
 
-  const rail = page.locator('[data-slot="admin-shell-rail"]');
-  const menuButton = page.locator('[data-slot="admin-shell-menu-button"]');
-  if (testInfo.project.name === 'mobile') {
-    await expect(rail).toBeHidden();
-    await expect(menuButton).toBeVisible();
+  const mobile = testInfo.project.name === 'mobile';
+  const { rail } = await expectAdminShellNavigation(page, mobile ? 'mobile' : 'desktop');
+  if (mobile) {
     // 상단 바 동작은 아이콘 버튼만 남고 접근성 이름은 유지한다.
     for (const name of ['새로고침', '빠른 명령']) {
       const action = header.getByRole('button', { name, exact: true });
@@ -60,13 +59,13 @@ test('관리자 셸: 한 줄 "영역 - 페이지" 상단 바와 좌측 rail·dra
 
     // 같은 문서 앵커로 이동하면 drawer가 닫힌다.
     await drawer.getByRole('link', { name: '서비스 원장' }).click();
-    await expect(drawer).toBeHidden();
+    await expectAdminDrawerClosed(drawer, 'hidden');
     await expect(page).toHaveURL(/#service-ledger$/);
 
     // 동작 메뉴는 drawer를 닫고 해당 대화상자로 포커스를 넘긴다.
     const again = await openMenu(page);
     await again.getByRole('button', { name: '백업 이력', exact: true }).click();
-    await expect(again).toBeHidden();
+    await expectAdminDrawerClosed(again, 'hidden');
     const backups = page.getByRole('dialog').filter({ has: page.getByRole('table', { name: '백업 이력' }) });
     await expect(backups).toBeVisible();
     await expect.poll(() => backups.evaluate((node) => node.contains(document.activeElement))).toBe(true);
@@ -75,8 +74,6 @@ test('관리자 셸: 한 줄 "영역 - 페이지" 상단 바와 좌측 rail·dra
     // 호출한 drawer 항목은 사라졌으므로 포커스는 body가 아니라 본문 랜드마크로 돌아온다.
     await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('MAIN');
   } else {
-    await expect(menuButton).toBeHidden();
-    await expect(rail).toBeVisible();
     expect((await rail.boundingBox())!.width).toBeCloseTo(256, 0);
     await expect(rail.getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page');
     await page.screenshot({ path: testInfo.outputPath('shell-desktop.png') });
