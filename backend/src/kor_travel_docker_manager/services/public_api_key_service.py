@@ -1,6 +1,3 @@
-import hashlib
-import secrets
-import string
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -9,22 +6,15 @@ from kor_travel_docker_manager import database
 from kor_travel_docker_manager._time import utcnow
 from kor_travel_docker_manager.models import Base, PublicApiKey
 
+from ._common.public_api_keys import (
+    generate_public_api_key,
+    hash_public_api_key,
+)
+
 PUBLIC_API_KEY_QUERY_PARAM = "key"
-PUBLIC_API_KEY_LENGTH = 32
-PUBLIC_API_KEY_ALPHABET = string.ascii_letters + string.digits
 
 _db_initialized = False
 _db_engine_id: int | None = None
-
-
-def generate_public_api_key() -> str:
-    return "".join(secrets.choice(PUBLIC_API_KEY_ALPHABET) for _ in range(PUBLIC_API_KEY_LENGTH))
-
-
-def hash_public_api_key(api_key: str) -> str:
-    # 키는 32자 CSPRNG 토큰(~190비트)이라 brute-force가 불가능하므로 의도적으로 빠른 무염 SHA-256을
-    # 사용한다(저엔트로피 패스워드용 느린 KDF 불필요). 평문 키는 저장/로깅하지 않는다.
-    return hashlib.sha256(api_key.strip().encode("utf-8")).hexdigest()
 
 
 def create_public_api_key(*, label: str | None, created_by: str | None) -> dict[str, object]:

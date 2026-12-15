@@ -1,3 +1,12 @@
+# Common Python 1.3.0 후보
+
+- 제작 커밋 52fab28e32f3caa629ef3532165cb8e02c93fe7b, 트리 7d46dceeaecf5c24d5b018672b8a76545219015b
+- wheel SHA-256 fc3538f61bbf9da010fb8fd92a533448da85fe4e37c4f3e2ee120f562f921800, sdist SHA-256 ebbe7c97c09df079c2fac858e29102d889c3d61e7287d9b83b647e4ad18ce57b
+- Git 패키지 파일 84개, RECORD 해시 90개 대조. 호스트 입력 태그 6284fab3c629a8d5.
+- 배포본 재빌드·이미지 제작·배포는 이 기록의 범위에서 제외한다.
+
+## 이전 기록
+
 # Common Python 1.2.0 후보 갱신
 
 - 제작 커밋 51691c4120f47f480f2f84f287ae6ef9236711a6, 트리 827889dfed7d19de6d2e53e9cdac8b772593bae7
