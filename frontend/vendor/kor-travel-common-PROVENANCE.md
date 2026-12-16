@@ -1,3 +1,13 @@
+# Common 프런트엔드 1.4.0
+
+- 제작 커밋 da4e37ac580bafdf89514d05074ffb501c4d8f6b
+- 카탈로그 및 정책 51a7a81c6b850bc06d422c99635cc363eb4e93e0
+- Python 1.6.0 기준 04c7ea365623bf6ef3ea04fb925e89f028d862f2
+- kor-travel-tokens-1.4.0.tgz SHA-256 bff7468418abcc12a6c20ccab257c387500f254a5155138340b824df128aef41
+- kor-travel-ui-1.4.0.tgz SHA-256 68ce2f25c8ff187f21f6a49c6613c5455daa77032f128b99da61362e74bb25e2
+
+## 이전 적용 기록
+
 # Common 1.3.0 전환
 
 - 프런트 제작 커밋 52fab28e32f3caa629ef3532165cb8e02c93fe7b
