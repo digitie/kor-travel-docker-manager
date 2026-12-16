@@ -372,6 +372,9 @@ def _compose_with_canonical_c6c_services(
                     "KOR_TRAVEL_MAP_API_CURSOR_SIGNING_SECRET must be explicitly set}"
                 ),
                 "KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_API_KEY": _MAP_GEO_API_KEY_SOURCE,
+                "KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256": "${KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256:-}",
+                "KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY": "${KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY:-}",
+                "KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED": "${KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED:-false}",
                 "KOR_TRAVEL_MAP_API_PINVI_ADMIN_FEATURES_READ_TOKEN_SHA256": (
                     "${KOR_TRAVEL_MAP_API_PINVI_ADMIN_FEATURES_READ_TOKEN_SHA256:-}"
                 ),
@@ -461,6 +464,7 @@ def _compose_with_canonical_c6c_services(
                     "${KOR_TRAVEL_MAP_API_SERVICE_TOKEN:?"
                     "KOR_TRAVEL_MAP_API_SERVICE_TOKEN must be explicitly set}"
                 ),
+                "PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN": "${PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN:-}",
                 "PINVI_KOR_TRAVEL_MAP_ADMIN_FEATURES_READ_TOKEN": (
                     "${PINVI_KOR_TRAVEL_MAP_ADMIN_FEATURES_READ_TOKEN:-}"
                 ),

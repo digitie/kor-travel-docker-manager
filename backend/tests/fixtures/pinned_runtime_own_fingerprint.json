@@ -1,5 +1,5 @@
 {
-  "_source": "fingerprint of kor-travel-docker-manager 6f384ba (pre-ADR-54 derivation), seed-normalized; re-captured 2026-10-19 for platform-topology.md §7 stage 4 and remote Geo prerequisite (old Map/PinVi Dagster metadata DB dependencies removed; Geo checked by external health endpoint); 2026-10-23 ADR-59 adds kor-travel-map-valkey (c6c_describe, mutation_parse_up, and one infrastructure `up` before the first stop / converge up); 2026-10-23 PinVi ADR-076 adds the pinvi-api PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN canonical row and lock (c6c_candidate_canonical_api, c6c_contract_locked); 2026-11-02 the legacy Concierge APScheduler service (kor-travel-concierge-scheduler, legacy-scheduler profile) is removed from compose (one c6c_describe row and its mutation_parse_up entry); 2026-11-02 the one-time legacy override migration (stage/retire) is removed, so its geo_override_services entry is gone; 2026-12-03 T-MGR-06p removes the weather-own Prometheus service (kor-travel-weather-prometheus — ADR-70 central Prometheus evaluates weather rules), so one c6c_describe row and its mutation_parse_up entry are gone; 2026-12-12 ADR-73 adds kor-travel-prometheus-query-gateway (one c6c_describe row and its mutation_parse_up entry); 2026-12-12 ADR-74 adds kor-travel-shared-db-init-{geo,concierge}-runtime (c6c_describe, mutation_parse_up)",
+ "_source": "fingerprint of kor-travel-docker-manager 6f384ba (pre-ADR-54 derivation), seed-normalized; re-captured 2026-10-19 for platform-topology.md §7 stage 4 and remote Geo prerequisite (old Map/PinVi Dagster metadata DB dependencies removed; Geo checked by external health endpoint); 2026-10-23 ADR-59 adds kor-travel-map-valkey (c6c_describe, mutation_parse_up, and one infrastructure `up` before the first stop / converge up); 2026-10-23 PinVi ADR-076 adds the pinvi-api PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN canonical row and lock (c6c_candidate_canonical_api, c6c_contract_locked); 2026-11-02 the legacy Concierge APScheduler service (kor-travel-concierge-scheduler, legacy-scheduler profile) is removed from compose (one c6c_describe row and its mutation_parse_up entry); 2026-11-02 the one-time legacy override migration (stage/retire) is removed, so its geo_override_services entry is gone; 2026-12-03 T-MGR-06p removes the weather-own Prometheus service (kor-travel-weather-prometheus — ADR-70 central Prometheus evaluates weather rules), so one c6c_describe row and its mutation_parse_up entry are gone; 2026-12-12 ADR-73 adds kor-travel-prometheus-query-gateway (one c6c_describe row and its mutation_parse_up entry); 2026-12-12 ADR-74 adds kor-travel-shared-db-init-{geo,concierge}-runtime (c6c_describe, mutation_parse_up)",
  "build_compose_environment": {
   "KOR_TRAVEL_MAP_API_IMAGE": "sha256:0000000000000000000000000000000000000000000000000000000000000065",
   "KOR_TRAVEL_MAP_DAGSTER_IMAGE": "sha256:0000000000000000000000000000000000000000000000000000000000000066",
@@ -180,6 +180,34 @@
     "PINVI_KOR_TRAVEL_MAP_ADMIN_FEATURES_READ_TOKEN"
    ],
    "${PINVI_KOR_TRAVEL_MAP_ADMIN_FEATURES_READ_TOKEN:-}"
+  ],
+  [
+   [
+    "kor-travel-map-api",
+    "KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256"
+   ],
+   "${KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256:-}"
+  ],
+  [
+   [
+    "kor-travel-map-api",
+    "KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY"
+   ],
+   "${KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY:-}"
+  ],
+  [
+   [
+    "kor-travel-map-api",
+    "KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED"
+   ],
+   "${KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED:-false}"
+  ],
+  [
+   [
+    "pinvi-api",
+    "PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN"
+   ],
+   "${PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN:-}"
   ],
   [
    [
@@ -384,6 +412,7 @@
    "KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256",
    "KOR_TRAVEL_MAP_API_ADMIN_MANUAL_FEATURE_CREATE_ENABLED",
    "KOR_TRAVEL_MAP_API_ADMIN_TRUSTED_PROXY_CIDRS",
+   "KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED",
    "KOR_TRAVEL_MAP_API_CURSOR_SIGNING_SECRET",
    "KOR_TRAVEL_MAP_API_DEBUG_ROUTES_ENABLED",
    "KOR_TRAVEL_MAP_API_DESTRUCTIVE_ENABLED",
@@ -393,6 +422,7 @@
    "KOR_TRAVEL_MAP_API_OPS_PRINCIPAL_REQUIRED",
    "KOR_TRAVEL_MAP_API_OPS_READ_TOKEN",
    "KOR_TRAVEL_MAP_API_PINVI_ADMIN_FEATURES_READ_TOKEN_SHA256",
+   "KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256",
    "KOR_TRAVEL_MAP_API_PINVI_CURATION_CUTOVER_MAPPING_TOKEN_SHA256",
    "KOR_TRAVEL_MAP_API_PINVI_CURATION_SNAPSHOT_TOKEN_SHA256",
    "KOR_TRAVEL_MAP_API_PROFILE",
@@ -400,7 +430,8 @@
    "KOR_TRAVEL_MAP_API_PUBLIC_API_KEY_REQUIRED",
    "KOR_TRAVEL_MAP_API_SERVICE_TOKEN",
    "KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_API_KEY",
-   "KOR_TRAVEL_MAP_PG_DSN"
+   "KOR_TRAVEL_MAP_PG_DSN",
+   "KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY"
   ],
   "kor-travel-map-application-schema": [
    "KOR_TRAVEL_MAP_ALEMBIC_USE_SCHEMA_OWNER_ROLE",
@@ -444,6 +475,7 @@
   "pinvi-api": [
    "PINVI_DATABASE_URL",
    "PINVI_KOR_TRAVEL_MAP_ADMIN_FEATURES_READ_TOKEN",
+   "PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN",
    "PINVI_KOR_TRAVEL_MAP_CURATION_CUTOVER_MAPPING_TOKEN",
    "PINVI_KOR_TRAVEL_MAP_CURATION_SNAPSHOT_TOKEN",
    "PINVI_KOR_TRAVEL_MAP_OPS_CANCEL_TOKEN",
