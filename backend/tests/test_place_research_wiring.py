@@ -190,3 +190,10 @@ def test_cli_failure_masks_research_values_without_a_declared_digest(tmp_path, m
     assert f"research failed {REDACTED} {REDACTED} {REDACTED}" in output.err
     for value in (_TOKEN, _SHA, _PROVIDER):
         assert value not in output.out + output.err
+
+
+def test_request_token_limit_matches_pinvi():
+    derive = c6c.derive_curation_service_principal_environment
+    assert derive({_RAW: "x" * 512})[_DIGEST]
+    with pytest.raises(c6c.DeploymentContractError, match="512"):
+        derive({_RAW: "x" * 513})

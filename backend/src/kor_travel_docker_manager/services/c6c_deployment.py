@@ -3808,9 +3808,10 @@ def _derive_request_token(
             raise error_type(f"{digest_name} requires {raw_name}")
         values[digest_name] = ""
         return values
-    if not 32 <= len(raw) <= 4096 or any(not 33 <= ord(char) <= 126 for char in raw):
+    limit = 512 if raw_name == _RESEARCH_RAW else 4096
+    if not 32 <= len(raw) <= limit or any(not 33 <= ord(char) <= 126 for char in raw):
         raise error_type(
-            f"{raw_name} requires 32..4096 printable ASCII characters"
+            f"{raw_name} requires 32..{limit} printable ASCII characters"
         )
     expected = hashlib.sha256(raw.encode("utf-8")).hexdigest()
     if declared and (
