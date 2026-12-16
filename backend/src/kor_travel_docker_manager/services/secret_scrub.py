@@ -18,6 +18,7 @@ escape, percent-encoding, base64, compose `$$`)되었거나, 잘린 조각(psql�
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from collections.abc import Iterable, Mapping
@@ -86,11 +87,15 @@ def redact_secret_text(
     """임의 텍스트에서 비밀 값과 URL userinfo 비밀번호를 가린다(규칙은 모듈 docstring)."""
 
     pairs = environment.items() if isinstance(environment, Mapping) else environment
-    candidates = {
-        value
-        for key, value in pairs
-        if value and len(value) >= _MINIMUM_SECRET_LENGTH and is_sensitive_key(key)
-    }
+    candidates: set[str] = set()
+    for key, value in pairs:
+        if not value or len(value) < _MINIMUM_SECRET_LENGTH or not is_sensitive_key(key):
+            continue
+        candidates.add(value)
+        # 조사 토큰의 검증값은 Compose 실행 직전에 파생되어 원본 환경에는 없다.
+        # 프로세스와 파일에 서로 다른 원문이 있으면 두 검증값을 모두 가린다.
+        if key == "PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN" and value.isascii():
+            candidates.add(hashlib.sha256(value.encode()).hexdigest())
     candidates.update(
         value for value in extra_values if value and len(value) >= _MINIMUM_SECRET_LENGTH
     )
