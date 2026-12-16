@@ -1,3 +1,12 @@
+# Common Python 1.6.0
+
+- 제작 커밋 04c7ea365623bf6ef3ea04fb925e89f028d862f2, 트리 de627eebadd14517894c25699878f86b531f956c
+- wheel SHA-256 fe05b9ad931e6ee1a6eb1254873eef9d232f09e776bec7d51accc282f09ab5fa, sdist SHA-256 1f3db4756279000733d87aafe4e9724b38ed99c7cdff7af2e362b457aa2bcb64
+- Git 패키지 파일 86개, RECORD 해시 92개 대조. 호스트 입력 태그 9d2cd0325f2c8e7e.
+- WSL에서 두 번 제작한 패키지가 일치했다. 양쪽 플랫폼 이미지는 이 태그로 각각 제작한다.
+
+## 이전 기록
+
 # Common Python 1.3.0 후보
 
 - 제작 커밋 52fab28e32f3caa629ef3532165cb8e02c93fe7b, 트리 7d46dceeaecf5c24d5b018672b8a76545219015b
