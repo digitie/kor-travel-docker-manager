@@ -9,6 +9,12 @@ on:
   # recovery 진입점이다. release/E2E 권한을 주지 않고 같은 read-only CI만 실행한다.
   workflow_dispatch:
 
+# 같은 PR의 새 push가 오면 이전 실행을 취소한다(계정 단위 runner 동시 실행 한도 때문에 대기열이 길어진다).
+# main push와 수동 실행은 커밋마다 끝까지 돈다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
