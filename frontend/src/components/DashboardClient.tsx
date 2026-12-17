@@ -75,7 +75,7 @@ import {
 } from '@/lib/containerPresentation';
 import { formatBytes } from '@/lib/format';
 
-// Dynamic Import for Recharts to resolve 'Heavy library loaded eagerly' warning
+// ECharts(Common 선 차트)는 무거우므로 성능 이력 창을 열 때만 불러온다.
 const MetricChart = dynamic(() => import('./MetricChart'), { ssr: false });
 
 type FleetRow = { id: string; cells: React.ReactNode[] };
