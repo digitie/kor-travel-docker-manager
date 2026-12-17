@@ -47,6 +47,7 @@ import { humanizeError } from '@/lib/errors';
 import {
   ApiError,
   DiskUsageResponse,
+  AdminRole,
   AuthMe,
   BACKEND_URL,
   WS_CLOSE_AUTH_REQUIRED,
@@ -97,6 +98,14 @@ function dagsterServiceActions(container: ContainerStatus): DagsterServiceAction
   return container.status === 'running' ? ['dagster-restart', 'force-stop'] : ['dagster-restart'];
 }
 
+const NO_ROLES: AdminRole[] = [];
+
+/** rail AdminIdentity와 설정 대화상자의 편집 권한. 역할이 없으면(설정 오류) 빈 목록이다. */
+function sessionIdentity(auth: AuthMe | undefined) {
+  const sessionRoles = auth?.roles ?? NO_ROLES;
+  return { sessionRoles, sessionUsername: auth?.username, isAdmin: sessionRoles.includes('admin') };
+}
+
 function useDashboardModel(initialService?: string) {
   const queryClient = useQueryClient();
   const [isAdminSettingsOpen, setIsAdminSettingsOpen] = useState<boolean>(false);
@@ -139,6 +148,7 @@ function useDashboardModel(initialService?: string) {
     staleTime: 60_000,
   });
   const isAuthenticated = auth?.authenticated === true;
+  const { sessionRoles, sessionUsername, isAdmin } = sessionIdentity(auth);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const logoutInFlight = useRef(false);
   const canReadSession = isAuthenticated && !isLoggingOut;
@@ -950,6 +960,9 @@ function useDashboardModel(initialService?: string) {
     setCommandQuery,
     commandInputRef,
     isAuthLoading,
+    sessionRoles,
+    sessionUsername,
+    isAdmin,
     refetchAuth,
     isAuthenticated,
     setIsLoggingOut,
@@ -1058,6 +1071,9 @@ export default function DashboardClient({ initialService }: { initialService?: s
     dismissToast,
     setIsCommandPaletteOpen,
     isAuthLoading,
+    sessionRoles,
+    sessionUsername,
+    isAdmin,
     refetchAuth,
     isAuthenticated,
     setIsLoggingOut,
@@ -1124,6 +1140,8 @@ if (isAuthLoading) {
       }
       description="Docker 컨테이너 상태와 조작을 한 화면에서 확인합니다."
       isLoggingOut={logoutMutation.isPending}
+      roles={sessionRoles}
+      username={sessionUsername}
       onLogout={requestLogout}
       onOpenAdminSettings={() => setIsAdminSettingsOpen(true)}
       onOpenBackupHistory={() => setIsBackupHistoryOpen(true)}
@@ -1154,7 +1172,10 @@ if (isAuthLoading) {
 
 <CommandPalette model={model} />      {isAdminSettingsOpen && (
         <>
-          <AdminSettingsPanel onClose={() => setIsAdminSettingsOpen(false)} />
+          <AdminSettingsPanel
+            canEdit={isAdmin}
+            onClose={() => setIsAdminSettingsOpen(false)}
+          />
         </>
       )}
 

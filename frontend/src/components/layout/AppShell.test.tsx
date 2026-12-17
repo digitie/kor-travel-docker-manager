@@ -2,6 +2,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import AppShell, { APP_AREA, SIDEBAR_COLLAPSED_KEY } from './AppShell';
+import { managerMenuGroups } from './managerMenu';
 
 const props = () => ({ isLoggingOut: false, onLogout: vi.fn(), onOpenAdminSettings: vi.fn(),
   onOpenBackupHistory: vi.fn(), onOpenCommandPalette: vi.fn(), onOpenRuntimePins: vi.fn(), onOpenSourceStatus: vi.fn() });
@@ -58,4 +59,34 @@ it('인증 재확인 중에는 로그아웃 진행을 표시하고 재진입을 
   expect(logout()).toHaveAttribute('aria-disabled', 'false');
   await user.click(logout());
   expect(handlers.onLogout).toHaveBeenCalledTimes(1);
+});
+
+it('공통 메뉴 순서(홈 → 도메인 → 시스템)와 표준 라벨 "설정"을 쓰고 동작 항목은 그대로 연다', async () => {
+  const handlers = props();
+  const groups = managerMenuGroups(handlers);
+  expect(groups.map((group) => [group.id, group.label])).toEqual([
+    ['home', undefined], ['services', '서비스 관리'], ['tools', '운영 도구'], ['system', '시스템'],
+  ]);
+  expect(groups.at(-1)!.items.map((item) => item.label)).toEqual(['설정']);
+
+  const user = userEvent.setup();
+  render(<AppShell {...handlers}>본문</AppShell>);
+  const rail = document.querySelector<HTMLElement>('[data-slot="admin-shell-rail"]')!;
+  expect(rail).toHaveAttribute('data-tone', 'brand');
+  await user.click(within(rail).getByRole('button', { name: '설정' }));
+  expect(handlers.onOpenAdminSettings).toHaveBeenCalledTimes(1);
+  await user.click(within(rail).getByRole('button', { name: /빠른 명령/ }));
+  expect(handlers.onOpenCommandPalette).toHaveBeenCalledTimes(1);
+  expect(within(rail).getByRole('link', { name: '앱별 상태' })).toHaveAttribute('href', '#service-groups');
+});
+
+it('rail 하단에 로그인 계정과 역할 라벨을 보이고 역할이 없으면 "권한 없음"이다', () => {
+  const { rerender } = render(<AppShell {...props()} roles={['viewer', 'operator']} username="admin">본문</AppShell>);
+  const rail = document.querySelector<HTMLElement>('[data-slot="admin-shell-rail"]')!;
+  const identity = within(rail).getByTestId('admin-identity');
+  expect(identity).toHaveTextContent('admin');
+  expect(identity).toHaveTextContent('조회자, 운영자');
+  expect(identity).not.toHaveTextContent('operator');
+  rerender(<AppShell {...props()} roles={[]} username="admin">본문</AppShell>);
+  expect(within(rail).getByTestId('admin-identity')).toHaveTextContent('권한 없음');
 });

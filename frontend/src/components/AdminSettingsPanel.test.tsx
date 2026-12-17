@@ -73,14 +73,13 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     });
     const user = userEvent.setup();
 
-    renderWithQueryClient(<AdminSettingsPanel onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel canEdit onClose={() => {}} />);
 
     // 최초 로드가 실패했다는 것부터 확인한다 — 이게 없으면 아래 "사라짐" 단언이
     // 애초에 아무것도 검증하지 않는 헛단언이 된다.
     await screen.findByText('공개 API 키 목록 조회 실패 — 키 목록을 불러오지 못했습니다.');
 
-    const refreshButtons = screen.getAllByRole('button', { name: '새로고침' });
-    await user.click(refreshButtons[0]);
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
 
     // GM 감사 노트가 지적했던 버그: 새로고침이 성공한 뒤에도 이전 오류 문구가
     // 화면에 그대로 남아 있던 문제. 현재 코드는 `loadPublicKeys` 시작 시
@@ -101,7 +100,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
         ),
     });
 
-    renderWithQueryClient(<AdminSettingsPanel onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel canEdit onClose={() => {}} />);
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('로그인 기록 조회 실패 — 감사 로그 저장소에 연결할 수 없습니다.');
@@ -112,10 +111,10 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     mockedPostJson.mockRejectedValue(new Error('일시적인 오류입니다.'));
     const user = userEvent.setup();
 
-    renderWithQueryClient(<AdminSettingsPanel onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel canEdit onClose={() => {}} />);
 
     // 최초 로드가 끝난 상태에서 시작한다 — 로드 중 상태 갱신과 입력이 섞이지 않게 한다.
-    await screen.findByText('등록된 공개 API 키가 없습니다.');
+    await screen.findByText('발급한 공개 API 키가 없습니다.');
 
     await user.type(screen.getByLabelText('현재 비밀번호'), 'old-password-1');
     await user.type(screen.getByLabelText(/새 비밀번호 \(\d+자 이상\)/), 'new-password-123');
@@ -125,14 +124,13 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     await waitFor(() => expect(submit).toBeEnabled());
     await user.click(submit);
 
+    // 공통 SettingsSection 저장 막대의 오류 안내(role=alert)에 title+hint 문자열로 들어간다.
     const message = await screen.findByText(
       '비밀번호 변경 실패 관리도구가 서버에 연결하지 못했을 수 있습니다. 네트워크와 백엔드 상태를 확인하세요.'
     );
-    expect(message.tagName).toBe('P');
-    // 다른 두 섹션(공개 API 키/로그인 기록)의 오류는 HumanError 객체를 InlineError로
-    // 렌더해 role="alert"가 붙는다. 비밀번호 섹션은 그 경로를 타지 않는다는 것을
-    // "이 화면에 alert가 하나도 없다"로 확인한다.
-    expect(screen.queryAllByRole('alert')).toHaveLength(0);
+    expect(message).toHaveAttribute('role', 'alert');
+    expect(message).toHaveAttribute('data-slot', 'settings-notice');
+    expect(message).not.toHaveTextContent('[object Object]');
   });
 
   it('비밀번호 변경은 재구축 가드 조회·승인 입력 없이 두 필드만 보낸다 (ADR-51 B3)', async () => {
@@ -140,8 +138,8 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     mockedPostJson.mockResolvedValue({ ok: true });
     const user = userEvent.setup();
 
-    renderWithQueryClient(<AdminSettingsPanel onClose={() => {}} />);
-    await screen.findByText('등록된 공개 API 키가 없습니다.');
+    renderWithQueryClient(<AdminSettingsPanel canEdit onClose={() => {}} />);
+    await screen.findByText('발급한 공개 API 키가 없습니다.');
 
     const currentPassword = screen.getByLabelText('현재 비밀번호');
     await user.type(currentPassword, 'old-password-1');
@@ -164,5 +162,19 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     // backend가 지운 route를 부르지 않는다.
     const calledPaths = mockedApiJson.mock.calls.map(([path]) => String(path));
     expect(calledPaths).not.toContain('/api/v1/admin/password/preflight');
+  });
+
+  it('admin이 아니면 로그인 기록을 부르지 않고 키 발급·비밀번호 변경 입력을 막는다', async () => {
+    routeApiJson({ publicKeys: () => Promise.resolve([KEY_ITEM]) });
+
+    renderWithQueryClient(<AdminSettingsPanel canEdit={false} onClose={() => {}} />);
+
+    expect(await screen.findByText('테스트 키')).toBeInTheDocument();
+    expect(screen.getByText('관리자만 볼 수 있습니다.')).toBeInTheDocument();
+    expect(screen.getByText('관리자만 변경할 수 있습니다.')).toBeInTheDocument();
+    expect(screen.queryByLabelText('현재 비밀번호')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /키 폐기$/ })).not.toBeInTheDocument();
+    const calledPaths = mockedApiJson.mock.calls.map(([path]) => String(path));
+    expect(calledPaths.some((path) => path.startsWith('/api/v1/admin/login-audit-events'))).toBe(false);
   });
 });
