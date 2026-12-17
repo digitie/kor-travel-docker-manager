@@ -44,7 +44,14 @@ jobs:
       - name: 테스트
         env:
           TMPDIR: /tmp
-        run: python -m pytest -q backend/tests
+        run: python -m pytest -q --durations=80 --junitxml="$RUNNER_TEMP/pytest.xml" backend/tests
+      - name: pytest 시간 기록
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pytest-junit
+          path: ${{ runner.temp }}/pytest.xml
+          retention-days: 3
 
   prometheus:
     name: Prometheus 설정 검사
