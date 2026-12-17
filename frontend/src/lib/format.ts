@@ -1,4 +1,10 @@
-/** 화면 표시용 포맷터. 값을 바꾸지 않고 읽는 방식만 바꾼다. */
+/** 화면 표시용 포맷터. 값을 바꾸지 않고 읽는 방식만 바꾼다.
+ *
+ * 시각은 Common 운영 화면 정본(`@kor-travel/ui/ops` `formatKst`, 항상 KST)을 쓴다.
+ * 바이트는 Common `formatBytes`(SI 1000 단위)를 쓰지 않는다 — Docker 메모리 한도
+ * (`512m` = 512 MiB)와 백엔드 디스크 정리 용량이 2진(1024) 단위라 같은 화면에서
+ * "GB"가 두 뜻이 된다. */
+import { formatKst } from '@kor-travel/ui/ops';
 
 export function formatBytes(bytes: number | undefined, decimals = 1): string {
   if (bytes === undefined || bytes === 0) return '0 B';
@@ -12,36 +18,21 @@ export function formatBytes(bytes: number | undefined, decimals = 1): string {
 /** 차트 X축·툴팁용 시각. 파싱에 실패하면 **원문을 그대로** 돌려준다 — 표시 헬퍼가
  * 예외를 던지면 그 축 하나 때문에 화면 전체가 죽는다.
  *
- * 백엔드 timestamp는 zone 표기 없는 UTC `"YYYY-MM-DD HH:MM:SS"`다. UTC로 파싱해 뷰어
- * 로컬 zone으로 변환한다 — 예전에는 공백 split 후 시각 문자열을 그대로 반환해 UTC
- * 시각이 로컬처럼 표시됐고(KST에서 9시간 어긋남), 03:30 KST 스파이크가 18:30으로
- * 라벨링됐다. 여러 날에 걸친 창(24h·72h)은 시각만으로는 반복 라벨이 되므로
- * `includeDate`로 날짜를 붙인다. */
+ * 백엔드 metrics timestamp는 zone 표기 없는 UTC `"YYYY-MM-DD HH:MM:SS"`다. Common
+ * `formatKst`는 offset 없는 문자열을 받지 않으므로(해석 환경에 따라 뜻이 달라진다)
+ * 여기서 UTC임을 명시(`Z`)한 뒤 넘긴다. 여러 날에 걸친 창(24h·72h)은 시각만으로는
+ * 반복 라벨이 되므로 `includeDate`로 `MM/DD`를 붙인다. */
 export function formatTimestamp(
   timestampStr: string,
   options: { includeDate?: boolean } = {},
 ): string {
   if (!timestampStr) return '';
-  try {
-    const normalized = timestampStr.includes(' ')
-      ? timestampStr.replace(' ', 'T')
-      : timestampStr;
-    // 이미 zone 지정이 있으면 그대로, 없으면 UTC로 간주해 Z를 붙인다.
-    const withZone = /([zZ]|[+-]\d\d:?\d\d)$/.test(normalized)
-      ? normalized
-      : normalized + 'Z';
-    const d = new Date(withZone);
-    if (Number.isNaN(d.getTime())) return timestampStr;
-    const time = d.toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hour12: false,
-    });
-    if (!options.includeDate) return time;
-    const date = d.toLocaleDateString([], { month: '2-digit', day: '2-digit' });
-    return `${date} ${time}`;
-  } catch {
-    return timestampStr;
-  }
+  const normalized = timestampStr.includes(' ') ? timestampStr.replace(' ', 'T') : timestampStr;
+  const withZone = /([zZ]|[+-]\d\d:\d\d)$/.test(normalized) ? normalized : `${normalized}Z`;
+  const kst = formatKst(withZone);
+  if (kst === null) return timestampStr;
+  const [date, time] = kst.split(' ');
+  if (!options.includeDate) return time;
+  const [, month, day] = date.split('-');
+  return `${month}/${day} ${time}`;
 }
