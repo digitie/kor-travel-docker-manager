@@ -57,7 +57,7 @@ import {
   notifyUnauthorized,
   setUnauthorizedHandler,
 } from '@/lib/api';
-import { mergeChartData } from '@/lib/chartData';
+import { buildMetricChartModel, mergeChartData } from '@/lib/chartData';
 import { diffEnv, diffList } from '@/lib/configDiff';
 import {
   validateEnvEntry,
@@ -76,14 +76,7 @@ import {
 import { formatBytes, formatTimestamp } from '@/lib/format';
 
 // Dynamic Import for Recharts to resolve 'Heavy library loaded eagerly' warning
-const ResponsiveContainer = dynamic(() => import('recharts').then(mod => mod.ResponsiveContainer), { ssr: false });
-const LineChart = dynamic(() => import('recharts').then(mod => mod.LineChart), { ssr: false });
-const Line = dynamic(() => import('recharts').then(mod => mod.Line), { ssr: false });
-const XAxis = dynamic(() => import('recharts').then(mod => mod.XAxis), { ssr: false });
-const YAxis = dynamic(() => import('recharts').then(mod => mod.YAxis), { ssr: false });
-const CartesianGrid = dynamic(() => import('recharts').then(mod => mod.CartesianGrid), { ssr: false });
-const RechartsTooltip = dynamic(() => import('recharts').then(mod => mod.Tooltip), { ssr: false });
-const Legend = dynamic(() => import('recharts').then(mod => mod.Legend), { ssr: false });
+const MetricChart = dynamic(() => import('./MetricChart'), { ssr: false });
 
 type FleetRow = { id: string; cells: React.ReactNode[] };
 // 셀 renderer의 identity를 보존해야 부모 확인 창을 열 때 호출 버튼 DOM이 유지된다.
@@ -1441,98 +1434,10 @@ function PerformanceChartDialog({ model }: { model: DashboardModel }) {
                   최근 수집된 메트릭 이력이 없습니다. (수집기는 10초 주기로 수집하며 한달 저장됩니다.)
                 </div>
               ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart
-                    data={combinedChartData}
-                    margin={{ top: 5, right: 10, left: 10, bottom: 5 }}
-                  >
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--color-line)" />
-                    <XAxis
-                      dataKey="timestamp"
-                      tickFormatter={(value) =>
-                        formatTimestamp(value as string, { includeDate: chartHours > 1 })
-                      }
-                      stroke="var(--color-secondary)"
-                      style={{ fontSize: 14, fontFamily: 'var(--font-mono)' }}
-                      dy={5}
-                    />
-                    <YAxis
-                      stroke="var(--color-secondary)"
-                      style={{ fontSize: 14, fontFamily: 'var(--font-mono)' }}
-                      dx={-5}
-                      tickFormatter={(value) => {
-                        if (chartMetricType === 'io') {
-                          return formatBytes(value, 0);
-                        }
-                        return `${value}%`;
-                      }}
-                    />
-                    <RechartsTooltip
-                      contentStyle={{
-                        backgroundColor: 'var(--color-card)',
-                        border: '1px solid var(--color-line)',
-                        borderRadius: 'var(--radius-card)',
-                        fontSize: 14, // Increased fontSize to 14
-                        fontFamily: 'var(--font-mono)',
-                        color: 'var(--color-strong)'
-                      }}
-                      labelFormatter={(label) =>
-                        `수집 시각: ${formatTimestamp(label as string, { includeDate: true })}`
-                      }
-                      formatter={(value: any, name: any) => {
-                        const formattedVal = chartMetricType === 'io' ? formatBytes(value as number) : `${Number(value).toFixed(1)}%`;
-                        const labelName = name === 'cpu_pct' ? 'CPU 사용량' : name === 'mem_pct' ? '메모리 사용량' : name === 'io_read' ? 'Disk Read' : 'Disk Write';
-                        return [formattedVal, labelName];
-                      }}
-                    />
-                    <Legend wrapperStyle={{ fontSize: 14, marginTop: 10 }} />
-
-                    {chartMetricType === 'cpu' && (
-                      <Line
-                        type="monotone"
-                        dataKey="cpu_pct"
-                        stroke="var(--color-ok)"
-                        strokeWidth={2}
-                        dot={false}
-                        activeDot={{ r: 4 }}
-                        name="cpu_pct"
-                      />
-                    )}
-
-                    {chartMetricType === 'memory' && (
-                      <Line
-                        type="monotone"
-                        dataKey="mem_pct"
-                        stroke="var(--color-brand)"
-                        strokeWidth={2}
-                        dot={false}
-                        activeDot={{ r: 4 }}
-                        name="mem_pct"
-                      />
-                    )}
-
-                    {chartMetricType === 'io' && (
-                      <>
-                        <Line
-                          type="monotone"
-                          dataKey="io_read"
-                          stroke="var(--color-warn)"
-                          strokeWidth={1.5}
-                          dot={false}
-                          name="io_read"
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="io_write"
-                          stroke="var(--color-danger)"
-                          strokeWidth={1.5}
-                          dot={false}
-                          name="io_write"
-                        />
-                      </>
-                    )}
-                  </LineChart>
-                </ResponsiveContainer>
+                <MetricChart
+                  model={buildMetricChartModel(combinedChartData, chartMetricType, (timestamp) =>
+                    formatTimestamp(timestamp, { includeDate: chartHours > 1 }))}
+                />
               )}
             </div>
 

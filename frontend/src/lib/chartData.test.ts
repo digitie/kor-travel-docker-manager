@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { maxPointsForWindow, mergeChartData } from './chartData';
+import { buildMetricChartModel, maxPointsForWindow, mergeChartData } from './chartData';
 import { MetricHistoryPoint } from './containerPresentation';
 
 function point(second: number): MetricHistoryPoint {
@@ -91,5 +91,46 @@ describe('maxPointsForWindow', () => {
     expect(maxPointsForWindow(0)).toBe(360);
     expect(maxPointsForWindow(Number.NaN)).toBe(360);
     expect(maxPointsForWindow(-5)).toBe(360);
+  });
+});
+
+describe('buildMetricChartModel', () => {
+  const raw = (timestamp: string) => `t:${timestamp}`;
+
+  it('백분율 계열은 소수 둘째 자리로 반올림하고 단위를 계열 이름에 붙인다', () => {
+    const model = buildMetricChartModel(
+      [{ timestamp: 'a', cpu_pct: 12.3456, mem_pct: 0, io_read: 0, io_write: 0 }],
+      'cpu',
+      raw,
+    );
+    expect(model.unit).toBe('%');
+    expect(model.series).toEqual([{ key: 'cpu_pct', label: 'CPU 사용량 (%)', color: 'var(--color-ok)' }]);
+    expect(model.rows).toEqual([{ time: 't:a', cpu_pct: 12.35 }]);
+  });
+
+  it('I/O는 창 최댓값 기준 SI 단위 하나로 두 계열을 함께 나눈다', () => {
+    const model = buildMetricChartModel(
+      [
+        { timestamp: 'a', cpu_pct: 0, mem_pct: 0, io_read: 2_500_000, io_write: 1_000 },
+        { timestamp: 'b', cpu_pct: 0, mem_pct: 0, io_read: 0, io_write: 750_000 },
+      ],
+      'io',
+      raw,
+    );
+    expect(model.unit).toBe('MB');
+    expect(model.rows).toEqual([
+      { time: 't:a', io_read: 2.5, io_write: 0 },
+      { time: 't:b', io_read: 0, io_write: 0.75 },
+    ]);
+    expect(model.series.map((s) => s.label)).toEqual(['Disk Read (MB)', 'Disk Write (MB)']);
+  });
+
+  it('값이 숫자가 아니면 가짜 0 대신 빈 점(null)으로 둔다', () => {
+    const model = buildMetricChartModel(
+      [{ timestamp: 'a', cpu_pct: Number.NaN, mem_pct: 0, io_read: 0, io_write: 0 }],
+      'cpu',
+      raw,
+    );
+    expect(model.rows[0].cpu_pct).toBeNull();
   });
 });

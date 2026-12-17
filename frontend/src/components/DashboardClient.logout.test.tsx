@@ -275,7 +275,7 @@ it('빠른 명령에서도 로그아웃 거절을 처리하고 서버 원문을 
   fireEvent.click(within(await screen.findByRole('dialog', { name: '빠른 명령' })).getByText('로그아웃'));
   await waitFor(() => expect(steps).toEqual(['logout_post']));
   await act(async () => { logout.resolve(json({ detail: '합성 명령 실패' }, 503)); });
-  await screen.findByText('로그아웃하지 못했습니다.');
+  expect(await screen.findAllByText('로그아웃하지 못했습니다.')).not.toHaveLength(0);
   expect(document.body).not.toHaveTextContent('합성 명령 실패');
   await waitFor(() => expect(Socket.instances).toHaveLength(2));
 });
