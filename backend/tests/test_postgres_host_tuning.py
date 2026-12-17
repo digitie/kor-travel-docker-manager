@@ -16,9 +16,11 @@ from test_shared_postgres_runtime_contract import compose_default
 from test_workspace_digest_validate import project  # noqa: F401 - fixture
 
 from kor_travel_docker_manager.services import registry
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.memswap_policy import memswap_violations
 from kor_travel_docker_manager.services.runtime_topology import derive_shared_dagster_plane
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 ROOT = Path(__file__).resolve().parents[2]
 _PG = "kor-travel-shared-postgres"

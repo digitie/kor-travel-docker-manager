@@ -25,12 +25,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from kor_travel_docker_manager.services._common.secure_state_file import atomic_write_json
 from kor_travel_docker_manager.services.c6c_deployment import DeploymentContractError
+from kor_travel_docker_manager.services.env_flags import insecure_mode_allowed
 from kor_travel_docker_manager.services.registry import require_local_targets
-from kor_travel_docker_manager.services.secure_state_file import (
-    atomic_write_json,
-    insecure_mode_allowed,
-)
 from kor_travel_docker_manager.services.trusted_install import (
     TRUSTED_INSTALL_ROOT,
     TRUSTED_PUBLIC_ROOT,
@@ -577,7 +575,7 @@ def _effective_uid() -> int | None:
 def _insecure_mode_allowed() -> bool:
     """개발 환경에서만 mode 검사를 완화한다. 소유자 검사는 완화하지 않는다.
 
-    GM-10: env 파싱 규칙(.strip() == "1")의 정본은 services/secure_state_file.py다
+    GM-10: env 파싱 규칙(.strip() == "1")의 정본은 services/_common/secure_state_file.py다
     — 이 함수가 그 규칙의 원본이었다.
     """
 
@@ -700,7 +698,7 @@ def _atomic_write_json(
 ) -> None:
     """같은 디렉터리의 임시 파일에 쓰고 fsync 뒤 원자 교체한다.
 
-    GM-10: 정본은 services/secure_state_file.py다 — 이 함수가 원본이었고
+    GM-10: 정본은 services/_common/secure_state_file.py다 — 이 함수가 원본이었고
     execution registry 등이 여기서 빠진 디렉터리 fsync 없이 따로 구현했었다.
     """
 

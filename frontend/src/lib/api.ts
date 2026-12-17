@@ -1,3 +1,5 @@
+import { errorFactsFromBody } from '@kor-travel/ui/human-error';
+
 export const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:12901';
 
 export class ApiError extends Error {
@@ -18,40 +20,16 @@ export class ApiError extends Error {
   requestId: string | null;
 
   constructor(status: number, raw: string, requestId: string | null = null) {
-    const parsed = parseErrorBody(raw);
+    // 본문 해석(FastAPI `detail` 문자열·`{code, message}` 객체, RFC 7807)은 Common이 정본이다.
+    const parsed = errorFactsFromBody(status, raw, requestId);
     super(parsed.serverMessage || raw || `${status}`);
     this.name = 'ApiError';
     this.status = status;
-    this.code = parsed.code;
-    this.serverMessage = parsed.serverMessage;
+    this.code = parsed.code ?? null;
+    this.serverMessage = parsed.serverMessage ?? null;
     this.raw = raw;
     this.requestId = requestId;
   }
-}
-
-/** FastAPI의 `{"detail": ...}` 본문에서 코드와 메시지를 뽑는다.
- *
- * detail은 문자열일 때도, `{code, message, ...}` 객체일 때도 있다
- * (`api/routes.py`의 candidate/post-mutation 계약 오류가 후자다). 어느 쪽이든
- * 실패하면 원문을 그대로 쓰고 예외를 던지지 않는다 — 오류 표시 경로가 다시
- * 오류를 내면 안 된다. */
-function parseErrorBody(raw: string): { code: string | null; serverMessage: string | null } {
-  if (!raw) return { code: null, serverMessage: null };
-  let body: unknown;
-  try {
-    body = JSON.parse(raw);
-  } catch {
-    return { code: null, serverMessage: null };
-  }
-  const detail = (body as { detail?: unknown })?.detail;
-  if (typeof detail === 'string') return { code: null, serverMessage: detail };
-  if (detail && typeof detail === 'object') {
-    const record = detail as Record<string, unknown>;
-    const code = typeof record.code === 'string' ? record.code : null;
-    const message = typeof record.message === 'string' ? record.message : null;
-    return { code, serverMessage: message };
-  }
-  return { code: null, serverMessage: null };
 }
 
 export type AuthMe = {

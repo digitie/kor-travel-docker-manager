@@ -27,6 +27,7 @@ from kor_travel_docker_manager.services._common.request_id import (
     RequestIdMiddleware,
     current_request_id,
 )
+from kor_travel_docker_manager.services._common.secure_state_file import env_flag
 from kor_travel_docker_manager.services.auth_service import allowed_frontend_origins
 from kor_travel_docker_manager.services.compose_service import get_env_path
 from kor_travel_docker_manager.services.errors import (
@@ -48,7 +49,6 @@ from kor_travel_docker_manager.services.secret_scrub import (
     scrub_failure_structure,
     scrub_failure_text,
 )
-from kor_travel_docker_manager.services.secure_state_file import env_flag
 
 # 프로젝트 루트 .env(gitignore 대상)에서 prod 공개 주소/CORS 설정을 읽어온다.
 # 개발 환경에서 .env가 없으면 아래 기본값(전체 허용)을 그대로 사용한다.

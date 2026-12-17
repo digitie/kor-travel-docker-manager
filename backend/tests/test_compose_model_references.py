@@ -31,8 +31,10 @@ from kor_travel_docker_manager.services import compose_service as compose_servic
 from kor_travel_docker_manager.services import database_runtime as database_runtime_module
 from kor_travel_docker_manager.services import registry as registry_module
 from kor_travel_docker_manager.services import standalone_backup as standalone_backup_module
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.runtime_topology import runtime_topology
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 _ROOT = Path(__file__).resolve().parents[2]
 #: `${NAME:-default}` / `${NAME-default}` 한 겹. 컨테이너 이름은 이 모양이거나 리터럴이다.

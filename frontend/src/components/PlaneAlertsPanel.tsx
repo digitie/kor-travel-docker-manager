@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 
 import { type PlaneAlert, type PlaneAlertCheck, type PlaneAlertsResponse, apiJson } from '@/lib/api';
 import { humanizeError } from '@/lib/errors';
-import InlineError from './InlineError';
+import { InlineError } from '@kor-travel/ui/inline-error';
 
 /** 공용 Dagster plane 수집 경보 패널(대시보드 본문).
  *

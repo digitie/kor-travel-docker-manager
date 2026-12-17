@@ -12,6 +12,9 @@ import yaml
 from docker.errors import NotFound
 
 from kor_travel_docker_manager.services import docker_service as docker_service_module
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.c6c_deployment import (
     _FORBIDDEN_MAP_API_PROVIDER_ENV_NAMES as _CODE_FORBIDDEN_MAP_API_PROVIDER_ENV_NAMES,
 )
@@ -46,7 +49,6 @@ from kor_travel_docker_manager.services.registry import (
     external_project_for_container,
 )
 from kor_travel_docker_manager.services.secret_scrub import is_sensitive_key
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 _ROOT = Path(__file__).resolve().parents[2]
 _CONCIERGE_BASE_URL_ENV = "${KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_BASE_URL:-http://127.0.0.1:12601}"

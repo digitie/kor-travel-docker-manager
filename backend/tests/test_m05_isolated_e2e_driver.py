@@ -2602,7 +2602,7 @@ def test_directory_fsync_failure_never_changes_the_result(
     반환하고, launcher Tier 1의 `(status==passed) != (driver_status==0)`가
     걸려 **통과한 1~2시간 실행이 무조건 소각된다**.
 
-    이 규칙의 정본은 services/secure_state_file.fsync_directory다(GM-10).
+    이 규칙의 정본은 services/_common/secure_state_file.fsync_directory다(GM-10).
     """
 
     driver = _driver()

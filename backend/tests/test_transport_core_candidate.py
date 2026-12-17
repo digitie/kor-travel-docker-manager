@@ -1180,7 +1180,10 @@ def test_core_h1_capability_gap_refused_at_admission_before_snapshot(core_case, 
 
 @pytest.mark.parametrize(
     "module_name",
-    ["auth", "context", "dagster_deploy_runs", "health", "origins", "public_api_keys", "request_id"],
+    [
+        "auth", "context", "cron_period", "dagster_deploy_runs", "dagster_tick_watch", "health",
+        "origins", "public_api_keys", "request_id", "secure_state_file", "yaml_strict",
+    ],
 )
 def test_deploy_runs_copy(tmp_path, module_name):
     import sys

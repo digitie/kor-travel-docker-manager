@@ -175,9 +175,11 @@ def _consumer_origin_env_violations(config: dict[str, Any]) -> list[str]:
 
     compose 파일이 없으면(합성 targets만 있는 개발 fixture) 대조할 소비자가 없다 — 빈 목록.
     """
+    from kor_travel_docker_manager.services._common.yaml_strict import (
+        load_yaml_rejecting_duplicate_keys,
+    )
     from kor_travel_docker_manager.services.consumer_origins import env_override_violations
     from kor_travel_docker_manager.services.registry import root_env_value
-    from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
     compose_path = Path(get_compose_path())
     if not compose_path.is_file():
@@ -211,8 +213,10 @@ def _rendered_value() -> Any:
 def _ops_ticket_secret_findings(config: dict[str, Any]) -> tuple[list[str], list[str]]:
     """이 호스트 운영 콘솔 앱의 ticket 비밀 대조(`services/ops_console.ticket_secret_findings`). compose가 없으면 이웃 비밀 대조만 뺀다."""
     from kor_travel_docker_manager.services import ops_console
+    from kor_travel_docker_manager.services._common.yaml_strict import (
+        load_yaml_rejecting_duplicate_keys,
+    )
     from kor_travel_docker_manager.services.registry import current_host, root_env_value
-    from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
     items = ops_console.apps_on_host(current_host(config), config)
     compose_path = Path(get_compose_path())
@@ -227,8 +231,10 @@ def _ops_ticket_secret_findings(config: dict[str, Any]) -> tuple[list[str], list
 
 def _host_edge_violations(config: dict[str, Any]) -> list[str]:
     """교차 호스트 compose 간선·무소유 서비스·plane 없는 합류(R7, T-MGR-NH NH-2). compose가 없으면 빈 목록."""
+    from kor_travel_docker_manager.services._common.yaml_strict import (
+        load_yaml_rejecting_duplicate_keys,
+    )
     from kor_travel_docker_manager.services.host_edges import host_edge_violations
-    from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
     compose_path = Path(get_compose_path())
     if not compose_path.is_file():
@@ -239,12 +245,14 @@ def _host_edge_violations(config: dict[str, Any]) -> list[str]:
 
 def _postgres_image_violations(config: dict[str, Any]) -> list[str]:
     """렌더된 PG 서버 이미지 == digest 핀 + PGDATA major(T-MGR-03 리뷰). compose가 없으면 빈 목록."""
+    from kor_travel_docker_manager.services._common.yaml_strict import (
+        load_yaml_rejecting_duplicate_keys,
+    )
     from kor_travel_docker_manager.services.postgres_image import (
         declared_postgres_services,
         postgres_image_violations,
     )
     from kor_travel_docker_manager.services.workspace_digest import interpolate
-    from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
     compose_path = Path(get_compose_path())
     if not compose_path.is_file():
@@ -263,9 +271,11 @@ def _postgres_image_violations(config: dict[str, Any]) -> list[str]:
 
 def _workspace_digest_violations(config: dict[str, Any]) -> list[str]:
     """설치된 공용 Dagster workspace 파일의 sha256[:16] == digest env(T-MGR-02, 효과). compose가 없으면 빈 목록."""
+    from kor_travel_docker_manager.services._common.yaml_strict import (
+        load_yaml_rejecting_duplicate_keys,
+    )
     from kor_travel_docker_manager.services.registry import get_project_root
     from kor_travel_docker_manager.services.workspace_digest import workspace_digest_violations
-    from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
     compose_path = Path(get_compose_path())
     if not compose_path.is_file():

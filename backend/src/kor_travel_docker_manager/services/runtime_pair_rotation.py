@@ -17,7 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from kor_travel_docker_manager.services._common.secure_state_file import atomic_write_json
 from kor_travel_docker_manager.services.c6c_deployment import DeploymentContractError
+from kor_travel_docker_manager.services.env_flags import insecure_mode_allowed
 from kor_travel_docker_manager.services.registry import require_local_targets
 from kor_travel_docker_manager.services.runtime_execution_registry import (
     RuntimeExecutionRegistry,
@@ -32,10 +34,6 @@ from kor_travel_docker_manager.services.runtime_pin_registry import (
     load_runtime_pin_registry,
     utc_timestamp,
     write_runtime_pin_registry,
-)
-from kor_travel_docker_manager.services.secure_state_file import (
-    atomic_write_json,
-    insecure_mode_allowed,
 )
 from kor_travel_docker_manager.services.trusted_install import (
     TRUSTED_STATE_ROOT,
@@ -63,7 +61,7 @@ def runtime_pair_rotation_path() -> Path:
 def _insecure_mode_allowed() -> bool:
     """공유 마운트 개발 fixture만 명시적으로 완화하고 root에서는 절대 열지 않는다.
 
-    GM-10: env 파싱 규칙(.strip() == "1")의 정본은 services/secure_state_file.py다.
+    GM-10: env 파싱 규칙(.strip() == "1")의 정본은 services/_common/secure_state_file.py다.
     """
 
     geteuid = getattr(os, "geteuid", None)

@@ -1,0 +1,10 @@
+## 2026-12-17 — Common 2단계 이관(임시 통합 커밋 고정, draft)
+
+- 기준: Common 임시 통합 브랜치 `claude/commonize-integration` 커밋 `8b0797fe`(main `f3342f8` + #228 #229 #231 #232 #235 #236 #239 #243 #249). 릴리스 전이므로 이 PR은 draft로 두고, 릴리스 커밋으로 다시 고정할 때 ready로 바꾼다.
+- backend: Common #228이 Manager에서 승격한 `yaml_strict`·`secure_state_file`·`cron_period`를 `services/_common/`에 원문 그대로 옮겨 SHA-256으로 고정하고 Manager 원본 세 파일을 지웠다. 기존 일곱 사본은 `04c7ea36`과 바이트가 같아 같은 통합 커밋으로 다시 고정했다. 앱 정책 이름인 `insecure_mode_allowed`는 `services/env_flags.py`에 남겼다. 바뀐 동작: YAML 병합 키로 펼친 쌍이 10,000을 넘으면 거부, cron 식 2,000자·목록 16개를 넘으면 감시에서 빠진다.
+- backend: Common #235 `dagster_tick_watch`(Manager `plane_watchdog` 원천의 순수 판정)를 사본으로 두고 `active_instigators`·`evaluate_location_stalls`·`schedules_needing_backfill`의 판정을 위임했다. 경보 문구·심각도·진단은 Manager에 남는다. Common이 유한한 양수만 받으므로 `location_tick_stall` 세 값·`schedule_no_success.cycles`·`grace_minutes`를 설정 검사에서 먼저 거부한다.
+- 새 사본 네 개는 Common 1.6.0 wheel에 없어 dagster-host wheel 증명과 결박하지 않는다(`_common._NOT_IN_HOST_WHEEL`). 루트 `kor-travel-common.vendored.json`과 Common 재사용 workflow `vendored-copies-check.yml`을 더했다. 고정 커밋이 Common main에 없으므로 이 검사는 릴리스 재고정 전까지 실패한다(의도).
+- 작업 기록 조각 도구를 Common `tools/fragments.py` + `fragments-check.yml`(`docs/fragments.toml` = Common 템플릿 `docker-manager.toml`)로 바꾸고 `scripts/assemble_fragments.py`·`check_fragment_policy.py`·`verify_journal.py`를 지웠다. 현재 조각 17개의 접기 결과가 옛 도구와 같았다.
+- frontend: 통합 커밋에서 만든 `@kor-travel/ui`·`tokens`·`toast` 1.4.0 tgz를 vendor했다(버전 문자열은 같고 integrity가 다르다). `lib/errors.ts`를 Common `createErrorHumanizer` + Manager 코드·상태 사전으로, `ApiError` 본문 해석을 `errorFactsFromBody`로, `InlineError`를 Common `inline-error`로, 패널 새로고침 버튼 세 개를 `refresh-button`으로 바꿨다. 서버 메시지가 있는 401·403의 안내는 상태 문구 대신 "아래 원문을 확인하세요"가 된다.
+- 옮기지 않은 것: `formatBytes`(Common은 SI 1000 단위, Manager는 Docker 메모리 한도와 같은 1024 단위), `useConfirm`(패널에 묶이고 동시 요청을 거부하는 모드가 Common에 없다), 백업 이력·복원 UI(Common 표는 1000 단위 크기·주어진 목록 기준 신선도·엔진 v1 manifest를 전제한다 — 백업 엔진 사본 채택과 함께 옮긴다), 상단 막대 새로고침(반응형 라벨 숨김 클래스).
+- 다음: Common 릴리스가 나오면 Python 사본·vendored 매니페스트·workflow ref·tgz를 릴리스 커밋으로 다시 고정하고 dagster-host wheel을 올려 `_NOT_IN_HOST_WHEEL`을 비운 뒤 ready로 바꾼다.

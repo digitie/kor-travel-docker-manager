@@ -15,7 +15,7 @@ import { apiJson, postJson, type ContainerInspect, type ContainerMetricSnapshot 
 import { statusLabel } from '@/lib/containerPresentation';
 import { formatBytes } from '@/lib/format';
 import { humanizeError } from '@/lib/errors';
-import InlineError from './InlineError';
+import { InlineError } from '@kor-travel/ui/inline-error';
 
 type TabId = 'overview' | 'resources' | 'mounts' | 'networks' | 'health' | 'env';
 

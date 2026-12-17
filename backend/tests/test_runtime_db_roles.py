@@ -24,8 +24,10 @@ import pytest
 from test_shared_postgres_runtime_contract import compose_default
 
 from kor_travel_docker_manager.services import ops_console, ops_monitor
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.ops_console import OpsConsoleApp
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ROOT / "docker-compose.yml"

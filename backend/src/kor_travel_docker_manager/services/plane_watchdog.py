@@ -35,6 +35,7 @@ import asyncio
 import datetime as _dt
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -47,7 +48,11 @@ from typing import Any, Protocol
 import httpx
 
 from kor_travel_docker_manager.services import plane_watchdog_probe as probe_module
-from kor_travel_docker_manager.services.cron_period import cron_period
+from kor_travel_docker_manager.services._common import dagster_tick_watch as tick_watch
+from kor_travel_docker_manager.services._common.cron_period import cron_period
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.plane_watchdog_probe import (
     ContainerFds,
     DiskObservation,
@@ -69,7 +74,6 @@ from kor_travel_docker_manager.services.plane_watchdog_telegram import (
     TelegramNotifier,
     dashboard_link,
 )
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +101,6 @@ RULE_LABELS: dict[str, str] = {
 _STORAGE_RULES = ("location_tick_stall", "schedule_no_success", "tick_failures", "consecutive_failures",
                   "launch_failure_streak", "launch_failure_rate", "analytics_refresh_lag")
 _SEVERITIES = ("warning", "critical")
-_SENSOR_DEFAULT_INTERVAL_SECONDS = 30.0  # Dagster sensor의 기본 minimum_interval_seconds
 _RESOLVED_HISTORY = 50
 _RETAIN_FEED_HOURS = 48
 _FEED_OVERLAP_SECONDS = 300
@@ -253,6 +256,16 @@ def parse_config(document: Any) -> WatchdogConfig:
         raise ConfigError("rules.map_valkey_state.critical_for_evaluations: 1~for_evaluations이어야 합니다")
     if not 1 <= float(valkey_rule["timeout_seconds"]) <= 30:
         raise ConfigError("rules.map_valkey_state.timeout_seconds는 1~30이어야 합니다")
+    stall_rule = rules["location_tick_stall"]
+    # tick 정지 판정(Common `dagster_tick_watch`)은 유한한 양수만 받는다 — 평가 중 예외 대신 설정 오류로 막는다.
+    for key in ("min_silence_minutes", "cadence_multiplier", "activity_lookback_hours"):
+        if not (math.isfinite(stall_rule[key]) and stall_rule[key] > 0):
+            raise ConfigError(f"rules.location_tick_stall.{key}: 유한한 양수여야 합니다")
+    no_success_rule = rules["schedule_no_success"]
+    if no_success_rule["cycles"] < 1:
+        raise ConfigError("rules.schedule_no_success.cycles: 1 이상이어야 합니다")
+    if not math.isfinite(no_success_rule["grace_minutes"]):
+        raise ConfigError("rules.schedule_no_success.grace_minutes: 유한한 수여야 합니다")
     _check_analytics_refresh(rules["analytics_refresh_lag"])
     prom_rule = rules["prometheus_alerts"]
     if not 1 <= float(prom_rule["timeout_seconds"]) <= 30:
@@ -343,27 +356,42 @@ def _human_duration(seconds: float) -> str:
     return f"{seconds / 86400:.1f}일"
 
 
-def expected_interval(instigator: Instigator) -> float | None:
-    """instigator가 기대하는 tick 간격(초). 모르면 None."""
+def _finite_or_none(value: float | None) -> float | None:
+    return value if value is not None and math.isfinite(value) and value >= 0 else None
+
+
+def _tick_view(instigator: Instigator) -> tick_watch.InstigatorTicks:
+    """저장소 행 → Common 판정 입력. cron 간격은 Manager(`cron_period`)가 계산해 넣는다.
+
+    Common은 유한하지 않은 값을 `ValueError`로 거부한다 — 감시 루프가 행 하나 때문에 멈추지 않도록
+    유한하지 않은 시각·간격은 "모름"(None)으로 옮긴다(어댑터 책임, Common 모듈 docstring).
+    """
 
     if instigator.type == "SENSOR":
-        return instigator.min_interval or _SENSOR_DEFAULT_INTERVAL_SECONDS
-    period = cron_period(instigator.cron)
-    return period.min_gap_seconds if period else None
+        min_gap, max_gap = _finite_or_none(instigator.min_interval), None
+    else:
+        period = cron_period(instigator.cron)
+        min_gap = period.min_gap_seconds if period else None
+        max_gap = period.max_gap_seconds if period else None
+    last_tick = instigator.last_tick
+    return tick_watch.InstigatorTicks(
+        location=instigator.location, name=instigator.name, type=instigator.type or "UNKNOWN",
+        status=instigator.status,
+        last_tick=last_tick if last_tick is not None and math.isfinite(last_tick) else None,
+        min_gap_seconds=min_gap, max_gap_seconds=max_gap,
+    )
 
 
 def active_instigators(instigators: Iterable[Instigator], now: float, lookback_hours: float) -> list[Instigator]:
-    """한 번이라도 tick했고, RUNNING이거나 lookback 안에 tick한 instigator.
+    """한 번이라도 tick했고, RUNNING이거나 lookback 안에 tick한 instigator(판정은 Common `dagster_tick_watch`).
 
     DB의 status만 믿지 않는다 — odroid transport는 STOPPED로 기록된 채 5분마다 tick한다(2026-11-24
     실측). 거꾸로 사람이 끈 instigator는 lookback이 지나면 활성에서 빠진다.
     """
 
-    horizon = now - lookback_hours * 3600
-    return [
-        item for item in instigators
-        if item.last_tick is not None and (item.status == "RUNNING" or item.last_tick >= horizon)
-    ]
+    pairs = [(item, _tick_view(item)) for item in instigators]
+    kept = {id(view) for view in tick_watch.active_instigators([view for _, view in pairs], now, lookback_hours)}
+    return [item for item, view in pairs if id(view) in kept]
 
 
 #: code-server가 응답하지 못하는 흔적. EMFILE(열린 fd 한도)는 문구에 그대로 실리기도 하지만, n150 PinVi
@@ -392,43 +420,36 @@ def restart_hint(location: str, containers_by_location: Mapping[str, str]) -> st
             f"sudo -n docker restart {container}")
 
 
-@dataclass(frozen=True)
-class LocationTickState:
-    location: str
-    last_tick: float
-    silence_seconds: float
-    threshold_seconds: float
-    active_instigators: int
+#: location별 침묵과 임계(Common `dagster_tick_watch.LocationSilence`). 화면 상태 목록이 이 모양을 그대로 쓴다.
+LocationTickState = tick_watch.LocationSilence
 
 
 def evaluate_location_stalls(
     instigators: Sequence[Instigator], now: float, rule: Mapping[str, Any]
 ) -> tuple[list[Finding], list[LocationTickState]]:
-    by_location: dict[str, list[Instigator]] = defaultdict(list)
-    for item in active_instigators(instigators, now, float(rule["activity_lookback_hours"])):
-        if item.location:
-            by_location[item.location].append(item)
+    """판정은 Common `location_tick_silences`, 경보 문구·심각도는 Manager 몫이다."""
+
+    states = tick_watch.location_tick_silences(
+        [_tick_view(item) for item in instigators], now,
+        activity_lookback_hours=float(rule["activity_lookback_hours"]),
+        min_silence_minutes=float(rule["min_silence_minutes"]),
+        cadence_multiplier=float(rule["cadence_multiplier"]),
+    )
     findings: list[Finding] = []
-    states: list[LocationTickState] = []
-    for location, items in sorted(by_location.items()):
-        last_tick = max(item.last_tick for item in items if item.last_tick is not None)
-        intervals = [value for value in (expected_interval(item) for item in items) if value]
-        if not intervals:
-            continue  # 기대 간격을 모르면(해석 못 한 cron뿐) 정지를 판정하지 않는다.
-        threshold = max(float(rule["min_silence_minutes"]) * 60,
-                        float(rule["cadence_multiplier"]) * min(intervals))
-        silence = now - last_tick
-        states.append(LocationTickState(location, last_tick, silence, threshold, len(items)))
-        if silence > threshold:
-            findings.append(Finding(
-                rule="location_tick_stall", subject=location, severity=str(rule["severity"]),
-                title=f"{location}: {_human_duration(silence)}째 schedule·sensor tick이 없습니다",
-                detail=(f"활성 schedule·sensor {len(items)}개 중 어느 것도 tick을 남기지 않았습니다. "
-                        f"마지막 tick {_iso(last_tick)}, 임계 {_human_duration(threshold)}. "
-                        "daemon·code-server 스레드 상태를 진단 파일로 남깁니다."),
-                evidence={"last_tick_at": _iso(last_tick), "silence_seconds": round(silence),
-                          "threshold_seconds": round(threshold), "active_instigators": len(items)},
-            ))
+    for state in states:
+        if not state.stalled:
+            continue
+        location, last_tick, silence, threshold = (
+            state.location, state.last_tick, state.silence_seconds, state.threshold_seconds)
+        findings.append(Finding(
+            rule="location_tick_stall", subject=location, severity=str(rule["severity"]),
+            title=f"{location}: {_human_duration(silence)}째 schedule·sensor tick이 없습니다",
+            detail=(f"활성 schedule·sensor {state.active_instigators}개 중 어느 것도 tick을 남기지 않았습니다. "
+                    f"마지막 tick {_iso(last_tick)}, 임계 {_human_duration(threshold)}. "
+                    "daemon·code-server 스레드 상태를 진단 파일로 남깁니다."),
+            evidence={"last_tick_at": _iso(last_tick), "silence_seconds": round(silence),
+                      "threshold_seconds": round(threshold), "active_instigators": state.active_instigators},
+        ))
     return findings, states
 
 
@@ -443,16 +464,12 @@ def schedules_needing_backfill(
     instigators: Sequence[Instigator], now: float, coverage_start: float,
     rule: Mapping[str, Any], lookback_hours: float,
 ) -> list[tuple[str, str]]:
-    """증분 feed가 덮지 못하는 긴 창의 schedule(location, 이름)."""
+    """증분 feed가 덮지 못하는 긴 창의 schedule(location, 이름). 판정은 Common `dagster_tick_watch`."""
 
-    wanted = []
-    for item in active_instigators(instigators, now, lookback_hours):
-        if item.type != "SCHEDULE" or not item.location:
-            continue
-        window = _schedule_window(item, rule)
-        if window is not None and now - window < coverage_start:
-            wanted.append((item.location, item.name))
-    return sorted(set(wanted))
+    return tick_watch.schedules_needing_backfill(
+        [_tick_view(item) for item in instigators], now, coverage_start,
+        cycles=int(rule["cycles"]), grace_minutes=float(rule["grace_minutes"]), lookback_hours=lookback_hours,
+    )
 
 
 def evaluate_schedule_no_success(

@@ -18,6 +18,9 @@ from urllib.parse import urlsplit
 import pytest
 from test_dagster_shared_workspace_is_derived import _resolve
 
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.memswap_policy import (
     MEMSWAP_HEADROOM_BYTES,
     parse_memory_bytes,
@@ -26,7 +29,6 @@ from kor_travel_docker_manager.services.runtime_topology import (
     derive_pinned_infrastructure,
     runtime_topology,
 )
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SERVICE = "kor-travel-map-valkey"

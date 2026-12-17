@@ -296,6 +296,11 @@ def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
 
     proof = json.loads((_VENDOR / "common-source.json").read_text())
     nested = {"context.py", "request_id.py"}
+    files = proof["package_files"]
     for name, digest in _common._SHA256.items():
         source = f"kortravelcommon/{'ops/' if name in nested else ''}{name}"
-        assert proof["package_files"][source] == digest, name
+        if name in _common._NOT_IN_HOST_WHEEL:
+            # 1.6.0 wheel에 없는 사본이다. 증명에 생기면(wheel을 올리면) 예외 목록에서 빼야 한다.
+            assert source not in files, name
+            continue
+        assert files[source] == digest, name

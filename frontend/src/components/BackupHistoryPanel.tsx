@@ -11,7 +11,8 @@ import { VirtualTable } from '@kor-travel/ui/virtual-table';
 
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { RefreshButton } from '@kor-travel/ui/refresh-button';
 import {
   BackupJob,
   BackupListResponse,
@@ -31,7 +32,7 @@ function isUnreadableBackupEntry(
 }
 import { HumanError, humanizeError } from '@/lib/errors';
 import CopyableCommand from './CopyableCommand';
-import InlineError from './InlineError';
+import { InlineError } from '@kor-travel/ui/inline-error';
 
 // GM-18: role 목록의 정본은 backend standalone_backup.py의 BACKUP_ROLES고,
 // `GET /api/v1/backups`의 `roles` 필드로 온다 — 여기서 하드코딩하면 새 role 추가 시
@@ -509,15 +510,11 @@ function BackupControls({ model }: { model: BackupHistoryPanelModel }) {
             >
               백업 생성
             </Button>
-            <Button variant="outline"
+            <RefreshButton
+              busy={isFetching}
               className="ops-button"
-              disabled={isFetching}
               onClick={() => void refetch()}
-              type="button"
-            >
-              <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} />
-              새로고침
-            </Button>
+            />
           </div>
         </div>
 

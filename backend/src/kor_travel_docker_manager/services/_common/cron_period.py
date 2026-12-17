@@ -1,12 +1,22 @@
-"""cron 식에서 "실행 간격"만 유도한다 — 다음 실행 시각 계산기가 아니다.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
+# ruff: noqa: E501
+# Origin: kor-travel-docker-manager@917126a backend/src/kor_travel_docker_manager/services/cron_period.py
+# Derived-From: CronPeriod, cron_period
+# Modified: 2026-12-17 — 앱 설명을 걷어내고 입력 길이·식 개수 상한을 더했다.
+"""cron 식에서 "연속 실행 사이 간격"의 최소·최대만 유도한다(표준 라이브러리만).
 
-수집 감시(`plane_watchdog`)는 "k주기 동안 성공이 없다"와 "N분간 tick이 없다"를 판정할 때
-주기의 길이만 필요하다. 시각대(Dagster schedule의 `execution_timezone`)는 저장소의
-instigator 행에 없으므로, 시각대와 무관한 값인 **연속 실행 사이 간격의 최소·최대**만 낸다.
-한국 시각대에는 일광 절약 시간이 없어 간격은 시각대와 무관하다.
+다음 실행 시각 계산기가 아니다. 정체 감시(`kortravelcommon.stall`, "k주기 동안 성공이 없다",
+"N분간 tick이 없다")가 주기의 길이만 필요할 때 쓴다. 시각대는 받지 않는다 — 일광 절약 시간이 없는
+시각대(한국)에서는 간격이 시각대와 무관하다. DST가 있는 시각대의 전환일 간격은 반영하지 않는다.
 
-지원하는 식은 Dagster(croniter)가 받는 5필드 표준식과 `@hourly` 등 별칭이다. 해석할 수 없는
-식은 `None`이다 — 잘못된 주기로 경보를 내는 것보다 그 규칙을 건너뛰는 편이 낫다.
+지원: Dagster(croniter)가 받는 5필드 표준식(`*`·목록·범위·`/` 간격·월/요일 영문 약자,
+요일 7=일요일), `@hourly` 등 별칭, Dagster가 저장하는 cron 목록(JSON 배열 문자열). 일(day-of-month)과 요일이
+둘 다 제한되면 표준 cron처럼 OR이다. `L`·`W`·`#`·초 필드 같은 확장은 해석하지 않는다.
+해석할 수 없는 식은 `None`이다 — 잘못된 주기로 경보하는 것보다 그 규칙을 건너뛰는 편이 낫다.
+입력이 2000자를 넘거나 cron 목록이 16개를 넘어도 `None`이다(Manager 원본에는 없던 상한 — 그런
+schedule은 감시 대상에서 빠지므로 이관 시 운영 schedule 목록의 최대 길이를 확인한다).
+정해진 간격을 만드는 쪽은 `kortravelcommon.scheduling.staggered_cron`이다.
 """
 
 from __future__ import annotations
@@ -15,6 +25,8 @@ import datetime as _dt
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass
+
+__all__ = ["CronPeriod", "cron_period"]
 
 _ALIASES = {
     "@yearly": "0 0 1 1 *",
@@ -27,7 +39,10 @@ _ALIASES = {
 }
 _MONTH_NAMES = {name: index for index, name in enumerate(
     ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), start=1)}
-_DOW_NAMES = {name: index for index, name in enumerate(("sun", "mon", "tue", "wed", "thu", "fri", "sat"))}
+_DOW_NAMES = {
+    name: index
+    for index, name in enumerate(("sun", "mon", "tue", "wed", "thu", "fri", "sat"))
+}
 
 #: 첫 실행을 찾는 기준 시각. 1월 1일에서 시작하면 지평 안에 길이가 다른 달이 모두 든다.
 _REFERENCE = _dt.datetime(2026, 1, 1)
@@ -37,8 +52,15 @@ _HORIZON_DAYS = 400
 _MAX_FIRES = 2000
 
 
+#: 입력 상한. 감시 루프가 손상된 저장값 하나 때문에 오래 돌지 않게 한다.
+_MAX_RAW_CHARS = 2000
+_MAX_EXPRESSIONS = 16
+
+
 @dataclass(frozen=True)
 class CronPeriod:
+    """연속 실행 사이 간격(초)의 최소·최대."""
+
     min_gap_seconds: float
     max_gap_seconds: float
 
@@ -47,7 +69,7 @@ def _parse_value(token: str, names: dict[str, int]) -> int:
     lowered = token.lower()
     if lowered in names:
         return names[lowered]
-    if not token.isdigit():
+    if not (token.isascii() and token.isdigit()):
         raise ValueError(token)
     return int(token)
 
@@ -61,7 +83,7 @@ def _parse_field(field: str, low: int, high: int, names: dict[str, int] | None =
         base, _, step_text = part.partition("/")
         step = 1
         if step_text:
-            if not step_text.isdigit() or int(step_text) <= 0:
+            if not (step_text.isascii() and step_text.isdigit()) or int(step_text) <= 0:
                 raise ValueError(part)
             step = int(step_text)
         if base == "*":
@@ -121,6 +143,8 @@ def _expressions(raw: str) -> list[str]:
         decoded = json.loads(text)
         if not isinstance(decoded, list) or not all(isinstance(item, str) for item in decoded):
             raise ValueError(raw)
+        if not decoded or len(decoded) > _MAX_EXPRESSIONS:
+            raise ValueError(raw)
         return decoded
     return [text]
 
@@ -128,7 +152,7 @@ def _expressions(raw: str) -> list[str]:
 def cron_period(raw: str | None) -> CronPeriod | None:
     """연속 실행 간격의 최소·최대(초). 해석할 수 없거나 실행이 둘 미만이면 ``None``."""
 
-    if not raw or not isinstance(raw, str):
+    if not raw or not isinstance(raw, str) or len(raw) > _MAX_RAW_CHARS:
         return None
     try:
         moments: set[_dt.datetime] = set()
@@ -148,5 +172,8 @@ def cron_period(raw: str | None) -> CronPeriod | None:
     ordered = sorted(moment for moment in moments if cutoff is None or moment <= cutoff)
     if len(ordered) < 2:
         return None
-    gaps = [(later - earlier).total_seconds() for earlier, later in zip(ordered, ordered[1:], strict=False)]
+    gaps = [
+        (later - earlier).total_seconds()
+        for earlier, later in zip(ordered, ordered[1:], strict=False)
+    ]
     return CronPeriod(min_gap_seconds=min(gaps), max_gap_seconds=max(gaps))

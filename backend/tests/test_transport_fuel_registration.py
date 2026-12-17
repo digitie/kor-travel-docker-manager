@@ -7,12 +7,12 @@ import pytest
 
 from kor_travel_docker_manager import service_release_cli as release_cli
 from kor_travel_docker_manager.services import registry
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.service_release import (
     ServiceReleaseError,
     _profile,
-)
-from kor_travel_docker_manager.services.yaml_strict import (
-    load_yaml_rejecting_duplicate_keys,
 )
 
 ROOT = Path(__file__).resolve().parents[2]

@@ -106,7 +106,7 @@ def test_write_fsyncs_the_state_directory_after_replace(
     디렉터리 fsync 한 번")과 무관한 이유로도 숫자가 바뀌어 나중에 무관한 변경이
     이 테스트를 헷갈리게 깨뜨릴 수 있다."""
 
-    from kor_travel_docker_manager.services import secure_state_file
+    from kor_travel_docker_manager.services._common import secure_state_file
 
     real_fsync_directory = secure_state_file.fsync_directory
     fsynced_directories: list[Path] = []
@@ -142,7 +142,7 @@ def test_pair_rotation_write_is_not_reported_as_failed_when_only_dir_fsync_fails
     디렉터리 fsync를 별도 단계로 두고 실패를 조용히 삼키므로 이 오탐이 없어야
     한다."""
 
-    from kor_travel_docker_manager.services import secure_state_file
+    from kor_travel_docker_manager.services._common import secure_state_file
 
     # fsync_directory 자체는 실패를 삼키는 계약이다 — 그 계약을 우회해 강제로
     # 예외를 내면 atomic_write_bytes 입장에서는 "있을 수 없는" 상황을 시험하는

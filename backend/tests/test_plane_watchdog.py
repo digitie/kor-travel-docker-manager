@@ -23,7 +23,7 @@ from psql_session_fake import runner_client
 from kor_travel_docker_manager.services import plane_watchdog as wd
 from kor_travel_docker_manager.services import plane_watchdog_diagnostics as diag
 from kor_travel_docker_manager.services import plane_watchdog_probe as pr
-from kor_travel_docker_manager.services.cron_period import cron_period
+from kor_travel_docker_manager.services._common.cron_period import cron_period
 
 FIXTURES = Path(__file__).parent / "fixtures" / "plane_watchdog"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -92,6 +92,41 @@ def test_config_rejects_unknown_and_missing_keys(config):
     document["rules"]["io_pressure"]["for_evaluations"] = True
     with pytest.raises(wd.ConfigError, match="형식"):
         wd.parse_config(document)
+
+
+@pytest.mark.parametrize(("rule", "key", "value"), [
+    ("location_tick_stall", "min_silence_minutes", 0),
+    ("location_tick_stall", "cadence_multiplier", 0),
+    ("location_tick_stall", "activity_lookback_hours", float("inf")),
+    ("location_tick_stall", "min_silence_minutes", float("nan")),
+    ("schedule_no_success", "cycles", 0),
+    ("schedule_no_success", "grace_minutes", float("inf")),
+])
+def test_config_rejects_values_the_common_tick_watch_refuses(config, rule, key, value):
+    # Common `dagster_tick_watch`는 이 값들에 ValueError를 낸다 — 평가 루프가 아니라 설정 단계에서 막는다.
+    document = {
+        "version": 1, "interval_seconds": 120, "storage": dict(config.storage),
+        "rules": {name: dict(item) for name, item in config.rules.items()},
+        "diagnostics": dict(config.diagnostics),
+        "notifiers": {name: dict(item) for name, item in config.notifiers.items()},
+        "auto_restart": dict(config.auto_restart),
+    }
+    document["rules"][rule][key] = value
+    with pytest.raises(wd.ConfigError, match=key):
+        wd.parse_config(document)
+
+
+def test_non_finite_storage_values_are_unknown_not_fatal():
+    # 저장소 행의 NaN·inf는 Common 판정 입력에서 "모름"이 된다 — 감시 루프가 멈추지 않는다.
+    nan_tick = pr.Instigator("n", "SENSOR", "RUNNING", "nan", "loc", None, float("nan"), last_tick=float("nan"))
+    live = pr.Instigator("l", "SENSOR", "RUNNING", "live", "loc", None, float("inf"), last_tick=100.0)
+    assert wd.active_instigators([nan_tick, live], now=200.0, lookback_hours=24) == [live]
+    findings, states = wd.evaluate_location_stalls(
+        [nan_tick, live], 100.0 + 31 * 60,
+        {"severity": "critical", "min_silence_minutes": 30, "cadence_multiplier": 3, "activity_lookback_hours": 24},
+    )
+    assert [state.threshold_seconds for state in states] == [1800]  # 간격을 모르는 sensor는 기본 30초
+    assert [item.subject for item in findings] == ["loc"]
 
 
 def test_missing_config_is_visible_not_silent(tmp_path):

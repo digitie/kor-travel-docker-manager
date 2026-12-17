@@ -9,7 +9,8 @@ import { z } from 'zod';
 import OpsDialog from './OpsDialog';
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { Copy, EyeOff, KeyRound, RefreshCw, Trash2, X } from 'lucide-react';
+import { Copy, EyeOff, KeyRound, Trash2, X } from 'lucide-react';
+import { RefreshButton } from '@kor-travel/ui/refresh-button';
 import {
   LoginAuditEvent,
   PublicApiKeyCreateResponse,
@@ -19,7 +20,7 @@ import {
   postJson,
 } from '@/lib/api';
 import { HumanError, humanizeError } from '@/lib/errors';
-import InlineError from './InlineError';
+import { InlineError } from '@kor-travel/ui/inline-error';
 
 const MIN_PASSWORD_LENGTH = 12;
 const passwordSchema = z.object({
@@ -312,15 +313,11 @@ function PublicKeySettings({ model }: { model: AdminSettingsPanelModel }) {
                 <KeyRound className="w-4 h-4" />
                 랜덤 키 생성
               </Button>
-              <Button variant="outline"
-                className="ops-button"
+              <RefreshButton
                 disabled={keyState.busy}
+                className="ops-button"
                 onClick={() => void loadPublicKeys()}
-                type="button"
-              >
-                <RefreshCw className="w-4 h-4" />
-                새로고침
-              </Button>
+              />
             </div>
           </form>
 
@@ -419,14 +416,7 @@ function LoginAuditHistory({ model }: { model: AdminSettingsPanelModel }) {
                 로그인 시도, 성공, 실패, 로그아웃과 key 관리 이벤트를 최신순으로 표시합니다.
               </p>
             </div>
-            <Button variant="outline"
-              className="ops-button"
-              onClick={() => void loadAuditEvents()}
-              type="button"
-            >
-              <RefreshCw className="w-4 h-4" />
-              새로고침
-            </Button>
+            <RefreshButton className="ops-button" onClick={() => void loadAuditEvents()} />
           </div>
           <div className="space-y-2">
             {auditState.events === null ? (
