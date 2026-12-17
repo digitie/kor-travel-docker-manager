@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from kor_travel_docker_manager.api.roles import require_admin_role, require_viewer
 from kor_travel_docker_manager.services.admin_password_service import (
     MIN_NEW_PASSWORD_LENGTH,
     AdminPasswordError,
@@ -15,7 +16,6 @@ from kor_travel_docker_manager.services.auth_service import (
     list_login_audit_events,
     login_bucket_is_shared_fallback,
     record_login_audit_event,
-    require_admin_session,
 )
 from kor_travel_docker_manager.services.public_api_key_service import (
     create_public_api_key,
@@ -40,7 +40,7 @@ class AdminPasswordChangeRequest(BaseModel):
 
 @router.get("/login-audit-events")
 def get_login_audit_events(
-    _session: Annotated[AdminSessionContext, Depends(require_admin_session)],
+    _session: Annotated[AdminSessionContext, Depends(require_admin_role)],
     limit: int = Query(default=100, ge=1, le=500),
     event_type: str | None = Query(default=None, max_length=20),
     outcome: str | None = Query(default=None, max_length=20),
@@ -50,7 +50,7 @@ def get_login_audit_events(
 
 @router.get("/public-api-keys")
 def get_public_api_keys(
-    _session: Annotated[AdminSessionContext, Depends(require_admin_session)],
+    _session: Annotated[AdminSessionContext, Depends(require_viewer)],
     limit: int = Query(default=100, ge=1, le=500),
 ):
     return list_public_api_keys(limit=limit)
@@ -60,7 +60,7 @@ def get_public_api_keys(
 def post_public_api_key(
     payload: PublicApiKeyCreateRequest,
     request: Request,
-    session: Annotated[AdminSessionContext, Depends(require_admin_session)],
+    session: Annotated[AdminSessionContext, Depends(require_admin_role)],
 ):
     result = create_public_api_key(label=payload.label, created_by=session.username)
     item = result["item"]
@@ -80,7 +80,7 @@ def post_public_api_key(
 def delete_public_api_key(
     public_api_key_id: str,
     request: Request,
-    session: Annotated[AdminSessionContext, Depends(require_admin_session)],
+    session: Annotated[AdminSessionContext, Depends(require_admin_role)],
 ):
     try:
         result = revoke_public_api_key(public_api_key_id, revoked_by=session.username)
@@ -108,7 +108,7 @@ def delete_public_api_key(
 def post_admin_password(
     payload: AdminPasswordChangeRequest,
     request: Request,
-    session: Annotated[AdminSessionContext, Depends(require_admin_session)],
+    session: Annotated[AdminSessionContext, Depends(require_admin_role)],
 ):
     """관리자 비밀번호를 `.env` 단일 키로 회전한다.
 

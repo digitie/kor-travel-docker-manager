@@ -281,6 +281,17 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
 - **완화**: 효과로 드러난다 — 틀린 token은 Telegram 401, 틀린 chat은 403/400이 각 앱의 경보 전달 기록(`ops_alert_delivery.failed`)과 수집 경보
   패널에 보인다. 배포 노트(`ops-console-prerequisites.md` §5.1)는 두 호스트 모두 같은 옛 키에서 옮기고 길이만 찍어 대조한다
 
+### U-5. 관리자 기준 역할 이름과 위계(교차 저장소, common ADR-024)
+
+- **사실**: 기준 역할 `viewer` ⊂ `operator` ⊂ `admin`과 역할 환경 변수 이름 `KTDM_ADMIN_SESSION_ROLES`
+- **정본**: kor-travel-common `kortravelcommon.admin_roles`(`BASELINE_ROLES`·`roles_env_name`)와 UI `ADMIN_BASELINE_ROLES`·`ADMIN_ROLE_LABELS`
+- **사본**: `backend/src/kor_travel_docker_manager/api/roles.py`의 `BASELINE_ROLES`·`ROLES_ENV`·역할 이름 형식 검사. 화면 라벨은 사본 없이 vendor
+  `@kor-travel/ui/admin-identity`의 `adminIdentityRoles`가 그린다
+- **왜 결박할 수 없나**: Manager backend는 common Python 패키지에 의존하지 않는다(`backend/pyproject.toml`). 이 기준 하나 때문에 배포 제어
+  평면에 새 런타임 의존을 들이지 않는다
+- **완화**: 효과로 드러난다 — backend가 모르는 역할 이름을 내면 `adminIdentityRoles`가 라벨 대신 키 원문을 보이고, 역할 집합이 바뀌면 사본의 형식
+  검사가 새 이름을 "역할 없음"(403)으로 거부한다(조용히 권한을 넓히지 않는 방향). 시험: `backend/tests/test_admin_roles.py`
+
 ## Transport 기존 project lease와 새 core 후보
 
 Transport 소유 deploy-prod-remote.sh의 기존 `release_lock_path`와 Manager의

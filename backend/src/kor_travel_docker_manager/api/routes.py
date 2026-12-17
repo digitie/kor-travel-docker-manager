@@ -6,10 +6,14 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
+from kor_travel_docker_manager.api.roles import (
+    require_admin_role,
+    require_operator,
+    require_viewer,
+)
 from kor_travel_docker_manager.services.auth_service import (
     AdminSessionContext,
     record_login_audit_event,
-    require_admin_session,
 )
 from kor_travel_docker_manager.services.c6c_deployment import DeploymentContractError
 from kor_travel_docker_manager.services.compose_service import (
@@ -71,7 +75,8 @@ from kor_travel_docker_manager.services.status_snapshot import StatusSnapshotUna
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(dependencies=[Depends(require_admin_session)])
+# 모든 경로는 세션 + viewer 이상이다. 운영 조작은 operator, 설정 변경·초기화는 admin(`api/roles.py`).
+router = APIRouter(dependencies=[Depends(require_viewer)])
 
 
 class ActionRequest(BaseModel):
@@ -206,7 +211,7 @@ async def post_backup(
     role: str,
     payload: BackupCreateRequest,
     request: Request,
-    session: Annotated[AdminSessionContext, Depends(require_admin_session)],
+    session: Annotated[AdminSessionContext, Depends(require_operator)],
 ) -> dict[str, Any]:
     """Start a standalone dump asynchronously and return 202 + a job id.
 
@@ -468,7 +473,7 @@ def get_deployment_readiness(refresh: bool = Query(default=False)):
     degrades to `unknown` rows rather than a 500 that hides the whole panel.
 
     The payload carries absolute host paths and sibling revisions, so it must stay on
-    this router, whose `require_admin_session` dependency gates every route."""
+    this router, whose `require_viewer` (session + role) dependency gates every route."""
     # `refresh=true`는 30초 TTL을 건너뛴다. 관측만 하므로 mutation도 감사 행도 없다.
     return read_deployment_readiness(force_refresh=refresh)
 
@@ -511,7 +516,7 @@ def _reject_runtime_pin_request(
 def post_runtime_pin_request(
     payload: RuntimePinRotationRequestBody,
     request: Request,
-    session: Annotated[AdminSessionContext, Depends(require_admin_session)],
+    session: Annotated[AdminSessionContext, Depends(require_operator)],
 ) -> dict[str, Any]:
     """Record a pin rotation **request**; applying it stays root-only.
 
@@ -691,7 +696,7 @@ def post_runtime_pin_request(
 def delete_runtime_pin_request(
     request_id: str,
     request: Request,
-    session: Annotated[AdminSessionContext, Depends(require_admin_session)],
+    session: Annotated[AdminSessionContext, Depends(require_operator)],
 ) -> dict[str, Any]:
     """Discard the pending rotation request identified by `request_id`.
 
@@ -728,7 +733,7 @@ def delete_runtime_pin_request(
     return {"status": "cancelled", "request_id": request_id}
 
 
-@router.post("/targets/{target}/ensure")
+@router.post("/targets/{target}/ensure", dependencies=[Depends(require_operator)])
 def ensure_target(target: str, payload: EnsureTargetRequest):
     """Ensure a dependency target is running through docker compose."""
     try:
@@ -775,7 +780,7 @@ def list_containers():
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@router.post("/containers/{container_id}/action")
+@router.post("/containers/{container_id}/action", dependencies=[Depends(require_operator)])
 def control_container(container_id: str, payload: ActionRequest):
     """Start, stop, or restart a specific infrastructure service."""
     action = payload.action.lower()
@@ -816,7 +821,7 @@ def inspect_container(container_id: str):
     return result.get("container")
 
 
-@router.post("/containers/{container_id}/config")
+@router.post("/containers/{container_id}/config", dependencies=[Depends(require_admin_role)])
 def update_container_config(container_id: str, payload: ContainerConfigUpdate):
     """Update container configurations (docker-compose) and recreate the container using Docker SDK."""
     try:
@@ -831,7 +836,7 @@ def update_container_config(container_id: str, payload: ContainerConfigUpdate):
     return {"status": "success", "message": result.get("message")}
 
 
-@router.post("/containers/{container_id}/reset")
+@router.post("/containers/{container_id}/reset", dependencies=[Depends(require_admin_role)])
 def reset_container_config(container_id: str):
     """Reset container configurations to default and recreate the container using Docker SDK."""
     # GM-12: DeploymentContractError 계열은 여기서 잡지 않는다 — main.py의 app 레벨

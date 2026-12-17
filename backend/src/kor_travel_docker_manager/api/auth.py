@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from kor_travel_docker_manager.api.roles import session_roles
 from kor_travel_docker_manager.services.auth_service import (
     SESSION_COOKIE_NAME,
     AdminSessionContext,
@@ -128,8 +129,11 @@ def logout(request: Request, response: Response):
 
 @router.get("/me")
 def me(session: Annotated[AdminSessionContext, Depends(require_admin_session)]):
+    # 역할 가드 없이 세션만 본다 — 역할이 없는(설정 오류) 세션도 rail의 AdminIdentity가
+    # "권한 없음"을 보여 줄 수 있어야 한다. `roles`는 위계를 펼친 낮은 순 목록이다.
     return {
         "authenticated": True,
         "username": session.username,
         "expires_at": session.expires_at.isoformat(),
+        "roles": list(session_roles()),
     }
