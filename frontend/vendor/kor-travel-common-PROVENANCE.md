@@ -5,6 +5,7 @@
 - Python 1.6.0 기준 04c7ea365623bf6ef3ea04fb925e89f028d862f2
 - kor-travel-tokens-1.4.0.tgz SHA-256 bff7468418abcc12a6c20ccab257c387500f254a5155138340b824df128aef41
 - kor-travel-ui-1.4.0.tgz SHA-256 68ce2f25c8ff187f21f6a49c6613c5455daa77032f128b99da61362e74bb25e2
+- kor-travel-toast-1.4.0.tgz SHA-256 ea0d1692c1dd0c121d262ed254e99765b7f0b3e08edce909a4886623b4c7d72c (릴리스 `toast-v1.4.0`, 제작 커밋 da4e37ac). 2026-12-17부터 Manager가 toast를 설치한다 — 아래 이전 기록의 "toast 미설치" 서술은 그때 기준이다. `common-artifacts.json`의 toast 항목도 옛 0.1.15에서 이 1.4.0으로 바꿨다(정본 `frontend-artifacts.json`과 동일).
 
 ## 이전 적용 기록
 

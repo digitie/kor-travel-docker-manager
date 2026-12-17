@@ -43,3 +43,71 @@ export function mergeChartData(
   }
   return merged;
 }
+
+export type MetricKind = 'cpu' | 'memory' | 'io';
+
+type MetricSeries = { key: keyof Omit<MetricHistoryPoint, 'timestamp'>; label: string; color: string };
+
+const METRIC_SERIES: Record<MetricKind, MetricSeries[]> = {
+  cpu: [{ key: 'cpu_pct', label: 'CPU 사용량', color: 'var(--color-ok)' }],
+  memory: [{ key: 'mem_pct', label: '메모리 사용량', color: 'var(--color-brand)' }],
+  io: [
+    { key: 'io_read', label: 'Disk Read', color: 'var(--color-warn)' },
+    { key: 'io_write', label: 'Disk Write', color: 'var(--color-danger)' },
+  ],
+};
+
+/** `lib/format` `formatBytes`와 같은 2진(1024) 단위·이름. */
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
+
+export type MetricChartRow = Record<string, string | number | null> & { time: string };
+
+export type MetricChartModel = {
+  rows: MetricChartRow[];
+  series: { key: string; label: string; color: string }[];
+  /** 값 뒤 단위. 툴팁은 숫자만 보이므로 계열 이름에도 붙인다. */
+  unit: string;
+};
+
+/**
+ * Common 선 차트(`EChartsLineChart`)용 행을 만든다.
+ *
+ * Common 툴팁은 축 값과 숫자를 원문 그대로 보여 준다(정밀도 보존). 그래서 표시용
+ * 변환을 여기서 끝낸다 — X축 값은 이미 포맷한 KST 시각 문자열, 값은 소수 한두 자리로
+ * 반올림한다. I/O 바이트는 창 안 최댓값 기준으로 SI 단위 하나를 골라 나눈다
+ * (`formatBytes`와 같은 1000 단위). 시각 변환에 실패한 점은 원문 시각을 그대로 둔다.
+ */
+export function buildMetricChartModel(
+  points: MetricHistoryPoint[],
+  kind: MetricKind,
+  formatTime: (timestamp: string) => string,
+): MetricChartModel {
+  const series = METRIC_SERIES[kind];
+  let unit = '%';
+  let divisor = 1;
+  if (kind === 'io') {
+    const max = points.reduce(
+      (acc, point) => Math.max(acc, ...series.map(({ key }) => (Number.isFinite(point[key]) ? point[key] : 0))),
+      0,
+    );
+    let index = 0;
+    while (max / divisor >= 1024 && index < BYTE_UNITS.length - 1) {
+      divisor *= 1024;
+      index += 1;
+    }
+    unit = BYTE_UNITS[index];
+  }
+  const rows = points.map((point) => {
+    const row: MetricChartRow = { time: formatTime(point.timestamp) };
+    for (const { key } of series) {
+      const value = point[key];
+      row[key] = Number.isFinite(value) ? Number((value / divisor).toPrecision(3)) : null;
+    }
+    return row;
+  });
+  return {
+    rows,
+    series: series.map(({ key, label, color }) => ({ key, label: `${label} (${unit})`, color })),
+    unit,
+  };
+}
