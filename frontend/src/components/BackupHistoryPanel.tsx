@@ -1,6 +1,8 @@
 'use client';
 
 import { Button } from '@kor-travel/ui/button';
+import { formatKst } from '@kor-travel/ui/ops';
+import { formatBytes } from '@/lib/format';
 
 import OpsDialog from './OpsDialog';
 import { useConfirm } from './useConfirm';
@@ -72,20 +74,9 @@ function formatElapsed(startedAtUnix: number, nowUnix: number): string {
   return hours < 1 ? `${minutes}분` : `${hours}시간 ${minutes % 60}분`;
 }
 
-function formatBytes(byteSize: number): string {
-  if (byteSize < 1024) return `${byteSize} B`;
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  let value = byteSize / 1024;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-  return `${value.toFixed(1)} ${units[unitIndex]}`;
-}
-
+/** Unix 초 → Common KST 표기. */
 function formatTimestamp(createdAtUnix: number): string {
-  return new Date(createdAtUnix * 1000).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
+  return formatKst(createdAtUnix * 1000) ?? '—';
 }
 
 function useBackupHistoryPanelModel({ onClose }: { onClose: () => void }) {

@@ -1,95 +1,48 @@
+'use client';
+
 import type { ReactNode } from 'react';
+import { createStatStrip } from '@kor-travel/ui/stat-strip';
+import { HelpTip } from '@kor-travel/ui/help-tip';
+import { createClassMerger } from '@kor-travel/ui/utils';
 
-type StatTone = 'ok' | 'warn' | 'danger' | 'info' | 'neutral';
+/** Common은 값에 `text-2xl`/`text-lg`를 붙인다. utilities 층이라 `.ops-stat__value`(30px)를
+ * 덮어 KPI 숫자가 줄어든다 — 값 크기는 Manager 스타일시트가 정하므로 그 두 클래스만 뺀다. */
+const SIZE_CLASSES = new Set(['text-2xl', 'text-lg']);
+const cn = createClassMerger((names) =>
+  names.split(/\s+/).filter((name) => name && !SIZE_CLASSES.has(name)).join(' '),
+);
 
-export type StatStripItem = {
-  key?: string;
-  label: string;
-  value: ReactNode | number | null | undefined;
-  unit?: string;
-  caption?: ReactNode;
-  tone?: StatTone;
-  title?: string;
-  href?: string;
-  loading?: boolean;
-  testId?: string;
-};
+/** Common stat strip에 Manager의 `ops-stat*` 표현만 입힌다. 값·단위·로딩 규칙은 Common 것. */
+const StatStrip = createStatStrip({
+  Link: ({ href, className, children }: { href: string; className: string; children: ReactNode }) => (
+    <a className={className} href={href}>
+      {children}
+    </a>
+  ),
+  HelpTip,
+  cn,
+  formatCount: (n) => (n === null ? '—' : n.toLocaleString('ko-KR')),
+  dots: {
+    success: 'ops-stat__dot bg-ok',
+    warning: 'ops-stat__dot bg-warn',
+    destructive: 'ops-stat__dot bg-danger',
+    info: 'ops-stat__dot bg-info',
+    neutral: 'ops-stat__dot bg-tertiary',
+  },
+  classes: {
+    grid: 'ops-stat-strip',
+    frame: 'ops-stat-strip--framed',
+    item: 'ops-stat',
+    title: 'ops-stat__label',
+    label: 'min-w-0 truncate',
+    link: 'ops-stat__link',
+    value: 'ops-stat__value',
+    loading: 'is-loading',
+    number: 'min-w-0 truncate',
+    unit: 'ops-stat__unit',
+    caption: 'ops-stat__caption',
+  },
+});
 
-type StatStripProps = {
-  items: StatStripItem[];
-  isLoading?: boolean;
-  size?: 'default' | 'lg';
-  framed?: boolean;
-  ariaLabel?: string;
-  className?: string;
-};
-
-const toneClass: Record<StatTone, string> = {
-  ok: 'bg-ok',
-  warn: 'bg-warn',
-  danger: 'bg-danger',
-  info: 'bg-info',
-  neutral: 'bg-tertiary',
-};
-
-function hasValue(value: StatStripItem['value'], isLoading: boolean): boolean {
-  return !isLoading && value !== null && value !== undefined;
-}
-
-function renderValue(value: StatStripItem['value'], isLoading: boolean): ReactNode {
-  if (isLoading || value === null || value === undefined) return '—';
-  if (typeof value === 'number') return value.toLocaleString('ko-KR');
-  return value;
-}
-
-export default function StatStrip({
-  items,
-  isLoading = false,
-  size = 'default',
-  framed = false,
-  ariaLabel,
-  className = '',
-}: StatStripProps) {
-  const classes = [
-    'ops-stat-strip',
-    size === 'lg' ? 'ops-stat-strip--large' : '',
-    framed ? 'ops-stat-strip--framed' : '',
-    className,
-  ].filter(Boolean).join(' ');
-
-  return (
-    <dl aria-busy={isLoading || undefined} aria-label={ariaLabel} className={classes} data-slot="stat-strip">
-      {items.map((item) => {
-        const itemLoading = isLoading || item.loading === true;
-        return (
-          <div
-            className="ops-stat"
-            data-testid={item.testId}
-            key={item.key ?? item.label}
-            title={item.title}
-          >
-            <dt className="ops-stat__label">
-              {item.tone ? <span aria-hidden="true" className={`ops-stat__dot ${toneClass[item.tone]}`} /> : null}
-              <span>
-                {item.href ? (
-                  <a className="ops-stat__link" href={item.href}>
-                    {item.label}
-                  </a>
-                ) : item.label}
-              </span>
-            </dt>
-            <dd className="ops-stat__body">
-              <span className={`ops-stat__value${itemLoading ? ' is-loading' : ''}${typeof item.value === 'number' ? '' : ' ops-stat__value--text'}`}>
-                <span>{renderValue(item.value, itemLoading)}</span>
-                {item.unit && hasValue(item.value, itemLoading) ? (
-                  <span className="ops-stat__unit">{item.unit}</span>
-                ) : null}
-              </span>
-              {item.caption ? <span className="ops-stat__caption">{item.caption}</span> : null}
-            </dd>
-          </div>
-        );
-      })}
-    </dl>
-  );
-}
+export default StatStrip;
+export type { StatStripItem, StatStripProps } from '@kor-travel/ui/stat-strip';

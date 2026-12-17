@@ -1,6 +1,7 @@
 'use client';
 
 import { Button } from '@kor-travel/ui/button';
+import { formatKst } from '@kor-travel/ui/ops';
 import { Input } from '@kor-travel/ui/input';
 import { NativeSelect, NativeSelectOption } from '@kor-travel/ui/native-select';
 import { Textarea } from '@kor-travel/ui/textarea';
@@ -55,10 +56,10 @@ function clearPendingCommand(requestId: string): string {
   return `sudo -n backend/.venv/bin/ktdctl pin clear-pending --request-id ${requestId} --confirm`;
 }
 
+/** Common KST 표기. offset 없는 값처럼 해석할 수 없는 시각은 원문을 그대로 보인다. */
 function formatTimestamp(value: string | null | undefined): string {
   if (!value) return '알 수 없음';
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString('ko-KR');
+  return formatKst(value) ?? value;
 }
 
 function short(digest: string): string {
