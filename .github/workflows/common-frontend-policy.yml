@@ -2,10 +2,21 @@
 # SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 name: 공통 프론트엔드 정책
 on:
+  # PR은 중앙 guard가 읽는 파일(frontend package·lock, .nvmrc)이 바뀔 때만 돈다.
+  # main push와 수동 실행은 경로와 관계없이 전체를 본다.
   pull_request:
+    paths:
+      - "frontend/**"
+      - ".nvmrc"
+      - ".github/workflows/common-frontend-policy.yml"
   push:
     branches: [main]
   workflow_dispatch:
+# 같은 PR의 새 push가 오면 이전 실행을 취소한다(계정 단위 runner 동시 실행 한도 때문에 대기열이 길어진다).
+# main push는 커밋마다 끝까지 돈다.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
