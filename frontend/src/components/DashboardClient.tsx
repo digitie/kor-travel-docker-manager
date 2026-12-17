@@ -329,7 +329,7 @@ function useDashboardModel(initialService?: string) {
   });
   const managerHealth: 'healthy' | 'checking' | 'down' = healthErrored
     ? 'down'
-    : healthData?.status === 'healthy'
+    : healthData?.status === 'ok'
       ? 'healthy'
       : 'checking';
 

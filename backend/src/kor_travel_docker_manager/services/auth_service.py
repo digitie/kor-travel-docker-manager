@@ -118,7 +118,8 @@ def allowed_frontend_origins() -> tuple[str, ...]:
     return tuple(
         normalized
         for item in items
-        if (normalized := _normalize_origin(item)) is not None
+        # 설정값은 탭·개행이 섞일 수 있다 — 고정 사본은 공백만 벗기므로 여기서 먼저 벗긴다.
+        if (normalized := _normalize_origin(item.strip())) is not None
     )
 
 

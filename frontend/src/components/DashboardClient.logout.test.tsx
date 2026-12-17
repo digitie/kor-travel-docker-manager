@@ -73,7 +73,7 @@ beforeEach(() => {
     }
     if (path === '/api/v1/targets') return Promise.resolve(json([]));
     if (path === '/api/v1/system/disk-usage') return Promise.resolve(json({ state: 'unknown', summary: { text: '확인 불가', detail: '합성 관측' } }));
-    if (path === '/health') return Promise.resolve(json({ status: 'healthy' }));
+    if (path === '/health') return Promise.resolve(json({ status: 'ok' }));
     throw new Error('예상하지 않은 합성 요청');
   }));
 });

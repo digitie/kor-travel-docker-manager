@@ -1392,6 +1392,10 @@ def test_frontend_origin_allowlist_uses_common_normalization(monkeypatch):
     monkeypatch.setenv("KTDM_FRONTEND_ORIGINS", " , *")
     assert allowed_frontend_origins() == ("http://localhost:12905", "http://127.0.0.1:12905")
 
+    # 설정값의 탭·개행(CRLF .env 등)은 예전 str.strip()처럼 벗긴다.
+    monkeypatch.setenv("KTDM_FRONTEND_ORIGINS", "\thttp://localhost:12905\r\n")
+    assert allowed_frontend_origins() == ("http://localhost:12905",)
+
 
 def test_trusted_proxy_secret_uses_constant_time_ascii_compare(monkeypatch):
     from starlette.requests import Request
