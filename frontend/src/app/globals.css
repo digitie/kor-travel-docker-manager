@@ -85,19 +85,26 @@
 
 @layer components {
   /* Shell and controls — rail·drawer·상단 바는 @kor-travel/ui AdminShell이 그린다. */
+  /* 어두운 brand rail은 --kt-brand의 색상(hue)에서 만든다. 공통 기본(청록) 대신 Manager Ember 주황을 rail에만 준다. */
+  [data-slot="admin-shell-rail"][data-tone="brand"],
+  [data-slot="admin-shell-drawer"][data-tone="brand"] {
+    --kt-brand: var(--color-brand);
+  }
+
   .manager-main {
     padding: 1.5rem;
     background: var(--color-page);
   }
 
+  /* rail 색조 brand(common AC-7)는 rail 안에서만 kt- 토큰을 다시 정의하므로 앱 접두 토큰(--color-*)을 쓰지 않는다. */
   .manager-brand {
     display: inline-flex;
     min-height: 2.75rem;
     min-width: 0;
     align-items: center;
-    border-radius: var(--radius-card);
+    border-radius: var(--kt-radius-control);
     padding-inline: 0.25rem;
-    color: var(--color-strong);
+    color: var(--kt-text-primary);
     font-size: 0.875rem;
     font-weight: 700;
     letter-spacing: -0.025em;

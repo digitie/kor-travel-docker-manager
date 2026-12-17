@@ -102,7 +102,12 @@ graph TD
   생존만 보는 가짜 probe는 두지 않는다.
 
 ### 2.3 API 엔드포인트 설계
-- `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`: 관리자 세션 로그인, 로그아웃, 현재 사용자 확인.
+- `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`: 관리자 세션 로그인, 로그아웃, 현재 사용자와 실효 역할(`roles`, 낮은 순) 확인.
+- **역할 가드**(common ADR-024 기준 역할, `api/roles.py`): 세션 역할은 backend가 매 요청 `KTDM_ADMIN_SESSION_ROLES`(쉼표 구분)에서 읽는다.
+  브라우저가 backend를 직접 부르므로 프록시 역할 헤더는 없다. 변수가 없으면 기존 단일 관리자와 같게 `admin`, 빈 값·모르는 역할·형식 오류는
+  역할 없음이라 모든 가드가 403(`ROLE_FORBIDDEN`)이다. 조회(`GET` 전부, 공개 API 키 목록)는 `viewer`, 컨테이너 시작·중지·재시작·target
+  ensure·백업 실행·고정 버전 회전 요청과 취소는 `operator`, 컨테이너 설정 변경·초기화·공개 API 키 발급과 폐기·비밀번호 변경·로그인 기록 조회는
+  `admin`이다. 상태·로그 WebSocket은 세션만 본다(역할 거부를 4401로 보내면 로그인 재시도 루프가 생긴다).
 - `GET /api/v1/targets`: 앱 관점 target 목록 반환.
 - `POST /api/v1/targets/{target}/ensure`: target에 필요한 Docker 서비스를 실행. 개발환경에서는 `build=true`로 `docker compose up -d --build`를 수행.
 - `GET /api/v1/containers`: 관리 대상 컨테이너의 상태, 포트, compose 설정, CPU/메모리/I/O 최신값 반환.

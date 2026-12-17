@@ -1,19 +1,11 @@
 'use client';
 
+import { AdminIdentity, adminIdentityRoles } from '@kor-travel/ui/admin-identity';
 import { AdminBrandLink, AdminLogoutButton, AdminShell, formatAdminTitle } from '@kor-travel/ui/admin-shell';
-import { AppMenu, type AppMenuGroup, type AppMenuItem } from '@kor-travel/ui/app-menu';
-import {
-  Activity,
-  BellRing,
-  Command,
-  Database,
-  GitCompare,
-  KeyRound,
-  LayoutDashboard,
-  Pin,
-} from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
+import { AppMenu } from '@kor-travel/ui/app-menu';
 import { useEffect, useState, type ReactNode } from 'react';
+
+import { HOME_HREF, HOME_LABEL, managerMenuGroups } from './managerMenu';
 
 /** 공통 AdminShell의 rail/drawer 전환 기준(lg, 1024px)과 같은 값이다. 기존 export 호환용 이름이다. */
 export const DRAWER_MEDIA_QUERY = '(max-width: 63.999rem)';
@@ -23,9 +15,12 @@ export const SIDEBAR_COLLAPSED_KEY = 'kor-travel-docker-manager:sidebar-collapse
 /** 상단 바와 문서 제목의 영역 이름. 페이지 이름은 활성 메뉴에서 파생한다. */
 export const APP_AREA = 'Docker Manager';
 const MAIN_CONTENT_ID = 'main-content';
-const HOME_HREF = '/';
 
 type AppShellProps = {
+  /** rail 하단 AdminIdentity의 로그인 계정(`/auth/me`의 username). */
+  username?: string | null;
+  /** `/auth/me`의 실효 역할 키(낮은 순). 비면 "권한 없음"으로 표시한다. */
+  roles?: readonly string[];
   /** 활성 메뉴가 페이지가 아닐 때(앵커 등) 쓸 페이지 이름. 기본은 홈 메뉴 라벨이다. */
   title?: string;
   /** 상단 바 제목 옆의 작은 설명. */
@@ -41,38 +36,9 @@ type AppShellProps = {
   onOpenSourceStatus: () => void;
 };
 
-type NavItem = {
-  label: string;
-  icon: LucideIcon;
-  href?: string;
-  onClick?: () => void;
-  hint?: string;
-  disabled?: boolean;
-};
-
-type NavGroup = {
-  label?: string;
-  items: NavItem[];
-};
-
-function toMenuGroups(groups: NavGroup[]): AppMenuGroup[] {
-  return groups.map((group, index) => ({
-    id: String(index),
-    label: group.label,
-    items: group.items.map((item): AppMenuItem => {
-      const base = {
-        id: item.href ?? item.label,
-        label: item.label,
-        icon: <item.icon aria-hidden="true" size={16} />,
-        hint: item.hint,
-        disabled: item.disabled,
-      };
-      return item.onClick ? { ...base, onSelect: item.onClick } : { ...base, href: item.href ?? HOME_HREF };
-    }),
-  }));
-}
-
 export default function AppShell({
+  username,
+  roles = [],
   title,
   description,
   actions,
@@ -94,34 +60,12 @@ export default function AppShell({
     return () => window.removeEventListener('hashchange', updateActiveHref);
   }, []);
 
-  const navGroups: NavGroup[] = [
-    { items: [{ label: '대시보드', icon: LayoutDashboard, href: HOME_HREF }] },
-    {
-      label: '서비스 관리',
-      items: [
-        { label: '서비스 원장', icon: Database, href: '#service-ledger' },
-        { label: '앱별 상태', icon: Activity, href: '#service-groups' },
-        { label: '수집 경보', icon: BellRing, href: '#plane-alerts' },
-      ],
-    },
-    {
-      label: '운영 도구',
-      items: [
-        { label: '빠른 명령', icon: Command, onClick: onOpenCommandPalette, hint: '⌘K' },
-        { label: '백업 이력', icon: Database, onClick: onOpenBackupHistory },
-        { label: '배포 버전 고정', icon: Pin, onClick: onOpenRuntimePins },
-        { label: '배포 상태 확인', icon: GitCompare, onClick: onOpenSourceStatus },
-      ],
-    },
-    {
-      label: '시스템',
-      items: [{ label: '인증 설정', icon: KeyRound, onClick: onOpenAdminSettings }],
-    },
-  ];
-
-  // 페이지 이름은 nav 정본에서 파생한다. 같은 문서 안 앵커(#…)는 페이지가 아니므로 홈 라벨을 쓴다.
-  const homeLabel = navGroups.flatMap((group) => group.items).find((item) => item.href === HOME_HREF)?.label;
-  const pageTitle = title ?? homeLabel ?? '';
+  const menuGroups = managerMenuGroups({
+    onOpenAdminSettings, onOpenBackupHistory, onOpenCommandPalette, onOpenRuntimePins, onOpenSourceStatus,
+  });
+  // 같은 문서 안 앵커(#…)는 페이지가 아니므로 페이지 이름은 홈 라벨을 쓴다.
+  const pageTitle = title ?? HOME_LABEL;
+  const identityRoles = adminIdentityRoles(roles);
 
   useEffect(() => {
     const previous = document.title;
@@ -148,11 +92,15 @@ export default function AppShell({
       description={description}
       mainClassName="manager-main"
       mainId={MAIN_CONTENT_ID}
-      menu={<AppMenu activeItemId={activeHref} groups={toMenuGroups(navGroups)} label="관리" />}
+      menu={<AppMenu activeItemId={activeHref} groups={menuGroups} label="관리" />}
       navigationKey={activeHref}
       railFooter={({ collapsed }) => (
-        <AdminLogoutButton collapsed={collapsed} pending={isLoggingOut} onLogout={onLogout} />
+        <div className="flex flex-col gap-1">
+          <AdminIdentity collapsed={collapsed} name={username} roles={identityRoles} testId="admin-identity" />
+          <AdminLogoutButton collapsed={collapsed} pending={isLoggingOut} onLogout={onLogout} />
+        </div>
       )}
+      railTone="brand"
       title={pageTitle}
     >
       {children}
