@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -587,10 +588,20 @@ def _compose_contract_environment() -> dict[str, str]:
     }
 
 
-def _source_compose() -> dict[str, Any]:
-    document = yaml.safe_load(_COMPOSE_PATH.read_text(encoding="utf-8"))
+@functools.lru_cache(maxsize=1)
+def _parsed_source_compose(text: str) -> dict[str, Any]:
+    document = yaml.safe_load(text)
     assert isinstance(document, dict)
     return document
+
+
+def _source_compose() -> dict[str, Any]:
+    """정본 compose 원문의 새 사본. 시험마다 파일을 다시 읽고, 같은 원문이면 파싱만 재사용한다.
+
+    280KB 원문 파싱이 이 파일 시험 시간의 대부분이었다(시험 하나가 여러 번 부른다). 키가 원문 자체라
+    파일이 바뀌면 다시 파싱하고, 호출자는 깊은 사본을 받아 마음대로 고쳐도 다른 시험에 새지 않는다.
+    """
+    return deepcopy(_parsed_source_compose(_COMPOSE_PATH.read_text(encoding="utf-8")))
 
 
 def _map_application_candidate(
