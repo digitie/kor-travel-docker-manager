@@ -1462,7 +1462,7 @@ function PerformanceChartDialog({ model }: { model: DashboardModel }) {
                       dx={-5}
                       tickFormatter={(value) => {
                         if (chartMetricType === 'io') {
-                          return formatBytes(value);
+                          return formatBytes(value, 0);
                         }
                         return `${value}%`;
                       }}
@@ -1975,9 +1975,14 @@ function DashboardOverview({ model }: { model: DashboardModel }) {
               ...(diskUsage
                 ? [{
                     label: '정리 가능 용량',
-                    value: diskUsage.state === 'unknown'
-                      ? '확인 불가'
-                      : diskUsage.summary.text.replace('정리 시 약 ', '').replace(' 확보 가능', ''),
+                    // 글자 값은 숫자 KPI보다 한 단계 작게(.ops-stat__text).
+                    value: (
+                      <span className="ops-stat__text">
+                        {diskUsage.state === 'unknown'
+                          ? '확인 불가'
+                          : diskUsage.summary.text.replace('정리 시 약 ', '').replace(' 확보 가능', '')}
+                      </span>
+                    ),
                     tone: diskUsage.state === 'warn' ? 'destructive' as const : 'neutral' as const,
                     help: diskUsage.summary.detail,
                   }]

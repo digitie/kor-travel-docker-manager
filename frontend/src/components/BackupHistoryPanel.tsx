@@ -1,7 +1,8 @@
 'use client';
 
 import { Button } from '@kor-travel/ui/button';
-import { formatBytes, formatKst } from '@kor-travel/ui/ops';
+import { formatKst } from '@kor-travel/ui/ops';
+import { formatBytes } from '@/lib/format';
 
 import OpsDialog from './OpsDialog';
 import { useConfirm } from './useConfirm';

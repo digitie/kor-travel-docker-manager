@@ -3,6 +3,14 @@
 import type { ReactNode } from 'react';
 import { createStatStrip } from '@kor-travel/ui/stat-strip';
 import { HelpTip } from '@kor-travel/ui/help-tip';
+import { createClassMerger } from '@kor-travel/ui/utils';
+
+/** Common은 값에 `text-2xl`/`text-lg`를 붙인다. utilities 층이라 `.ops-stat__value`(30px)를
+ * 덮어 KPI 숫자가 줄어든다 — 값 크기는 Manager 스타일시트가 정하므로 그 두 클래스만 뺀다. */
+const SIZE_CLASSES = new Set(['text-2xl', 'text-lg']);
+const cn = createClassMerger((names) =>
+  names.split(/\s+/).filter((name) => name && !SIZE_CLASSES.has(name)).join(' '),
+);
 
 /** Common stat strip에 Manager의 `ops-stat*` 표현만 입힌다. 값·단위·로딩 규칙은 Common 것. */
 const StatStrip = createStatStrip({
@@ -12,6 +20,7 @@ const StatStrip = createStatStrip({
     </a>
   ),
   HelpTip,
+  cn,
   formatCount: (n) => (n === null ? '—' : n.toLocaleString('ko-KR')),
   dots: {
     success: 'ops-stat__dot bg-ok',

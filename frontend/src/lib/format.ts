@@ -1,10 +1,19 @@
 /** 화면 표시용 포맷터. 값을 바꾸지 않고 읽는 방식만 바꾼다.
  *
- * 바이트·시각 표기 규칙은 Common 운영 화면 정본(`@kor-travel/ui/ops`)을 그대로 쓴다 —
- * 바이트는 SI(1000) 단위, 값이 없으면 `—`; 시각은 실행 환경과 무관하게 KST다. */
-import { formatBytes, formatKst } from '@kor-travel/ui/ops';
+ * 시각은 Common 운영 화면 정본(`@kor-travel/ui/ops` `formatKst`, 항상 KST)을 쓴다.
+ * 바이트는 Common `formatBytes`(SI 1000 단위)를 쓰지 않는다 — Docker 메모리 한도
+ * (`512m` = 512 MiB)와 백엔드 디스크 정리 용량이 2진(1024) 단위라 같은 화면에서
+ * "GB"가 두 뜻이 된다. */
+import { formatKst } from '@kor-travel/ui/ops';
 
-export { formatBytes, formatKst };
+export function formatBytes(bytes: number | undefined, decimals = 1): string {
+  if (bytes === undefined || bytes === 0) return '0 B';
+  const k = 1024;
+  const dm = decimals < 0 ? 0 : decimals;
+  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+}
 
 /** 차트 X축·툴팁용 시각. 파싱에 실패하면 **원문을 그대로** 돌려준다 — 표시 헬퍼가
  * 예외를 던지면 그 축 하나 때문에 화면 전체가 죽는다.
