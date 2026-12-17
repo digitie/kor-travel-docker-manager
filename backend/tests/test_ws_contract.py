@@ -788,12 +788,10 @@ def test_read_next_chunk_returns_eof_sentinel():
 
 # --- WS request-id 상관관계 (GM-16 후속) ---------------------------------------------------
 #
-# main.py의 `@app.middleware("http")` request-id 미들웨어는 Starlette
-# BaseHTTPMiddleware라 `scope["type"] != "http"`인 WebSocket 연결에서는 전혀 실행되지
-# 않는다 — request_id_var가 기본값 "-"에 머문 채 WS 로그가 UI에 노출되는 request id와
-# 상관지어지지 않는다. 아래 테스트는 handler가 함수 **첫 줄**에서 직접 발급하고, 거절된
-# (조기 return하는) 연결도 예외 없이 실제 id를 받는지를 검증한다 — accept 이후로만
-# 발급하면 바로 이 조기 return 경로들이 공백으로 남기 때문이다.
+# 예전 `@app.middleware("http")`(Starlette BaseHTTPMiddleware)는 WebSocket scope를 건너뛰어
+# handler가 직접 발급해야 했다. 지금은 Common의 순수 ASGI `RequestIdMiddleware`가 WebSocket
+# 연결에도 handler 전에 발급한다. 아래 테스트는 거절된(조기 return하는) 연결도 실제 id를 받고,
+# 연결마다 값이 격리되는지를 검증한다.
 
 
 def _debug_records(caplog, *, startswith: str) -> list[logging.LogRecord]:

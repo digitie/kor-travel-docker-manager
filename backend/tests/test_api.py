@@ -61,7 +61,7 @@ def login_client():
 def test_health_check():
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "healthy", "service": "kor-travel-docker-manager-backend"}
+    assert response.json() == {"status": "ok", "service": "kor-travel-docker-manager-backend"}
 
 
 # --- GM-16: 요청 상관관계 ID -----------------------------------------------------
