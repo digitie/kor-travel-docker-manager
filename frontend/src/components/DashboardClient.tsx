@@ -57,7 +57,7 @@ import {
   notifyUnauthorized,
   setUnauthorizedHandler,
 } from '@/lib/api';
-import { buildMetricChartModel, mergeChartData } from '@/lib/chartData';
+import { mergeChartData } from '@/lib/chartData';
 import { diffEnv, diffList } from '@/lib/configDiff';
 import {
   validateEnvEntry,
@@ -73,7 +73,7 @@ import {
   statusLabel,
   visibleLocalContainers,
 } from '@/lib/containerPresentation';
-import { formatBytes, formatTimestamp } from '@/lib/format';
+import { formatBytes } from '@/lib/format';
 
 // Dynamic Import for Recharts to resolve 'Heavy library loaded eagerly' warning
 const MetricChart = dynamic(() => import('./MetricChart'), { ssr: false });
@@ -1434,10 +1434,7 @@ function PerformanceChartDialog({ model }: { model: DashboardModel }) {
                   최근 수집된 메트릭 이력이 없습니다. (수집기는 10초 주기로 수집하며 한달 저장됩니다.)
                 </div>
               ) : (
-                <MetricChart
-                  model={buildMetricChartModel(combinedChartData, chartMetricType, (timestamp) =>
-                    formatTimestamp(timestamp, { includeDate: chartHours > 1 }))}
-                />
+                <MetricChart includeDate={chartHours > 1} kind={chartMetricType} points={combinedChartData} />
               )}
             </div>
 

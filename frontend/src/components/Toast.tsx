@@ -24,6 +24,10 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: () => void
       onOpenChange={(open) => {
         if (!open) onDismiss();
       }}
+      // 실패는 사람이 X로 닫을 때까지 남긴다 — 다른 창을 닫으려던 Escape가 실패 문구를 지우지 않게.
+      onEscapeKeyDown={(event) => {
+        if (isError) event.preventDefault();
+      }}
       type={isError ? 'foreground' : 'background'}
     >
       <div className="flex items-start gap-3">
@@ -41,6 +45,8 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: () => void
             <>
               <Button variant="ghost"
                 aria-expanded={showRaw}
+                // 스크린리더 알림 문구에서는 버튼 이름을 뺀다.
+                data-radix-toast-announce-exclude=""
                 className="text-xs text-secondary underline mt-2 inline-flex items-center gap-1"
                 onClick={() => setShowRaw((value) => !value)}
                 type="button"
@@ -49,7 +55,12 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: () => void
                 자세히
               </Button>
               {showRaw ? (
-                <pre className="text-[11px] bg-subtle rounded-card p-2 mt-2 overflow-x-auto whitespace-pre-wrap break-all">
+                // Radix Toast는 선택을 막고 끌기를 스와이프 닫기로 본다 — 원문은 고르고 복사할 수 있어야 한다.
+                <pre
+                  className="select-text text-[11px] bg-subtle rounded-card p-2 mt-2 overflow-x-auto whitespace-pre-wrap break-all"
+                  data-radix-toast-announce-exclude=""
+                  onPointerDown={(event) => event.stopPropagation()}
+                >
                   {item.raw}
                 </pre>
               ) : null}
@@ -80,7 +91,7 @@ export default function ToastStack({
       {items.map((item) => (
         <ToastCard item={item} key={item.id} onDismiss={() => onDismiss(item.id)} />
       ))}
-      <Toast.Viewport className="fixed bottom-4 right-4 z-50 flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-2 items-end outline-none" />
+      <Toast.Viewport label="알림 ({hotkey})" className="fixed bottom-4 right-4 z-50 flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-2 items-end outline-none" />
     </Toast.Provider>
   );
 }

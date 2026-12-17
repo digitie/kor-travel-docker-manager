@@ -57,6 +57,7 @@ const METRIC_SERIES: Record<MetricKind, MetricSeries[]> = {
   ],
 };
 
+/** `lib/format` `formatBytes`와 같은 2진(1024) 단위·이름. */
 const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
 export type MetricChartRow = Record<string, string | number | null> & { time: string };
@@ -90,8 +91,8 @@ export function buildMetricChartModel(
       0,
     );
     let index = 0;
-    while (max / divisor >= 1000 && index < BYTE_UNITS.length - 1) {
-      divisor *= 1000;
+    while (max / divisor >= 1024 && index < BYTE_UNITS.length - 1) {
+      divisor *= 1024;
       index += 1;
     }
     unit = BYTE_UNITS[index];
@@ -100,7 +101,7 @@ export function buildMetricChartModel(
     const row: MetricChartRow = { time: formatTime(point.timestamp) };
     for (const { key } of series) {
       const value = point[key];
-      row[key] = Number.isFinite(value) ? Math.round((value / divisor) * 100) / 100 : null;
+      row[key] = Number.isFinite(value) ? Number((value / divisor).toPrecision(3)) : null;
     }
     return row;
   });

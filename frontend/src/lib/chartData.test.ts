@@ -97,7 +97,7 @@ describe('maxPointsForWindow', () => {
 describe('buildMetricChartModel', () => {
   const raw = (timestamp: string) => `t:${timestamp}`;
 
-  it('백분율 계열은 소수 둘째 자리로 반올림하고 단위를 계열 이름에 붙인다', () => {
+  it('백분율 계열은 유효숫자 세 자리로 줄이고 단위를 계열 이름에 붙인다', () => {
     const model = buildMetricChartModel(
       [{ timestamp: 'a', cpu_pct: 12.3456, mem_pct: 0, io_read: 0, io_write: 0 }],
       'cpu',
@@ -105,21 +105,21 @@ describe('buildMetricChartModel', () => {
     );
     expect(model.unit).toBe('%');
     expect(model.series).toEqual([{ key: 'cpu_pct', label: 'CPU 사용량 (%)', color: 'var(--color-ok)' }]);
-    expect(model.rows).toEqual([{ time: 't:a', cpu_pct: 12.35 }]);
+    expect(model.rows).toEqual([{ time: 't:a', cpu_pct: 12.3 }]);
   });
 
-  it('I/O는 창 최댓값 기준 SI 단위 하나로 두 계열을 함께 나눈다', () => {
+  it('I/O는 창 최댓값 기준 2진 단위 하나로 두 계열을 함께 나누고 작은 값도 0으로 뭉개지 않는다', () => {
     const model = buildMetricChartModel(
       [
-        { timestamp: 'a', cpu_pct: 0, mem_pct: 0, io_read: 2_500_000, io_write: 1_000 },
-        { timestamp: 'b', cpu_pct: 0, mem_pct: 0, io_read: 0, io_write: 750_000 },
+        { timestamp: 'a', cpu_pct: 0, mem_pct: 0, io_read: 2.5 * 1024 * 1024, io_write: 1024 },
+        { timestamp: 'b', cpu_pct: 0, mem_pct: 0, io_read: 0, io_write: 768 * 1024 },
       ],
       'io',
       raw,
     );
     expect(model.unit).toBe('MB');
     expect(model.rows).toEqual([
-      { time: 't:a', io_read: 2.5, io_write: 0 },
+      { time: 't:a', io_read: 2.5, io_write: 0.000977 },
       { time: 't:b', io_read: 0, io_write: 0.75 },
     ]);
     expect(model.series.map((s) => s.label)).toEqual(['Disk Read (MB)', 'Disk Write (MB)']);
