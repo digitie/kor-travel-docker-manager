@@ -1462,7 +1462,7 @@ function PerformanceChartDialog({ model }: { model: DashboardModel }) {
                       dx={-5}
                       tickFormatter={(value) => {
                         if (chartMetricType === 'io') {
-                          return formatBytes(value, 0);
+                          return formatBytes(value);
                         }
                         return `${value}%`;
                       }}
@@ -1969,17 +1969,17 @@ function DashboardOverview({ model }: { model: DashboardModel }) {
             isLoading={isLoading && displayContainers.length === 0}
             items={[
               { label: '전체', value: kpiCounts.total },
-              { label: '실행 중', value: kpiCounts.running, tone: 'ok' },
+              { label: '실행 중', value: kpiCounts.running, tone: 'success' },
               { label: '중지', value: kpiCounts.stopped, tone: 'neutral' },
-              { label: '상태·관측 오류', value: kpiCounts.error, tone: 'danger' },
+              { label: '상태·관측 오류', value: kpiCounts.error, tone: 'destructive' },
               ...(diskUsage
                 ? [{
                     label: '정리 가능 용량',
                     value: diskUsage.state === 'unknown'
                       ? '확인 불가'
                       : diskUsage.summary.text.replace('정리 시 약 ', '').replace(' 확보 가능', ''),
-                    tone: diskUsage.state === 'warn' ? 'danger' as const : 'neutral' as const,
-                    title: diskUsage.summary.detail,
+                    tone: diskUsage.state === 'warn' ? 'destructive' as const : 'neutral' as const,
+                    help: diskUsage.summary.detail,
                   }]
                 : []),
             ]}

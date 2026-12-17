@@ -54,13 +54,14 @@ describe('formatTimestamp', () => {
 });
 
 describe('formatBytes', () => {
-  it('0과 undefined는 0 B', () => {
+  it('0은 0 B, 값이 없으면 가짜 0 대신 —', () => {
     expect(formatBytes(0)).toBe('0 B');
-    expect(formatBytes(undefined)).toBe('0 B');
+    expect(formatBytes(undefined)).toBe('—');
   });
 
-  it('단위 경계', () => {
-    expect(formatBytes(1024)).toBe('1 KB');
-    expect(formatBytes(1024 * 1024)).toBe('1 MB');
+  it('SI(1000) 단위 경계 — Common 운영 화면 표기와 같다', () => {
+    expect(formatBytes(999)).toBe('999 B');
+    expect(formatBytes(1000)).toBe('1.0 KB');
+    expect(formatBytes(1_500_000)).toBe('1.5 MB');
   });
 });
