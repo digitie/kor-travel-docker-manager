@@ -1178,7 +1178,10 @@ def test_core_h1_capability_gap_refused_at_admission_before_snapshot(core_case, 
     assert release.read_current_release("transport", root=s.root) == s.current
 
 
-@pytest.mark.parametrize("module_name", ["dagster_deploy_runs", "public_api_keys"])
+@pytest.mark.parametrize(
+    "module_name",
+    ["auth", "context", "dagster_deploy_runs", "health", "origins", "public_api_keys", "request_id"],
+)
 def test_deploy_runs_copy(tmp_path, module_name):
     import sys
 

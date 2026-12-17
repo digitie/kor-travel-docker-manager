@@ -284,3 +284,18 @@ print(json.dumps(seen))
     assert json.loads(result.stdout) == expected
     if expected:
         assert expected[1] - expected[0] == 240
+
+
+def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
+    """backend `services/_common/` 사본 고정값은 같은 Common 1.6.0 wheel 증명의 원본 해시와 같아야 한다.
+
+    두 곳(사본 `_SHA256`, `common-source.json` `package_files`)이 같은 사실을 따로 적으므로 여기서 결박한다
+    (AGENTS.md 15). 사본의 `context.py`·`request_id.py`는 원본 `ops/` 아래 파일이다.
+    """
+    from kor_travel_docker_manager.services import _common
+
+    proof = json.loads((_VENDOR / "common-source.json").read_text())
+    nested = {"context.py", "request_id.py"}
+    for name, digest in _common._SHA256.items():
+        source = f"kortravelcommon/{'ops/' if name in nested else ''}{name}"
+        assert proof["package_files"][source] == digest, name

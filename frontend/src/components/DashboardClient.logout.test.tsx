@@ -73,7 +73,7 @@ beforeEach(() => {
     }
     if (path === '/api/v1/targets') return Promise.resolve(json([]));
     if (path === '/api/v1/system/disk-usage') return Promise.resolve(json({ state: 'unknown', summary: { text: '확인 불가', detail: '합성 관측' } }));
-    if (path === '/health') return Promise.resolve(json({ status: 'healthy' }));
+    if (path === '/health') return Promise.resolve(json({ status: 'ok' }));
     throw new Error('예상하지 않은 합성 요청');
   }));
 });
@@ -275,7 +275,8 @@ it('빠른 명령에서도 로그아웃 거절을 처리하고 서버 원문을 
   fireEvent.click(within(await screen.findByRole('dialog', { name: '빠른 명령' })).getByText('로그아웃'));
   await waitFor(() => expect(steps).toEqual(['logout_post']));
   await act(async () => { logout.resolve(json({ detail: '합성 명령 실패' }, 503)); });
-  await screen.findByText('로그아웃하지 못했습니다.');
+  // Radix Toast는 스크린리더용 사본도 그리므로 보이는 알림 영역 안에서 찾는다.
+  expect(await within(screen.getByRole('region', { name: /^알림/ })).findByText('로그아웃하지 못했습니다.')).toBeVisible();
   expect(document.body).not.toHaveTextContent('합성 명령 실패');
   await waitFor(() => expect(Socket.instances).toHaveLength(2));
 });

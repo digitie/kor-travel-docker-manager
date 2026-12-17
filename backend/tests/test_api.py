@@ -61,7 +61,7 @@ def login_client():
 def test_health_check():
     response = client.get("/health")
     assert response.status_code == 200
-    assert response.json() == {"status": "healthy", "service": "kor-travel-docker-manager-backend"}
+    assert response.json() == {"status": "ok", "service": "kor-travel-docker-manager-backend"}
 
 
 # --- GM-16: 요청 상관관계 ID -----------------------------------------------------
@@ -1362,6 +1362,58 @@ def test_is_https_via_configured_public_origin(monkeypatch):
     assert _is_https(make_request("http", "https://evil.example.org")) is False
     # 직접 https 연결 -> https
     assert _is_https(make_request("https", None)) is True
+
+
+def test_frontend_origin_allowlist_uses_common_normalization(monkeypatch):
+    """Common normalize_origin: 대소문자·끝 `/`·기본 포트는 같은 Origin으로 보고, 형식이 틀린
+    설정 항목은 빼며, 명시한 항목이 전부 틀리면 기본 localhost로 넓히지 않는다."""
+
+    from kor_travel_docker_manager.services.auth_service import (
+        _origin_allowed,
+        allowed_frontend_origins,
+    )
+
+    monkeypatch.setenv(
+        "KTDM_FRONTEND_ORIGINS",
+        "HTTPS://Manager.Example.org:443/, https://x.example.org/path, http://[::1]:12905",
+    )
+    assert allowed_frontend_origins() == ("https://manager.example.org", "http://[::1]:12905")
+    assert _origin_allowed("https://manager.example.org") is True
+    assert _origin_allowed("https://MANAGER.example.org/") is True
+    assert _origin_allowed("http://[0:0::1]:12905") is True
+    assert _origin_allowed("https://x.example.org") is False
+    assert _origin_allowed("null") is False
+    assert _origin_allowed(None) is False
+
+    monkeypatch.setenv("KTDM_FRONTEND_ORIGINS", "not-an-origin")
+    assert allowed_frontend_origins() == ()
+    assert _origin_allowed("http://localhost:12905") is False
+
+    monkeypatch.setenv("KTDM_FRONTEND_ORIGINS", " , *")
+    assert allowed_frontend_origins() == ("http://localhost:12905", "http://127.0.0.1:12905")
+
+    # 설정값의 탭·개행(CRLF .env 등)은 예전 str.strip()처럼 벗긴다.
+    monkeypatch.setenv("KTDM_FRONTEND_ORIGINS", "\thttp://localhost:12905\r\n")
+    assert allowed_frontend_origins() == ("http://localhost:12905",)
+
+
+def test_trusted_proxy_secret_uses_constant_time_ascii_compare(monkeypatch):
+    from starlette.requests import Request
+
+    from kor_travel_docker_manager.services.auth_service import _request_from_trusted_proxy
+
+    monkeypatch.setenv("KTDM_TRUSTED_PROXY_CIDRS", "10.0.0.0/8")
+    monkeypatch.setenv("KTDM_TRUSTED_PROXY_SECRET", "proxy-shared-value")
+
+    def make_request(host, header):
+        headers = [(b"x-ktdm-proxy-secret", header)] if header is not None else []
+        return Request({"type": "http", "headers": headers, "client": (host, 1)})
+
+    assert _request_from_trusted_proxy(make_request("10.1.2.3", b"proxy-shared-value")) is True
+    assert _request_from_trusted_proxy(make_request("10.1.2.3", b"wrong")) is False
+    assert _request_from_trusted_proxy(make_request("10.1.2.3", None)) is False
+    assert _request_from_trusted_proxy(make_request("192.168.0.1", b"proxy-shared-value")) is False
+    assert _request_from_trusted_proxy(make_request("not-an-ip", b"proxy-shared-value")) is False
 
 
 @patch("kor_travel_docker_manager.api.routes.list_standalone_backups_for_display")

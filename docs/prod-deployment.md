@@ -847,7 +847,7 @@ production에서 `warn`으로 노출하고, rate-limit 429 감사 행에는 `sha
 ## 6. 검증
 
 ```bash
-curl -s http://127.0.0.1:12901/health                  # {"status":"healthy",...}
+curl -s http://127.0.0.1:12901/health                  # {"status":"ok"}
 curl -s -o /dev/null -w '%{http_code}\n' \
   -H 'Origin: https://manager.<domain>' \
   http://127.0.0.1:12901/api/v1/containers # 허용 Origin이지만 인증 없으면 401

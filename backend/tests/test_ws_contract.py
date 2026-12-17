@@ -788,12 +788,10 @@ def test_read_next_chunk_returns_eof_sentinel():
 
 # --- WS request-id 상관관계 (GM-16 후속) ---------------------------------------------------
 #
-# main.py의 `@app.middleware("http")` request-id 미들웨어는 Starlette
-# BaseHTTPMiddleware라 `scope["type"] != "http"`인 WebSocket 연결에서는 전혀 실행되지
-# 않는다 — request_id_var가 기본값 "-"에 머문 채 WS 로그가 UI에 노출되는 request id와
-# 상관지어지지 않는다. 아래 테스트는 handler가 함수 **첫 줄**에서 직접 발급하고, 거절된
-# (조기 return하는) 연결도 예외 없이 실제 id를 받는지를 검증한다 — accept 이후로만
-# 발급하면 바로 이 조기 return 경로들이 공백으로 남기 때문이다.
+# 예전 `@app.middleware("http")`(Starlette BaseHTTPMiddleware)는 WebSocket scope를 건너뛰어
+# handler가 직접 발급해야 했다. 지금은 Common의 순수 ASGI `RequestIdMiddleware`가 WebSocket
+# 연결에도 handler 전에 발급한다. 아래 테스트는 거절된(조기 return하는) 연결도 실제 id를 받고,
+# 연결마다 값이 격리되는지를 검증한다.
 
 
 def _debug_records(caplog, *, startswith: str) -> list[logging.LogRecord]:
@@ -859,3 +857,21 @@ def test_ws_status_connection_ids_are_isolated_between_connections(caplog):
     first_id, second_id = (r.args[0] for r in records)
     assert first_id != "-" and second_id != "-"
     assert first_id != second_id, "두 연결이 같은 request_id를 공유했다 — token이 새고 있다"
+
+
+def test_ws_handshake_header_carries_the_logged_request_id(caplog):
+    """미들웨어가 handshake(accept) 헤더에 싣는 값과 handler 로그의 값이 같아야 한다.
+    클라이언트가 보낸 X-Request-ID는 믿지 않는다."""
+    caplog.set_level(logging.DEBUG, logger=ws_mod.logger.name)
+
+    supplied = str(uuid.uuid4())
+    sent = drive_websocket(
+        "/api/v1/ws/status", headers=[ORIGIN_HEADER, (b"x-request-id", supplied.encode())]
+    )
+
+    (record,) = _debug_records(caplog, startswith="WS /ws/status connection assigned")
+    (logged_id,) = record.args
+    accept = next(message for message in sent if message["type"] == "websocket.accept")
+    header_ids = [v.decode() for k, v in accept.get("headers", []) if k.lower() == b"x-request-id"]
+    assert header_ids == [logged_id]
+    assert logged_id != supplied

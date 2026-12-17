@@ -51,7 +51,7 @@ export async function mockBackend(
         rotated_at: '2026-11-11T00:00:00Z', rotated_by: 'tester', reason: '검증' }, lifecycle: { blocked_pinsets: [], history: [] } };
     else if (path.endsWith('/plane-alerts')) body = options.planeAlerts ?? quietPlaneAlerts;
     else if (path.endsWith('/disk-usage')) body = { state: 'unknown', summary: { text: '미확인', detail: '검증용 상태', next_action: '' } };
-    else if (path === '/health') body = { status: 'healthy' };
+    else if (path === '/health') body = { status: 'ok' };
     await route.fulfill({ status: 200, json: body, headers: {
       'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true',
       'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',

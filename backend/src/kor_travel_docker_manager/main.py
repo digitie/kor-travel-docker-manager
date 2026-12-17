@@ -2,7 +2,6 @@ import asyncio
 import logging
 import os
 import time
-import uuid
 from contextlib import asynccontextmanager
 from logging.handlers import BaseRotatingHandler
 from typing import Annotated
@@ -21,11 +20,12 @@ from kor_travel_docker_manager.api.websocket import (
     shutdown_log_stream_executor,
     status_broadcast_loop,
 )
-from kor_travel_docker_manager.request_context import (
+from kor_travel_docker_manager.services._common.health import liveness
+from kor_travel_docker_manager.services._common.request_id import (
     REQUEST_ID_HEADER,
     RequestIdLogFilter,
+    RequestIdMiddleware,
     current_request_id,
-    request_id_var,
 )
 from kor_travel_docker_manager.services.auth_service import allowed_frontend_origins
 from kor_travel_docker_manager.services.compose_service import get_env_path
@@ -264,27 +264,12 @@ app.add_middleware(
 )
 
 
-@app.middleware("http")
-async def _assign_request_id(request: Request, call_next):
-    """요청마다 상관관계 ID를 발급해 로그·감사·오류 응답을 하나의 키로 잇는다(GM-16).
-
-    클라이언트가 보낸 X-Request-ID는 신뢰하지 않는다 — 이 값은 서버 로그
-    검색 키이자 감사 행에 남는 값이라, 외부에서 위조된 문자열을 그대로
-    받으면 로그 스푸핑(다른 요청의 로그처럼 보이게 하기)이 가능해진다.
-    항상 서버가 새로 발급한다.
-
-    `call_next`는 Starlette의 예외 미들웨어를 거쳐 오므로, 등록된 예외
-    핸들러가 처리하는 모든 오류를 포함해 항상 Response를 돌려준다 — 성공·
-    실패 응답 모두에 헤더가 붙는다."""
-
-    request_id = str(uuid.uuid4())
-    token = request_id_var.set(request_id)
-    try:
-        response = await call_next(request)
-    finally:
-        request_id_var.reset(token)
-    response.headers[REQUEST_ID_HEADER] = request_id
-    return response
+# 요청마다 상관관계 ID를 발급해 로그·감사·오류 응답을 하나의 키로 잇는다(GM-16). Common의 순수
+# ASGI 미들웨어라 HTTP와 WebSocket을 함께 덮는다. `trust_incoming` 기본값(False)대로 클라이언트가
+# 보낸 X-Request-ID는 믿지 않는다 — 이 값은 서버 로그 검색 키이자 감사 행에 남는 값이라 외부 값을
+# 받으면 로그 스푸핑이 가능해진다. 예외 핸들러는 이 미들웨어 안쪽에서 돌므로 성공·실패 응답 모두
+# 같은 값을 헤더와 본문에 싣는다.
+app.add_middleware(RequestIdMiddleware)
 
 # Include routers with v1 versioning
 app.include_router(auth_router, prefix="/api/v1")
@@ -405,7 +390,7 @@ async def _handle_deployment_contract_error(
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy", "service": "kor-travel-docker-manager-backend"}
+    return liveness(service="kor-travel-docker-manager-backend")
 
 
 # GM-19: require_public_api_key는 이전에 부착된 라우트가 0개인 미사용 게이트였다.
