@@ -1,3 +1,13 @@
+# Common 프런트엔드 1.5.0 (임시 후보)
+
+- 제작 커밋 03be9191a3fa5fc75465ce909be3efaf5f807ad5 (브랜치 claude/shared-settings-sections, 미출시)
+- 제작본 상태 CANDIDATE_NOT_RELEASED — 정식 1.5.0 출시본으로 교체 전 병합하지 않는다
+- kor-travel-tokens-1.5.0.tgz SHA-256 fe5d6cbf7f5b1fb4ccad89a72afd712df8051a917a083e49013f53ccc1e2d53e
+- kor-travel-ui-1.5.0.tgz SHA-256 efe9622a581d97b389c20e97c9c6ce80a1d44299e6a95ed6c1ed32bdca6a0163
+- kor-travel-toast-1.5.0.tgz SHA-256 ed98c94e0d534331c136ceaff1071a0f33bf95b4f58ac0cc94d2440fae799002
+
+## 이전 적용 기록
+
 # Common 프런트엔드 1.4.0
 
 - 제작 커밋 da4e37ac580bafdf89514d05074ffb501c4d8f6b
