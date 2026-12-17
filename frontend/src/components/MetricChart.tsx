@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { EChartsLineChart, type ChartConfig } from '@kor-travel/ui/echarts-line-chart';
 
 import { buildMetricChartModel, type MetricKind } from '@/lib/chartData';
@@ -9,8 +9,8 @@ import { formatTimestamp } from '@/lib/format';
 
 /** 컨테이너 성능 이력 선 차트. 그리기·툴팁·범례는 Common `EChartsLineChart`가 맡는다.
  * 대시보드의 다른 갱신(WS 상태 등)으로 다시 그려질 때 옵션·색 해석을 되풀이하지 않도록
- * 입력이 바뀔 때만 모델·설정을 만든다. */
-export default function MetricChart({
+ * 입력이 바뀔 때만 모델·설정을 만든다(memo + useMemo). */
+function MetricChart({
   points,
   kind,
   includeDate,
@@ -51,3 +51,5 @@ export default function MetricChart({
     </EChartsLineChart>
   );
 }
+
+export default memo(MetricChart);
