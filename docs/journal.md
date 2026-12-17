@@ -10,8 +10,10 @@
   버전 회전 요청 `operator`, 설정 변경·초기화·공개 API 키·비밀번호·로그인 기록 `admin`. `/auth/me`가 `roles`를 낸다.
 - 설정 대화상자의 공개 API 키를 `PublicApiKeyPanel`(폐기 확인창 포함)로, 로그인 기록·비밀번호 변경을 `SettingsSection`으로 바꿨다. 관리자가
   아니면 읽기만 보이고 로그인 기록을 부르지 않는다. 비밀값 상태(SecretField)를 보여 줄 설정은 Manager에 없어 쓰지 않았다.
-- vendor의 UI·tokens 1.5.0은 common 브랜치 `03be919` 제작본이다(CANDIDATE_NOT_RELEASED). 정식 출시 뒤 tgz·lock integrity·
-  `common-artifacts.json`을 출시본으로 바꾼다. 역할 사본은 `docs/bindings.md` U-5.
+- vendor의 UI·tokens·toast는 정식 1.5.0(제작 `ddee232`, 카탈로그 `36d305b`)이고 공통 프론트엔드 guard·backend 정책 checkout도 같은
+  카탈로그로 올렸다. 역할 사본은 `docs/bindings.md` U-5.
+- geo #704 선행: compose가 `kor-travel-geo-api`에 `KTG_ENVIRONMENT=${KOR_TRAVEL_GEO_ENVIRONMENT:-production}`을 넘긴다. production이면
+  geo가 `KTG_ADMIN_PROXY_SECRET` 없는 관리 프록시 요청을 거부한다(운영은 비밀이 이미 있다). 비밀 없는 로컬 개발만 `development`로 둔다.
 
 ## 2026-12-13 — 공용 Dagster 호스트 Common Python dev12 적용
 
