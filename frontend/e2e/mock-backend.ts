@@ -5,7 +5,10 @@ export const demoContainer = { id: 'demo', name: 'demo-service', display_name: '
   status: 'running', state: 'running', ports: ['12990:9000'],
   config: { ports: ['12990:9000', '12991:9001'], volumes: [], networks: ['default'], env: {} } };
 
-export type MockBackend = { actions: () => number; errors: string[] };
+export type MockBackend = { actions: () => number; errors: string[]; restoreRequests: () => unknown[] };
+
+/** 백업 엔진 응답(엔진 백업 · 복원 영역). 시험이 `backupEngine`으로 바꿔 끼운다. 기본은 빈 목록이다. */
+export type MockBackupEngine = { backups: unknown[]; plan?: unknown; run?: unknown; restoreStatus?: number; restoreBody?: unknown };
 
 /** 경보 없는 수집 감시 응답(대시보드 본문의 수집 경보 패널). 시험이 `planeAlerts`로 바꿔 끼운다. */
 export const quietPlaneAlerts = {
@@ -19,10 +22,12 @@ export const quietPlaneAlerts = {
 };
 
 export async function mockBackend(
-  page: Page, testInfo: TestInfo, options: { planeAlerts?: unknown } = {},
+  page: Page, testInfo: TestInfo, options: { planeAlerts?: unknown; backupEngine?: MockBackupEngine; roles?: string[] } = {},
 ): Promise<MockBackend> {
   let authenticated = false;
   let actions = 0;
+  const restoreRequests: unknown[] = [];
+  const engine = options.backupEngine ?? { backups: [] };
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const origin = String(testInfo.project.use.baseURL);
@@ -37,7 +42,18 @@ export async function mockBackend(
     if (path.endsWith('/auth/login')) authenticated = true;
     if (path.endsWith('/auth/logout')) authenticated = false;
     if (path.endsWith('/action')) actions++;
-    if (path.endsWith('/auth/me')) body = { authenticated, username: 'admin', expires_at: '', roles: ['viewer', 'operator', 'admin'] };
+    let status = 200;
+    if (path.endsWith('/auth/me')) body = { authenticated, username: 'admin', expires_at: '', roles: options.roles ?? ['viewer', 'operator', 'admin'] };
+    // 엔진 경로를 옛 `/backups`보다 먼저 본다(`/backup-engine/backups`도 `/backups`로 끝난다).
+    else if (path.includes('/backup-engine/') && path.endsWith('/restore') && route.request().method() === 'POST') {
+      restoreRequests.push(route.request().postDataJSON());
+      status = engine.restoreStatus ?? 202;
+      body = engine.restoreBody ?? { run_id: (route.request().postDataJSON() as { run_id: string }).run_id, job_id: 'job-1' };
+    }
+    else if (path.includes('/backup-engine/') && path.endsWith('/plan')) body = engine.plan ?? {};
+    else if (path.includes('/backup-engine/') && path.includes('/runs/')) body = engine.run ?? {};
+    else if (path.includes('/backup-engine/') && path.endsWith('/legacy-candidates')) body = { items: [] };
+    else if (path.endsWith('/backup-engine/backups')) body = { roles: ['geo'], backups: engine.backups };
     else if (path.endsWith('/containers')) body = [demoContainer];
     else if (path.endsWith('/targets')) body = [];
     else if (path.endsWith('/inspect')) body = { ...demoContainer, restart_count: 0, state: { status: 'running', running: true },
@@ -52,12 +68,12 @@ export async function mockBackend(
     else if (path.endsWith('/plane-alerts')) body = options.planeAlerts ?? quietPlaneAlerts;
     else if (path.endsWith('/disk-usage')) body = { state: 'unknown', summary: { text: '미확인', detail: '검증용 상태', next_action: '' } };
     else if (path === '/health') body = { status: 'ok' };
-    await route.fulfill({ status: 200, json: body, headers: {
+    await route.fulfill({ status, json: body, headers: {
       'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Credentials': 'true',
       'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
     } });
   });
-  return { actions: () => actions, errors };
+  return { actions: () => actions, errors, restoreRequests: () => restoreRequests };
 }
 
 export async function login(page: Page) {
