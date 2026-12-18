@@ -1,3 +1,20 @@
+## 2026-12-18 — [향후] 컨테이너 베이스 이미지를 common T-510 권장안으로 통일
+
+- [ ] `T-BASEIMG-20261218` [향후] — 모든 이미지를 common [컨테이너 베이스 이미지 권장안](https://github.com/digitie/kor-travel-common/blob/main/docs/standards/container-base-images.md)
+  (Common `T-510`, 권장안·강제 아님)의 베이스로 통일하고, 발견 사항 최적화도 함께 진행한다. common §9 도입 순서 1번, 크기 S~M.
+  이 항목은 기록만이며 Dockerfile·compose는 아직 바꾸지 않았다.
+  - 공용 buildx builder 절차 문서(common §7.5): builder 하나(`kt-multiarch`, `docker-container` driver), BuildKit GC 상한(`keepstorage`),
+    binfmt `docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install arm64`(WSL 재시작마다)를 [prod-deployment.md](prod-deployment.md) §2에
+    정본으로 둔다. 다른 저장소의 arm64 빌드가 이 절차를 가리킨다.
+  - dagster-host(`docker/dagster-host/Dockerfile`): `python:3.12-slim@sha256:7a8b4750…`(해시 잠금 `--require-hashes --only-binary=:all:`, vendored
+    common wheel, uid 10001, `scripts/dagster_host_image.py build --platform linux/arm64`로 multi-arch) → 권장
+    `python:3.12-slim-trixie@sha256:<multi-arch index digest>`. 내용 해시 tag가 바뀌므로 두 호스트의 공용 plane을 재생성한다 —
+    ADR-67 운반 순서(WSL 빌드 → tar → `docker load` → `dagster-plane converge`)를 따른다.
+  - compose gateway `kor-travel-dagster-gateway`: `nginx:1.27-alpine@sha256:65645c7b…` → 권장 안정 줄의 alpine + index digest(§3·§5.3).
+  - QEMU 팁(§7): JS는 `$BUILDPLATFORM`, Python 의존은 wheel, cache mount id에 `${TARGETARCH}`, buildx builder 하나 공유.
+  - 증거(§9 측정 항목): 두 arch 빌드 성공, 전후 이미지 크기, 같은 builder cold·warm 빌드 시간. 고른 digest는 Common `T-510`
+    §최근 채택 digest 표에 남긴다(첫 채택 저장소). 권장과 다르게 남기는 것은 이유 한 줄(§10).
+
 ## 2026-12-16 — 공용 1.3.0 전환
 
 - [x] [공개 API 키 발급과 대화상자 초점 복귀](proposals/2026-12-16-common-shared-next.md)를 공용 모듈에 연결하고 격리 사본에서 회귀 시험을 마쳤다.
