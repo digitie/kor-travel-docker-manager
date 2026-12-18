@@ -895,7 +895,8 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
   하나다: `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY`. compose가 API·MCP·Dagster code-server 셋에 같은 값을 넘기고
   (alembic one-shot은 API 서비스로 `docker compose run`하므로 같은 값), concierge 저장소 `.env`의 같은 이름을 덮는다 —
   concierge `.env`에는 두지 않는다. `${…:?}` 필수 값이라 비었거나 없으면 compose 해석이 멈춘다(빈 값으로 조용히 덮어
-  설정 쓰기 503·저장 키 읽기 실패가 되지 않게). **이 Manager를 올리기 전에** 키를 만들어 넣는다(생성·교체 절차는
+  설정 쓰기 503·저장 키 읽기 실패가 되지 않게). compose는 파일 전체를 보간하므로 키가 없으면 concierge만이 아니라 이 compose를
+  쓰는 모든 작업(Map·PinVi·Dagster ensure·재생성, C6c 검증, `activate-*`)이 compose 해석 단계에서 멈춘다. **이 Manager를 올리기 전에** 키를 만들어 넣는다(생성·교체 절차는
   `.env.example` 해당 절). 값을 바꾼 뒤에는 `activate-concierge`로 재생성하고, 옛 key 제거 전에 `ktcctl
   rotate-provider-keys`를 마친다(Common AC-16).
 - API의 `KOR_TRAVEL_CONCIERGE_APP_ENV=production` 및

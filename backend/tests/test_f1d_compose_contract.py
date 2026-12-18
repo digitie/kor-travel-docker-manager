@@ -564,6 +564,8 @@ def _compose_contract_environment() -> dict[str, str]:
         "KOR_TRAVEL_CONCIERGE_API_AUTH_ENABLED": "true",
         "KOR_TRAVEL_CONCIERGE_BACKEND_API_KEY": "concierge-bff-key",
         "KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY": "concierge-browser-key",
+        # provider 키 암호화 key는 compose 필수 값이다(`:?`, Fernet 44자 모양 자리값).
+        "KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY": "k" * 43 + "=",
         "KOR_TRAVEL_CONCIERGE_UI_ADMIN_USERNAME": "admin",
         "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PASSWORD_HASH": (
             "pbkdf2_sha256$100000$test-salt$test-digest"
