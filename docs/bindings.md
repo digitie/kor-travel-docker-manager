@@ -261,16 +261,16 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
   이 항목에 든다(odroid weather API ↔ n150 root `.env`). 완화는 효과: 불일치면 `up{job="kor-travel-weather-api"}`가 0(401)이고
   weather 규칙 `KorTravelWeatherScrapeDown`이 울린다. 적용 전 해시 비교 절차는 `docs/weather-alerting.md` §5
 
-### U-3. weather 경보 규칙 사본(교차 저장소, ADR-70)
+### U-3. 형제 저장소 경보 규칙 사본(weather·geo, 교차 저장소, ADR-70)
 
-- **사실**: weather 경보 규칙
-- **정본**: kor-travel-weather `deploy/prometheus/alerts.yml`(odroid에 **배포된** weather commit의 것)
-- **사본**: `config/prometheus/rules/kor-travel-weather.yml`(머리 주석 `# source: kor-travel-weather@<sha>`)
+- **사실**: weather·geo 경보 규칙
+- **정본**: kor-travel-weather·kor-travel-geo 각자의 `deploy/prometheus/alerts.yml`(odroid에 **배포된** commit의 것)
+- **사본**: `config/prometheus/rules/<repo>.yml` — `kor-travel-weather.yml`·`kor-travel-geo.yml`(머리 주석 `# source: <repo>@<sha> deploy/prometheus/alerts.yml`)
 - **왜 결박할 수 없나**: 다른 저장소이고, 맞춰야 할 것은 weather main이 아니라 odroid 배포본이다 — 그 배포 좌표는 저장소 밖(odroid host
   compose)에 있다. n150에는 weather 체크아웃도 없다
 - **완화**: 저장소 안의 반쪽은 결박한다 — 규칙이 고르는 job이 파생 job인지(`test_every_job_a_rule_selects_is_a_derived_job`), 사본에 source
-  commit이 있는지(`test_weather_rule_copy_names_its_source_commit`), CI promtool이 운영 이미지로 구문을 본다. 어긋남은 효과로 보인다:
-  사본이 앞서면 `absent()` 규칙이 울리고(수집 경보 패널), 뒤처지면 새 경보가 없다. 갱신 절차는 `docs/weather-alerting.md` §4
+  commit이 있는지(`test_every_rule_copy_names_its_source_commit` — 모든 사본, repo는 파일 이름과 같아야 한다), CI promtool이 운영 이미지로 구문을 본다. 어긋남은 효과로 보인다:
+  사본이 앞서면 weather `absent()` 규칙이 울리고(수집 경보 패널 — geo 규칙은 `absent()`가 없어 조용히 아무것도 고르지 않는다), 뒤처지면 새 경보가 없다. 갱신 절차는 `docs/weather-alerting.md` §4
 
 
 ### U-4. 공용 운영 Telegram 두 키(두 호스트 `.env`, ADR-73)

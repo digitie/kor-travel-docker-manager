@@ -43,6 +43,12 @@
 **odroid에 배포된 weather release와 같은 commit이어야 한다.** 규칙이 아직 배포되지 않은 metric을 `absent()`로 고르면 거짓으로
 울리고, 배포됐는데 사본이 옛것이면 새 경보가 평가되지 않는다.
 
+같은 규약의 다른 사본: `config/prometheus/rules/kor-travel-geo.yml`(geo `deploy/prometheus/alerts.yml`, 규칙
+`GeoUiAdminRolesIssue`·`GeoUiScrapeDown`). 갱신은 아래 §4를 저장소 이름·경로만 바꿔 그대로 따른다 — 머리 주석 블록은 유지하고
+sha만 고친 뒤 정본 파일을 통째 붙인다(정본 자신의 머리 주석은 본문의 일부로 함께 들어간다). geo 규칙에는 `absent()`가 없어
+사본이 앞서도 거짓으로 울지 않고 아무것도 고르지 않는다. `test_every_rule_copy_names_its_source_commit`이 디렉터리의
+모든 사본(이후 pinvi 등 포함)의 source 줄을 본다.
+
 ## 4. 사본 갱신 절차(weather 규칙이 바뀐 weather release가 odroid에 배포된 뒤)
 
 1. 배포된 weather commit을 확인한다(odroid 배포 기록 또는 weather `docs/journal.md`의 배포 항목).
