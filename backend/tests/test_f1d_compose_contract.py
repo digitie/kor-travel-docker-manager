@@ -564,7 +564,7 @@ def _compose_contract_environment() -> dict[str, str]:
         "KOR_TRAVEL_CONCIERGE_API_AUTH_ENABLED": "true",
         "KOR_TRAVEL_CONCIERGE_BACKEND_API_KEY": "concierge-bff-key",
         "KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY": "concierge-browser-key",
-        # provider 키 암호화 key는 compose 필수 값이다(`:?`, Fernet 44자 모양 자리값).
+        # provider 키 암호화 key(compose는 `:-`, activate-concierge가 필수로 검사; Fernet 44자 모양 자리값).
         "KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY": "k" * 43 + "=",
         "KOR_TRAVEL_CONCIERGE_UI_ADMIN_USERNAME": "admin",
         "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PASSWORD_HASH": (
@@ -775,6 +775,20 @@ def test_concierge_ui_canonical_contract_matches_raw_and_resolved_compose() -> N
         resolved,
         environment=environment,
     )
+    # compose는 이 key를 `:-`로 받으므로 concierge를 띄우는 경로가 빈 값을 거부해야 한다.
+    for missing_key_env in (
+        {k: v for k, v in environment.items() if k != "KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY"},
+        {**environment, "KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY": "  "},
+    ):
+        with pytest.raises(
+            ComposeCandidateContractError,
+            match="KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY must be explicitly set",
+        ):
+            validate_concierge_ui_canonical_compose_boundary(
+                source,
+                resolved,
+                environment=missing_key_env,
+            )
 
     raw_env_file_drift = deepcopy(source_services)
     raw_ui = raw_env_file_drift["kor-travel-concierge-ui"]
