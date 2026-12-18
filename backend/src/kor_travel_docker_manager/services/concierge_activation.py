@@ -340,7 +340,7 @@ def _canonical_concierge_compose_projection(
     except yaml.YAMLError as exc:
         raise ConciergeActivationError("canonical Compose projection cannot be serialized") from exc
 
-    # GM-10: services/secure_state_file.py에 이 패턴의 정본이 있다. 이 자리는
+    # GM-10: services/_common/secure_state_file.py에 이 패턴의 정본이 있다. 이 자리는
     # 개별 소유권 정책 검토 없이 옮기지 않기로 결정돼 아직 남아 있다(docs/tasks.md).
     temporary_path: Path | None = None
     try:

@@ -898,7 +898,7 @@ def _fsync_directory_descriptor(descriptor: int) -> None:
 
     이 파일이 실제로 지키는 사후조건은 '컨테이너가 bind-mount로 읽을 수 있는
     0600 파일이 이 프로세스 수명 동안 존재한다'이지 crash durability가
-    아니다. 정본 규칙은 `services/secure_state_file.fsync_directory`와 같다.
+    아니다. 정본 규칙은 `services/_common/secure_state_file.fsync_directory`와 같다.
     """
 
     try:

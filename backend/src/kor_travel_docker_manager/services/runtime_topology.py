@@ -36,6 +36,9 @@ from typing import Any, Final, Literal, TypeVar
 
 from yaml import YAMLError
 
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.compose_references import reference_compose_path
 from kor_travel_docker_manager.services.errors import DeploymentContractError
 from kor_travel_docker_manager.services.registry import (
@@ -50,7 +53,6 @@ from kor_travel_docker_manager.services.trusted_install import (
     TRUSTED_INSTALL_ROOT,
     running_from_trusted_install_root,
 )
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 #: 이 파일이 놓인 개발 checkout의 root(`backend/src/kor_travel_docker_manager/services`의 네 단계 위).
 _CHECKOUT_ROOT: Final = Path(__file__).resolve().parents[4]

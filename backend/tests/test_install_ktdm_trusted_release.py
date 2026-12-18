@@ -462,7 +462,9 @@ def _identity_release(tmp_path: Path, env_text: str | None) -> Path:
 
     import yaml
 
-    from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
+    from kor_travel_docker_manager.services._common.yaml_strict import (
+        load_yaml_rejecting_duplicate_keys,
+    )
 
     release = tmp_path / "release"
     (release / "config").mkdir(parents=True)
@@ -498,7 +500,9 @@ def _run_identity(release: Path, **extra_env: str) -> subprocess.CompletedProces
 
 
 def _hosts() -> tuple[str, str]:
-    from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
+    from kor_travel_docker_manager.services._common.yaml_strict import (
+        load_yaml_rejecting_duplicate_keys,
+    )
 
     hosts = load_yaml_rejecting_duplicate_keys(
         (_ROOT / "config" / "docker-targets.yml").read_text(encoding="utf-8")

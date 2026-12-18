@@ -41,7 +41,7 @@ test('공통 로그인·표·확인·모달·설정 행과 로그아웃', async 
   await stop.click(); await expect(page.getByRole('alertdialog')).toContainText('검증 서비스');
   expect(actions()).toBe(0); await page.getByRole('button', { name: '취소', exact: true }).click();
   await expect(stop).toBeFocused(); expect(actions()).toBe(0);
-  await stop.click(); await page.getByRole('button', { name: '계속', exact: true }).click();
+  await stop.click(); await page.getByRole('alertdialog').getByRole('button', { name: '중지', exact: true }).click();
   await expect.poll(actions).toBe(1);
   await table.getByTitle('inspect 상세(상태·리소스·mounts·networks·healthcheck·env) 보기').click();
   const detail = page.getByRole('dialog', { name: /상세 정보/ });

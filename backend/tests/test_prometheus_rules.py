@@ -17,7 +17,9 @@ import pytest
 import yaml
 
 from kor_travel_docker_manager.services import prometheus_targets, registry
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 
 _ROOT = Path(__file__).resolve().parents[2]
 _RULES_DIR = _ROOT / "config" / "prometheus" / "rules"

@@ -6,10 +6,13 @@ import { Input } from '@kor-travel/ui/input';
 import { NativeSelect, NativeSelectOption } from '@kor-travel/ui/native-select';
 
 import { useFieldArray, useForm, useWatch } from 'react-hook-form';
+import { hasAdminRole } from '@kor-travel/ui/admin-identity';
+import { useAdminRoles, type AdminRolesState } from '@kor-travel/ui/admin-roles-notice';
+import { Badge } from '@kor-travel/ui/badge';
 import { Checkbox } from '@kor-travel/ui/checkbox';
 import { createManagedWebSocket } from '@/lib/managedWebSocket';
 import OpsDialog from './OpsDialog';
-import { useConfirm } from './useConfirm';
+import { usePanelConfirm } from '@kor-travel/ui/confirm-dialog';
 
 import { VirtualTable, type ColumnDef } from '@kor-travel/ui/virtual-table';
 
@@ -47,7 +50,6 @@ import { humanizeError } from '@/lib/errors';
 import {
   ApiError,
   DiskUsageResponse,
-  AdminRole,
   AuthMe,
   BACKEND_URL,
   WS_CLOSE_AUTH_REQUIRED,
@@ -98,12 +100,13 @@ function dagsterServiceActions(container: ContainerStatus): DagsterServiceAction
   return container.status === 'running' ? ['dagster-restart', 'force-stop'] : ['dagster-restart'];
 }
 
-const NO_ROLES: AdminRole[] = [];
-
-/** rail AdminIdentity와 설정 대화상자의 편집 권한. 역할이 없으면(설정 오류) 빈 목록이다. */
-function sessionIdentity(auth: AuthMe | undefined) {
-  const sessionRoles = auth?.roles ?? NO_ROLES;
-  return { sessionRoles, sessionUsername: auth?.username, isAdmin: sessionRoles.includes('admin') };
+/** rail AdminIdentity와 설정 대화상자의 편집 권한(Common AC-17). `/auth/me`의 `roles`는 공용 parser로만 읽는다 —
+ * 없거나 형식이 틀리면 빈 집합(최소 권한)이고 셸은 그대로 둔 채 `AdminRolesNotice`가 다시 시도를 안내한다. 역할이 빈
+ * 목록이면(설정 오류) "권한 없음"이다. 로그인 전·확인 중에는 `pending`(역할 없음, 안내 없음)이다. */
+function useSessionIdentity(auth: AuthMe | undefined) {
+  const authenticated = auth?.authenticated === true;
+  const sessionRoles: AdminRolesState = useAdminRoles(authenticated ? auth : undefined, { pending: !authenticated });
+  return { sessionRoles, sessionUsername: auth?.username, isAdmin: hasAdminRole(sessionRoles, 'admin') };
 }
 
 function useDashboardModel(initialService?: string) {
@@ -148,11 +151,20 @@ function useDashboardModel(initialService?: string) {
     staleTime: 60_000,
   });
   const isAuthenticated = auth?.authenticated === true;
-  const { sessionRoles, sessionUsername, isAdmin } = sessionIdentity(auth);
+  const { sessionRoles, sessionUsername, isAdmin } = useSessionIdentity(auth);
+  // 역할 안내의 "다시 시도"는 사용자가 누른 재조회일 때만 진행 중으로 본다(배경 재조회는 안내 문구를 바꾸지 않는다).
+  const [rolesRetrying, setRolesRetrying] = useState(false);
+  const retryRoles = useCallback(() => {
+    setRolesRetrying(true);
+    void refetchAuth().finally(() => setRolesRetrying(false));
+  }, [refetchAuth]);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const logoutInFlight = useRef(false);
   const canReadSession = isAuthenticated && !isLoggingOut;
-  const { confirm, confirmation } = useConfirm(canReadSession);
+  const { confirm, confirmation } = usePanelConfirm({
+    enabled: canReadSession,
+    fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]'),
+  });
 
   // 백그라운드 요청이 401을 받으면 하드 리로드 대신 auth-me 쿼리를 무효화해 SPA 내에서
   // LoginScreen 으로 전환한다(logout 경로와 동작 일치, in-flight UI 상태 보존).
@@ -387,10 +399,15 @@ function useDashboardModel(initialService?: string) {
       }
       const names = running.map((c) => c.display_name || c.name).join(', ');
       if (
-        !(await confirm(
-          `${group.label}의 실행 중인 컨테이너 ${running.length}개를 순서대로 재시작합니다.\n\n` +
-            `대상: ${names}\n\n계속할까요?`
-        ))
+        !(await confirm({
+          title: `${group.label} 컨테이너 ${running.length}개를 재시작할까요?`,
+          description: (
+            <span className="whitespace-pre-wrap">
+              {`실행 중인 컨테이너를 순서대로 재시작합니다.\n\n대상: ${names}`}
+            </span>
+          ),
+          confirmLabel: '재시작',
+        }))
       ) {
         return;
       }
@@ -619,11 +636,18 @@ function useDashboardModel(initialService?: string) {
       const impacted = impactedTargetsFor(id);
       const verb = action === 'stop' ? '중지' : '재시작';
       const scope = impacted.length
-        ? `\n\n이 컨테이너는 다음 ${impacted.length}개 target에 포함됩니다: ` +
+        ? `이 컨테이너는 다음 ${impacted.length}개 target에 포함됩니다: ` +
           `${impacted.map((target) => target.id).join(', ')}\n` +
           '해당 target을 쓰는 앱이 함께 영향을 받습니다.'
-        : '';
-      if (!(await confirm(`${label}을(를) ${verb}합니다.${scope}\n\n계속할까요?`))) {
+        : '이 컨테이너를 쓰는 target이 없습니다.';
+      if (!(await confirm({
+        title: `${label}을(를) ${verb}할까요?`,
+        description: (
+          <span className="whitespace-pre-wrap">{scope}</span>
+        ),
+        confirmLabel: verb,
+        destructive: action === 'stop',
+      }))) {
         return;
       }
     }
@@ -960,6 +984,8 @@ function useDashboardModel(initialService?: string) {
     setCommandQuery,
     commandInputRef,
     isAuthLoading,
+    rolesRetrying,
+    retryRoles,
     sessionRoles,
     sessionUsername,
     isAdmin,
@@ -1071,6 +1097,8 @@ export default function DashboardClient({ initialService }: { initialService?: s
     dismissToast,
     setIsCommandPaletteOpen,
     isAuthLoading,
+    rolesRetrying,
+    retryRoles,
     sessionRoles,
     sessionUsername,
     isAdmin,
@@ -1141,7 +1169,9 @@ if (isAuthLoading) {
       description="Docker 컨테이너 상태와 조작을 한 화면에서 확인합니다."
       isLoggingOut={logoutMutation.isPending}
       roles={sessionRoles}
+      rolesRetrying={rolesRetrying}
       username={sessionUsername}
+      onRetryRoles={retryRoles}
       onLogout={requestLogout}
       onOpenAdminSettings={() => setIsAdminSettingsOpen(true)}
       onOpenBackupHistory={() => setIsBackupHistoryOpen(true)}
@@ -1296,7 +1326,12 @@ function ContainerConfigDialog({ model }: { model: DashboardModel }) {
                 <Button variant="destructive"
                   type="button"
                   onClick={async () => {
-                    if (await confirm('정말로 설정을 기본값으로 원복하시겠습니까?')) {
+                    if (await confirm({
+                      title: '설정을 기본값으로 원복할까요?',
+                      description: '지금 설정을 버리고 기본값으로 되돌립니다.',
+                      confirmLabel: '기본값으로 원복',
+                      destructive: true,
+                    })) {
                       resetMutation.mutate(configTargetContainer.id);
                     }
                   }}
@@ -1882,10 +1917,10 @@ function DashboardOverview({ model }: { model: DashboardModel }) {
               <h2 className="ops-section-title" id="service-summary-title">서비스 상태 요약</h2>
               <p className="ops-section-copy">{observedHost ? `${observedHost} · ` : ''}현재 호스트의 Docker 관측값입니다.</p>
             </div>
-            <span className="ops-status-badge">
+            <Badge size="md" variant={isWsConnected ? 'success' : 'warning'}>
               <span className={`ops-status-dot ${isWsConnected ? 'bg-ok animate-pulse' : 'bg-warn'}`} />
               {isWsConnected ? '실시간 동기화' : 'HTTP 폴백'}
-            </span>
+            </Badge>
           </div>
           <StatStrip
             ariaLabel="서비스 상태 요약"

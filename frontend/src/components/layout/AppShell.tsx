@@ -1,6 +1,7 @@
 'use client';
 
 import { AdminIdentity, adminIdentityRoles } from '@kor-travel/ui/admin-identity';
+import { AdminRolesNotice, type AdminRolesState } from '@kor-travel/ui/admin-roles-notice';
 import { AdminBrandLink, AdminLogoutButton, AdminShell, formatAdminTitle } from '@kor-travel/ui/admin-shell';
 import { AppMenu } from '@kor-travel/ui/app-menu';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -19,8 +20,11 @@ const MAIN_CONTENT_ID = 'main-content';
 type AppShellProps = {
   /** rail 하단 AdminIdentity의 로그인 계정(`/auth/me`의 username). */
   username?: string | null;
-  /** `/auth/me`의 실효 역할 키(낮은 순). 비면 "권한 없음"으로 표시한다. */
-  roles?: readonly string[];
+  /** `/auth/me` 역할의 공용 해석 결과(`useAdminRoles`). 비면 "권한 없음", 형식 오류면 "권한 확인 불가"와 다시 시도 안내다. */
+  roles?: AdminRolesState;
+  /** 역할 응답 형식 오류 안내의 "다시 시도"(`/auth/me` 재조회). */
+  onRetryRoles?: () => void;
+  rolesRetrying?: boolean;
   /** 활성 메뉴가 페이지가 아닐 때(앵커 등) 쓸 페이지 이름. 기본은 홈 메뉴 라벨이다. */
   title?: string;
   /** 상단 바 제목 옆의 작은 설명. */
@@ -38,7 +42,9 @@ type AppShellProps = {
 
 export default function AppShell({
   username,
-  roles = [],
+  roles,
+  onRetryRoles,
+  rolesRetrying = false,
   title,
   description,
   actions,
@@ -66,6 +72,7 @@ export default function AppShell({
   // 같은 문서 안 앵커(#…)는 페이지가 아니므로 페이지 이름은 홈 라벨을 쓴다.
   const pageTitle = title ?? HOME_LABEL;
   const identityRoles = adminIdentityRoles(roles);
+  const rolesStatus = roles && roles.status !== 'pending' ? roles.status : undefined;
 
   useEffect(() => {
     const previous = document.title;
@@ -96,13 +103,27 @@ export default function AppShell({
       navigationKey={activeHref}
       railFooter={({ collapsed }) => (
         <div className="flex flex-col gap-1">
-          <AdminIdentity collapsed={collapsed} name={username} roles={identityRoles} testId="admin-identity" />
+          <AdminIdentity
+            collapsed={collapsed}
+            name={username}
+            roles={identityRoles}
+            rolesStatus={rolesStatus}
+            testId="admin-identity"
+          />
           <AdminLogoutButton collapsed={collapsed} pending={isLoggingOut} onLogout={onLogout} />
         </div>
       )}
       railTone="brand"
       title={pageTitle}
     >
+      {roles && onRetryRoles ? (
+        <AdminRolesNotice
+          onRetry={onRetryRoles}
+          retrying={rolesRetrying}
+          status={roles.status}
+          testId="admin-roles-notice"
+        />
+      ) : null}
       {children}
     </AdminShell>
   );

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kor_travel_docker_manager.services.yaml_strict import (
+from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
 )
 
@@ -52,7 +52,7 @@ other:
     assert result == {"parent": {"child_a": 1, "child_b": 2}, "other": {"child_a": 3}}
 
 
-strict = importlib.import_module("kor_travel_docker_manager.services.yaml_strict")
+strict = importlib.import_module("kor_travel_docker_manager.services._common.yaml_strict")
 
 
 class _PythonUniqueKeyLoader(yaml.SafeLoader):
@@ -61,7 +61,7 @@ class _PythonUniqueKeyLoader(yaml.SafeLoader):
 
 _PythonUniqueKeyLoader.add_constructor(
     yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-    strict._construct_unique_yaml_mapping,
+    strict._construct_unique_mapping,
 )
 
 
@@ -69,7 +69,8 @@ def test_strict_loader_prefers_available_safe_c_parser() -> None:
     if not hasattr(yaml, "CSafeLoader"):
         pytest.skip("설치된 PyYAML에 libyaml이 없음")
     assert issubclass(strict._UniqueKeyFastSafeLoader, yaml.CSafeLoader)
-    assert strict.UniqueKeySafeLoader.__bases__ == (yaml.SafeLoader,)
+    # Common 사본은 병합 키 상한(_MergeBudget)을 앞에 섞는다. 파서 자체는 순수 Python 안전 파서다.
+    assert strict.UniqueKeySafeLoader.__bases__ == (strict._MergeBudget, yaml.SafeLoader)
 
 
 def test_installed_compose_model_matches_previous_python_strict_parser() -> None:
@@ -179,8 +180,9 @@ import runpy, sys, yaml
 if hasattr(yaml, 'CSafeLoader'):
     del yaml.CSafeLoader
 namespace = runpy.run_path(sys.argv[1])
-assert namespace['UniqueKeySafeLoader'].__bases__ == (yaml.SafeLoader,)
-assert namespace['_UniqueKeyFastSafeLoader'].__bases__ == (yaml.SafeLoader,)
+budget = namespace['_MergeBudget']
+assert namespace['UniqueKeySafeLoader'].__bases__ == (budget, yaml.SafeLoader)
+assert namespace['_UniqueKeyFastSafeLoader'].__bases__ == (budget, yaml.SafeLoader)
 parse = namespace['load_yaml_rejecting_duplicate_keys']
 assert parse('한글: true') == {'한글': True}
 try:
@@ -216,7 +218,10 @@ def test_literal_tabs_preserve_accepted_python_yaml(source: str) -> None:
     )
 
 
-@pytest.mark.parametrize("source", [b"a: 1", io.StringIO("a: 1")])
+# Common 1.8.0이 파일 객체를 먼저 읽게 고쳤다(그 전에는 TAB 검사가 스트림을 소비해 None이었다).
+@pytest.mark.parametrize(
+    "source", [b"a: 1", io.StringIO("a: 1"), io.BytesIO(b"a: 1")]
+)
 def test_non_string_sources_keep_previous_python_loader(source) -> None:
     assert strict.load_yaml_rejecting_duplicate_keys(source) == {"a": 1}
 

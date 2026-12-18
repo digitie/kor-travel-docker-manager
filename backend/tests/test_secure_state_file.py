@@ -8,13 +8,13 @@ from unittest.mock import Mock
 
 import pytest
 
-from kor_travel_docker_manager.services import secure_state_file
-from kor_travel_docker_manager.services.secure_state_file import (
+from kor_travel_docker_manager.services._common import secure_state_file
+from kor_travel_docker_manager.services._common.secure_state_file import (
     atomic_write_bytes,
     atomic_write_json,
     fsync_directory,
-    insecure_mode_allowed,
 )
+from kor_travel_docker_manager.services.env_flags import insecure_mode_allowed
 
 
 def test_atomic_write_json_writes_content_and_sets_mode(tmp_path: Path) -> None:

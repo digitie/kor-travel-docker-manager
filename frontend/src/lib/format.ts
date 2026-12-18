@@ -1,18 +1,13 @@
 /** 화면 표시용 포맷터. 값을 바꾸지 않고 읽는 방식만 바꾼다.
  *
  * 시각은 Common 운영 화면 정본(`@kor-travel/ui/ops` `formatKst`, 항상 KST)을 쓴다.
- * 바이트는 Common `formatBytes`(SI 1000 단위)를 쓰지 않는다 — Docker 메모리 한도
- * (`512m` = 512 MiB)와 백엔드 디스크 정리 용량이 2진(1024) 단위라 같은 화면에서
- * "GB"가 두 뜻이 된다. */
-import { formatKst } from '@kor-travel/ui/ops';
+ * 바이트는 Common `formatBytes`의 2진(`base: 1024`) 모드를 쓴다 — Docker 메모리 한도
+ * (`512m` = 512 MiB)와 백엔드 디스크 정리 용량이 2진 단위라, 단위 이름도 `KiB`·`MiB`·`GiB`로
+ * 10진(`KB`·`MB`)과 구별한다. 값이 없으면 `—`(예전 `0 B`는 "0바이트"와 구별되지 않았다). */
+import { formatBytes as formatCommonBytes, formatKst } from '@kor-travel/ui/ops';
 
-export function formatBytes(bytes: number | undefined, decimals = 1): string {
-  if (bytes === undefined || bytes === 0) return '0 B';
-  const k = 1024;
-  const dm = decimals < 0 ? 0 : decimals;
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+export function formatBytes(bytes: number | null | undefined, digits = 1): string {
+  return formatCommonBytes(bytes, { base: 1024, digits });
 }
 
 /** 차트 X축·툴팁용 시각. 파싱에 실패하면 **원문을 그대로** 돌려준다 — 표시 헬퍼가

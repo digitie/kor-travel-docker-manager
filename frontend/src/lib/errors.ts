@@ -1,25 +1,26 @@
+import {
+  DEFAULT_STATUS_MESSAGES,
+  createErrorHumanizer,
+  type HumanError,
+  type HumanMessage,
+} from '@kor-travel/ui/human-error';
+
 import { ApiError } from './api';
 
-/** 사용자에게 보여 줄 오류 표현.
+/** 사용자에게 보여 줄 오류 표현(Common `@kor-travel/ui/human-error`가 정본).
  *
  * `title`은 무슨 일이 일어났는지, `hint`는 다음에 뭘 하면 되는지, `raw`는 접어 두는
- * 원문이다. 비전문 관리자가 브라우저 alert로 raw JSON을 마주하지 않게 하는 것이
- * 이 계층의 목적이고, 원문은 버리지 않고 접어 둔다. */
-export type HumanError = {
-  title: string;
-  hint: string;
-  raw: string;
-  /** GM-16: 이 오류를 낸 요청의 상관관계 ID. 서버 로그·감사 행과 조인하는
-   * 키라 운영자가 이슈에 붙여넣을 수 있게 노출한다. `ApiError`에서 온 것이
-   * 아니거나(클라이언트 자체 오류) 헤더가 없으면 없다. */
-  requestId?: string | null;
-};
+ * 원문, `requestId`(GM-16)는 서버 로그·감사 행과 조인하는 키다. 비전문 관리자가 브라우저
+ * alert로 raw JSON을 마주하지 않게 하는 것이 이 계층의 목적이고, 원문은 버리지 않고 접어 둔다.
+ * 우선순위(코드 사전 → 서버 메시지 → 상태 코드 문구)와 "절대 던지지 않음"은 Common이 지킨다.
+ * Manager에 남는 것은 오류 코드 사전·상태 문구·`ApiError` 읽기뿐이다. */
+export type { HumanError };
 
 /** 백엔드 계약 오류 코드 → 사람 말.
  *
  * 코드는 `services/c6c_deployment.py`의 계약 예외가 소유한다. 여기 없는 코드는
  * 서버 메시지를 그대로 쓰되 raw는 접어 둔다 — 매핑 누락이 표시 실패가 되면 안 된다. */
-const CODE_MESSAGES: Record<string, { title: string; hint: string }> = {
+const CODE_MESSAGES: Record<string, HumanMessage> = {
   EXTERNAL_PROJECT_READ_ONLY: {
     title: '다른 프로젝트가 소유한 컨테이너라 설정을 바꿀 수 없습니다.',
     hint: '이 컨테이너의 compose 정본은 이 저장소 밖에 있습니다. 상태 확인과 시작·중지·재시작만 가능하며, 설정 변경은 해당 프로젝트에서 하세요.',
@@ -133,7 +134,10 @@ const CODE_MESSAGES: Record<string, { title: string; hint: string }> = {
   },
 };
 
-const STATUS_MESSAGES: Record<number, { title: string; hint: string }> = {
+/** Manager 상태 문구. Common 기본값(`DEFAULT_STATUS_MESSAGES`)은 특정 앱을 가정하지 않으므로
+ * 관리도구 문맥 문구를 덮어쓴다. Manager가 적지 않은 상태(400·413·422·502·504)는 Common 기본값을 쓴다. */
+const STATUS_MESSAGES: Record<number, HumanMessage> = {
+  ...DEFAULT_STATUS_MESSAGES,
   401: {
     title: '로그인이 필요합니다.',
     hint: '세션이 만료됐습니다. 다시 로그인하세요.',
@@ -169,47 +173,21 @@ const STATUS_MESSAGES: Record<number, { title: string; hint: string }> = {
  * 우선순위가 중요하다: **코드 매핑 → 서버 메시지 → 상태 코드 문구**. 서버 메시지를
  * 상태 코드 문구보다 뒤에 두면, 백엔드가 정확히 써 놓은 한국어 안내(예: "현재 비밀번호가
  * 일치하지 않습니다")를 "로그인이 필요합니다. 다시 로그인하세요" 같은 엉뚱한 일반 문구가
- * 덮어 버린다. 그 상태에서 운영자는 멀쩡한 비밀번호로 다시 로그인하고 어리둥절해진다. */
-export function humanizeError(error: unknown, action: string): HumanError {
-  if (error instanceof ApiError) {
-    const byCode = error.code ? CODE_MESSAGES[error.code] : undefined;
-    if (byCode) {
-      return {
-        title: `${action} 실패 — ${byCode.title}`,
-        hint: byCode.hint,
-        raw: error.raw,
-        requestId: error.requestId,
-      };
-    }
-    const byStatus = STATUS_MESSAGES[error.status];
-    if (error.serverMessage) {
-      // 서버가 구체적으로 말했다면 그것이 가장 정확하다. 상태 코드 문구는 보조로 붙인다.
-      return {
-        title: `${action} 실패 — ${error.serverMessage}`,
-        hint: byStatus?.hint ?? '아래 원문을 확인하세요.',
-        raw: error.raw,
-        requestId: error.requestId,
-      };
-    }
-    if (byStatus) {
-      return {
-        title: `${action} 실패 — ${byStatus.title}`,
-        hint: byStatus.hint,
-        raw: error.raw,
-        requestId: error.requestId,
-      };
-    }
-    return {
-      title: `${action} 실패`,
-      hint: '아래 원문을 확인하세요.',
-      raw: error.raw,
-      requestId: error.requestId,
-    };
-  }
-  const message = error instanceof Error ? error.message : String(error);
-  return {
-    title: `${action} 실패`,
-    hint: '관리도구가 서버에 연결하지 못했을 수 있습니다. 네트워크와 백엔드 상태를 확인하세요.',
-    raw: message,
-  };
-}
+ * 덮어 버린다. 서버 메시지가 있는 401·403의 안내는 상태 문구 대신 `fallbackHint`다(Common 규칙 —
+ * 세션 만료 안내가 비밀번호 불일치 문장과 어긋나지 않게). */
+export const humanizeError: (error: unknown, action: string) => HumanError = createErrorHumanizer({
+  read: (error) =>
+    error instanceof ApiError
+      ? {
+          status: error.status,
+          code: error.code,
+          serverMessage: error.serverMessage,
+          raw: error.raw,
+          requestId: error.requestId,
+        }
+      : null,
+  codes: CODE_MESSAGES,
+  statuses: STATUS_MESSAGES,
+  fallbackHint: '아래 원문을 확인하세요.',
+  networkHint: '관리도구가 서버에 연결하지 못했을 수 있습니다. 네트워크와 백엔드 상태를 확인하세요.',
+});

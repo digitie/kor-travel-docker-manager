@@ -211,7 +211,7 @@ pin 회전처럼 **backend가 물리적으로 실행할 수 없는** 조작은 C
 
 - `'use client'`, `OpsDialog`와 `ops-modal` 클래스, 의미 있는 `aria-label` 또는 `aria-labelledby`.
 - 포털·Escape·포커스 가두기는 공통 Radix Dialog가 담당한다. 별도 전역 키 리스너를 만들지 않는다.
-  조건부 패널의 호출 버튼 복귀는 `OpsDialog`가 보존한다. 파괴적 확인은 `useConfirm`의 공통
+  조건부 패널의 호출 버튼 복귀는 `OpsDialog`가 보존한다. 파괴적 확인은 Common `usePanelConfirm`의 공통
   AlertDialog로 범위를 표시하고 승인한 경우에만 기존 mutation을 호출한다.
 - `useQuery({ retry: false })`. 400/409류 영구 오류를 재시도하면 `isLoading`이 수 초
   유지돼 "로딩 중"으로 오해하게 만든다.

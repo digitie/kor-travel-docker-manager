@@ -670,7 +670,7 @@ def _write_private_bytes(path: Path, raw: bytes) -> None:
     # 걸려 exit 1 -> `pin block-execution`(phase 없음 = 무조건) ->
     # **통과한 1~2시간 실행과 후보가 영구 소각된다.**
     #
-    # 이 규칙의 정본은 services/secure_state_file.fsync_directory다(GM-10):
+    # 이 규칙의 정본은 services/_common/secure_state_file.fsync_directory다(GM-10):
     # "이 단계의 실패로 이미 끝난 파일 교체 자체를 실패로 되돌리면 안 된다".
     # 그 함수를 직접 쓰지 않는 이유는 여기 open이 O_DIRECTORY|O_NOFOLLOW로
     # **더 강하기** 때문이다 — 규칙만 채택하고 강한 open은 유지한다.

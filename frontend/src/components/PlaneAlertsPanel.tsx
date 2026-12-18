@@ -6,7 +6,8 @@ import type { ReactNode } from 'react';
 
 import { type PlaneAlert, type PlaneAlertCheck, type PlaneAlertsResponse, apiJson } from '@/lib/api';
 import { humanizeError } from '@/lib/errors';
-import InlineError from './InlineError';
+import { Badge } from '@kor-travel/ui/badge';
+import { InlineError } from '@kor-travel/ui/inline-error';
 
 /** 공용 Dagster plane 수집 경보 패널(대시보드 본문).
  *
@@ -48,9 +49,9 @@ function AlertRow({ alert }: { alert: PlaneAlert }) {
         <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 ${critical ? 'text-danger' : 'text-warn'}`} />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-strong break-words">
-            <span className={`ops-status-badge mr-2 ${critical ? 'text-danger' : 'text-warn'}`}>
+            <Badge className="mr-2 align-middle" size="md" variant={critical ? 'destructive-tint' : 'warning'}>
               {SEVERITY_TEXT[alert.severity] ?? alert.severity}
-            </span>
+            </Badge>
             {alert.title}
           </p>
           <p className="text-xs text-secondary mt-1 break-words">{alert.detail}</p>

@@ -32,13 +32,18 @@ describe('formatTimestamp', () => {
 });
 
 describe('formatBytes', () => {
-  it('0과 undefined는 0 B', () => {
+  it('0은 0 B, 값이 없으면 —', () => {
     expect(formatBytes(0)).toBe('0 B');
-    expect(formatBytes(undefined)).toBe('0 B');
+    expect(formatBytes(undefined)).toBe('—');
+    expect(formatBytes(null)).toBe('—');
   });
 
-  it('단위 경계', () => {
-    expect(formatBytes(1024)).toBe('1 KB');
-    expect(formatBytes(1024 * 1024)).toBe('1 MB');
+  it('2진(1024) 단위와 IEC 이름', () => {
+    expect(formatBytes(1023)).toBe('1,023 B');
+    expect(formatBytes(1024)).toBe('1.0 KiB');
+    expect(formatBytes(1024 * 1024)).toBe('1.0 MiB');
+    expect(formatBytes(512 * 1024 * 1024)).toBe('512.0 MiB');
+    // 반올림해 다음 단위에 닿으면 올린다.
+    expect(formatBytes(1024 * 1024 - 1)).toBe('1.0 MiB');
   });
 });

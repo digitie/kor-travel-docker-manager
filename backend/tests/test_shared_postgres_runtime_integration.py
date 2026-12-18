@@ -48,9 +48,11 @@ from test_shared_postgres_runtime_contract import (
 )
 
 from kor_travel_docker_manager.services import docker_service as docker_service_module
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.docker_service import DockerService
 from kor_travel_docker_manager.services.registry import MANAGED_CONTAINERS
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 #: 정본에서 그대로 가져오는 실행 형태. 빠진 키는 옮기지 않는다(변경 전 compose에서도 돈다).
 _CARRIED_KEYS = ("image", "init", "command", "healthcheck", "stop_grace_period", "shm_size")

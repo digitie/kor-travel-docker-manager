@@ -39,8 +39,10 @@ from pathlib import Path
 from typing import Any
 
 from kor_travel_docker_manager.services import standalone_backup
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.registry import get_project_root
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 #: 이 SQL을 검토한 Dagster 버전과 그 storage alembic head. `docker/dagster-host/requirements.txt`의 dagster 핀과
 #: `test_dagster_storage_retention.py`가 대조한다 — Dagster를 올리면 시험이 이 검토를 다시 요구한다.

@@ -18,13 +18,15 @@ from uuid import uuid4
 
 import yaml
 
-from kor_travel_docker_manager.services.c6c_deployment import manager_mutation_lock
-from kor_travel_docker_manager.services.secure_state_file import (
+from kor_travel_docker_manager.services._common.secure_state_file import (
     atomic_write_bytes,
     atomic_write_json,
     fsync_directory,
 )
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
+from kor_travel_docker_manager.services.c6c_deployment import manager_mutation_lock
 
 _OWNER_UID = 0
 _MAX_BYTES = 1024 * 1024

@@ -339,3 +339,38 @@ def test_every_cli_exception_print_goes_through_the_scrubber() -> None:
 
     assert "print(str(exc)" not in source
     assert '"detail": str(exc)' not in source
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "${DB_URL:-postgres://u:planted-url-pw@h}",
+        "psql -dpostgresql://u:planted-url-pw@h/db",
+        "1postgres://u:planted-url-pw@h",
+        "connection-string-for-primary-db-postgres://u:planted-url-pw@h",
+        "redis://:planted-url-pw@h:6379/0",
+    ],
+)
+def test_url_password_is_redacted_even_when_glued_to_the_scheme(text: str) -> None:
+    # Common `redact_url_password`는 scheme 앞에 글자가 붙으면 건너뛴다 — Manager가 예전 규칙을 더해 막는다.
+    from kor_travel_docker_manager.services.secret_scrub import (
+        redact_structure,
+        redact_value_credentials,
+    )
+
+    assert "planted-url-pw" not in redact_secret_text(text, {})
+    assert "planted-url-pw" not in redact_value_credentials(text)
+    assert "planted-url-pw" not in str(redact_structure({"k": [text, (text,)]}, {}))
+
+
+def test_withheld_structure_hides_bytes_and_set_members(tmp_path: Path) -> None:
+    from kor_travel_docker_manager.services.secret_scrub import scrub_failure_structure
+
+    unreadable = tmp_path / ".env"
+    unreadable.write_bytes(b"KOR_TRAVEL_MAP_API_SERVICE_TOKEN=\xff\xfe\n")  # UTF-8이 아니라 읽지 못한다
+    out = scrub_failure_structure(
+        {"a": b"secretbytes", "s": {"setsecret", ("tuplesecret",)}, "n": 3}, unreadable
+    )
+    assert "secretbytes" not in str(out) and "setsecret" not in str(out)
+    assert "tuplesecret" not in str(out)
+    assert out["n"] == 3

@@ -23,7 +23,7 @@ import {
 } from '@/lib/api';
 import { HumanError, humanizeError } from '@/lib/errors';
 import CopyableCommand from './CopyableCommand';
-import InlineError from './InlineError';
+import { InlineError } from '@kor-travel/ui/inline-error';
 
 const ROLE_LABELS: Record<string, string> = {
   map: '지도 (kor-travel-map)',

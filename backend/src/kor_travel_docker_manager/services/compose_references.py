@@ -25,9 +25,11 @@ from urllib.parse import unquote
 
 import yaml
 
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.errors import ComposeCandidateContractError
 from kor_travel_docker_manager.services.secret_scrub import is_sensitive_key
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 RELEASE_COMPOSE_NAME = ".ktdm-release-compose.yml"
 _RELEASE_MARKER = ".ktdm-source-revision"

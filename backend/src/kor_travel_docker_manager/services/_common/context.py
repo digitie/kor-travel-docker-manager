@@ -12,6 +12,7 @@ import contextvars
 from collections.abc import Iterator
 
 __all__ = [
+    "action_id_var",
     "actor_var",
     "bind_call_context",
     "request_id_var",
@@ -33,6 +34,11 @@ actor_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "kt_ops_actor", default=None
 )
 """앱이 인증 뒤 설정하는 불투명 사용자 id(이메일 아님)."""
+action_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "kt_ops_action_id", default=None
+)
+"""동작 router가 실행기 호출 동안 설정하는 멱등 키(`action_id`). 실행기가 Dagster 제출 키·run tag를
+만들 때 읽는다(실행기 서명을 바꾸지 않고 키를 넘긴다)."""
 writing_var: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "kt_ops_writing", default=False
 )

@@ -1,17 +1,18 @@
 'use client';
 
+import { BackupHistoryTable } from '@kor-travel/ui/backup-restore';
+import type { BackupHistoryRow } from '@kor-travel/ui/backup-restore-model';
 import { Button } from '@kor-travel/ui/button';
 import { formatKst } from '@kor-travel/ui/ops';
 import { formatBytes } from '@/lib/format';
 
 import OpsDialog from './OpsDialog';
-import { useConfirm } from './useConfirm';
-
-import { VirtualTable } from '@kor-travel/ui/virtual-table';
+import { usePanelConfirm } from '@kor-travel/ui/confirm-dialog';
 
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { RefreshButton } from '@kor-travel/ui/refresh-button';
 import {
   BackupJob,
   BackupListResponse,
@@ -31,7 +32,7 @@ function isUnreadableBackupEntry(
 }
 import { HumanError, humanizeError } from '@/lib/errors';
 import CopyableCommand from './CopyableCommand';
-import InlineError from './InlineError';
+import { InlineError } from '@kor-travel/ui/inline-error';
 
 // GM-18: role 목록의 정본은 backend standalone_backup.py의 BACKUP_ROLES고,
 // `GET /api/v1/backups`의 `roles` 필드로 온다 — 여기서 하드코딩하면 새 role 추가 시
@@ -49,7 +50,34 @@ const EXPECTED_INTERVAL_HOURS: Partial<Record<string, number>> = {
   transport: 72,
   dagster_shared: 24,
 };
-const FRESHNESS_WARN_MULTIPLIER = 1.25;
+
+/** manifest 행을 Common 백업 이력 표 행으로 옮긴다(Common consumers §13 Manager 대응). 읽은 행은 엔진 상태가 없으므로
+ * `recorded`(복원 가능 여부를 모른다 — `사용 가능`으로 보이지 않게), 읽지 못한 항목은 `unreadable`·`reason`이다. */
+type ManagerBackupRow = BackupHistoryRow;
+
+function toBackupRow(entry: StandaloneBackupManifest | UnreadableBackupEntry): ManagerBackupRow {
+  if (isUnreadableBackupEntry(entry)) {
+    return { role: '', backup_id: entry.filename, display_name: entry.filename, state: 'unreadable', reason: entry.reason };
+  }
+  return {
+    role: entry.role,
+    backup_id: entry.backup_filename,
+    display_name: entry.backup_filename,
+    state: 'recorded',
+    created_at: new Date(entry.created_at_unix * 1000).toISOString(),
+    size_bytes: entry.byte_size,
+    schema_revision: entry.alembic_head,
+    sha256: entry.sha256,
+  };
+}
+
+const BACKUP_STATE_LABELS = { recorded: { label: '기록됨', tone: 'neutral' } } as const;
+const BACKUP_COLUMNS = ['created_at', 'role', 'size', 'revision', 'sha256', 'name', 'state'] as const;
+const BACKUP_HEADER_LABELS = { revision: 'alembic', name: '파일명' };
+
+function formatBackupTime(iso: string): string {
+  return formatKst(iso) ?? '—';
+}
 
 const BACKUP_TIMEOUT_SECONDS = 14_400;
 
@@ -80,7 +108,7 @@ function formatTimestamp(createdAtUnix: number): string {
 }
 
 function useBackupHistoryPanelModel({ onClose }: { onClose: () => void }) {
-  const { confirm, confirmation } = useConfirm();
+  const { confirm, confirmation } = usePanelConfirm({ fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]') });
   const [role, setRole] = useState<string>('all');
   const [jobId, setJobId] = useState<string | null>(null);
   const [jobError, setJobError] = useState<HumanError | null>(null);
@@ -183,36 +211,21 @@ function useBackupHistoryPanelModel({ onClose }: { onClose: () => void }) {
   });
 
 
-  const backups = data?.backups ?? [];
-  // 신선도 판정은 손상된 manifest를 "없다"로 잘못 세지 않도록 읽을 수 있는 항목만 본다
-  // — 읽지 못한 항목 자체는 위 표에서 별도 경고 행으로 여전히 보인다.
-  const everyBackup = (allBackups?.backups ?? []).filter(
-    (entry): entry is StandaloneBackupManifest => !isUnreadableBackupEntry(entry)
-  );
+  const backups = (data?.backups ?? []).map(toBackupRow);
   const running = job?.state === 'running';
   // GM-18: 정본은 backend가 실어 보내는 roles다 — 아직 로딩 전이면 빈 배열이라
   // select/생성 버튼은 '전체'만 보이다가 응답이 오면 채워진다.
   const roles = allBackups?.roles ?? [];
   const roleOptions = buildBackupRoleOptions(roles);
-
-  // role별 최신 백업 시각. 기대 주기가 있는 role만 신선도를 판정한다.
-  const freshness = roles
-    .map((value) => {
-      const expected = EXPECTED_INTERVAL_HOURS[value];
-      if (expected === undefined) return null;
-      const newest = everyBackup
-        .filter((backup) => backup.role === value)
-        .reduce<number | null>(
-          (latest, backup) => Math.max(latest ?? 0, backup.created_at_unix),
-          null
-        );
-      // 목록을 아직 못 읽었으면 "없다"가 아니라 판정하지 않는다.
-      if (allBackups === undefined) return null;
-      if (newest === null) return { role: value, hours: null, stale: true };
-      const hours = (Date.now() / 1000 - newest) / 3600;
-      return { role: value, hours, stale: hours > expected * FRESHNESS_WARN_MULTIPLIER };
-    })
-    .filter((row): row is { role: string; hours: number | null; stale: boolean } => row !== null);
+  // 신선도는 역할 필터와 무관한 전체 목록으로 본다(아직 못 읽었으면 null — "없다"로 판정하지 않는다). 읽지 못한
+  // manifest(`unreadable`)는 Common이 신선도에서 뺀다. 기대 주기는 backend가 아는 역할로만 줄인다.
+  const freshnessItems = allBackups ? allBackups.backups.map(toBackupRow) : null;
+  const expectedIntervalHours = Object.fromEntries(
+    roles.flatMap((value) => {
+      const hours = EXPECTED_INTERVAL_HOURS[value];
+      return hours === undefined ? [] : [[value, hours] as const];
+    }),
+  );
 
     return {
     onClose,
@@ -235,7 +248,8 @@ function useBackupHistoryPanelModel({ onClose }: { onClose: () => void }) {
     backups,
     running,
     roleOptions,
-    freshness,
+    freshnessItems,
+    expectedIntervalHours,
   };
 }
 
@@ -290,38 +304,34 @@ return (
 }
 
 function BackupManifestTable({ model }: { model: BackupHistoryPanelModel }) {
-  const {
-    isLoading,
-    error,
-    backups,
-  } = model;
-  return (<>         {isLoading ? (
-          <p className="text-sm text-secondary">백업 이력을 불러오는 중입니다.</p>
-        ) : error ? (
-          <p className="text-sm text-danger">
-            {error instanceof Error ? error.message : String(error)}
-          </p>
-        ) : backups.length === 0 ? (
-          <p className="text-sm text-secondary text-center py-12">저장된 백업이 없습니다.</p>
-        ) : (
-          <div className="border-t border-line pt-2">
-            <VirtualTable ariaLabel="백업 이력" virtualized={false}
-              data={backups.map((backup) => isUnreadableBackupEntry(backup)
-                ? { id: `unreadable-${backup.filename}`, created: <span role="alert" className="text-danger">읽을 수 없는 백업 기록: {backup.filename} — {backup.reason}</span>, role: '', size: '', head: '', sha: <></>, filename: backup.filename }
-                : { id: `${backup.role}-${backup.backup_filename}`, created: <>{formatTimestamp(backup.created_at_unix)}</>, role: backup.role,
-                    size: formatBytes(backup.byte_size), head: backup.alembic_head ?? '—',
-                    sha: <span title={backup.sha256}>{backup.sha256.slice(0, 12)}…</span>, filename: backup.backup_filename })}
-              getRowId={(row) => row.id}
-              columns={[
-                { accessorKey: 'created', enableSorting: false, header: '생성 시각' },
-                { accessorKey: 'role', enableSorting: false, header: '역할' },
-                { accessorKey: 'size', enableSorting: false, header: '크기' },
-                { accessorKey: 'head', enableSorting: false, header: 'alembic' },
-                { accessorKey: 'sha', enableSorting: false, header: 'SHA-256' },
-                { accessorKey: 'filename', enableSorting: false, header: '파일명' },
-              ]} />
-          </div>
-        )} </>);
+  const { isLoading, error, backups, freshnessItems, expectedIntervalHours } = model;
+  // 읽지 못한 manifest는 표의 상태 칸(배지·이유)에 남는다. 예전처럼 놓치지 않게 표 위에 개수만 한 줄 알린다.
+  const unreadable = backups.filter((row) => row.state === 'unreadable').length;
+  return (
+    <div className="border-t border-line pt-2">
+      {unreadable > 0 ? (
+        <p className="text-sm text-danger mb-2" role="alert">
+          읽을 수 없는 백업 기록이 {unreadable}개 있습니다. 상태 칸의 이유를 확인하세요.
+        </p>
+      ) : null}
+      <BackupHistoryTable<ManagerBackupRow>
+        caption="백업 이력"
+        columns={BACKUP_COLUMNS}
+        emptyText="저장된 백업이 없습니다."
+        error={error ? (error instanceof Error ? error.message : String(error)) : undefined}
+        expectedIntervalHours={expectedIntervalHours}
+        formatSize={formatBytes}
+        formatTime={formatBackupTime}
+        freshnessDisplay="all"
+        freshnessItems={freshnessItems}
+        headerLabels={BACKUP_HEADER_LABELS}
+        isLoading={isLoading}
+        items={backups}
+        loadingText="백업 이력을 불러오는 중입니다."
+        stateLabels={BACKUP_STATE_LABELS}
+      />
+    </div>
+  );
 }
 
 function BackupJobStatus({ model }: { model: BackupHistoryPanelModel }) {
@@ -399,7 +409,6 @@ function BackupRetentionStatus({ model }: { model: BackupHistoryPanelModel }) {
   const {
     role,
     offboxSync,
-    freshness,
   } = model;
   return (<>         {role !== 'all' ? (
           // 목록에 보인다고 복원할 수 있는 것이 아니다 — dump가 잘렸거나 digest가
@@ -421,18 +430,6 @@ function BackupRetentionStatus({ model }: { model: BackupHistoryPanelModel }) {
           </p>
         ) : null}
 
-        {freshness.length > 0 ? (
-          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs mb-4">
-            {freshness.map((row) => (
-              <li className={row.stale ? 'text-danger' : 'text-secondary'} key={row.role}>
-                <span className="font-mono">{row.role}</span>{' '}
-                {row.hours === null
-                  ? '백업 없음'
-                  : `마지막 백업 ${Math.floor(row.hours)}시간 전`}
-              </li>
-            ))}
-          </ul>
-        ) : null}
 
         {/* 로컬 백업만으로는 호스트 디스크 유실에서 살아남지 못한다 — off-box
             동기화(GM-08) 상태를 같은 화면에서 보여야 "백업이 있다"는 착각이 안 생긴다.
@@ -501,7 +498,11 @@ function BackupControls({ model }: { model: BackupHistoryPanelModel }) {
               disabled={role === 'all' || running || createBackup.isPending}
               onClick={async () => {
                 if (role === 'all') return;
-                if (!(await confirm(durationWarning(role)))) return;
+                if (!(await confirm({
+                  title: `${role} 백업을 시작할까요?`,
+                  description: durationWarning(role),
+                  confirmLabel: '백업 시작',
+                }))) return;
                 createBackup.mutate();
               }}
               title={role === 'all' ? '백업할 role을 하나 선택하세요' : undefined}
@@ -509,15 +510,11 @@ function BackupControls({ model }: { model: BackupHistoryPanelModel }) {
             >
               백업 생성
             </Button>
-            <Button variant="outline"
+            <RefreshButton
+              busy={isFetching}
               className="ops-button"
-              disabled={isFetching}
               onClick={() => void refetch()}
-              type="button"
-            >
-              <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} />
-              새로고침
-            </Button>
+            />
           </div>
         </div>
 

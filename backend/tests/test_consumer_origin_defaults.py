@@ -17,7 +17,9 @@ from typing import Any
 import pytest
 
 from kor_travel_docker_manager.services import consumer_origins, registry
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 
 _ROOT = Path(__file__).resolve().parents[2]
 _COMPOSE = _ROOT / "docker-compose.yml"

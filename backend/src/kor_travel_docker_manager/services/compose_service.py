@@ -28,6 +28,9 @@ import yaml
 from dotenv import dotenv_values
 
 from kor_travel_docker_manager.services import h1_preflight
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.build_context_export import (
     COMPOSE_BUILD_INPUT_LABEL,
     compose_build_input_sha256,
@@ -198,9 +201,6 @@ from kor_travel_docker_manager.services.status_snapshot import invalidates_statu
 from kor_travel_docker_manager.services.trusted_install import (
     require_pinned_runtime_rebuild_root,
     trusted_pinned_runtime_project_root,
-)
-from kor_travel_docker_manager.services.yaml_strict import (
-    load_yaml_rejecting_duplicate_keys,
 )
 
 #: pinned 재구축이 `run`하는 one-shot writer. 옛 `kor-travel-map-dagster-storage-migrate`(옛 Map Dagster
@@ -851,7 +851,7 @@ _MAP_SOURCE_TRACKED_ENV_FILE_MAX_BYTES = 64 * 1024
 _MAP_SOURCE_MANIFEST_MAX_BYTES = 4 * 1024 * 1024
 
 
-# GM-11: 중복 키 거부 YAML 로더의 정본은 services/yaml_strict.py다 — registry.py도
+# GM-11: 중복 키 거부 YAML 로더의 정본은 services/_common/yaml_strict.py다 — registry.py도
 # 같은 로더를 쓰지만, 여기서 그 모듈을 두면 registry.py→compose_service.py
 # import와 맞물려 순환이 된다.
 def _load_unique_map_source_yaml(source: str) -> Any:
@@ -2249,7 +2249,7 @@ def _atomic_restore_compose_source(
     *,
     mode: int,
 ) -> None:
-    # GM-10: services/secure_state_file.py에 이 패턴의 정본이 있다. 한 차례
+    # GM-10: services/_common/secure_state_file.py에 이 패턴의 정본이 있다. 한 차례
     # 정본 `atomic_write_bytes`로 옮겼다가 적대적 리뷰로 되돌렸다(PR #300) — 이
     # 자리의 디렉터리 fsync 실패는 `_recover_persisted_target_runtime`이
     # `recovery_succeeded`를 판정하는 유일한 신호원인데, 정본의

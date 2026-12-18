@@ -28,7 +28,7 @@ Node 타입은 실행 환경 22에 맞춘 22.20.5를 사용한다. Base UI는 �
 ## 구현과 검증의 경계
 
 `OpsDialog`가 Radix 포털·Escape·포커스 가두기를 사용하며 호출 버튼 복귀를 연결한다.
-`useConfirm`은 AlertDialog 승인 전 실행 차단, 취소·unmount 해제, 호출 버튼 복귀를 담당한다.
+Common `usePanelConfirm`(`@kor-travel/ui/confirm-dialog`)은 AlertDialog 승인 전 실행 차단, 동시 요청 거부, 취소·unmount·인증 관측 중단(`enabled=false`) 시 대기 해제, 호출 버튼 복귀를 담당한다. 확인 버튼은 행동 이름(`재시작`·`백업 시작`)이다.
 기존 인증/로그아웃 회귀와 함께 확인 창 승인·취소, AdminShell 제목·접힘 저장 형식 회귀와 셸·버튼 상태 브라우저 회귀(`e2e/admin-shell.spec.ts`)를 검증한다.
 의존성 및 산출물 검사는 `npm run check:dependencies`로 CI 설치 직후 실행한다.
 최종 설치·검증 결과는 journal에 남긴다.

@@ -15,7 +15,8 @@ import { z } from 'zod';
 import OpsDialog from './OpsDialog';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { RefreshCw, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import { RefreshButton } from '@kor-travel/ui/refresh-button';
 import {
   LoginAuditEvent,
   PublicApiKeyCreateResponse,
@@ -25,7 +26,7 @@ import {
   postJson,
 } from '@/lib/api';
 import { HumanError, humanizeError } from '@/lib/errors';
-import InlineError from './InlineError';
+import { InlineError } from '@kor-travel/ui/inline-error';
 
 const MIN_PASSWORD_LENGTH = 12;
 const passwordSchema = z.object({
@@ -264,14 +265,7 @@ function LoginAuditHistory({ model }: { model: AdminSettingsPanelModel }) {
   return (
     <SettingsSection
       actions={canEdit ? (
-        <Button variant="outline"
-          className="ops-button"
-          onClick={() => void loadAuditEvents()}
-          type="button"
-        >
-          <RefreshCw className="w-4 h-4" />
-          새로고침
-        </Button>
+        <RefreshButton className="ops-button" onClick={() => void loadAuditEvents()} />
       ) : undefined}
       description="로그인 시도, 성공, 실패, 로그아웃과 key 관리 이벤트를 최신순으로 표시합니다."
       headingLevel={3}

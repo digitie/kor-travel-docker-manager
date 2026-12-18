@@ -4,7 +4,7 @@ import { Tabs, TabsList, TabsTrigger } from '@kor-travel/ui/tabs';
 import { Button } from '@kor-travel/ui/button';
 
 import OpsDialog from './OpsDialog';
-import { useConfirm } from './useConfirm';
+import { usePanelConfirm } from '@kor-travel/ui/confirm-dialog';
 
 import { VirtualTable } from '@kor-travel/ui/virtual-table';
 
@@ -15,7 +15,7 @@ import { apiJson, postJson, type ContainerInspect, type ContainerMetricSnapshot 
 import { statusLabel } from '@/lib/containerPresentation';
 import { formatBytes } from '@/lib/format';
 import { humanizeError } from '@/lib/errors';
-import InlineError from './InlineError';
+import { InlineError } from '@kor-travel/ui/inline-error';
 
 type TabId = 'overview' | 'resources' | 'mounts' | 'networks' | 'health' | 'env';
 
@@ -108,21 +108,21 @@ function ResourceMetrics({ metrics }: { metrics: ContainerMetricSnapshot | null 
         <ResourceMetric
           label="블록 I/O 읽기"
           value={formatBytes(metrics.io_read)}
-          detail={`누적 ${formatBytes(metrics.io_read_total ?? 0)}`}
+          detail={`누적 ${formatBytes(metrics.io_read_total)}`}
         />
         <ResourceMetric
           label="블록 I/O 쓰기"
           value={formatBytes(metrics.io_write)}
-          detail={`누적 ${formatBytes(metrics.io_write_total ?? 0)}`}
+          detail={`누적 ${formatBytes(metrics.io_write_total)}`}
         />
         <ResourceMetric
           label="네트워크 수신"
-          value={formatBytes(metrics.network_rx_bytes ?? 0)}
+          value={formatBytes(metrics.network_rx_bytes)}
           detail={`${(metrics.network_rx_packets ?? 0).toLocaleString('ko-KR')} packets · 오류 ${(metrics.network_rx_errors ?? 0).toLocaleString('ko-KR')}`}
         />
         <ResourceMetric
           label="네트워크 송신"
-          value={formatBytes(metrics.network_tx_bytes ?? 0)}
+          value={formatBytes(metrics.network_tx_bytes)}
           detail={`${(metrics.network_tx_packets ?? 0).toLocaleString('ko-KR')} packets · 오류 ${(metrics.network_tx_errors ?? 0).toLocaleString('ko-KR')}`}
         />
         <ResourceMetric
@@ -152,7 +152,7 @@ function useContainerDetailModel({
   targetServices?: string[] | null;
   onClose: () => void;
 }) {
-  const { confirm, confirmation } = useConfirm();
+  const { confirm, confirmation } = usePanelConfirm({ fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]') });
   const [tab, setTab] = useState<TabId>('overview');
   const [ensureState, setEnsureState] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [ensureMessage, setEnsureMessage] = useState<string>('');
@@ -183,9 +183,17 @@ function useContainerDetailModel({
       ? '\n\n⚠️ PostgreSQL이 포함됩니다. 재생성과 함께 스키마·권한 복구 스크립트가 실행됩니다.'
       : '';
     if (
-      !(await confirm(
-        `${targetId} target을 docker compose up -d --build 로 재생성합니다.${scope}${dbWarning}\n\n계속할까요?`
-      ))
+      !(await confirm({
+        title: `${targetId} target을 재생성할까요?`,
+        description: (
+          <span className="whitespace-pre-wrap">
+            {`docker compose up -d --build 로 재생성합니다.${scope}${dbWarning}`}
+          </span>
+        ),
+        confirmLabel: '재생성',
+        // PostgreSQL 재생성은 스키마·권한 복구 스크립트까지 돈다 — 위험 동작으로 표시한다.
+        destructive: dbWarning !== '',
+      }))
     ) {
       return;
     }

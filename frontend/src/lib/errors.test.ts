@@ -75,3 +75,42 @@ describe('humanizeError — INVALID_CREDENTIALS 문맥 충돌 회귀', () => {
     expect(result.title).toContain('비밀번호가 일치하지 않습니다.');
   });
 });
+
+describe('humanizeError — Common createErrorHumanizer 위임', () => {
+  it('Manager 상태 문구를 유지한다(Common 기본값이 덮지 않는다)', () => {
+    const result = humanizeError(new ApiError(503, ''), '상태 조회');
+
+    expect(result.title).toBe('상태 조회 실패 — 관리도구가 아직 준비되지 않았습니다.');
+    expect(result.hint).toBe('필요한 환경변수가 설정되지 않았을 수 있습니다.');
+  });
+
+  it('Manager가 적지 않은 상태는 Common 기본 문구를 쓴다', () => {
+    const result = humanizeError(new ApiError(502, ''), '상태 조회');
+
+    expect(result.title).toBe('상태 조회 실패 — 서버가 뒤쪽 서비스의 응답을 받지 못했습니다.');
+  });
+
+  it('서버 메시지가 있는 401은 세션 만료 안내 대신 원문 확인 안내를 붙인다', () => {
+    const error = new ApiError(401, JSON.stringify({ detail: '현재 비밀번호가 일치하지 않습니다.' }));
+
+    const result = humanizeError(error, '비밀번호 변경');
+
+    expect(result.title).toBe('비밀번호 변경 실패 — 현재 비밀번호가 일치하지 않습니다.');
+    expect(result.hint).toBe('아래 원문을 확인하세요.');
+  });
+
+  it('응답이 아닌 예외는 관리도구 연결 안내를 쓰고 원문을 남긴다', () => {
+    const result = humanizeError(new TypeError('Failed to fetch'), '목록 조회');
+
+    expect(result.title).toBe('목록 조회 실패');
+    expect(result.hint).toContain('관리도구가 서버에 연결하지 못했을 수 있습니다.');
+    expect(result.raw).toBe('Failed to fetch');
+  });
+
+  it('요청 ID를 그대로 옮긴다', () => {
+    const result = humanizeError(new ApiError(500, 'boom', 'req-123'), '저장');
+
+    expect(result.requestId).toBe('req-123');
+    expect(result.raw).toBe('boom');
+  });
+});

@@ -31,9 +31,11 @@ from pathlib import Path
 from typing import Any
 
 from kor_travel_docker_manager.services import compose_service, database_runtime, standalone_backup
+from kor_travel_docker_manager.services._common.yaml_strict import (
+    load_yaml_rejecting_duplicate_keys,
+)
 from kor_travel_docker_manager.services.deploy_status import _DATABASE_ROLES, _SCHEMA_ROLES
 from kor_travel_docker_manager.services.pinned_runtime_generation import PinnedRuntimeGeneration
-from kor_travel_docker_manager.services.yaml_strict import load_yaml_rejecting_duplicate_keys
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _COMPOSE = _REPO_ROOT / "docker-compose.yml"

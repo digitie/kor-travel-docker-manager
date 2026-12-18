@@ -21,7 +21,7 @@ import {
 import { buildGithubCommitUrl, buildGithubCompareUrl, shortRevision } from '@/lib/github';
 import { humanizeError } from '@/lib/errors';
 import CopyableCommand from './CopyableCommand';
-import InlineError from './InlineError';
+import { InlineError } from '@kor-travel/ui/inline-error';
 
 function VerdictIcon({ level }: { level: HumanVerdict['level'] }) {
   if (level === 'action_required') {

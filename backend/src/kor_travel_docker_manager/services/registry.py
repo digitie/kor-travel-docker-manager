@@ -13,10 +13,10 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from kor_travel_docker_manager.services.errors import DeploymentContractError
-from kor_travel_docker_manager.services.yaml_strict import (
+from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
 )
+from kor_travel_docker_manager.services.errors import DeploymentContractError
 
 #: 이 둘이 targets 파일의 **자리**를 바꾼다. 개발 checkout에서는 정당한 편의이고,
 #: trusted 설치본에서는 그렇지 않다 — 아래 `get_targets_config_path`가 가른다.

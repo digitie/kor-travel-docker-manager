@@ -40,12 +40,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from kor_travel_docker_manager.services.errors import DeploymentContractError
-from kor_travel_docker_manager.services.registry import TargetsConfigError, require_local_targets
-from kor_travel_docker_manager.services.secure_state_file import (
+from kor_travel_docker_manager.services._common.secure_state_file import (
     atomic_write_bytes,
     atomic_write_json,
 )
+from kor_travel_docker_manager.services.errors import DeploymentContractError
+from kor_travel_docker_manager.services.registry import TargetsConfigError, require_local_targets
 
 BackupRole = Literal[
     "geo",

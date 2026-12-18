@@ -57,8 +57,8 @@ const METRIC_SERIES: Record<MetricKind, MetricSeries[]> = {
   ],
 };
 
-/** `lib/format` `formatBytes`와 같은 2진(1024) 단위·이름. */
-const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
+/** `lib/format` `formatBytes`(Common 2진 모드)와 같은 1024 단위·IEC 이름. */
+const BYTE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const;
 
 export type MetricChartRow = Record<string, string | number | null> & { time: string };
 
@@ -74,8 +74,8 @@ export type MetricChartModel = {
  *
  * Common 툴팁은 축 값과 숫자를 원문 그대로 보여 준다(정밀도 보존). 그래서 표시용
  * 변환을 여기서 끝낸다 — X축 값은 이미 포맷한 KST 시각 문자열, 값은 소수 한두 자리로
- * 반올림한다. I/O 바이트는 창 안 최댓값 기준으로 SI 단위 하나를 골라 나눈다
- * (`formatBytes`와 같은 1000 단위). 시각 변환에 실패한 점은 원문 시각을 그대로 둔다.
+ * 반올림한다. I/O 바이트는 창 안 최댓값 기준으로 2진 단위 하나를 골라 나눈다
+ * (`formatBytes`와 같은 1024 단위·IEC 이름). 시각 변환에 실패한 점은 원문 시각을 그대로 둔다.
  */
 export function buildMetricChartModel(
   points: MetricHistoryPoint[],
