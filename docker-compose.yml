@@ -1511,10 +1511,12 @@ services:
       KT_OPS_TELEGRAM_BOT_TOKEN: ${KT_OPS_TELEGRAM_BOT_TOKEN:-}
       KT_OPS_TELEGRAM_CHAT_ID: ${KT_OPS_TELEGRAM_CHAT_ID:-}
       KTC_OPS_PURGE_INTERVAL_SECONDS: ${KOR_TRAVEL_CONCIERGE_OPS_PURGE_INTERVAL_SECONDS:-3600}
-      # provider 키 DB 저장 암호화 key(Common `secrets`, `credential_key_env_name("KTC_")`). API(설정 쓰기)와
-      # code-server(ETL이 저장 키를 읽음)가 같은 값을 받는다. 비면 설정 쓰기는 503 SECRET_KEY_MISSING. 정본은 Manager 루트
-      # `.env`의 `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY`다 — 이 줄이 concierge 저장소 `.env`(env_file)의 같은 이름을 덮는다.
-      KTC_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY:-}
+      # provider 키 DB 저장 암호화 key(Common `secrets`, `credential_key_env_name("KTC_")`). 정본은 Manager 루트 `.env`의
+      # `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY` 하나다 — 이 줄이 concierge 저장소 `.env`(env_file)의 같은 이름을
+      # 덮는다. 저장 키를 읽거나 쓰는 세 loader(API·MCP·Dagster code-server)가 같은 값을 받고, alembic one-shot은
+      # 이 API 서비스로 `docker compose run`하므로 같은 값을 받는다. 비었거나 없으면 compose 해석이 멈춘다(빈 값으로
+      # 조용히 덮어 설정 쓰기 503·저장 키 읽기 실패가 되지 않게). 교체 절차는 `.env.example`.
+      KTC_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY:?KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY must be explicitly set}
     ports:
     - ${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}:${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}
     extra_hosts:
@@ -1566,6 +1568,9 @@ services:
       APP_ENV: ${KOR_TRAVEL_CONCIERGE_APP_ENV:-local}
       API_AUTH_ENABLED: ${KOR_TRAVEL_CONCIERGE_API_AUTH_ENABLED:-false}
       API_KEYS: ${KOR_TRAVEL_CONCIERGE_API_KEYS:-}
+      # API와 같은 provider 키 암호화 key(위 kor-travel-concierge-api 주석). MCP `correct_place`의 행정구역 보강이
+      # 저장한 geo 키를 읽는다.
+      KTC_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY:?KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY must be explicitly set}
     ports:
     - ${KOR_TRAVEL_CONCIERGE_MCP_PORT:-12602}:${KOR_TRAVEL_CONCIERGE_MCP_PORT:-12602}
     extra_hosts:
@@ -1636,7 +1641,7 @@ services:
       WHISPER_MODEL_SIZE: ${KOR_TRAVEL_CONCIERGE_WHISPER_MODEL_SIZE:-base}
       FFMPEG_PATH: /usr/bin/ffmpeg
       # API와 같은 provider 키 암호화 key(위 kor-travel-concierge-api 주석).
-      KTC_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY:-}
+      KTC_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY:?KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY must be explicitly set}
     extra_hosts:
     - host.docker.internal:host-gateway
     volumes:

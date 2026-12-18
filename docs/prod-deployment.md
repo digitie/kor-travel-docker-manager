@@ -891,6 +891,13 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
   build 때 박힌 키로 동작하지만, `build` 모드로 쓰면 컨테이너 안 재빌드가 옛 이름을 찾아 지도가 "키 없음"이 된다. 반대로
   옛 Manager에 T-212 이후 이미지를 쓰면 두 모드 모두 "키 없음"이다. 되돌릴 때는 둘을 함께 되돌린다(또는 Manager는 두고
   옛 이미지를 `prebuilt`로만).
+- provider 키 DB 저장 암호화 key(Concierge `KTC_CREDENTIAL_ENCRYPTION_KEY`, Common `secrets`)의 정본도 root `.env`
+  하나다: `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY`. compose가 API·MCP·Dagster code-server 셋에 같은 값을 넘기고
+  (alembic one-shot은 API 서비스로 `docker compose run`하므로 같은 값), concierge 저장소 `.env`의 같은 이름을 덮는다 —
+  concierge `.env`에는 두지 않는다. `${…:?}` 필수 값이라 비었거나 없으면 compose 해석이 멈춘다(빈 값으로 조용히 덮어
+  설정 쓰기 503·저장 키 읽기 실패가 되지 않게). **이 Manager를 올리기 전에** 키를 만들어 넣는다(생성·교체 절차는
+  `.env.example` 해당 절). 값을 바꾼 뒤에는 `activate-concierge`로 재생성하고, 옛 key 제거 전에 `ktcctl
+  rotate-provider-keys`를 마친다(Common AC-16).
 - API의 `KOR_TRAVEL_CONCIERGE_APP_ENV=production` 및
   `KOR_TRAVEL_CONCIERGE_API_AUTH_ENABLED=true`도 root authority다. 둘 중 하나가 local/false이면 C6c 검증이
   API가 unauthenticated default로 내려가는 것을 막기 위해 재생성 전에 중단한다.

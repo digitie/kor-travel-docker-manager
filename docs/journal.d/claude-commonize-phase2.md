@@ -21,10 +21,18 @@
   바이트 표시를 Common `formatBytes({ base: 1024 })`로 바꿨다 — 단위 이름이 `KiB`·`MiB`·`GiB`가 되고(차트 I/O 단위 포함), 천 단위
   쉼표가 붙고, 값이 없으면 `0 B` 대신 `—`다. 수집 경보 심각도·실시간 동기화 표시를 Common `Badge` 상태 변형(`destructive-tint`·
   `warning`·`success`, `size="md"`)으로 바꿨다.
-- compose·`.env.example`: concierge provider 키 암호화 key를 루트 `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY` → API·code-server의
-  `KTC_CREDENTIAL_ENCRYPTION_KEY`(`credential_key_env_name("KTC_")`)로 넘긴다(비면 설정 쓰기 503). weather의 기존
+- compose·`.env.example`·`docs/prod-deployment.md` §7: concierge provider 키 암호화 key의 **정본을 루트 `.env`
+  `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY` 하나로** 했다. compose가 저장 키를 읽거나 쓰는 세 loader(API·MCP·Dagster
+  code-server — MCP `correct_place`의 행정구역 보강이 저장한 geo 키를 읽는다)의 `KTC_CREDENTIAL_ENCRYPTION_KEY`
+  (`credential_key_env_name("KTC_")`)로 넘기고, alembic one-shot은 API 서비스로 `docker compose run`하므로 같은 값이다. concierge
+  저장소 `.env`의 같은 이름은 덮인다. `${…:?}` 필수 값이라 비었거나 없으면 compose 해석이 멈춘다 — 예전 `:-` 기본값은 루트가 비면
+  빈 값으로 concierge `.env` 값을 조용히 덮어 설정 쓰기 503이 됐다. **배포 전 n150 루트 `.env`에 key 필요.** weather의 기존
   `KOR_TRAVEL_WEATHER_CREDENTIAL_ENCRYPTION_KEY`(이미 compose 네 서비스에 전달)를 `.env.example`에 문서화했다. transport의
   `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`는 transport compose가 Manager 밖이라 두지 않았다.
+- URL 비밀번호 가림: Common 1.8.1 `redact_url_password`·`SecretScrubber`만으로는 Manager 회귀 시험 다섯 입력 중 넷이 샌다 —
+  `${DB_URL:-postgres://u:pw@h}`, `psql -dpostgresql://u:pw@h/db`, `1postgres://u:pw@h`,
+  `connection-string-for-primary-db-postgres://u:pw@h`(scheme 앞에 영숫자·`+.-`가 붙거나 32자 초과면 건너뜀). `redis://:pw@h`만
+  가려진다. #259(경계 재설계)는 되돌려져 1.8.1에 없으므로 Manager 보완 규칙(`_redact_legacy_url_password`)을 그대로 둔다.
 - 미룬 것: Manager용 `alert_delivery`(DB 없는 Telegram 경로 — Common 사본 보류 결정), 백업 이력·복원 UI(Common 엔진 directory
   format·manifest v2 보류 — 목록 표만 옮겼다), dagster-host wheel 1.8.x, Python `failure_cause`·`StallPolicy`(Manager는 Common
   패키지에 의존하지 않아 사본이 더 필요 — 판정 값은 같다).
