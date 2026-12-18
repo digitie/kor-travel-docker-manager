@@ -275,3 +275,47 @@ def test_adopt_legacy_refuses_a_dump_that_does_not_match_its_manifest(monkeypatc
     with pytest.raises(be.BackupEngineError):
         be.adopt_legacy(ctx, "../geo-1.dump")
     assert not [p for p in (tmp_path / "geo").iterdir() if p.name.startswith(".") and p.is_dir()]
+
+
+def test_writers_must_be_owned_by_this_host(monkeypatch, tmp_path):
+    from kor_travel_docker_manager.services.errors import DeploymentContractError
+
+    monkeypatch.setenv("KTDM_BACKUP_ROOT", str(tmp_path))
+    monkeypatch.setenv("KTDM_RESTORE_WRITERS_GEO", "kor-travel-geo-api")
+    monkeypatch.setattr(be, "require_local_backup_role", lambda role: None)
+    monkeypatch.setattr(be, "_discover_port", lambda container: 11000)
+    monkeypatch.setattr(be, "_discover_admin_role", lambda container: "postgres")
+
+    def remote(name):
+        raise DeploymentContractError(f"{name} is owned by another host")
+
+    monkeypatch.setattr(be, "require_local_container", remote)
+    with pytest.raises(be.BackupEngineError) as exc:
+        be.EngineContext.for_role("geo")
+    assert exc.value.code == "WRITER_NOT_LOCAL"
+    monkeypatch.setattr(be, "require_local_container", lambda name: None)
+    ctx = be.EngineContext.for_role("geo")
+    assert ctx.writers == ("kor-travel-geo-api",) and ctx.hooks.writers == ctx.writers
+
+
+def test_directory_toc_listing_stages_only_toc_dat(monkeypatch, tmp_path):
+    recorder = Recorder()
+    tools = _tools(monkeypatch, tmp_path, recorder)
+    dump = tmp_path / "db.dir"
+    dump.mkdir()
+    (dump / "toc.dat").write_bytes(b"toc")
+    (dump / "3001.dat.zst").write_bytes(b"x" * 100)
+    tools.list_toc(dump)
+    mkdir_tmp, mkdir_dir, copy_in, chown, listing, cleanup = recorder.calls
+    tmp = mkdir_tmp[-1]
+    assert mkdir_dir[-1] == f"{tmp}/db.dir"
+    assert copy_in == ["docker", "cp", str(dump / "toc.dat"),
+                       f"kor-travel-shared-postgres:{tmp}/db.dir/toc.dat"]
+    assert listing[-2:] == ["--list", f"{tmp}/db.dir"]
+    assert cleanup[-1] == tmp
+    # custom 파일은 복사 없이 stdin으로 넘긴다.
+    recorder.calls.clear()
+    single = tmp_path / "db.dump"
+    single.write_bytes(b"x")
+    tools.list_toc(single)
+    assert len(recorder.calls) == 1 and recorder.calls[0][-1] == "--list"

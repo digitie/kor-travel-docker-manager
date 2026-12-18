@@ -68,6 +68,8 @@ from kor_travel_docker_manager.services._common_backup.db_restore_swap import (
     rollback_restore_swap,
     run_restore_swap,
 )
+from kor_travel_docker_manager.services.errors import DeploymentContractError
+from kor_travel_docker_manager.services.registry import TargetsConfigError, require_local_container
 from kor_travel_docker_manager.services.standalone_backup import (
     BACKUP_ROLES,
     BackupRole,
@@ -282,10 +284,25 @@ class DockerExecPgTools(LocalPgTools):
                 self._paths.pop(host_path, None)
 
     def list_toc(self, host_path: Path) -> str:
-        if host_path.is_dir():
-            with self._staged(host_path):
+        """directory 덤프의 TOC 나열에는 `toc.dat`만 있으면 된다(데이터 파일은 복원 때만 읽는다).
+        그래서 덤프 전체가 아니라 `toc.dat` 하나만 들인다 — 계획·검증마다 수 GB를 복사하지 않는다.
+        custom 파일은 stdin으로 넘긴다(어댑터 기본)."""
+        if not host_path.is_dir():
+            return super().list_toc(host_path)
+        with self._container_tmp() as tmp:
+            target = f"{tmp}/{host_path.name}"
+            _docker(["exec", "--user", _EXEC_USER, self.container, "mkdir", "-m", "0700", target],
+                    label="container toc dir", timeout=60)
+            _docker(["cp", str(host_path / "toc.dat"), f"{self.container}:{target}/toc.dat"],
+                    label="toc copy-in", timeout=300)
+            _docker(["exec", "--user", "root", self.container, "chown", "-R",
+                     f"{_EXEC_USER}:{_EXEC_USER}", target], label="ownership handover",
+                    timeout=60)
+            self._paths[host_path] = target
+            try:
                 return super().list_toc(host_path)
-        return super().list_toc(host_path)
+            finally:
+                self._paths.pop(host_path, None)
 
     def restore_from(self, host_path: Path, database: str, *, jobs: int,
                      application_name: str) -> None:
@@ -386,6 +403,12 @@ class EngineContext:
         checked = _check_role(role)
         require_local_backup_role(checked)
         writers = writer_containers(checked)
+        # ADR-58: 멈출 수 있는 것은 이 host가 소유한 컨테이너뿐이다. 관찰 집합으로 넓히지 않는다.
+        for name in writers or ():
+            try:
+                require_local_container(name)
+            except (DeploymentContractError, TargetsConfigError) as exc:
+                raise BackupEngineError("WRITER_NOT_LOCAL", f"{name}: {exc}"[:300]) from exc
         return cls(
             role=checked, tools=DockerExecPgTools.for_role(checked),
             target=swap_target(checked, jobs=jobs),
