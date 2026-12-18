@@ -1,11 +1,11 @@
-# Common 프런트엔드 1.4.0 — 임시 통합 브랜치 제작본(릴리스 아님)
+# Common 프런트엔드 1.5.0
 
-- 제작 커밋 8b0797fe765762623ac8b14041634a75d29638a1(`claude/commonize-integration`: main f3342f8 + common #228 #229 #231 #232 #235 #236 #239 #243 #249). 버전 문자열은 발행된 1.4.0과 같고 lock의 integrity로 구분한다.
-- kor-travel-tokens-1.4.0.tgz SHA-256 fdc68b6a080479cd86452cf66c945d6f4a8250a1be07956a01f284ee446f409c
-- kor-travel-ui-1.4.0.tgz SHA-256 6491caef1dc8f724ec876fd66a12be645c94f1f3104f0cf8f1411a1d4a4763ce
-- kor-travel-toast-1.4.0.tgz SHA-256 8701d17c85939c6b2cc7e3719983b765a5d6b7f71bf0e2e410e854e1d1c6fcfe
-- `common-artifacts.json`의 세 integrity도 이 제작본으로 바꿨다 — Common 중앙 원장(`frontend-artifacts.json`)과 다르므로 공통 프론트엔드 정책 검사는 릴리스로 다시 고정할 때까지 통과하지 않는다.
-- 릴리스가 나오면 릴리스 tgz로 교체하고 이 절을 지운다.
+- 제작 커밋 ddee2322418d5e71678e5dc9947d2cf1d15fc7d3 (태그 tokens-v1.5.0·ui-v1.5.0·toast-v1.5.0, CI 제작 run 50096754889)
+- 카탈로그 및 정책 36d305bfbc091f011ca37a8d2de949c47095c438
+- `tools/prepare_frontend_release.py`로 받은 제작본을 SHA256SUMS·SRI로 확인하고 `tools/update_frontend_artifacts.py`로 반영했다
+- kor-travel-tokens-1.5.0.tgz SHA-256 fe5d6cbf7f5b1fb4ccad89a72afd712df8051a917a083e49013f53ccc1e2d53e
+- kor-travel-ui-1.5.0.tgz SHA-256 800bae176e978b4eeaa7e266d882ae448999d79c2b1f1b78999ffed230a87d63
+- kor-travel-toast-1.5.0.tgz SHA-256 ed98c94e0d534331c136ceaff1071a0f33bf95b4f58ac0cc94d2440fae799002
 
 ## 이전 적용 기록
 

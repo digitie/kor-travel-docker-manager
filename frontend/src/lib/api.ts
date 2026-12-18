@@ -32,10 +32,15 @@ export class ApiError extends Error {
   }
 }
 
+/** 관리자 기준 역할(common ADR-024). 위계는 admin ⊇ operator ⊇ viewer. */
+export type AdminRole = 'viewer' | 'operator' | 'admin';
+
 export type AuthMe = {
   authenticated: boolean;
   username: string;
   expires_at: string;
+  /** 세션의 실효 역할(낮은 순, 위계 포함). 비면 역할 없음(설정 오류, 모든 조작 403)이다. */
+  roles?: AdminRole[];
 };
 
 export type ContainerMetricSnapshot = {

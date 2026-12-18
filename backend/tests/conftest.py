@@ -67,6 +67,16 @@ def _no_real_telegram_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _default_admin_session_roles(monkeypatch: pytest.MonkeyPatch) -> None:
+    """세션 역할은 기본(변수 없음 = `admin`)에서 시작한다.
+
+    `main` import가 root `.env`를 올리므로 개발 체크아웃의 `KTDM_ADMIN_SESSION_ROLES`가 기존 시험의
+    권한을 바꾸지 않게 지운다. 역할을 시험하는 곳은 값을 직접 넣는다(`test_admin_roles.py`).
+    """
+    monkeypatch.delenv("KTDM_ADMIN_SESSION_ROLES", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _unprobed_remote_http_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     """기존 Docker 대역 시험이 새 원격 HTTP 관측을 실제 운영 주소에 보내지 않는다.
 

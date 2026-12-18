@@ -20,9 +20,9 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@kor-travel/toast": "file:vendor/kor-travel-toast-1.4.0.tgz",
-    "@kor-travel/tokens": "file:vendor/kor-travel-tokens-1.4.0.tgz",
-    "@kor-travel/ui": "file:vendor/kor-travel-ui-1.4.0.tgz",
+    "@kor-travel/toast": "file:vendor/kor-travel-toast-1.5.0.tgz",
+    "@kor-travel/tokens": "file:vendor/kor-travel-tokens-1.5.0.tgz",
+    "@kor-travel/ui": "file:vendor/kor-travel-ui-1.5.0.tgz",
     "@tanstack/react-query": "5.107.1",
     "echarts": "6.1.0",
     "lucide-react": "1.72.0",

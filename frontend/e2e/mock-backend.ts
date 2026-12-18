@@ -37,7 +37,7 @@ export async function mockBackend(
     if (path.endsWith('/auth/login')) authenticated = true;
     if (path.endsWith('/auth/logout')) authenticated = false;
     if (path.endsWith('/action')) actions++;
-    if (path.endsWith('/auth/me')) body = { authenticated, username: 'admin', expires_at: '' };
+    if (path.endsWith('/auth/me')) body = { authenticated, username: 'admin', expires_at: '', roles: ['viewer', 'operator', 'admin'] };
     else if (path.endsWith('/containers')) body = [demoContainer];
     else if (path.endsWith('/targets')) body = [];
     else if (path.endsWith('/inspect')) body = { ...demoContainer, restart_count: 0, state: { status: 'running', running: true },

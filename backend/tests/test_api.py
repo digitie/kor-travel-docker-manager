@@ -2876,3 +2876,89 @@ def test_api_error_bodies_are_scrubbed(mock_compose_service, tmp_path, monkeypat
     ]
     for secret in ("planted-api-token-31c7", "planted-api-svc-key-8e20"):
         assert secret not in conflict.text + recovery.text + failure.text
+
+
+# ---- 관리자 기준 역할(api/roles.py, common ADR-024) ----
+
+
+def test_auth_me_exposes_roles_and_defaults_to_admin_when_env_is_unset():
+    """변수가 없으면 기존 단일 관리자와 같게 admin(위계 펼침)이다 — 소유자가 잠기지 않는다."""
+    login_client()
+    body = client.get("/api/v1/auth/me").json()
+    assert body["username"] == "admin"
+    assert body["roles"] == ["viewer", "operator", "admin"]
+
+
+@pytest.mark.parametrize("raw", ["", "  ", "superuser", "admin,root", "ＡＤＭＩＮ"])
+def test_invalid_session_roles_fail_closed_on_every_guard(monkeypatch, raw):
+    monkeypatch.setenv("KTDM_ADMIN_SESSION_ROLES", raw)
+    login_client()
+    me = client.get("/api/v1/auth/me")
+    assert me.status_code == 200
+    assert me.json()["roles"] == []
+    for method, path in [
+        ("get", "/api/v1/targets"),
+        ("get", "/api/v1/admin/public-api-keys"),
+        ("post", "/api/v1/containers/kor-travel-geo-postgresql/action"),
+        ("post", "/api/v1/admin/password"),
+    ]:
+        response = getattr(client, method)(path, **({"json": {}} if method == "post" else {}))
+        assert response.status_code == 403, (path, response.text)
+        assert response.json()["detail"]["code"] == "ROLE_FORBIDDEN"
+
+
+def test_session_without_cookie_is_401_not_403(monkeypatch):
+    monkeypatch.setenv("KTDM_ADMIN_SESSION_ROLES", "viewer")
+    client.cookies.clear()
+    assert client.get("/api/v1/targets").status_code == 401
+
+
+@patch("kor_travel_docker_manager.api.routes.docker_service")
+def test_viewer_reads_but_cannot_control_containers_or_change_settings(
+    mock_docker_service, monkeypatch
+):
+    monkeypatch.setenv("KTDM_ADMIN_SESSION_ROLES", "viewer")
+    mock_docker_service.get_containers_status.return_value = []
+    login_client()
+    assert client.get("/api/v1/auth/me").json()["roles"] == ["viewer"]
+    assert client.get("/api/v1/containers").status_code == 200
+    assert client.get("/api/v1/admin/public-api-keys").status_code == 200
+
+    action = client.post(
+        "/api/v1/containers/kor-travel-geo-postgresql/action", json={"action": "stop"}
+    )
+    assert action.status_code == 403
+    assert action.json()["detail"]["required_role"] == "operator"
+    assert client.post("/api/v1/targets/storage/ensure", json={}).status_code == 403
+    assert client.post("/api/v1/backups/map", json={}).status_code == 403
+    assert client.delete("/api/v1/runtime-pins/requests/whatever").status_code == 403
+    assert client.post("/api/v1/admin/public-api-keys", json={"label": "x"}).status_code == 403
+    mock_docker_service.control_container.assert_not_called()
+
+
+@patch("kor_travel_docker_manager.api.routes.docker_service")
+def test_operator_controls_containers_but_not_config_keys_or_audit(
+    mock_docker_service, monkeypatch
+):
+    monkeypatch.setenv("KTDM_ADMIN_SESSION_ROLES", "operator")
+    mock_docker_service.control_container.return_value = {"success": True, "message": "ok"}
+    login_client()
+    assert client.get("/api/v1/auth/me").json()["roles"] == ["viewer", "operator"]
+    action = client.post(
+        "/api/v1/containers/kor-travel-geo-postgresql/action", json={"action": "restart"}
+    )
+    assert action.status_code == 200
+
+    for method, path, body in [
+        ("post", "/api/v1/containers/kor-travel-geo-postgresql/config", {}),
+        ("post", "/api/v1/containers/kor-travel-geo-postgresql/reset", None),
+        ("post", "/api/v1/admin/public-api-keys", {"label": "x"}),
+        ("post", "/api/v1/admin/password", {"current_password": "a", "new_password": "b" * 12}),
+        ("get", "/api/v1/admin/login-audit-events", None),
+    ]:
+        kwargs = {"json": body} if body is not None else {}
+        response = getattr(client, method)(path, **kwargs)
+        assert response.status_code == 403, (path, response.text)
+        assert response.json()["detail"]["required_role"] == "admin"
+    mock_docker_service.update_container_config.assert_not_called()
+    mock_docker_service.reset_container_config.assert_not_called()

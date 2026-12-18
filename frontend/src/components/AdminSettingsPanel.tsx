@@ -3,13 +3,19 @@
 import { Button } from '@kor-travel/ui/button';
 import { Input } from '@kor-travel/ui/input';
 import { Field, FieldLabel } from '@kor-travel/ui/field';
+import {
+  PublicApiKeyPanel,
+  SettingsSection,
+  type PublicApiKeyCreateInput,
+  type PublicApiKeyRow,
+} from '@kor-travel/ui/settings';
 
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import OpsDialog from './OpsDialog';
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { Copy, EyeOff, KeyRound, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { RefreshButton } from '@kor-travel/ui/refresh-button';
 import {
   LoginAuditEvent,
@@ -30,11 +36,7 @@ type PasswordValues = z.infer<typeof passwordSchema>;
 
 
 type PublicKeyState = {
-  busy: boolean;
-  generatedKey: string | null;
-  label: string;
-  /** 성공 메시지만 담는다 — 실패는 `error`로 분리해 같은 회색 문단에 섞이지 않게 한다. */
-  message: string | null;
+  loading: boolean;
   error: HumanError | null;
   keys: PublicApiKeySummary[] | null;
 };
@@ -50,15 +52,25 @@ type PasswordState = {
   error: string | null;
 };
 
-function useAdminSettingsPanelModel({ onClose }: { onClose: () => void }) {
-  const [keyState, setKeyState] = useState<PublicKeyState>({
-    busy: false,
-    generatedKey: null,
-    label: '',
-    message: null,
-    error: null,
-    keys: null,
-  });
+type AdminSettingsPanelProps = {
+  onClose: () => void;
+  /** 세션이 admin 역할인지. 아니면 키 발급·폐기, 로그인 기록, 비밀번호 변경을 막고 읽기만 보인다. */
+  canEdit: boolean;
+};
+
+function toKeyRow(item: PublicApiKeySummary): PublicApiKeyRow {
+  return {
+    id: item.public_api_key_id,
+    label: item.label,
+    keyHint: item.key_hint,
+    state: item.state,
+    createdAt: item.created_at,
+    revokedAt: item.revoked_at,
+  };
+}
+
+function useAdminSettingsPanelModel({ onClose, canEdit }: AdminSettingsPanelProps) {
+  const [keyState, setKeyState] = useState<PublicKeyState>({ loading: true, error: null, keys: null });
   const [auditState, setAuditState] = useState<AuditState>({ events: null, error: null });
   const [passwordState, setPasswordState] = useState<PasswordState>({
     busy: false,
@@ -71,24 +83,24 @@ function useAdminSettingsPanelModel({ onClose }: { onClose: () => void }) {
     setPasswordState((current) => ({ ...current, ...patch }));
   }, []);
 
-  const patchKeyState = useCallback((patch: Partial<PublicKeyState>) => {
-    setKeyState((current) => ({ ...current, ...patch }));
+  const loadPublicKeys = useCallback(async () => {
+    // 새로고침을 시작할 때 이전 실패를 지운다 — 안 지우면 다시 불러온 뒤에도 예전 실패가 남는다.
+    setKeyState((current) => ({ ...current, loading: true, error: null }));
+    try {
+      const keys = await apiJson<PublicApiKeySummary[]>('/api/v1/admin/public-api-keys');
+      setKeyState({ loading: false, error: null, keys });
+    } catch (error) {
+      setKeyState((current) => ({
+        ...current,
+        loading: false,
+        error: humanizeError(error, '공개 API 키 목록 조회'),
+      }));
+    }
   }, []);
 
-  const loadPublicKeys = useCallback(async () => {
-    // 이전 생성/폐기 성공 문구를 새로고침 시점에 지운다 — 안 지우면 목록을 새로
-    // 불러온 뒤에도 예전 성공 메시지가 방금 일어난 일처럼 계속 남는다.
-    patchKeyState({ message: null, error: null });
-    try {
-      patchKeyState({
-        keys: await apiJson<PublicApiKeySummary[]>('/api/v1/admin/public-api-keys'),
-      });
-    } catch (error) {
-      patchKeyState({ error: humanizeError(error, '공개 API 키 목록 조회') });
-    }
-  }, [patchKeyState]);
-
   const loadAuditEvents = useCallback(async () => {
+    // 로그인 기록은 admin 전용 경로다. 권한이 없으면 부르지 않는다(403을 오류로 보이지 않는다).
+    if (!canEdit) return;
     setAuditState((current) => ({ ...current, error: null }));
     try {
       const events = await apiJson<LoginAuditEvent[]>('/api/v1/admin/login-audit-events?limit=80');
@@ -99,7 +111,7 @@ function useAdminSettingsPanelModel({ onClose }: { onClose: () => void }) {
         error: humanizeError(error, '로그인 기록 조회'),
       }));
     }
-  }, []);
+  }, [canEdit]);
 
   useEffect(() => {
     void loadPublicKeys();
@@ -112,7 +124,7 @@ function useAdminSettingsPanelModel({ onClose }: { onClose: () => void }) {
 
   const changePassword = useCallback(
     async () => {
-      if (!passwordReady || passwordState.busy) return;
+      if (!canEdit || !passwordReady || passwordState.busy) return;
       patchPasswordState({ busy: true, message: null, error: null });
       try {
         await postJson<{ ok: true }>('/api/v1/admin/password', {
@@ -135,85 +147,39 @@ function useAdminSettingsPanelModel({ onClose }: { onClose: () => void }) {
         patchPasswordState({ busy: false, error: `${humanized.title} ${humanized.hint}` });
       }
     },
-    [loadAuditEvents, passwordReady, passwordState.busy, passwordValues, passwordForm, patchPasswordState]
+    [canEdit, loadAuditEvents, passwordReady, passwordState.busy, passwordValues, passwordForm, patchPasswordState]
   );
 
+  // PublicApiKeyPanel이 진행·성공·실패 안내와 확인창을 그린다. 여기서는 전송과 목록 갱신만 한다.
+  const createKey = useCallback(async ({ label }: PublicApiKeyCreateInput) => {
+    const result = await postJson<PublicApiKeyCreateResponse>('/api/v1/admin/public-api-keys', {
+      label: label || null,
+    });
+    setKeyState((current) => ({ ...current, keys: [result.item, ...(current.keys ?? [])] }));
+    void loadAuditEvents();
+    return { key: result.key };
+  }, [loadAuditEvents]);
 
-  async function createKey(event: FormEvent) {
-    event.preventDefault();
-    patchKeyState({ busy: true, generatedKey: null, message: null, error: null });
-    try {
-      const result = await postJson<PublicApiKeyCreateResponse>('/api/v1/admin/public-api-keys', {
-        label: keyState.label.trim() || null,
-      });
-      setKeyState((current) => ({
-        ...current,
-        busy: false,
-        generatedKey: result.key,
-        label: '',
-        message: '공개 API 키를 생성했습니다.',
-        keys: [result.item, ...(current.keys ?? [])],
-      }));
-      await loadAuditEvents();
-    } catch (error) {
-      patchKeyState({
-        busy: false,
-        error: humanizeError(error, '공개 API 키 생성'),
-      });
-    }
-  }
+  const revokeKey = useCallback(async (publicApiKeyId: string) => {
+    const result = await deleteJson<PublicApiKeySummary>(
+      `/api/v1/admin/public-api-keys/${encodeURIComponent(publicApiKeyId)}`
+    );
+    setKeyState((current) => ({
+      ...current,
+      keys: (current.keys ?? []).map((item) =>
+        item.public_api_key_id === result.public_api_key_id ? result : item
+      ),
+    }));
+    void loadAuditEvents();
+  }, [loadAuditEvents]);
 
-  async function revokeKey(publicApiKeyId: string) {
-    patchKeyState({ busy: true, message: null, error: null });
-    try {
-      const result = await deleteJson<PublicApiKeySummary>(
-        `/api/v1/admin/public-api-keys/${publicApiKeyId}`
-      );
-      setKeyState((current) => ({
-        ...current,
-        busy: false,
-        message: '공개 API 키를 폐기했습니다.',
-        keys: (current.keys ?? []).map((item) =>
-          item.public_api_key_id === result.public_api_key_id ? result : item
-        ),
-      }));
-      await loadAuditEvents();
-    } catch (error) {
-      patchKeyState({
-        busy: false,
-        error: humanizeError(error, '공개 API 키 폐기'),
-      });
-    }
-  }
-
-  async function copyGeneratedKey() {
-    if (!keyState.generatedKey) return;
-    const keyInput = document.getElementById('generated-public-key') as HTMLInputElement | null;
-    try {
-      if (!navigator.clipboard || !window.isSecureContext) {
-        throw new Error('Clipboard API is unavailable');
-      }
-      await navigator.clipboard.writeText(keyState.generatedKey);
-      patchKeyState({ message: '생성된 키를 복사했습니다.' });
-    } catch {
-      keyInput?.focus();
-      keyInput?.select();
-      const copied = document.execCommand?.('copy') ?? false;
-      patchKeyState({
-        message: copied
-          ? '생성된 키를 복사했습니다.'
-          : '생성된 키를 선택했습니다. 직접 복사해 주세요.',
-      });
-    }
-  }
-
-    return {
+  return {
     onClose,
+    canEdit,
     keyState,
     auditState,
     passwordState,
     dialogRef,
-    patchKeyState,
     loadPublicKeys,
     loadAuditEvents,
     passwordForm,
@@ -222,13 +188,12 @@ function useAdminSettingsPanelModel({ onClose }: { onClose: () => void }) {
     changePassword,
     createKey,
     revokeKey,
-    copyGeneratedKey,
   };
 }
 
 type AdminSettingsPanelModel = ReturnType<typeof useAdminSettingsPanelModel>;
 
-export default function AdminSettingsPanel(props: Parameters<typeof useAdminSettingsPanelModel>[0]) {
+export default function AdminSettingsPanel(props: AdminSettingsPanelProps) {
   const model = useAdminSettingsPanelModel(props);
   const {
     onClose,
@@ -245,7 +210,7 @@ export default function AdminSettingsPanel(props: Parameters<typeof useAdminSett
       <div className="ops-modal__header">
         <div>
           <p className="text-xs text-secondary font-semibold">
-            시스템 설정
+            설정
           </p>
           <h2 className="text-lg font-semibold text-strong mt-1" id="admin-settings-title">
             인증 및 공개 API 키
@@ -272,267 +237,161 @@ export default function AdminSettingsPanel(props: Parameters<typeof useAdminSett
 }
 
 function PublicKeySettings({ model }: { model: AdminSettingsPanelModel }) {
-  const {
-    keyState,
-    patchKeyState,
-    loadPublicKeys,
-    createKey,
-    revokeKey,
-    copyGeneratedKey,
-  } = model;
-  return (<section className="border-t border-line pt-4 lg:border-t-0 lg:border-r lg:pr-5 lg:pt-0">
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <div>
-              <h3 className="ops-section-title">공개 API 키</h3>
-              <p className="ops-section-copy">
-                생성된 키는 DB에 hash와 hint로 저장되며, 평문은 생성 직후 한 번만 표시됩니다.
-              </p>
-            </div>
-            <KeyRound className="w-5 h-5 text-brand shrink-0" />
-          </div>
-          <form className="space-y-3" onSubmit={createKey}>
-            <Field className="gap-0 space-y-1.5">
-              <FieldLabel className="text-xs font-semibold text-secondary" htmlFor="public-key-label">
-                키 이름
-              </FieldLabel>
-              <Input
-                className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
-                id="public-key-label"
-                maxLength={80}
-                placeholder="운영 콘솔, 테스트 클라이언트"
-                value={keyState.label}
-                onChange={(event) => patchKeyState({ label: event.target.value })}
-              />
-            </Field>
-            <div className="flex flex-wrap gap-2">
-              <Button variant="default"
-                className="ops-button ops-button--primary"
-                disabled={keyState.busy}
-                type="submit"
-              >
-                <KeyRound className="w-4 h-4" />
-                랜덤 키 생성
-              </Button>
-              <RefreshButton
-                disabled={keyState.busy}
-                className="ops-button"
-                onClick={() => void loadPublicKeys()}
-              />
-            </div>
-          </form>
-
-          {keyState.generatedKey ? (
-            <div className="mt-4 bg-subtle border border-line rounded-card p-3 space-y-2">
-              <FieldLabel
-                className="text-xs font-semibold text-secondary"
-                htmlFor="generated-public-key"
-              >
-                생성된 키
-              </FieldLabel>
-              <div className="flex gap-2">
-                <Input
-                  className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong flex-1 font-mono"
-                  id="generated-public-key"
-                  readOnly
-                  value={keyState.generatedKey}
-                  onFocus={(event) => event.currentTarget.select()}
-                />
-                <Button variant="ghost"
-                  aria-label="생성된 키 복사"
-                  className="ops-icon-button"
-                  onClick={() => void copyGeneratedKey()}
-                  type="button"
-                >
-                  <Copy className="w-4 h-4" />
-                </Button>
-                <Button variant="ghost"
-                  aria-label="생성된 키 화면에서 지우기"
-                  className="ops-icon-button"
-                  onClick={() => patchKeyState({ generatedKey: null })}
-                  type="button"
-                >
-                  <EyeOff className="w-4 h-4" />
-                </Button>
-              </div>
-              <p className="text-xs text-secondary">
-                이 키는 지금 한 번만 표시됩니다. 복사한 뒤 “지우기”로 화면에서 제거할 수 있습니다.
-              </p>
-            </div>
-          ) : null}
-
-          <div className="mt-4 space-y-2">
-            {keyState.keys === null ? (
-              <p className="text-sm text-secondary">공개 API 키 목록을 불러오는 중입니다.</p>
-            ) : keyState.keys.length === 0 ? (
-              <p className="text-sm text-secondary">등록된 공개 API 키가 없습니다.</p>
-            ) : (
-              keyState.keys.map((item) => (
-                <div
-                  className="flex items-center justify-between gap-3 border border-line rounded-card px-3 py-2"
-                  key={item.public_api_key_id}
-                >
-                  <div className="min-w-0">
-                    <strong className="block text-sm text-strong truncate">
-                      {item.label ?? '이름 없음'}
-                    </strong>
-                    <span className="block text-xs text-secondary font-mono">
-                      {item.state === 'active' ? '활성' : '폐기됨'} · ····{item.key_hint}
-                    </span>
-                  </div>
-                  {item.state === 'active' ? (
-                    <Button variant="ghost"
-                      className="ops-icon-button text-danger border-danger/40"
-                      disabled={keyState.busy}
-                      onClick={() => void revokeKey(item.public_api_key_id)}
-                      type="button"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
-                  ) : null}
-                </div>
-              ))
-            )}
-          </div>
-          {keyState.error ? (
-            <div className="mt-3">
-              <InlineError error={keyState.error} />
-            </div>
-          ) : keyState.message ? (
-            <p className="mt-3 text-sm text-secondary">{keyState.message}</p>
-          ) : null}
-        </section>);
+  const { canEdit, keyState, loadPublicKeys, createKey, revokeKey } = model;
+  return (
+    <div className="min-w-0 lg:col-span-2">
+      <PublicApiKeyPanel
+        canEdit={canEdit}
+        createLabel="랜덤 키 생성"
+        description="생성된 키는 DB에 hash와 hint로 저장되며, 평문은 생성 직후 한 번만 표시됩니다."
+        error={keyState.error ? keyState.error.title : undefined}
+        headingLevel={3}
+        keys={keyState.keys?.map(toKeyRow) ?? null}
+        labelPlaceholder="운영 콘솔, 테스트 클라이언트"
+        loading={keyState.loading}
+        onCreate={createKey}
+        onRetry={() => void loadPublicKeys()}
+        onRevoke={revokeKey}
+      />
+    </div>
+  );
 }
 
+const ADMIN_ONLY_NOTICE = '관리자만 볼 수 있습니다.';
+const PASSWORD_FORM_ID = 'admin-password-form';
+
 function LoginAuditHistory({ model }: { model: AdminSettingsPanelModel }) {
-  const {
-    auditState,
-    loadAuditEvents,
-  } = model;
-  return (<section className="border-t border-line pt-4 lg:border-t-0 lg:pl-1 lg:pt-0">
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <div>
-              <h3 className="ops-section-title">로그인 기록</h3>
-              <p className="ops-section-copy">
-                로그인 시도, 성공, 실패, 로그아웃과 key 관리 이벤트를 최신순으로 표시합니다.
-              </p>
-            </div>
-            <RefreshButton className="ops-button" onClick={() => void loadAuditEvents()} />
-          </div>
-          <div className="space-y-2">
-            {auditState.events === null ? (
-              <p className="text-sm text-secondary">기록을 불러오는 중입니다.</p>
-            ) : auditState.events.length === 0 ? (
-              <p className="text-sm text-secondary">저장된 기록이 없습니다.</p>
-            ) : (
-              auditState.events.map((event) => (
-                <div
-                  className="border border-line rounded-card px-3 py-2"
-                  key={event.audit_event_id}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <strong className="block text-sm text-strong">
-                        {eventTitle(event)}
-                      </strong>
-                      <span className="block text-xs text-secondary mt-1 font-mono break-all">
-                        {eventDetail(event)}
-                      </span>
-                    </div>
-                    <span
-                      className={`text-xs font-semibold shrink-0 ${
-                        event.outcome === 'succeeded' ? 'text-ok' : 'text-danger'
-                      }`}
-                    >
-                      {outcomeLabel(event.outcome)}
+  const { canEdit, auditState, loadAuditEvents } = model;
+  return (
+    <SettingsSection
+      actions={canEdit ? (
+        <RefreshButton className="ops-button" onClick={() => void loadAuditEvents()} />
+      ) : undefined}
+      description="로그인 시도, 성공, 실패, 로그아웃과 key 관리 이벤트를 최신순으로 표시합니다."
+      headingLevel={3}
+      title="로그인 기록"
+    >
+      {!canEdit ? (
+        <p className="text-sm text-secondary">{ADMIN_ONLY_NOTICE}</p>
+      ) : (
+        <div className="space-y-2">
+          {auditState.events === null ? (
+            <p className="text-sm text-secondary">기록을 불러오는 중입니다.</p>
+          ) : auditState.events.length === 0 ? (
+            <p className="text-sm text-secondary">저장된 기록이 없습니다.</p>
+          ) : (
+            auditState.events.map((event) => (
+              <div
+                className="border border-line rounded-card px-3 py-2"
+                key={event.audit_event_id}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <strong className="block text-sm text-strong">
+                      {eventTitle(event)}
+                    </strong>
+                    <span className="block text-xs text-secondary mt-1 font-mono break-all">
+                      {eventDetail(event)}
                     </span>
                   </div>
+                  <span
+                    className={`text-xs font-semibold shrink-0 ${
+                      event.outcome === 'succeeded' ? 'text-ok' : 'text-danger'
+                    }`}
+                  >
+                    {outcomeLabel(event.outcome)}
+                  </span>
                 </div>
-              ))
-            )}
-          </div>
+              </div>
+            ))
+          )}
           {auditState.error ? (
             <div className="mt-3">
               <InlineError error={auditState.error} />
             </div>
           ) : null}
-        </section>);
+        </div>
+      )}
+    </SettingsSection>
+  );
 }
 
 function PasswordSettings({ model }: { model: AdminSettingsPanelModel }) {
   const {
+    canEdit,
     passwordState,
     passwordForm,
     passwordValues,
     passwordReady,
     changePassword,
   } = model;
-  return (<section className="border-t border-line pt-4 lg:col-span-2">
-          <div className="flex items-center justify-between gap-3 mb-4">
-            <div>
-              <h3 className="ops-section-title">관리자 비밀번호 변경</h3>
-              <p className="ops-section-copy">
-                `.env`의 비밀번호 해시 한 줄만 바뀝니다. 재기동 없이 즉시 적용되고, 진행
-                중인 세션은 끊기지 않습니다.
-              </p>
-            </div>
-          </div>
-
-          <form className="space-y-3 max-w-md" onSubmit={passwordForm.handleSubmit(changePassword)}>
-            <Field className="gap-0 space-y-1.5">
-              <FieldLabel className="text-xs font-semibold text-secondary" htmlFor="current-password">
-                현재 비밀번호
-              </FieldLabel>
-              <Input
-                autoComplete="current-password"
-                className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
-                id="current-password"
-                type="password"
-                {...passwordForm.register('current')}
-              />
-            </Field>
-            <Field className="gap-0 space-y-1.5">
-              <FieldLabel className="text-xs font-semibold text-secondary" htmlFor="new-password">
-                새 비밀번호 ({MIN_PASSWORD_LENGTH}자 이상)
-              </FieldLabel>
-              <Input
-                autoComplete="new-password"
-                className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
-                id="new-password"
-                type="password"
-                {...passwordForm.register('next')}
-              />
-            </Field>
-            <Field className="gap-0 space-y-1.5">
-              <FieldLabel className="text-xs font-semibold text-secondary" htmlFor="confirm-password">
-                새 비밀번호 확인
-              </FieldLabel>
-              <Input
-                autoComplete="new-password"
-                className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
-                id="confirm-password"
-                type="password"
-                {...passwordForm.register('confirm')}
-              />
-            </Field>
-            {passwordValues.next && passwordValues.next !== passwordValues.confirm ? (
-              <p className="text-xs text-danger">새 비밀번호가 서로 다릅니다.</p>
-            ) : null}
-            <Button variant="default"
-              className="ops-button ops-button--primary"
-              disabled={!passwordReady || passwordState.busy}
-              type="submit"
-            >
-              {passwordState.busy ? '변경 중...' : '비밀번호 변경'}
-            </Button>
-          </form>
-
-          {passwordState.message ? (
-            <p className="mt-3 text-sm text-ok">{passwordState.message}</p>
+  const notice = passwordState.error
+    ? { tone: 'error' as const, message: passwordState.error }
+    : passwordState.message
+      ? { tone: 'success' as const, message: passwordState.message }
+      : null;
+  return (
+    <SettingsSection
+      description="`.env`의 비밀번호 해시 한 줄만 바뀝니다. 재기동 없이 즉시 적용되고, 진행 중인 세션은 끊기지 않습니다."
+      headingLevel={3}
+      save={canEdit ? {
+        formId: PASSWORD_FORM_ID,
+        label: '비밀번호 변경',
+        onSave: () => void changePassword(),
+        disabled: !passwordReady,
+        disabledReason: '현재 비밀번호와 새 비밀번호를 확인까지 입력하세요.',
+        pending: passwordState.busy,
+        notice,
+      } : undefined}
+      title="관리자 비밀번호 변경"
+    >
+      {!canEdit ? (
+        <p className="text-sm text-secondary">관리자만 변경할 수 있습니다.</p>
+      ) : (
+        <form className="space-y-3 max-w-md" id={PASSWORD_FORM_ID} onSubmit={passwordForm.handleSubmit(changePassword)}>
+          <Field className="gap-0 space-y-1.5">
+            <FieldLabel className="text-xs font-semibold text-secondary" htmlFor="current-password">
+              현재 비밀번호
+            </FieldLabel>
+            <Input
+              autoComplete="current-password"
+              className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
+              id="current-password"
+              type="password"
+              {...passwordForm.register('current')}
+            />
+          </Field>
+          <Field className="gap-0 space-y-1.5">
+            <FieldLabel className="text-xs font-semibold text-secondary" htmlFor="new-password">
+              새 비밀번호 ({MIN_PASSWORD_LENGTH}자 이상)
+            </FieldLabel>
+            <Input
+              autoComplete="new-password"
+              className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
+              id="new-password"
+              type="password"
+              {...passwordForm.register('next')}
+            />
+          </Field>
+          <Field className="gap-0 space-y-1.5">
+            <FieldLabel className="text-xs font-semibold text-secondary" htmlFor="confirm-password">
+              새 비밀번호 확인
+            </FieldLabel>
+            <Input
+              autoComplete="new-password"
+              className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
+              id="confirm-password"
+              type="password"
+              {...passwordForm.register('confirm')}
+            />
+          </Field>
+          {passwordValues.next && passwordValues.next !== passwordValues.confirm ? (
+            <p className="text-xs text-danger">새 비밀번호가 서로 다릅니다.</p>
           ) : null}
-          {passwordState.error ? (
-            <p className="mt-3 text-sm text-danger">{passwordState.error}</p>
-          ) : null}
-        </section>);
+        </form>
+      )}
+    </SettingsSection>
+  );
 }
 
 
