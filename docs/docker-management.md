@@ -1115,6 +1115,38 @@ Map UI runtime 인증의 `KOR_TRAVEL_MAP_UI_ADMIN_USERNAME`,
 같거나 그 일부여도 허용하지만, Map UI의 exact wiring/runtime equality와 Map UI 밖 username 환경변수 이름
 금지는 유지한다.
 
+#### Map UI 신뢰 프록시 (`KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`)
+
+Map UI(`kor-travel-map-ui`)의 로그인 실패 제한(버킷당 10분 창 5회, 같은 버킷 동시 시도 하나 — 넘치면 429)과
+인증 감사 IP는 공용 `@kor-travel/ui/admin-request`의 `parseTrustedProxyHops`·`trustedClientIp`로 클라이언트를
+가른다(Map `packages/kor-travel-map-admin/frontend/src/lib/auth.ts`). compose는 root `.env` 값을 그대로
+넘기고, 없으면 `0`이다(`${KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS:-0}`).
+
+| 값 | 의미 |
+|---|---|
+| 빈 값·`0`·`false`·해석 불가 값·17 이상 | 0단 — X-Forwarded-For·X-Real-IP를 믿지 않는다. 모든 시도가 버킷 `local` 하나 |
+| `true`·`on`·`yes`·`1` | 1단 — XFF의 맨 오른쪽 값(앞단 프록시가 본 peer) |
+| `N`(2~16) | N단 — XFF의 오른쪽 N번째 값. XFF 항목이 N보다 적으면 신뢰 값 없음 → `local` |
+
+XFF가 아예 없을 때만 `X-Real-IP`를 본다. 의미는 geo의 `KTG_UI_TRUSTED_PROXY_HOPS`(정수, 0 = 직접 노출)와 같다.
+
+0단의 대가: 누가 틀리든 관리자 전원이 한 버킷을 공유한다 — 아무나 5번 틀리면 관리자가 최대 10분 잠기고,
+동시에 로그인하면 1초 429가 날 수 있다. N단의 전제: **12705로 가는 모든 경로가 XFF를 덧붙이는 그 N단의
+프록시를 거쳐야 한다.** 프록시를 건너뛰고 12705에 직접 닿는 클라이언트는 XFF를 마음대로 써서 버킷을
+바꿔 가며 제한을 우회한다. Map UI는 host network에서 `0.0.0.0:12705`로 듣는다(compose `HOSTNAME: 0.0.0.0`).
+
+올리기 전 확인(읽기 전용):
+
+1. n150에서 12705를 듣는 주소 — `ss -ltnp 'sport = :12705'`(`0.0.0.0`/`*`면 LAN의 모든 호스트가 닿는다).
+2. n150 방화벽 — `sudo nft list ruleset`·`sudo iptables -S`·`sudo ufw status verbose`에서 12705(또는
+   그 앞 체인)가 front proxy 주소만 받는지. Docker host network라 `DOCKER-USER` 체인은 적용되지 않는다.
+3. OPNsense HAProxy — Map UI backend가 n150:12705를 가리키는지, `option forwardfor`(XFF 덧붙임)인지,
+   front proxy 앞에 또 다른 프록시(CDN 등)가 있는지 — 단 수는 Map UI 앞에서 XFF를 덧붙이는 신뢰 프록시 수다.
+4. LAN의 다른 호스트에서 `curl -sS -o /dev/null -w '%{http_code}' http://<n150>:12705/login` — 닿으면 직접
+   경로가 있다는 뜻이다(이 경우 방화벽으로 front proxy만 허용하기 전에는 올리지 않는다).
+
+HAProxy 한 단만 앞에 있고 직접 경로가 막혀 있으면 `1`이다.
+
 ### 7.7 pinned runtime 배포 (ADR-51 마이그레이션 전진)
 
 새 Map·PinVi generation을 배포하는 mutation은 격리된 `rehearsal/rebuildable` 환경의 다음 명령 하나다.

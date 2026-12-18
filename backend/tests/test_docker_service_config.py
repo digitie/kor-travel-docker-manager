@@ -1483,6 +1483,29 @@ def test_c6c_env_example_separates_runtime_and_manager_only_credentials() -> Non
     )
 
 
+def test_map_ui_trust_proxy_headers_is_forwarded_with_a_fail_closed_default() -> None:
+    """root `.env`의 `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`가 Map UI 컨테이너까지 간다.
+
+    빠지면 Map UI 로그인 실패 제한이 모든 요청을 버킷 `local` 하나로 묶는다(누가 틀려도 관리자가 잠긴다).
+    root `.env`에 없을 때는 `0`(XFF 불신)으로 떨어져야 한다 — 기본값이 신뢰가 되면 12705에 직접 닿는
+    클라이언트가 X-Forwarded-For로 제한을 우회한다. `:?`로 막으면 키가 없는 기존 `.env`의 compose가 깨진다.
+    """
+
+    key = "KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS"
+    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert compose["services"][_MAP_UI_SERVICE]["environment"][key] == f"${{{key}:-0}}"
+    # Map UI 전용 설정이다 — 다른 서비스로 새지 않는다.
+    assert {
+        service_name
+        for service_name, service in compose["services"].items()
+        if key in service.get("environment", {})
+    } == {_MAP_UI_SERVICE}
+    # 빌드 인자로 굽지 않는다(런타임 설정, 이미지 재빌드 없이 바꾼다).
+    assert key not in compose["services"][_MAP_UI_SERVICE]["build"]["args"]
+    env_example_lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert [line for line in env_example_lines if line.startswith(f"{key}=")] == [f"{key}=0"]
+
+
 def test_update_container_config_recreates_with_compose_and_preserves_host_network(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
