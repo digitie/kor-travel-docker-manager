@@ -77,7 +77,7 @@ describe('ContainerDetailModal — 오류 표시 분기', () => {
     await user.click(ensureButton);
 
     expect(mockedPostJson).not.toHaveBeenCalled();
-    await user.click(await screen.findByRole('button', { name: '계속' }));
+    await user.click(await screen.findByRole('button', { name: '재생성' }));
     await waitFor(() => {
       expect(mockedPostJson).toHaveBeenCalledWith('/api/v1/targets/geo/ensure', {
         build: true,

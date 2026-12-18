@@ -6,10 +6,11 @@ import { Input } from '@kor-travel/ui/input';
 import { NativeSelect, NativeSelectOption } from '@kor-travel/ui/native-select';
 
 import { useFieldArray, useForm, useWatch } from 'react-hook-form';
+import { Badge } from '@kor-travel/ui/badge';
 import { Checkbox } from '@kor-travel/ui/checkbox';
 import { createManagedWebSocket } from '@/lib/managedWebSocket';
 import OpsDialog from './OpsDialog';
-import { useConfirm } from './useConfirm';
+import { usePanelConfirm } from '@kor-travel/ui/confirm-dialog';
 
 import { VirtualTable, type ColumnDef } from '@kor-travel/ui/virtual-table';
 
@@ -152,7 +153,10 @@ function useDashboardModel(initialService?: string) {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const logoutInFlight = useRef(false);
   const canReadSession = isAuthenticated && !isLoggingOut;
-  const { confirm, confirmation } = useConfirm(canReadSession);
+  const { confirm, confirmation } = usePanelConfirm({
+    enabled: canReadSession,
+    fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]'),
+  });
 
   // 백그라운드 요청이 401을 받으면 하드 리로드 대신 auth-me 쿼리를 무효화해 SPA 내에서
   // LoginScreen 으로 전환한다(logout 경로와 동작 일치, in-flight UI 상태 보존).
@@ -387,10 +391,15 @@ function useDashboardModel(initialService?: string) {
       }
       const names = running.map((c) => c.display_name || c.name).join(', ');
       if (
-        !(await confirm(
-          `${group.label}의 실행 중인 컨테이너 ${running.length}개를 순서대로 재시작합니다.\n\n` +
-            `대상: ${names}\n\n계속할까요?`
-        ))
+        !(await confirm({
+          title: `${group.label} 컨테이너 ${running.length}개를 재시작할까요?`,
+          description: (
+            <span className="whitespace-pre-wrap">
+              {`실행 중인 컨테이너를 순서대로 재시작합니다.\n\n대상: ${names}`}
+            </span>
+          ),
+          confirmLabel: '재시작',
+        }))
       ) {
         return;
       }
@@ -623,7 +632,14 @@ function useDashboardModel(initialService?: string) {
           `${impacted.map((target) => target.id).join(', ')}\n` +
           '해당 target을 쓰는 앱이 함께 영향을 받습니다.'
         : '';
-      if (!(await confirm(`${label}을(를) ${verb}합니다.${scope}\n\n계속할까요?`))) {
+      if (!(await confirm({
+        title: `${label}을(를) ${verb}할까요?`,
+        description: (
+          <span className="whitespace-pre-wrap">{`${label}을(를) ${verb}합니다.${scope}`}</span>
+        ),
+        confirmLabel: verb,
+        destructive: action === 'stop',
+      }))) {
         return;
       }
     }
@@ -1296,7 +1312,12 @@ function ContainerConfigDialog({ model }: { model: DashboardModel }) {
                 <Button variant="destructive"
                   type="button"
                   onClick={async () => {
-                    if (await confirm('정말로 설정을 기본값으로 원복하시겠습니까?')) {
+                    if (await confirm({
+                      title: '설정을 기본값으로 원복할까요?',
+                      description: '지금 설정을 버리고 기본값으로 되돌립니다.',
+                      confirmLabel: '기본값으로 원복',
+                      destructive: true,
+                    })) {
                       resetMutation.mutate(configTargetContainer.id);
                     }
                   }}
@@ -1882,10 +1903,10 @@ function DashboardOverview({ model }: { model: DashboardModel }) {
               <h2 className="ops-section-title" id="service-summary-title">서비스 상태 요약</h2>
               <p className="ops-section-copy">{observedHost ? `${observedHost} · ` : ''}현재 호스트의 Docker 관측값입니다.</p>
             </div>
-            <span className="ops-status-badge">
+            <Badge size="md" variant={isWsConnected ? 'success' : 'warning'}>
               <span className={`ops-status-dot ${isWsConnected ? 'bg-ok animate-pulse' : 'bg-warn'}`} />
               {isWsConnected ? '실시간 동기화' : 'HTTP 폴백'}
-            </span>
+            </Badge>
           </div>
           <StatStrip
             ariaLabel="서비스 상태 요약"

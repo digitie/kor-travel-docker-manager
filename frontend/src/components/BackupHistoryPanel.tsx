@@ -5,7 +5,7 @@ import { formatKst } from '@kor-travel/ui/ops';
 import { formatBytes } from '@/lib/format';
 
 import OpsDialog from './OpsDialog';
-import { useConfirm } from './useConfirm';
+import { usePanelConfirm } from '@kor-travel/ui/confirm-dialog';
 
 import { VirtualTable } from '@kor-travel/ui/virtual-table';
 
@@ -81,7 +81,7 @@ function formatTimestamp(createdAtUnix: number): string {
 }
 
 function useBackupHistoryPanelModel({ onClose }: { onClose: () => void }) {
-  const { confirm, confirmation } = useConfirm();
+  const { confirm, confirmation } = usePanelConfirm({ fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]') });
   const [role, setRole] = useState<string>('all');
   const [jobId, setJobId] = useState<string | null>(null);
   const [jobError, setJobError] = useState<HumanError | null>(null);
@@ -502,7 +502,11 @@ function BackupControls({ model }: { model: BackupHistoryPanelModel }) {
               disabled={role === 'all' || running || createBackup.isPending}
               onClick={async () => {
                 if (role === 'all') return;
-                if (!(await confirm(durationWarning(role)))) return;
+                if (!(await confirm({
+                  title: `${role} 백업을 시작할까요?`,
+                  description: durationWarning(role),
+                  confirmLabel: '백업 시작',
+                }))) return;
                 createBackup.mutate();
               }}
               title={role === 'all' ? '백업할 role을 하나 선택하세요' : undefined}

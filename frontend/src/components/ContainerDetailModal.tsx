@@ -4,7 +4,7 @@ import { Tabs, TabsList, TabsTrigger } from '@kor-travel/ui/tabs';
 import { Button } from '@kor-travel/ui/button';
 
 import OpsDialog from './OpsDialog';
-import { useConfirm } from './useConfirm';
+import { usePanelConfirm } from '@kor-travel/ui/confirm-dialog';
 
 import { VirtualTable } from '@kor-travel/ui/virtual-table';
 
@@ -152,7 +152,7 @@ function useContainerDetailModel({
   targetServices?: string[] | null;
   onClose: () => void;
 }) {
-  const { confirm, confirmation } = useConfirm();
+  const { confirm, confirmation } = usePanelConfirm({ fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]') });
   const [tab, setTab] = useState<TabId>('overview');
   const [ensureState, setEnsureState] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [ensureMessage, setEnsureMessage] = useState<string>('');
@@ -183,9 +183,15 @@ function useContainerDetailModel({
       ? '\n\n⚠️ PostgreSQL이 포함됩니다. 재생성과 함께 스키마·권한 복구 스크립트가 실행됩니다.'
       : '';
     if (
-      !(await confirm(
-        `${targetId} target을 docker compose up -d --build 로 재생성합니다.${scope}${dbWarning}\n\n계속할까요?`
-      ))
+      !(await confirm({
+        title: `${targetId} target을 재생성할까요?`,
+        description: (
+          <span className="whitespace-pre-wrap">
+            {`docker compose up -d --build 로 재생성합니다.${scope}${dbWarning}`}
+          </span>
+        ),
+        confirmLabel: '재생성',
+      }))
     ) {
       return;
     }

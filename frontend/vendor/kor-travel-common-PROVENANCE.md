@@ -1,3 +1,13 @@
+# Common 프런트엔드 1.6.0 — 릴리스 PR 제작본(정식 릴리스 전)
+
+- 제작 커밋 7a6c193550fc4e905316aeb62b5dfa46ada08380(Common #257 `claude/release-py-1.8.0` — UI·tokens·toast 1.6.0 / Python 1.8.0 버전 올림). 제작본은 그 커밋의 CI 산출물 `common-release-packs-7a6c193…`(artifact 17192905186)이고 SHA256SUMS·SRI를 대조했다.
+- kor-travel-tokens-1.6.0.tgz SHA-256 1c90705cb11ab4f3b8e5e7c4178760ad52554b05d497236e25eba7446e74c313
+- kor-travel-ui-1.6.0.tgz SHA-256 45ae1a75344fdecb3012ae79d8ece7ef1fdcdc107daf44bdbe56d327f54b270c
+- kor-travel-toast-1.6.0.tgz SHA-256 16e174696b1a4d5d320613b69df3701d46d4dc26309b773338dea02cf005aa7b
+- 중앙 원장(`frontend-artifacts.json`)에 아직 없으므로 공통 프론트엔드 정책 검사는 릴리스 main 제작본·카탈로그로 다시 고정할 때까지 통과하지 않는다. 다시 고정하면 이 절을 정식 기록으로 바꾼다.
+
+## 이전 적용 기록
+
 # Common 프런트엔드 1.5.0
 
 - 제작 커밋 ddee2322418d5e71678e5dc9947d2cf1d15fc7d3 (태그 tokens-v1.5.0·ui-v1.5.0·toast-v1.5.0, CI 제작 run 50096754889)

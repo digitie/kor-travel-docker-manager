@@ -1,49 +1,58 @@
 """실패 출력과 조회 응답에서 비밀을 가리는 스크러버 하나(ADR-51 잃는 보장 G).
 
 실패는 원인 원문을 싣고 다니고, 비밀은 출력 경계(CLI stderr, API 오류 본문, M05 driver)에서 한 번
-가린다. 규칙은 셋이다.
+가린다. 값 기반 가림 자체는 Common `secret_scrub`(`services/_common/secret_scrub.py` 사본 —
+이 모듈이 원천이었다)이 한다. 규칙:
 
-1. 민감한 key 이름(아래 조각)으로 선언된 값 — 길이 4 이상. SQL 리터럴로 들어간 `'`→`''` 변형도 함께
-   가린다(psql의 `LINE 1:` 에코).
+1. 민감한 key 이름(Common 기본 조각 + Manager 고유 `PLANNER_KEY`·`BROWSER_KEY`)으로 선언된 값 — 길이
+   4 이상. 흔한 변형(SQL 리터럴 `'`→`''`, JSON 문자열 escape, percent-encoding)도 함께 가린다.
 2. 값 안의 URL userinfo 비밀번호(`scheme://user:password@`). DSN 이름은 위 목록에 걸리지 않는다.
-3. 호출자가 넘기는 추가 값(M05가 실행마다 만드는 비밀처럼 `.env`에 없는 것).
+3. 호출자가 넘기는 추가 값(M05가 실행마다 만드는 비밀처럼 `.env`에 없는 것)과 Manager가 실행 직전에
+   파생하는 값(조사 토큰의 SHA-256 검증값).
 
-원천은 프로세스 환경과 `.env`다. 한 key가 여러 값을 가질 수 있어 모두 가린다 — compose는 프로세스
-환경을 `.env`보다 앞세우고, 재구축은 `.env`를 보간하지 않은 원문으로 읽는다. `.env`를 읽지 못하면 원문을
-내지 않는다. 이 규칙에 걸리지 않는 비밀 — `.env`·환경에 없거나, 이름이 목록에 걸리지 않거나, 변형(JSON
-escape, percent-encoding, base64, compose `$$`)되었거나, 잘린 조각(psql이 긴 문장을 줄여 되풀이하는
-`LINE 1: ...`, tail 경계에서 잘린 여러 줄 값)이거나, 4자 미만인 값 — 은 빠져나갈 수 있다. 그것이 잃는
-보장 G의 남은 모양이다.
+원천은 프로세스 환경과 `.env`다(이 모듈이 읽는다 — Common은 읽지 않는다). 한 key가 여러 값을 가질
+수 있어 모두 가린다 — compose는 프로세스 환경을 `.env`보다 앞세우고, 재구축은 `.env`를 보간하지 않은
+원문으로 읽는다. `.env`를 읽지 못하면 원문을 내지 않는다. 이 규칙에 걸리지 않는 비밀 — `.env`·환경에
+없거나, 이름이 목록에 걸리지 않거나, 다른 변형(base64, compose `$$`)이거나, 잘린 조각(psql이 긴 문장을
+줄여 되풀이하는 `LINE 1: ...`, tail 경계에서 잘린 여러 줄 값)이거나, 4자 미만인 값 — 은 빠져나갈 수
+있다. 그것이 잃는 보장 G의 남은 모양이다.
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
-import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import TypeAlias
 
 from dotenv import dotenv_values
 
-REDACTED = "<redacted>"
+from kor_travel_docker_manager.services._common.secret_scrub import (
+    DEFAULT_SENSITIVE_KEY_PARTS,
+    REDACTED,
+    SecretEnvironment,
+    SecretScrubber,
+    is_sensitive_env_name,
+    redact_url_password,
+)
 
-# `API_KEY`는 `ACCESS_KEY`에 걸리지 않는다 — provider API 키가 여럿 있다
-# (`KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY`, `KOR_TRAVEL_GEO_VWORLD_API_KEY` 등). `SERVICE_KEY`는 data.go.kr
-# 계열(`*_DATA_GO_KR_SERVICE_KEY`)이다. 과다 가림은 안전한 방향이므로 의심스러우면 포함한다
-# (`..._API_KEY_CACHE_TTL_S` 같은 숫자나 공개용 `NEXT_PUBLIC_*_API_KEY`도 함께 가려진다).
-SENSITIVE_KEY_PARTS = (
-    "PASSWORD",
-    "PASSWD",
-    "SECRET",
-    "TOKEN",
-    "ACCESS_KEY",
-    "PRIVATE_KEY",
-    "API_KEY",
-    "APIKEY",
-    "SERVICE_KEY",
-    "CREDENTIAL",
+__all__ = [
+    "REDACTED",
+    "SENSITIVE_KEY_PARTS",
+    "SecretEnvironment",
+    "is_sensitive_key",
+    "load_secret_environment",
+    "redact_secret_text",
+    "redact_structure",
+    "redact_value_credentials",
+    "scrub_failure_structure",
+    "scrub_failure_text",
+]
+
+# Common 기본 조각(`PASSWORD`·`SECRET`·`TOKEN`·`API_KEY`·`SERVICE_KEY`·`CREDENTIAL` …)에 Manager가 띄우는
+# 앱의 고유 이름 조각을 더한다. 과다 가림은 안전한 방향이므로 의심스러우면 포함한다.
+SENSITIVE_KEY_PARTS: tuple[str, ...] = (
+    *DEFAULT_SENSITIVE_KEY_PARTS,
     # PinVi 예약 알림 planner 공유 키(`PINVI_TELEGRAM_PLANNER_KEY`) — 위 어느 조각에도 걸리지 않아 inspect env·실패
     # 출력에 원문이 나갈 뻔했다(2026-11-24). `_KEY` 전체로 넓히지 않는 이유: `KTDM_METRICS_REQUIRE_KEY=true` 같은 플래그
     # 값(`true`)이 실패 출력 전체에서 치환된다. compose의 `*_KEY` 이름이 이 규칙에 걸리는지는
@@ -55,27 +64,37 @@ SENSITIVE_KEY_PARTS = (
     "BROWSER_KEY",
 )
 
-# key 전체를 가리는 대신 userinfo의 비밀번호 구간만 치환한다. `..._BASE_URL`처럼 비밀이 아닌 URL은
-# 그대로 읽을 수 있어야 한다.
-URL_USERINFO_RE = re.compile(
-    r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]*://)(?P<user>[^:/?#@\s]+):(?P<password>[^@/?#\s]+)@"
-)
-_MINIMUM_SECRET_LENGTH = 4
-
-#: 가릴 원천. key 하나가 여러 값을 가질 수 있어(`load_secret_environment`) 쌍의 목록도 받는다.
-SecretEnvironment: TypeAlias = Mapping[str, str | None] | list[tuple[str, str | None]]
+#: Compose 실행 직전에 SHA-256 검증값을 파생하는 조사 토큰. 파생값은 원본 환경에 없다.
+_DERIVED_DIGEST_KEYS = frozenset({"PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN"})
 
 
 def is_sensitive_key(key: str) -> bool:
-    upper_key = key.upper()
-    return any(part in upper_key for part in SENSITIVE_KEY_PARTS)
+    return is_sensitive_env_name(key, SENSITIVE_KEY_PARTS)
 
 
 def redact_value_credentials(value: str) -> str:
     """값 안의 `scheme://user:password@` 비밀번호 구간을 가린다."""
 
-    return URL_USERINFO_RE.sub(
-        lambda m: f"{m.group('scheme')}{m.group('user')}:{REDACTED}@", value
+    return redact_url_password(value, REDACTED)
+
+
+def _pairs(environment: SecretEnvironment) -> list[tuple[str, str | None]]:
+    return list(environment.items() if isinstance(environment, Mapping) else environment)
+
+
+def _scrubber(environment: SecretEnvironment, extra_values: Iterable[str]) -> SecretScrubber:
+    pairs = _pairs(environment)
+    derived = [
+        # 프로세스와 파일에 서로 다른 원문이 있으면 두 검증값을 모두 가린다.
+        hashlib.sha256(value.encode()).hexdigest()
+        for key, value in pairs
+        if key in _DERIVED_DIGEST_KEYS and isinstance(value, str) and value and value.isascii()
+    ]
+    return SecretScrubber(
+        pairs,
+        extra_values=(*extra_values, *derived),
+        key_parts=SENSITIVE_KEY_PARTS,
+        replacement=REDACTED,
     )
 
 
@@ -86,23 +105,7 @@ def redact_secret_text(
 ) -> str:
     """임의 텍스트에서 비밀 값과 URL userinfo 비밀번호를 가린다(규칙은 모듈 docstring)."""
 
-    pairs = environment.items() if isinstance(environment, Mapping) else environment
-    candidates: set[str] = set()
-    for key, value in pairs:
-        if not value or len(value) < _MINIMUM_SECRET_LENGTH or not is_sensitive_key(key):
-            continue
-        candidates.add(value)
-        # 조사 토큰의 검증값은 Compose 실행 직전에 파생되어 원본 환경에는 없다.
-        # 프로세스와 파일에 서로 다른 원문이 있으면 두 검증값을 모두 가린다.
-        if key == "PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN" and value.isascii():
-            candidates.add(hashlib.sha256(value.encode()).hexdigest())
-    candidates.update(
-        value for value in extra_values if value and len(value) >= _MINIMUM_SECRET_LENGTH
-    )
-    variants = candidates | {value.replace("'", "''") for value in candidates if "'" in value}
-    for secret in sorted(variants, key=len, reverse=True):
-        text = text.replace(secret, REDACTED)
-    return redact_value_credentials(text)
+    return _scrubber(environment, extra_values).text(text)
 
 
 def load_secret_environment(env_path: str | Path) -> list[tuple[str, str | None]]:
@@ -134,16 +137,9 @@ def redact_structure(
     environment: SecretEnvironment,
     extra_values: Iterable[str] = (),
 ) -> object:
-    """dict·list·tuple 안의 모든 문자열 잎을 가린다. 모양(키·중첩)은 그대로 둔다."""
+    """dict·list·tuple 안의 문자열 잎(과 문자열 키)을 가린다. 중첩 모양은 그대로 둔다."""
 
-    extras = tuple(extra_values)
-    if isinstance(value, str):
-        return redact_secret_text(value, environment, extras)
-    if isinstance(value, Mapping):
-        return {key: redact_structure(item, environment, extras) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [redact_structure(item, environment, extras) for item in value]
-    return value
+    return _scrubber(environment, extra_values).structure(value)
 
 
 def scrub_failure_structure(

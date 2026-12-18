@@ -117,12 +117,12 @@ describe('buildMetricChartModel', () => {
       'io',
       raw,
     );
-    expect(model.unit).toBe('MB');
+    expect(model.unit).toBe('MiB');
     expect(model.rows).toEqual([
       { time: 't:a', io_read: 2.5, io_write: 0.000977 },
       { time: 't:b', io_read: 0, io_write: 0.75 },
     ]);
-    expect(model.series.map((s) => s.label)).toEqual(['Disk Read (MB)', 'Disk Write (MB)']);
+    expect(model.series.map((s) => s.label)).toEqual(['Disk Read (MiB)', 'Disk Write (MiB)']);
   });
 
   it('값이 숫자가 아니면 가짜 0 대신 빈 점(null)으로 둔다', () => {

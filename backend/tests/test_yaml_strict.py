@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib
+import io
 import subprocess
 import sys
 from pathlib import Path
@@ -217,9 +218,10 @@ def test_literal_tabs_preserve_accepted_python_yaml(source: str) -> None:
     )
 
 
-# Common 사본은 str·bytes만 받는다. 파일 객체는 TAB 검사(`"	" in source`)가 스트림을 소비해
-# None이 된다 — Manager 호출부는 모두 텍스트를 넘기므로 파일 객체 경우는 시험하지 않는다(Common 후속 gap).
-@pytest.mark.parametrize("source", [b"a: 1"])
+# Common 1.8.0이 파일 객체를 먼저 읽게 고쳤다(그 전에는 TAB 검사가 스트림을 소비해 None이었다).
+@pytest.mark.parametrize(
+    "source", [b"a: 1", io.StringIO("a: 1"), io.BytesIO(b"a: 1")]
+)
 def test_non_string_sources_keep_previous_python_loader(source) -> None:
     assert strict.load_yaml_rejecting_duplicate_keys(source) == {"a": 1}
 

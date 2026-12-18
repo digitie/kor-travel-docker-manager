@@ -23,7 +23,7 @@ it('승인 뒤 서버가 반환한 진행 작업을 캐시에 연결하고 완�
   const create = screen.getByRole('button', { name: '백업 생성' });
   await waitFor(() => expect(create).toBeEnabled()); await user.click(create);
   expect(postJson).not.toHaveBeenCalled();
-  await user.click(await screen.findByRole('button', { name: '계속' }));
+  await user.click(await screen.findByRole('button', { name: '백업 시작' }));
   await waitFor(() => expect(queryClient.getQueryData(['backup-job', 'geo', 'new-job'])).toEqual(job));
   expect(screen.getByText(/백업이 진행 중입니다/)).toBeInTheDocument();
   expect(screen.queryByText(/백업이 끝났습니다/)).not.toBeInTheDocument();

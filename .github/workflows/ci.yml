@@ -21,26 +21,26 @@ permissions:
 jobs:
   # 작업 기록 조각(docs/journal.d → docs/journal.md) 형식·PR 규칙은 Common 도구가 정본이다
   # (docs/fragments.toml, Common docs/runbooks/repo-tooling.md §2).
-  # TODO(release): common 릴리스 커밋으로 다시 고정한다 — 지금은 임시 통합 브랜치 커밋이다.
+  # TODO(release): common 릴리스 커밋으로 다시 고정한다 — 지금은 릴리스 PR #257 브랜치 커밋이다.
   fragments:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@8b0797fe765762623ac8b14041634a75d29638a1
+    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@7a6c193550fc4e905316aeb62b5dfa46ada08380
     with:
       name: 작업 기록 조각
-      common-ref: 8b0797fe765762623ac8b14041634a75d29638a1
+      common-ref: 7a6c193550fc4e905316aeb62b5dfa46ada08380
       config: docs/fragments.toml
 
   # backend `services/_common/` 사본이 고정 Common 커밋 원본과 바이트가 같은지(kor-travel-common.vendored.json).
-  # 고정 커밋이 Common main에 머지된 것이어야 통과한다 — 임시 통합 브랜치 커밋에 고정한 동안은
+  # 고정 커밋이 Common main에 머지된 것이어야 통과한다 — 릴리스 PR 브랜치 커밋에 고정한 동안은
   # 의도적으로 실패한다(릴리스 재고정 전 머지 방지).
   vendored-copies:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@8b0797fe765762623ac8b14041634a75d29638a1
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@7a6c193550fc4e905316aeb62b5dfa46ada08380
     with:
       name: Common 사본 동기화
-      common-ref: 8b0797fe765762623ac8b14041634a75d29638a1
+      common-ref: 7a6c193550fc4e905316aeb62b5dfa46ada08380
       manifest: kor-travel-common.vendored.json
 
   backend:

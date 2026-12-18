@@ -4,6 +4,7 @@
 # Origin: kor-travel-docker-manager@917126a backend/src/kor_travel_docker_manager/services/yaml_strict.py
 # Derived-From: UniqueKeySafeLoader, load_yaml_rejecting_duplicate_keys
 # Modified: 2026-12-17 — 앱 설명을 걷어내고 bytes 입력과 공개 이름(`load_strict`)을 더했다.
+#           2026-12-18 — 파일 객체 입력을 먼저 읽어 TAB 검사가 스트림을 소비하지 않게 했다.
 """중복 키를 거부하는 YAML 로더(extra `yaml`).
 
 PyYAML의 `safe_load`는 매핑에 같은 키가 두 번 있으면 조용히 뒤엣것으로 덮어쓴다. 사람이 손으로
@@ -25,7 +26,7 @@ diff를 읽기 전에는 보이지 않는다. 이 로더는 중복 키와 hash�
 
 from __future__ import annotations
 
-from typing import Any
+from typing import IO, Any
 
 import yaml
 
@@ -102,14 +103,28 @@ for _loader in (UniqueKeySafeLoader, _UniqueKeyFastSafeLoader):
 
 
 def load_strict(
-    source: str | bytes, *, max_merged_pairs: int = DEFAULT_MAX_MERGED_PAIRS
+    source: str | bytes | IO[str] | IO[bytes],
+    *,
+    max_merged_pairs: int = DEFAULT_MAX_MERGED_PAIRS,
 ) -> Any:
     """YAML 문서 하나를 읽되 중복 매핑 키를 거부한다. 문서가 둘 이상이면 `ComposerError`다.
+
+    `source`는 `str`·`bytes` 또는 `read()`가 있는 파일 객체(text·binary)다. 파일 객체는 한 번
+    끝까지 읽어 문자열·bytes로 바꾼 뒤 같은 규칙으로 파싱한다 — TAB 검사가 스트림을 소비해
+    빈 문서(`None`)를 돌려주던 문제(1.8.0 전)를 막는다. 스트림을 되감지 않으므로 호출 뒤
+    위치는 끝이다.
 
     `max_merged_pairs=0`이면 병합 키 자체를 쓰지 못한다(펼친 쌍이 하나라도 생기면 거부).
     """
     if type(max_merged_pairs) is not int or max_merged_pairs < 0:
         raise ValueError("max_merged_pairs는 0 이상의 정수여야 합니다.")
+    if not isinstance(source, (str, bytes)):
+        read = getattr(source, "read", None)
+        if not callable(read):
+            raise TypeError("source는 str·bytes 또는 read()가 있는 파일 객체여야 합니다.")
+        source = read()
+        if not isinstance(source, (str, bytes)):
+            raise TypeError("파일 객체의 read()는 str 또는 bytes를 돌려줘야 합니다.")
     text_has_tab = b"\t" in source if isinstance(source, bytes) else "\t" in source
     loader_class = UniqueKeySafeLoader if text_has_tab else _UniqueKeyFastSafeLoader
     loader = loader_class(source)

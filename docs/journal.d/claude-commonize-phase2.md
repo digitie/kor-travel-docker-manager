@@ -1,3 +1,26 @@
+## 2026-12-18 — Common 2단계 재고정(Python 1.8.0·UI 1.6.0, 릴리스 PR #257 브랜치 임시 고정)
+
+- backend 사본을 Common `7a6c1935`(#257, py 1.8.0)로 다시 고정했다. 바뀐 것: `yaml_strict`(파일 객체를 먼저 읽어 TAB 검사가 스트림을
+  소비하지 않음 — 파일 객체 시험 제외를 풀었다), `ops/context`(`action_id_var` 추가). 새 사본 `secret_scrub`: Manager
+  `services/secret_scrub.py`가 원천이었던 값 기반 가림을 Common `SecretScrubber`로 하고, Manager 파일은 `.env` 읽기·앱 key 조각
+  (`PLANNER_KEY`·`BROWSER_KEY`)·조사 토큰 파생값·`.env` 못 읽으면 원문 숨김만 남겼다. 바뀐 동작: JSON escape·percent-encoding 변형도
+  가리고, 겹친 두 비밀의 꼬리가 남지 않으며, 구조의 문자열 키도 가린다. compose 값 검증용 URL userinfo 정규식은 `docker_service`로 옮겨
+  예전 모양을 유지한다.
+- dagster-host 이미지는 Common 1.6.0 wheel 그대로다(공유 daemon·webserver 이미지 재제작·배포가 따로 필요해 별도 PR). wheel과 다른 사본
+  집합 이름을 `_HOST_WHEEL_LAGS`로 바꾸고 `context.py`·`secret_scrub.py`를 더했다 — 시험은 그 사본이 wheel과 **다를** 것을 요구해,
+  wheel을 올리면 목록을 비우도록 강제한다.
+- frontend: UI·tokens·toast 1.6.0(#257 CI 제작본). 확인창을 Common `usePanelConfirm`(패널에 묶임·동시 요청 거부·`enabled=false`면
+  대기 취소)으로 바꾸고 자체 `useConfirm`을 지웠다. 확인 버튼은 행동 이름(`재시작`·`중지`·`재생성`·`백업 시작`·`기본값으로 원복`)이다.
+  바이트 표시를 Common `formatBytes({ base: 1024 })`로 바꿨다 — 단위 이름이 `KiB`·`MiB`·`GiB`가 되고(차트 I/O 단위 포함), 천 단위
+  쉼표가 붙고, 값이 없으면 `0 B` 대신 `—`다. 수집 경보 심각도·실시간 동기화 표시를 Common `Badge` 상태 변형(`destructive-tint`·
+  `warning`·`success`, `size="md"`)으로 바꿨다.
+- compose·`.env.example`: concierge provider 키 암호화 key를 루트 `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY` → API·code-server의
+  `KTC_CREDENTIAL_ENCRYPTION_KEY`(`credential_key_env_name("KTC_")`)로 넘긴다(비면 설정 쓰기 503). weather의 기존
+  `KOR_TRAVEL_WEATHER_CREDENTIAL_ENCRYPTION_KEY`(이미 compose 네 서비스에 전달)를 `.env.example`에 문서화했다. transport의
+  `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`는 transport compose가 Manager 밖이라 두지 않았다.
+- 미룬 것: Manager용 `alert_delivery`(DB 없는 Telegram 경로 — Common 사본 보류 결정), 백업 이력·복원 UI(Common 엔진 directory
+  format·manifest v2 보류), dagster-host wheel 1.8.0.
+
 ## 2026-12-17 — Common 2단계 이관(임시 통합 커밋 고정, draft)
 
 - 기준: Common 임시 통합 브랜치 `claude/commonize-integration` 커밋 `8b0797fe`(main `f3342f8` + #228 #229 #231 #232 #235 #236 #239 #243 #249). 릴리스 전이므로 이 PR은 draft로 두고, 릴리스 커밋으로 다시 고정할 때 ready로 바꾼다.

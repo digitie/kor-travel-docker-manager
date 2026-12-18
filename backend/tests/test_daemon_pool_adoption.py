@@ -299,8 +299,8 @@ def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
     files = proof["package_files"]
     for name, digest in _common._SHA256.items():
         source = f"kortravelcommon/{'ops/' if name in nested else ''}{name}"
-        if name in _common._NOT_IN_HOST_WHEEL:
-            # 1.6.0 wheel에 없는 사본이다. 증명에 생기면(wheel을 올리면) 예외 목록에서 빼야 한다.
-            assert source not in files, name
+        if name in _common._HOST_WHEEL_LAGS:
+            # 1.6.0 wheel에 없거나 그 뒤에 바뀐 사본이다. wheel을 올려 같아지면 예외 목록에서 빼야 한다.
+            assert files.get(source) != digest, name
             continue
         assert files[source] == digest, name

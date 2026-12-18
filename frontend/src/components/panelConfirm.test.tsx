@@ -2,11 +2,13 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import OpsDialog from './OpsDialog';
-import { useConfirm } from './useConfirm';
+import { usePanelConfirm } from '@kor-travel/ui/confirm-dialog';
 
 function Harness({ run, enabled = true }: { run: (accepted: boolean) => void; enabled?: boolean }) {
-  const { confirm, confirmation } = useConfirm(enabled);
-  return <><button onClick={async () => run(await confirm('대상 두 개를 중지합니다.'))}>중지 요청</button>{confirmation}</>;
+  // Manager는 Common `usePanelConfirm`을 쓴다 — 확인창이 연 패널에 묶이고(동시 요청 거부), 패널이 사라지거나
+  // 인증 관측이 끊기면(`enabled=false`) 대기 중 조작을 취소한다. 여기서는 Manager `OpsDialog` 안 초점 복원까지 본다.
+  const { confirm, confirmation } = usePanelConfirm({ enabled });
+  return <><button onClick={async () => run(await confirm({ title: '대상 두 개를 중지할까요?', description: '대상 두 개를 중지합니다.', confirmLabel: '계속' }))}>중지 요청</button>{confirmation}</>;
 }
 afterEach(cleanup);
 it('승인 전에는 실행하지 않고 취소 후 호출 버튼으로 돌아간다', async () => {

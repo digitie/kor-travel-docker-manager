@@ -54,13 +54,18 @@ from kor_travel_docker_manager.services.registry import (
 )
 from kor_travel_docker_manager.services.remote_status import probe_remote_connections
 from kor_travel_docker_manager.services.secret_scrub import (
-    URL_USERINFO_RE,
     is_sensitive_key,
     redact_value_credentials,
 )
 from kor_travel_docker_manager.services.status_snapshot import StatusSnapshot, invalidates_status
 
 logger = logging.getLogger(__name__)
+
+# compose 값 안의 `scheme://user:password@`(검증용 — 가림은 `secret_scrub`이 한다). 가림은 빈 사용자·`#`·`@`가
+# 든 비밀번호까지 넓게 잡지만, 여기서는 리터럴 비밀번호가 있는지만 보므로 예전 모양을 그대로 쓴다.
+URL_USERINFO_RE = re.compile(
+    r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]*://)(?P<user>[^:/?#@\s]+):(?P<password>[^@/?#\s]+)@"
+)
 
 
 def is_dagster_control_target(container_id: str) -> bool:
