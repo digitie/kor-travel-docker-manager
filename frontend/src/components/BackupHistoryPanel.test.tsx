@@ -12,6 +12,7 @@ it('승인 뒤 서버가 반환한 진행 작업을 캐시에 연결하고 완�
     started_at_unix: Date.now() / 1000, finished_at_unix: null, result: null, error: null };
   vi.mocked(apiJson).mockImplementation(async (path) => {
     if (path.includes('/offbox-sync-status')) return { configured: false, status: null } as never;
+    if (path.includes('/backup-engine/')) return { roles: ['geo', 'pinvi'], backups: [] } as never;
     if (path.endsWith('/jobs/new-job')) return new Promise(() => {});
     if (path.endsWith('/jobs')) return { job: null } as never;
     return { roles: ['geo'], backups: [] } as never;
@@ -37,6 +38,7 @@ it('백업 이력을 공용 표로 보이고, 신선도는 역할 필터와 무�
   const broken = { state: 'unreadable', filename: 'broken.json', reason: 'manifest json invalid' };
   vi.mocked(apiJson).mockImplementation(async (path) => {
     if (path.includes('/offbox-sync-status')) return { configured: false, status: null } as never;
+    if (path.includes('/backup-engine/')) return { roles: ['geo', 'pinvi'], backups: [] } as never;
     if (path.endsWith('/jobs')) return { job: null } as never;
     if (path.includes('role=geo')) return { roles: ['geo', 'pinvi'], backups: [geo] } as never;
     return { roles: ['geo', 'pinvi'], backups: [geo, pinviOld, broken] } as never;

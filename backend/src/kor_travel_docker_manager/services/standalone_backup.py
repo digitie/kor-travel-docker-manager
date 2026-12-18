@@ -1556,6 +1556,12 @@ def _role_lock(root: Path, *, label: str = "backup") -> Iterator[None]:
         os.close(fd)
 
 
+def role_database(role: BackupRole) -> str:
+    """`role`의 database 이름(백업 엔진 실행자·API가 쓴다)."""
+
+    return _role_config(role)[1]
+
+
 def _resolve_backup_root(role: BackupRole, backup_root: Path | None) -> Path:
     if backup_root is not None:
         return backup_root
