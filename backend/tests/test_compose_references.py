@@ -362,7 +362,7 @@ def _with_reference(tmp_path: Path, edit: Any) -> Path:
 def test_concierge_env_file_allows_only_what_every_loader_or_the_ui_alone_receives() -> None:
     """기대값은 compose를 읽어 손으로 적은 것이다(ADR-56) — 함수의 계산을 되풀이하지 않는다.
 
-    - 세 loader(API·MCP·code server) 모두: `API_KEYS`, RustFS 두 값.
+    - 세 loader(API·MCP·code server) 모두: `API_KEYS`, RustFS 두 값, provider 키 암호화 key.
     - 파일을 읽지 않는 UI만, 가족 밖 누구도 받지 않음: UI auth 세 값, BFF backend key.
     - 파일을 읽지 않는 UI만 받음(T-212 실행 env `KTC_VWORLD_BROWSER_KEY`): Concierge UI VWorld key.
     - `NEXT_PUBLIC_*`로 공개: Map UI VWorld build arg.
@@ -386,6 +386,8 @@ def test_concierge_env_file_allows_only_what_every_loader_or_the_ui_alone_receiv
         "KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY",
         "NEXT_PUBLIC_VWORLD_API_KEY",
         "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE",
+        # provider 키 암호화 key: 세 loader 모두 compose env로 받는다(정본은 root `.env`, 파일 값은 compose가 덮는다).
+        "KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY",
     }
     for c6c_name in (
         # code server 하나만 받는다 — MCP(0.0.0.0)에게 새로 흘러간다(적대 리뷰 MED-1).
