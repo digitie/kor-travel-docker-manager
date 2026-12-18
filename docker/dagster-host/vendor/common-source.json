@@ -151,7 +151,7 @@
     "kortravelcommon/yaml_strict.py": "efa00283c385fd4bea2e434c2e544351ac7fb232e4a1d15364f1a0007f733ff7"
   },
   "record_rows_checked": 144,
-  "reproduction": "GitHub 릴리스 py-v1.8.1 자산을 SHA256SUMS와 대조하고, wheel의 패키지 파일 138개를 태그 커밋의 Git blob과 바이트로 대조했다. 릴리스 sdist에서 독립 재빌드한 wheel이 자산과 일치하는지는 vendor/README.md에 적는다.",
+  "reproduction": "릴리스 sdist를 python:3.13-slim·uv 0.11.21로 두 번 `uv build --wheel`한 wheel이 서로·릴리스 자산과 SHA-256까지 같다. wheel의 패키지 파일 138개는 태그 커밋 Git blob과 바이트로 같다. SHA256SUMS는 같은 릴리스의 파일이라 전송 무결성만 확인한다.",
   "workspace_refresh_product": "29d6e7dacc49b9578822fe88d18205bafa238867",
   "heartbeat_product": "088fa9450471b5317580f0c23139633115a1728e"
 }
