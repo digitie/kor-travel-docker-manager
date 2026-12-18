@@ -1,3 +1,13 @@
+## 2026-12-18 — Map UI 신뢰 프록시 단 수 전달(향후, n150 배포 뒤)
+
+- [x] 저장소 준비(draft PR): compose `kor-travel-map-ui` env에 `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS: ${KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS:-0}`,
+  `.env.example`(`=0`), [docker-management.md](docker-management.md) "Map UI 신뢰 프록시", 배선 시험. root `.env`에 값이 있어도 컨테이너에
+  가지 않아 로그인 실패 제한이 모든 요청을 `local` 하나로 묶던 누락이다(98327187·917126a6 모두).
+- [ ] 머지 전 관문(읽기 전용, 소유자): n150 12705로 가는 경로가 OPNsense HAProxy 하나뿐인지 — `ss -ltnp`·n150 방화벽·HAProxy backend
+  `option forwardfor`·LAN 직접 `curl`. 직접 경로가 있으면 방화벽으로 front proxy만 허용하기 전에는 root `.env`를 `0`으로 둔다.
+- [ ] 머지 뒤 적용: root `.env` 값을 확인된 단 수(HAProxy 한 단이면 `1`)로 두고 Map UI만 다시 만든다(이미지 재빌드 불필요). 확인: 컨테이너 env에
+  키가 보이고, 다른 클라이언트의 실패가 관리자 로그인을 잠그지 않는다.
+
 ## 2026-12-16 — 공용 1.3.0 전환
 
 - [x] [공개 API 키 발급과 대화상자 초점 복귀](proposals/2026-12-16-common-shared-next.md)를 공용 모듈에 연결하고 격리 사본에서 회귀 시험을 마쳤다.
