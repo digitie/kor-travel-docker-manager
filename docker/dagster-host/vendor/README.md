@@ -1,3 +1,12 @@
+# Common Python 1.8.1
+
+- 릴리스 [py-v1.8.1](https://github.com/digitie/kor-travel-common/releases/tag/py-v1.8.1), 태그 커밋 ca529b50ebd9927924f54f7bb13b8f7bb27dd29f(Common #263 머지), 패키지 트리 62f83c73d82c98de6a1453849ccbd615bc905471
+- wheel SHA-256 439097879e3cf50e0f914165ada0b014703bc9a5fb1b7c2e009665cf0e7e9a3a(573263바이트), sdist SHA-256 dbf4b6b62a6c408459a0d11e5eef1419fff4ee2418490dc27b1a3000205ccc46 — 릴리스 자산의 SHA256SUMS와 같다.
+- wheel의 패키지 파일 138개를 태그 커밋의 Git blob과 바이트로 대조했고 RECORD 해시 144개를 검증했다. 호스트 입력 태그 f44779a480ae6a47.
+- 이 이미지가 실제로 import하는 모듈(`daemon_pool`·`dagster_webserver`·두 SQLAlchemy plugin·`__init__`)과 console/plugin entry point, core 의존성(없음)은 1.6.0과 바이트·선언이 같다. 1.7.0~1.8.1의 변경은 code-server 쪽 모듈과 extra뿐이다.
+
+## 이전 기록
+
 # Common Python 1.6.0
 
 - 제작 커밋 04c7ea365623bf6ef3ea04fb925e89f028d862f2, 트리 de627eebadd14517894c25699878f86b531f956c

@@ -13,8 +13,8 @@ packages/py/kor-travel-common/src/kortravelcommon/ 아래 파일이다. `context
 디렉터리에 둔다. 나머지는 같은 이름의 최상위 파일이다. `yaml_strict.py`는 PyYAML을 쓰고(backend가
 이미 의존한다) 나머지는 표준 라이브러리만 쓴다. `secret_scrub.py`는 Manager `services/secret_scrub.py`가
 Common으로 승격된 것이고, Manager 쪽 파일은 `.env` 읽기·앱 key 조각·파생 토큰만 남긴 얇은 층이다.
-dagster-host 이미지는 아직 Common 1.6.0 wheel이다. 그 wheel과 다른 사본은 `_HOST_WHEEL_LAGS`에 둔다
-(wheel에 없거나 1.6.0 뒤에 바뀐 파일). dagster-host wheel을 올리면 비운다.
+dagster-host 이미지도 같은 Common 1.8.1 wheel(py-v1.8.1 릴리스 자산)이라 모든 사본이 그 wheel 증명과 같다.
+사본만 먼저 올리면 wheel과 다른 사본을 `_HOST_WHEEL_LAGS`에 두고, dagster-host wheel을 따라 올리면 비운다.
 사본의 docstring·주석이 가리키는 `kortravelcommon.stall`·`kortravelcommon.scheduling`·
 `kortravelcommon.ops.redaction`은 Manager에 없다 — 해시가 깨지므로 고치지 않는다.
 갱신할 때는 해당 커밋의 `git cat-file blob` 결과를 그대로 쓰고 원본의 SHA-256을 대조한다.
@@ -38,19 +38,9 @@ _SHA256 = {
     "yaml_strict.py": "efa00283c385fd4bea2e434c2e544351ac7fb232e4a1d15364f1a0007f733ff7",
 }
 
-#: dagster-host 이미지의 Common 1.6.0 wheel(증명 `common-source.json`)과 다른 사본 — wheel에 없거나
-#: (`cron_period`·`dagster_tick_watch`·`secret_scrub`·`secure_state_file`·`yaml_strict`) 1.6.0 뒤에 바뀐
-#: 파일(`context.py`: `action_id_var` 추가). dagster-host wheel을 올리면 비운다.
-_HOST_WHEEL_LAGS = frozenset(
-    {
-        "context.py",
-        "cron_period.py",
-        "dagster_tick_watch.py",
-        "secret_scrub.py",
-        "secure_state_file.py",
-        "yaml_strict.py",
-    }
-)
+#: dagster-host 이미지의 Common wheel(증명 `common-source.json`)과 다른 사본 — 사본을 wheel보다 먼저 올렸을 때만
+#: 채운다. 지금은 사본과 wheel이 모두 1.8.1이라 비어 있다(채우면 test가 정말 다른지 확인한다).
+_HOST_WHEEL_LAGS: frozenset[str] = frozenset()
 
 for _name, _expected in _SHA256.items():
     _source = Path(__file__).with_name(_name)
