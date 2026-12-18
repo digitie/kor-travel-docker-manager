@@ -108,21 +108,21 @@ function ResourceMetrics({ metrics }: { metrics: ContainerMetricSnapshot | null 
         <ResourceMetric
           label="블록 I/O 읽기"
           value={formatBytes(metrics.io_read)}
-          detail={`누적 ${formatBytes(metrics.io_read_total ?? 0)}`}
+          detail={`누적 ${formatBytes(metrics.io_read_total)}`}
         />
         <ResourceMetric
           label="블록 I/O 쓰기"
           value={formatBytes(metrics.io_write)}
-          detail={`누적 ${formatBytes(metrics.io_write_total ?? 0)}`}
+          detail={`누적 ${formatBytes(metrics.io_write_total)}`}
         />
         <ResourceMetric
           label="네트워크 수신"
-          value={formatBytes(metrics.network_rx_bytes ?? 0)}
+          value={formatBytes(metrics.network_rx_bytes)}
           detail={`${(metrics.network_rx_packets ?? 0).toLocaleString('ko-KR')} packets · 오류 ${(metrics.network_rx_errors ?? 0).toLocaleString('ko-KR')}`}
         />
         <ResourceMetric
           label="네트워크 송신"
-          value={formatBytes(metrics.network_tx_bytes ?? 0)}
+          value={formatBytes(metrics.network_tx_bytes)}
           detail={`${(metrics.network_tx_packets ?? 0).toLocaleString('ko-KR')} packets · 오류 ${(metrics.network_tx_errors ?? 0).toLocaleString('ko-KR')}`}
         />
         <ResourceMetric
@@ -191,6 +191,8 @@ function useContainerDetailModel({
           </span>
         ),
         confirmLabel: '재생성',
+        // PostgreSQL 재생성은 스키마·권한 복구 스크립트까지 돈다 — 위험 동작으로 표시한다.
+        destructive: dbWarning !== '',
       }))
     ) {
       return;

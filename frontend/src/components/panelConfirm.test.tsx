@@ -1,5 +1,6 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import OpsDialog from './OpsDialog';
 import { usePanelConfirm } from '@kor-travel/ui/confirm-dialog';
@@ -64,4 +65,63 @@ it('운영 패널 위의 확인 창만 취소하면 패널 안의 요청 버튼�
   await waitFor(() => expect(trigger).toHaveFocus());
   expect(run).toHaveBeenCalledExactlyOnceWith(false);
   expect(close).not.toHaveBeenCalled();
+});
+
+// Manager 호출부와 같은 선택: 닫힌 뒤 호출 버튼이 사라졌으면 `main[tabindex]`로 초점을 돌린다.
+function FallbackHarness({ run }: { run: (accepted: boolean) => void }) {
+  const { confirm, confirmation } = usePanelConfirm({
+    fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]'),
+  });
+  const [shown, setShown] = useState(true);
+  return (
+    <main tabIndex={-1}>
+      {shown ? (
+        <button onClick={async () => {
+          const pending = confirm({ title: '대상을 재시작할까요?', description: '재시작합니다.', confirmLabel: '재시작' });
+          setShown(false);
+          run(await pending);
+        }}>재시작 요청</button>
+      ) : null}
+      {confirmation}
+    </main>
+  );
+}
+
+it('호출 버튼이 사라지면 닫힌 뒤 main[tabindex]로 초점을 돌린다', async () => {
+  const user = userEvent.setup(); const run = vi.fn();
+  render(<FallbackHarness run={run} />);
+  await user.click(screen.getByRole('button', { name: '재시작 요청' }));
+  await user.click(await screen.findByRole('button', { name: '취소' }));
+  expect(run).toHaveBeenCalledExactlyOnceWith(false);
+  await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
+});
+
+it('확인 대기 중의 두 번째 요청은 열지 않고 곧바로 거부한다', async () => {
+  const user = userEvent.setup(); const second = vi.fn();
+  function Double() {
+    const { confirm, confirmation } = usePanelConfirm();
+    return (
+      <>
+        <button onClick={() => { void confirm({ title: '첫 요청', description: '첫 요청입니다.', confirmLabel: '중지' }); }}>첫째</button>
+        <button onClick={async () => second(await confirm({ title: '둘째 요청', description: '둘째 요청입니다.', confirmLabel: '중지' }))}>둘째</button>
+        {confirmation}
+      </>
+    );
+  }
+  render(<Double />);
+  await user.click(screen.getByRole('button', { name: '첫째' }));
+  expect(await screen.findByRole('alertdialog')).toHaveAccessibleName('첫 요청');
+  // 모달 밖 버튼은 inert라 사용자 클릭 대신 직접 누른다.
+  screen.getByRole('button', { name: '둘째', hidden: true }).click();
+  await waitFor(() => expect(second).toHaveBeenCalledExactlyOnceWith(false));
+  expect(screen.getByRole('alertdialog')).toHaveAccessibleName('첫 요청');
+});
+
+it('확인 대기 중 언마운트되면 거부로 끝난다', async () => {
+  const user = userEvent.setup(); const run = vi.fn();
+  const view = render(<Harness run={run} />);
+  await user.click(screen.getByRole('button', { name: '중지 요청' }));
+  expect(await screen.findByRole('alertdialog')).toBeVisible();
+  view.unmount();
+  await waitFor(() => expect(run).toHaveBeenCalledExactlyOnceWith(false));
 });

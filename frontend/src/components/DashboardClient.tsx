@@ -628,14 +628,14 @@ function useDashboardModel(initialService?: string) {
       const impacted = impactedTargetsFor(id);
       const verb = action === 'stop' ? '중지' : '재시작';
       const scope = impacted.length
-        ? `\n\n이 컨테이너는 다음 ${impacted.length}개 target에 포함됩니다: ` +
+        ? `이 컨테이너는 다음 ${impacted.length}개 target에 포함됩니다: ` +
           `${impacted.map((target) => target.id).join(', ')}\n` +
           '해당 target을 쓰는 앱이 함께 영향을 받습니다.'
-        : '';
+        : '이 컨테이너를 쓰는 target이 없습니다.';
       if (!(await confirm({
         title: `${label}을(를) ${verb}할까요?`,
         description: (
-          <span className="whitespace-pre-wrap">{`${label}을(를) ${verb}합니다.${scope}`}</span>
+          <span className="whitespace-pre-wrap">{scope}</span>
         ),
         confirmLabel: verb,
         destructive: action === 'stop',
