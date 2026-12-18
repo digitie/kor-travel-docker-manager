@@ -1,6 +1,7 @@
-## 2026-12-18 — Common 2단계 재고정(Python 1.8.0 릴리스·UI 1.6.0)
+## 2026-12-18 — Common 2단계 재고정(Python 1.8.1·UI 1.6.1 릴리스)
 
-- backend 사본·조각·사본 검사 workflow를 Common Python 1.8.0 릴리스(#257 머지 `06e972e5`)로 다시 고정했다. 바뀐 것: `yaml_strict`(파일 객체를 먼저 읽어 TAB 검사가 스트림을
+- backend 사본·조각·사본 검사 workflow를 Common Python 1.8.1 릴리스(태그 `py-v1.8.1`, #263 머지 `ca529b50`)로 다시 고정했다
+  (1.8.0 → 1.8.1 사이 Manager 사본 파일은 바뀌지 않았다). 바뀐 것: `yaml_strict`(파일 객체를 먼저 읽어 TAB 검사가 스트림을
   소비하지 않음 — 파일 객체 시험 제외를 풀었다), `ops/context`(`action_id_var` 추가). 새 사본 `secret_scrub`: Manager
   `services/secret_scrub.py`가 원천이었던 값 기반 가림을 Common `SecretScrubber`로 하고, Manager 파일은 `.env` 읽기·앱 key 조각
   (`PLANNER_KEY`·`BROWSER_KEY`)·조사 토큰 파생값·`.env` 못 읽으면 원문 숨김만 남겼다. 바뀐 동작: JSON escape·percent-encoding 변형도
@@ -11,7 +12,11 @@
 - dagster-host 이미지는 Common 1.6.0 wheel 그대로다(공유 daemon·webserver 이미지 재제작·배포가 따로 필요해 별도 PR). wheel과 다른 사본
   집합 이름을 `_HOST_WHEEL_LAGS`로 바꾸고 `context.py`·`secret_scrub.py`를 더했다 — 시험은 그 사본이 wheel과 **다를** 것을 요구해,
   wheel을 올리면 목록을 비우도록 강제한다.
-- frontend: UI·tokens·toast 1.6.0(#257 CI 제작본). 확인창을 Common `usePanelConfirm`(패널에 묶임·동시 요청 거부·`enabled=false`면
+- frontend: UI·tokens·toast 1.6.1(제작 `ca529b50`, 카탈로그 `16147592`) — `update_frontend_artifacts.py`로 vendor·lock·원장·정책
+  guard·backend 정책 checkout을 함께 바꿨다. `/auth/me` 역할을 공용 `useAdminRoles`·`hasAdminRole`로 읽는다(AC-17 — 역할이 없거나
+  형식이 틀리면 최소 권한, rail은 "권한 확인 불가", 셸 위 `AdminRolesNotice`가 다시 시도를 안내). 백업 이력 목록을 공용
+  `BackupHistoryTable`(Common consumers §13 Manager 대응: 열 순서·`기록됨` 상태·전체 목록 기준 신선도 `freshnessDisplay="all"`)로
+  바꿨다 — 읽지 못한 manifest는 행 전체 경고 대신 상태 칸 배지·이유와 표 위 개수 한 줄로, sha256은 앞 12자 대신 화면 낭독기용 전체 값으로 보인다. 확인창을 Common `usePanelConfirm`(패널에 묶임·동시 요청 거부·`enabled=false`면
   대기 취소)으로 바꾸고 자체 `useConfirm`을 지웠다. 확인 버튼은 행동 이름(`재시작`·`중지`·`재생성`·`백업 시작`·`기본값으로 원복`)이다.
   바이트 표시를 Common `formatBytes({ base: 1024 })`로 바꿨다 — 단위 이름이 `KiB`·`MiB`·`GiB`가 되고(차트 I/O 단위 포함), 천 단위
   쉼표가 붙고, 값이 없으면 `0 B` 대신 `—`다. 수집 경보 심각도·실시간 동기화 표시를 Common `Badge` 상태 변형(`destructive-tint`·
@@ -21,7 +26,8 @@
   `KOR_TRAVEL_WEATHER_CREDENTIAL_ENCRYPTION_KEY`(이미 compose 네 서비스에 전달)를 `.env.example`에 문서화했다. transport의
   `TRANSPORT_CREDENTIAL_ENCRYPTION_KEY`는 transport compose가 Manager 밖이라 두지 않았다.
 - 미룬 것: Manager용 `alert_delivery`(DB 없는 Telegram 경로 — Common 사본 보류 결정), 백업 이력·복원 UI(Common 엔진 directory
-  format·manifest v2 보류), dagster-host wheel 1.8.0.
+  format·manifest v2 보류 — 목록 표만 옮겼다), dagster-host wheel 1.8.x, Python `failure_cause`·`StallPolicy`(Manager는 Common
+  패키지에 의존하지 않아 사본이 더 필요 — 판정 값은 같다).
 
 ## 2026-12-17 — Common 2단계 이관(임시 통합 커밋 고정, draft)
 

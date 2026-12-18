@@ -1,6 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { parseAdminRoles } from '@kor-travel/ui/admin-identity';
 import AppShell, { APP_AREA, SIDEBAR_COLLAPSED_KEY } from './AppShell';
 import { managerMenuGroups } from './managerMenu';
 
@@ -81,12 +82,30 @@ it('공통 메뉴 순서(홈 → 도메인 → 시스템)와 표준 라벨 "설�
 });
 
 it('rail 하단에 로그인 계정과 역할 라벨을 보이고 역할이 없으면 "권한 없음"이다', () => {
-  const { rerender } = render(<AppShell {...props()} roles={['viewer', 'operator']} username="admin">본문</AppShell>);
+  const { rerender } = render(<AppShell {...props()} roles={parseAdminRoles(['viewer', 'operator'])} username="admin">본문</AppShell>);
   const rail = document.querySelector<HTMLElement>('[data-slot="admin-shell-rail"]')!;
   const identity = within(rail).getByTestId('admin-identity');
   expect(identity).toHaveTextContent('admin');
   expect(identity).toHaveTextContent('조회자, 운영자');
   expect(identity).not.toHaveTextContent('operator');
-  rerender(<AppShell {...props()} roles={[]} username="admin">본문</AppShell>);
+  rerender(<AppShell {...props()} roles={parseAdminRoles([])} username="admin">본문</AppShell>);
   expect(within(rail).getByTestId('admin-identity')).toHaveTextContent('권한 없음');
+});
+
+it('역할 응답 형식이 틀리면 셸을 유지한 채 "권한 확인 불가"와 다시 시도 안내를 보인다(AC-17)', async () => {
+  const user = userEvent.setup();
+  const onRetryRoles = vi.fn();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  render(
+    <AppShell {...props()} roles={parseAdminRoles(undefined)} username="admin" onRetryRoles={onRetryRoles}>
+      본문
+    </AppShell>,
+  );
+  const rail = document.querySelector<HTMLElement>('[data-slot="admin-shell-rail"]')!;
+  expect(within(rail).getByTestId('admin-identity')).toHaveTextContent('권한 확인 불가');
+  expect(screen.getByText('본문')).toBeInTheDocument();
+  const notice = screen.getByTestId('admin-roles-notice');
+  await user.click(within(notice).getByRole('button'));
+  expect(onRetryRoles).toHaveBeenCalledTimes(1);
+  warn.mockRestore();
 });

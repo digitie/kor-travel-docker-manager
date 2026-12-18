@@ -6,6 +6,8 @@ import { Input } from '@kor-travel/ui/input';
 import { NativeSelect, NativeSelectOption } from '@kor-travel/ui/native-select';
 
 import { useFieldArray, useForm, useWatch } from 'react-hook-form';
+import { hasAdminRole } from '@kor-travel/ui/admin-identity';
+import { useAdminRoles, type AdminRolesState } from '@kor-travel/ui/admin-roles-notice';
 import { Badge } from '@kor-travel/ui/badge';
 import { Checkbox } from '@kor-travel/ui/checkbox';
 import { createManagedWebSocket } from '@/lib/managedWebSocket';
@@ -48,7 +50,6 @@ import { humanizeError } from '@/lib/errors';
 import {
   ApiError,
   DiskUsageResponse,
-  AdminRole,
   AuthMe,
   BACKEND_URL,
   WS_CLOSE_AUTH_REQUIRED,
@@ -99,12 +100,13 @@ function dagsterServiceActions(container: ContainerStatus): DagsterServiceAction
   return container.status === 'running' ? ['dagster-restart', 'force-stop'] : ['dagster-restart'];
 }
 
-const NO_ROLES: AdminRole[] = [];
-
-/** rail AdminIdentity와 설정 대화상자의 편집 권한. 역할이 없으면(설정 오류) 빈 목록이다. */
-function sessionIdentity(auth: AuthMe | undefined) {
-  const sessionRoles = auth?.roles ?? NO_ROLES;
-  return { sessionRoles, sessionUsername: auth?.username, isAdmin: sessionRoles.includes('admin') };
+/** rail AdminIdentity와 설정 대화상자의 편집 권한(Common AC-17). `/auth/me`의 `roles`는 공용 parser로만 읽는다 —
+ * 없거나 형식이 틀리면 빈 집합(최소 권한)이고 셸은 그대로 둔 채 `AdminRolesNotice`가 다시 시도를 안내한다. 역할이 빈
+ * 목록이면(설정 오류) "권한 없음"이다. 로그인 전·확인 중에는 `pending`(역할 없음, 안내 없음)이다. */
+function useSessionIdentity(auth: AuthMe | undefined) {
+  const authenticated = auth?.authenticated === true;
+  const sessionRoles: AdminRolesState = useAdminRoles(authenticated ? auth : undefined, { pending: !authenticated });
+  return { sessionRoles, sessionUsername: auth?.username, isAdmin: hasAdminRole(sessionRoles, 'admin') };
 }
 
 function useDashboardModel(initialService?: string) {
@@ -128,6 +130,7 @@ function useDashboardModel(initialService?: string) {
   const {
     data: auth,
     isLoading: isAuthLoading,
+    isFetching: isAuthFetching,
     refetch: refetchAuth,
   } = useQuery<AuthMe>({
     queryKey: ['auth-me'],
@@ -149,7 +152,7 @@ function useDashboardModel(initialService?: string) {
     staleTime: 60_000,
   });
   const isAuthenticated = auth?.authenticated === true;
-  const { sessionRoles, sessionUsername, isAdmin } = sessionIdentity(auth);
+  const { sessionRoles, sessionUsername, isAdmin } = useSessionIdentity(auth);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const logoutInFlight = useRef(false);
   const canReadSession = isAuthenticated && !isLoggingOut;
@@ -976,6 +979,7 @@ function useDashboardModel(initialService?: string) {
     setCommandQuery,
     commandInputRef,
     isAuthLoading,
+    isAuthFetching,
     sessionRoles,
     sessionUsername,
     isAdmin,
@@ -1087,6 +1091,7 @@ export default function DashboardClient({ initialService }: { initialService?: s
     dismissToast,
     setIsCommandPaletteOpen,
     isAuthLoading,
+    isAuthFetching,
     sessionRoles,
     sessionUsername,
     isAdmin,
@@ -1157,7 +1162,9 @@ if (isAuthLoading) {
       description="Docker 컨테이너 상태와 조작을 한 화면에서 확인합니다."
       isLoggingOut={logoutMutation.isPending}
       roles={sessionRoles}
+      rolesRetrying={isAuthFetching}
       username={sessionUsername}
+      onRetryRoles={() => void refetchAuth()}
       onLogout={requestLogout}
       onOpenAdminSettings={() => setIsAdminSettingsOpen(true)}
       onOpenBackupHistory={() => setIsBackupHistoryOpen(true)}

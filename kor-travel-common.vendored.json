@@ -1,6 +1,6 @@
 {
   "schema": "kor-travel-common.vendored.v1",
-  "common_commit": "06e972e5e481a891bf3e7450c5125e0b36160d57",
+  "common_commit": "ca529b50ebd9927924f54f7bb13b8f7bb27dd29f",
   "copies": [
     {"path": "backend/src/kor_travel_docker_manager/services/_common/auth.py", "source": "packages/py/kor-travel-common/src/kortravelcommon/auth.py", "sha256": "ccb33fe448934723aa6840a3068eda9ba2f0f31c0dfb82c07f4ceaf6f58ec932", "referenced_by": ["backend/src/kor_travel_docker_manager/services/_common/__init__.py"]},
     {"path": "backend/src/kor_travel_docker_manager/services/_common/context.py", "source": "packages/py/kor-travel-common/src/kortravelcommon/ops/context.py", "sha256": "5f361d4bee1a5f71c5020cf1a2f0d5dc1ce943f0f919bac5578e01bc4cf1ed6e", "referenced_by": ["backend/src/kor_travel_docker_manager/services/_common/__init__.py"]},

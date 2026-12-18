@@ -21,14 +21,14 @@ permissions:
 jobs:
   # 작업 기록 조각(docs/journal.d → docs/journal.md) 형식·PR 규칙은 Common 도구가 정본이다
   # (docs/fragments.toml, Common docs/runbooks/repo-tooling.md §2).
-  # 고정: Common Python 1.8.0 릴리스(#257 머지 커밋 06e972e5) — backend 사본과 같은 커밋.
+  # 고정: Common Python 1.8.1 릴리스(#263 머지 커밋 ca529b50, 태그 py-v1.8.1) — backend 사본과 같은 커밋.
   fragments:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@06e972e5e481a891bf3e7450c5125e0b36160d57
+    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@ca529b50ebd9927924f54f7bb13b8f7bb27dd29f
     with:
       name: 작업 기록 조각
-      common-ref: 06e972e5e481a891bf3e7450c5125e0b36160d57
+      common-ref: ca529b50ebd9927924f54f7bb13b8f7bb27dd29f
       config: docs/fragments.toml
 
   # backend `services/_common/` 사본이 고정 Common 커밋 원본과 바이트가 같은지(kor-travel-common.vendored.json).
@@ -36,10 +36,10 @@ jobs:
   vendored-copies:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@06e972e5e481a891bf3e7450c5125e0b36160d57
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@ca529b50ebd9927924f54f7bb13b8f7bb27dd29f
     with:
       name: Common 사본 동기화
-      common-ref: 06e972e5e481a891bf3e7450c5125e0b36160d57
+      common-ref: ca529b50ebd9927924f54f7bb13b8f7bb27dd29f
       manifest: kor-travel-common.vendored.json
 
   backend:
@@ -170,7 +170,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: digitie/kor-travel-common
-          ref: 36d305bfbc091f011ca37a8d2de949c47095c438
+          ref: 16147592bdc30fef2ced74b69162579edeb1498e
           path: common-policy
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
