@@ -196,9 +196,14 @@ def _withhold_structure(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [_withhold_structure(item) for item in value]
     if isinstance(value, (set, frozenset)):
-        return type(value)(
-            _WITHHELD if isinstance(item, (str, bytes)) else item for item in value
-        )
+        return type(value)(_hashable(_withhold_structure(item)) for item in value)
+    return value
+
+
+def _hashable(value: object) -> object:
+    # set 원소는 hash 가능해야 한다 — 숨긴 tuple(list로 돌아온다)은 tuple로 되돌린다.
+    if isinstance(value, list):
+        return tuple(_hashable(item) for item in value)
     return value
 
 

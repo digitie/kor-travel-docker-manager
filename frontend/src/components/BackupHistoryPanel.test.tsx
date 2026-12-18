@@ -28,3 +28,29 @@ it('승인 뒤 서버가 반환한 진행 작업을 캐시에 연결하고 완�
   expect(screen.getByText(/백업이 진행 중입니다/)).toBeInTheDocument();
   expect(screen.queryByText(/백업이 끝났습니다/)).not.toBeInTheDocument();
 });
+
+it('백업 이력을 공용 표로 보이고, 신선도는 역할 필터와 무관한 전체 목록으로, 읽지 못한 기록은 상태 칸과 요약 한 줄로 보인다', async () => {
+  const now = Date.now() / 1000;
+  const geo = { role: 'geo', created_at_unix: now - 3600, duration_sec: 1, sha256: 'a'.repeat(64), byte_size: 2048,
+    backup_filename: 'geo-1.dump', instance: 'shared', db_size_bytes: 1, toc_entry_count: 1, alembic_head: 'rev1' };
+  const pinviOld = { ...geo, role: 'pinvi', created_at_unix: now - 72 * 3600, backup_filename: 'pinvi-old.dump' };
+  const broken = { state: 'unreadable', filename: 'broken.json', reason: 'manifest json invalid' };
+  vi.mocked(apiJson).mockImplementation(async (path) => {
+    if (path.includes('/offbox-sync-status')) return { configured: false, status: null } as never;
+    if (path.endsWith('/jobs')) return { job: null } as never;
+    if (path.includes('role=geo')) return { roles: ['geo', 'pinvi'], backups: [geo] } as never;
+    return { roles: ['geo', 'pinvi'], backups: [geo, pinviOld, broken] } as never;
+  });
+  renderWithQueryClient(<BackupHistoryPanel onClose={() => {}} />);
+  const table = await screen.findByRole('table', { name: '백업 이력' });
+  await waitFor(() => expect(table).toHaveTextContent('geo-1.dump'));
+  expect(table).toHaveTextContent('2.0 KiB');
+  expect(table).toHaveTextContent('rev1');
+  expect(table).toHaveTextContent('기록됨');
+  expect(table).toHaveTextContent('broken.json');
+  expect(screen.getByRole('alert')).toHaveTextContent('읽을 수 없는 백업 기록이 1개');
+  // 기대 주기(geo 없음, pinvi 24시간)가 있는 역할만, 역할 필터와 무관한 전체 목록으로 판정한다. pinvi는 72시간 전이라 오래됨.
+  const freshness = await screen.findByRole('list', { name: '역할별 마지막 백업' });
+  expect(freshness.querySelector('[data-role="pinvi"]')).toHaveAttribute('data-stale', 'true');
+  expect(freshness.querySelector('[data-role="geo"]')).toBeNull();
+});

@@ -130,7 +130,6 @@ function useDashboardModel(initialService?: string) {
   const {
     data: auth,
     isLoading: isAuthLoading,
-    isFetching: isAuthFetching,
     refetch: refetchAuth,
   } = useQuery<AuthMe>({
     queryKey: ['auth-me'],
@@ -153,6 +152,12 @@ function useDashboardModel(initialService?: string) {
   });
   const isAuthenticated = auth?.authenticated === true;
   const { sessionRoles, sessionUsername, isAdmin } = useSessionIdentity(auth);
+  // 역할 안내의 "다시 시도"는 사용자가 누른 재조회일 때만 진행 중으로 본다(배경 재조회는 안내 문구를 바꾸지 않는다).
+  const [rolesRetrying, setRolesRetrying] = useState(false);
+  const retryRoles = useCallback(() => {
+    setRolesRetrying(true);
+    void refetchAuth().finally(() => setRolesRetrying(false));
+  }, [refetchAuth]);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const logoutInFlight = useRef(false);
   const canReadSession = isAuthenticated && !isLoggingOut;
@@ -979,7 +984,8 @@ function useDashboardModel(initialService?: string) {
     setCommandQuery,
     commandInputRef,
     isAuthLoading,
-    isAuthFetching,
+    rolesRetrying,
+    retryRoles,
     sessionRoles,
     sessionUsername,
     isAdmin,
@@ -1091,7 +1097,8 @@ export default function DashboardClient({ initialService }: { initialService?: s
     dismissToast,
     setIsCommandPaletteOpen,
     isAuthLoading,
-    isAuthFetching,
+    rolesRetrying,
+    retryRoles,
     sessionRoles,
     sessionUsername,
     isAdmin,
@@ -1162,9 +1169,9 @@ if (isAuthLoading) {
       description="Docker 컨테이너 상태와 조작을 한 화면에서 확인합니다."
       isLoggingOut={logoutMutation.isPending}
       roles={sessionRoles}
-      rolesRetrying={isAuthFetching}
+      rolesRetrying={rolesRetrying}
       username={sessionUsername}
-      onRetryRoles={() => void refetchAuth()}
+      onRetryRoles={retryRoles}
       onLogout={requestLogout}
       onOpenAdminSettings={() => setIsAdminSettingsOpen(true)}
       onOpenBackupHistory={() => setIsBackupHistoryOpen(true)}

@@ -368,6 +368,9 @@ def test_withheld_structure_hides_bytes_and_set_members(tmp_path: Path) -> None:
 
     unreadable = tmp_path / ".env"
     unreadable.write_bytes(b"KOR_TRAVEL_MAP_API_SERVICE_TOKEN=\xff\xfe\n")  # UTF-8이 아니라 읽지 못한다
-    out = scrub_failure_structure({"a": b"secretbytes", "s": {"setsecret"}, "n": 3}, unreadable)
+    out = scrub_failure_structure(
+        {"a": b"secretbytes", "s": {"setsecret", ("tuplesecret",)}, "n": 3}, unreadable
+    )
     assert "secretbytes" not in str(out) and "setsecret" not in str(out)
+    assert "tuplesecret" not in str(out)
     assert out["n"] == 3
