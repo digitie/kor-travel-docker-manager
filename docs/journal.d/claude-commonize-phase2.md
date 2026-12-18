@@ -1,6 +1,6 @@
-## 2026-12-18 — Common 2단계 재고정(Python 1.8.0·UI 1.6.0, 릴리스 PR #257 브랜치 임시 고정)
+## 2026-12-18 — Common 2단계 재고정(Python 1.8.0 릴리스·UI 1.6.0)
 
-- backend 사본을 Common `7a6c1935`(#257, py 1.8.0)로 다시 고정했다. 바뀐 것: `yaml_strict`(파일 객체를 먼저 읽어 TAB 검사가 스트림을
+- backend 사본·조각·사본 검사 workflow를 Common Python 1.8.0 릴리스(#257 머지 `06e972e5`)로 다시 고정했다. 바뀐 것: `yaml_strict`(파일 객체를 먼저 읽어 TAB 검사가 스트림을
   소비하지 않음 — 파일 객체 시험 제외를 풀었다), `ops/context`(`action_id_var` 추가). 새 사본 `secret_scrub`: Manager
   `services/secret_scrub.py`가 원천이었던 값 기반 가림을 Common `SecretScrubber`로 하고, Manager 파일은 `.env` 읽기·앱 key 조각
   (`PLANNER_KEY`·`BROWSER_KEY`)·조사 토큰 파생값·`.env` 못 읽으면 원문 숨김만 남겼다. 바뀐 동작: JSON escape·percent-encoding 변형도
