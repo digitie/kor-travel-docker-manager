@@ -35,9 +35,10 @@ def test_current_pinvi_shape_without_pinvi_section_passes() -> None:
     assert c6c._validate_pinvi_etl_summary(_payload(kor_travel_map=_map_section()))
 
 
-def test_previous_pinvi_shape_with_pinvi_section_still_passes() -> None:
+@pytest.mark.parametrize("leftover", [{"status": "ok"}, None, "garbage"])
+def test_leftover_pinvi_section_is_ignored(leftover: Any) -> None:
     # 옛 PinVi로 되돌리는 회전(rollback)도 같은 smoke를 지나야 한다 — 남은 절은 무시한다.
-    payload = _payload(kor_travel_map=_map_section(), pinvi={"status": "ok"})
+    payload = _payload(kor_travel_map=_map_section(), pinvi=leftover)
     assert c6c._validate_pinvi_etl_summary(payload)
 
 
@@ -60,3 +61,4 @@ def test_map_section_is_still_validated(mutate: Any) -> None:
 def test_non_envelope_is_rejected() -> None:
     assert not c6c._validate_pinvi_etl_summary({"error": {"code": "x", "message": "y"}})
     assert not c6c._validate_pinvi_etl_summary(None)
+    assert not c6c._validate_pinvi_etl_summary({"data": []})
