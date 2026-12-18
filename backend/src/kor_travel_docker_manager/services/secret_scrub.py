@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
@@ -68,6 +69,29 @@ SENSITIVE_KEY_PARTS: tuple[str, ...] = (
 _DERIVED_DIGEST_KEYS = frozenset({"PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN"})
 
 
+# Common `redact_url_password`는 scheme 앞에 영숫자·`+.-`가 붙거나 scheme이 32자를 넘으면 건너뛴다(긴 줄 성능).
+# compose 보간 기본값(`${DB_URL:-postgres://u:pw@h}`)·붙여 쓴 인자(`-dpostgresql://u:pw@h`)는 그 모양이라, 예전
+# Manager 규칙을 한 번 더 적용해 이전 가림 범위를 지킨다(적대 리뷰 2026-12-18, Common 후속 gap).
+_LEGACY_URL_USERINFO = re.compile(
+    r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]*://)(?P<user>[^:/?#@\s]+):(?P<password>[^@/?#\s]+)@"
+)
+
+
+def _redact_legacy_url_password(value: str) -> str:
+    if "://" not in value:
+        return value
+    return _LEGACY_URL_USERINFO.sub(
+        lambda m: f"{m.group('scheme')}{m.group('user')}:{REDACTED}@", value
+    )
+
+
+class _ManagerScrubber(SecretScrubber):
+    """Common 가림 뒤에 예전 URL userinfo 규칙을 더한다(`structure`도 이 `text`를 쓴다)."""
+
+    def text(self, text: str) -> str:
+        return _redact_legacy_url_password(super().text(text))
+
+
 def is_sensitive_key(key: str) -> bool:
     return is_sensitive_env_name(key, SENSITIVE_KEY_PARTS)
 
@@ -75,7 +99,7 @@ def is_sensitive_key(key: str) -> bool:
 def redact_value_credentials(value: str) -> str:
     """값 안의 `scheme://user:password@` 비밀번호 구간을 가린다."""
 
-    return redact_url_password(value, REDACTED)
+    return _redact_legacy_url_password(redact_url_password(value, REDACTED))
 
 
 def _pairs(environment: SecretEnvironment) -> list[tuple[str, str | None]]:
@@ -90,7 +114,7 @@ def _scrubber(environment: SecretEnvironment, extra_values: Iterable[str]) -> Se
         for key, value in pairs
         if key in _DERIVED_DIGEST_KEYS and isinstance(value, str) and value and value.isascii()
     ]
-    return SecretScrubber(
+    return _ManagerScrubber(
         pairs,
         extra_values=(*extra_values, *derived),
         key_parts=SENSITIVE_KEY_PARTS,
@@ -137,7 +161,9 @@ def redact_structure(
     environment: SecretEnvironment,
     extra_values: Iterable[str] = (),
 ) -> object:
-    """dict·list·tuple 안의 문자열 잎(과 문자열 키)을 가린다. 중첩 모양은 그대로 둔다."""
+    """dict·list·tuple·set 안의 문자열·bytes 잎과 문자열 키를 가린다. 중첩 모양은 그대로 둔다(tuple은 list).
+
+    키도 가리므로 가린 키 둘이 같은 `<redacted>`가 되면 한쪽 항목이 사라진다 — 출력용 구조에만 쓴다."""
 
     return _scrubber(environment, extra_values).structure(value)
 
@@ -160,12 +186,19 @@ def scrub_failure_structure(
 
 
 def _withhold_structure(value: object) -> object:
+    # 정상 경로(`SecretScrubber.structure`)가 가리는 잎(문자열·bytes·set 원소)은 여기서도 모두 숨긴다.
     if isinstance(value, str):
         return _WITHHELD
+    if isinstance(value, bytes):
+        return _WITHHELD.encode()
     if isinstance(value, Mapping):
         return {key: _withhold_structure(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_withhold_structure(item) for item in value]
+    if isinstance(value, (set, frozenset)):
+        return type(value)(
+            _WITHHELD if isinstance(item, (str, bytes)) else item for item in value
+        )
     return value
 
 

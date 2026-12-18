@@ -5,7 +5,9 @@
   `services/secret_scrub.py`가 원천이었던 값 기반 가림을 Common `SecretScrubber`로 하고, Manager 파일은 `.env` 읽기·앱 key 조각
   (`PLANNER_KEY`·`BROWSER_KEY`)·조사 토큰 파생값·`.env` 못 읽으면 원문 숨김만 남겼다. 바뀐 동작: JSON escape·percent-encoding 변형도
   가리고, 겹친 두 비밀의 꼬리가 남지 않으며, 구조의 문자열 키도 가린다. compose 값 검증용 URL userinfo 정규식은 `docker_service`로 옮겨
-  예전 모양을 유지한다.
+  예전 모양을 유지한다. 적대 리뷰가 찾은 회귀: Common `redact_url_password`는 scheme 앞에 글자가 붙거나(`${DB_URL:-postgres://…}`,
+  `-dpostgresql://…`) scheme이 32자를 넘으면 건너뛴다 — Manager 층이 예전 URL 규칙을 한 번 더 적용해 이전 범위를 지킨다(Common 후속
+  gap). `.env`를 못 읽을 때도 bytes·set 원소를 숨긴다.
 - dagster-host 이미지는 Common 1.6.0 wheel 그대로다(공유 daemon·webserver 이미지 재제작·배포가 따로 필요해 별도 PR). wheel과 다른 사본
   집합 이름을 `_HOST_WHEEL_LAGS`로 바꾸고 `context.py`·`secret_scrub.py`를 더했다 — 시험은 그 사본이 wheel과 **다를** 것을 요구해,
   wheel을 올리면 목록을 비우도록 강제한다.
