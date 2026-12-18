@@ -140,7 +140,8 @@ def _canonical_tree(tmp_path: Path) -> tuple[Path, Path]:
         "KOR_TRAVEL_CONCIERGE_UI_TRUST_FORWARDED_IPS='false'\n"
         "KOR_TRAVEL_CONCIERGE_UI_PUBLIC_ORIGINS='https://concierge.example.test'\n"
         "KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY='VWORLD-0123-browser_key'\n"
-        "KOR_TRAVEL_CONCIERGE_UI_PUBLIC_API_BASE_URL=''\n",
+        "KOR_TRAVEL_CONCIERGE_UI_PUBLIC_API_BASE_URL=''\n"
+        "KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY='kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk='\n",
         mode=0o600,
     )
     _write(

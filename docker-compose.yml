@@ -1514,9 +1514,10 @@ services:
       # provider 키 DB 저장 암호화 key(Common `secrets`, `credential_key_env_name("KTC_")`). 정본은 Manager 루트 `.env`의
       # `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY` 하나다 — 이 줄이 concierge 저장소 `.env`(env_file)의 같은 이름을
       # 덮는다. 저장 키를 읽거나 쓰는 세 loader(API·MCP·Dagster code-server)가 같은 값을 받고, alembic one-shot은
-      # 이 API 서비스로 `docker compose run`하므로 같은 값을 받는다. 비었거나 없으면 compose 해석이 멈춘다(빈 값으로
-      # 조용히 덮어 설정 쓰기 503·저장 키 읽기 실패가 되지 않게). 교체 절차는 `.env.example`.
-      KTC_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY:?KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY must be explicitly set}
+      # 이 API 서비스로 `docker compose run`하므로 같은 값을 받는다. compose 해석은 빈 값을 허용한다(`:-`) — compose는
+      # 파일 전체를 해석하므로 `:?`면 concierge가 없는 호스트(odroid)의 모든 재생성이 멈췄다. 대신 concierge를 띄우는
+      # 경로(`compose-boundary activate-concierge`)가 빈 값을 거부한다(c6c_deployment). 교체 절차는 `.env.example`.
+      KTC_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY:-}
     ports:
     - ${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}:${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}
     extra_hosts:
@@ -1570,7 +1571,7 @@ services:
       API_KEYS: ${KOR_TRAVEL_CONCIERGE_API_KEYS:-}
       # API와 같은 provider 키 암호화 key(위 kor-travel-concierge-api 주석). MCP `correct_place`의 행정구역 보강이
       # 저장한 geo 키를 읽는다.
-      KTC_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY:?KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY must be explicitly set}
+      KTC_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY:-}
     ports:
     - ${KOR_TRAVEL_CONCIERGE_MCP_PORT:-12602}:${KOR_TRAVEL_CONCIERGE_MCP_PORT:-12602}
     extra_hosts:
@@ -1641,7 +1642,7 @@ services:
       WHISPER_MODEL_SIZE: ${KOR_TRAVEL_CONCIERGE_WHISPER_MODEL_SIZE:-base}
       FFMPEG_PATH: /usr/bin/ffmpeg
       # API와 같은 provider 키 암호화 key(위 kor-travel-concierge-api 주석).
-      KTC_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY:?KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY must be explicitly set}
+      KTC_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY:-}
     extra_hosts:
     - host.docker.internal:host-gateway
     volumes:

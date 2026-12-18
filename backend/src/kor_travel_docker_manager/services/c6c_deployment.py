@@ -371,6 +371,7 @@ _MAP_UI_AUTH_ENV_NAMES = frozenset(
         _MAP_UI_SESSION_SECRET_ENV,
     }
 )
+_CONCIERGE_CREDENTIAL_KEY_ENV = "KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY"
 _CONCIERGE_UI_CANONICAL_RAW_ENV_VALUES = {
     _CONCIERGE_UI_BACKEND_ORIGIN_ENV: _CONCIERGE_FIXED_BACKEND_ORIGIN,
     _CONCIERGE_UI_BACKEND_API_KEY_ENV: (
@@ -3695,6 +3696,13 @@ def validate_concierge_ui_canonical_compose_boundary(
     environment: Mapping[str, str],
 ) -> None:
     """Concierge 재생성(`compose-boundary activate-concierge`) 전 UI/API C6c raw·resolved 경계를 함께 검증한다."""
+
+    # compose는 이 key를 `:-`로 받는다(concierge 없는 호스트에서 compose 전체 해석이 멈추지 않게).
+    # 그래서 concierge를 실제로 띄우는 이 경로가 빈 값을 거부한다 — 빈 값으로 뜨면 설정 쓰기 503·저장 키 읽기 실패.
+    if not environment.get(_CONCIERGE_CREDENTIAL_KEY_ENV, "").strip():
+        raise ComposeCandidateContractError(
+            f"{_CONCIERGE_CREDENTIAL_KEY_ENV} must be explicitly set before activating Concierge"
+        )
 
     candidate_services = candidate.get("services")
     resolved_services = resolved.get("services")
