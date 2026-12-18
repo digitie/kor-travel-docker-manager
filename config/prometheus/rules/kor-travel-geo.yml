@@ -1,0 +1,51 @@
+# geo 경보 규칙의 사본 — 정본은 kor-travel-geo `deploy/prometheus/alerts.yml`이다(ADR-70). 이 파일을 손으로 고치지 않는다.
+# source: kor-travel-geo@dc034937113e815aa71221b37afa71d4d53a3af4 deploy/prometheus/alerts.yml
+#
+# odroid에 배포된 geo release의 규칙과 같아야 한다 — 아직 배포되지 않은 지표를 고르는 규칙은 아무것도 고르지 않거나 거짓으로 운다.
+# 갱신은 배포된 geo commit의 파일로 통째 교체 + 위 source 줄. job 이름 `kor-travel-geo-ui`는 중앙 Prometheus의 registry 파생
+# job이다(`backend/tests/test_prometheus_rules.py`가 대조한다).
+# kor-travel-geo 경보 규칙 — 정본.
+#
+# 평가는 n150 중앙 Prometheus(Manager ADR-70)다. odroid에는 Prometheus가 없다. Manager 저장소가 이 파일을
+# `config/prometheus/rules/kor-travel-geo.yml`로 통째로 옮기고 머리에 `# source: kor-travel-geo@<sha> deploy/prometheus/alerts.yml`을
+# 적는다 — sha는 odroid에 배포된 geo commit이어야 한다(아직 배포되지 않은 지표의 규칙은 아무것도 고르지 않거나 거짓으로 운다).
+# 사본은 손으로 고치지 않는다 — 고칠 것은 여기서 고친다. job 이름은 Manager registry 파생 job(`kor-travel-geo-api`,
+# `kor-travel-geo-ui`)이어야 한다. 발송은 Alertmanager가 아니라 Manager 수집 경보(`prometheus_alerts`)다: `severity: critical`이면
+# Telegram 바로, 그 밖에는 매일 요약.
+#
+# 동작은 `tests/prometheus/alerts_test.yml`(CI `promtool test rules`, 운영과 같은 v2.53.1)이 고정한다.
+groups:
+  - name: kor-travel-geo
+    rules:
+      # 관리 UI 세션 역할 형식 오류(공용 `useAdminRoles`의 `onIssue`, AC-17). UI 서버(`resolveAdminSessionRoles`)는 알려진
+      # 역할만 내려 주므로 정상 운영에서는 0이다. 하나라도 늘면 UI 서버와 브라우저가 역할 목록을 다르게 읽는 계약 결함이라
+      # `for:` 없이 바로 운다. 카운터는 다섯 issue child를 0으로 미리 내보내므로 첫 보고도 increase()에 잡힌다.
+      # 경보는 마지막 보고 뒤 1시간 창이 지나면 풀린다. 넘친 보고(`ktg_ui_admin_roles_issue_reports_dropped_total`)는
+      # 이 카운터가 이미 늘었을 때만 생기므로 따로 경보하지 않는다 — 규모를 볼 때만 함께 읽는다.
+      - alert: GeoUiAdminRolesIssue
+        expr: |
+          sum by (issue) (increase(ktg_ui_admin_roles_issues_total{job="kor-travel-geo-ui"}[1h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Geo 관리 UI 세션 역할 형식 오류({{ $labels.issue }})"
+          description: >-
+            지난 1시간에 관리 UI 문서 약 {{ $value | printf "%.0f" }}개가 역할 형식 오류 `{{ $labels.issue }}`를 보았다.
+            UI 서버와 브라우저가 역할 목록을 다르게 읽는 계약 결함이다(AC-17, 사용자는 최소 권한).
+            확인: (1) UI 이미지의 `@kor-travel/ui` 버전·배포 직후 옛 탭,
+            (2) `KTG_ADMIN_SESSION_ROLES`와 `lib/roles.ts` `KNOWN_ADMIN_ROLES`가 client parser와 맞는지,
+            (3) UI 로그 역할 경고와 `ktg_ui_admin_roles_issue_reports_dropped_total`(버린 보고 수).
+            자세히는 docs/architecture/frontend-package.md A7.
+
+      # 위 규칙은 수집이 끊기면 조용히 아무것도 고르지 않는다(카운터를 0으로 미리 내보내도 수집될 때만 보인다).
+      # weather `KorTravelWeatherScrapeDown`과 같은 짝.
+      - alert: GeoUiScrapeDown
+        expr: up{job="kor-travel-geo-ui"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Geo 관리 UI 지표 수집 실패"
+          description: >-
+            n150 중앙 Prometheus가 {{ $labels.instance }}의 `/api/metrics`를 5분째 긁지 못했다 — 그동안 geo UI 경보(GeoUiAdminRolesIssue)는 울릴 수 없다.
+            odroid geo UI 컨테이너 상태와 n150→odroid 12505 연결을 확인한다.

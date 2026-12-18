@@ -24,7 +24,7 @@ from kor_travel_docker_manager.services._common.yaml_strict import (
 _ROOT = Path(__file__).resolve().parents[2]
 _RULES_DIR = _ROOT / "config" / "prometheus" / "rules"
 _JOB_MATCHER = re.compile(r'\bjob\s*(=~|=)\s*"([^"]*)"')
-_SOURCE = re.compile(r"^# source: kor-travel-weather@([0-9a-f]{40}) deploy/prometheus/alerts\.yml$", re.MULTILINE)
+_SOURCE = re.compile(r"^# source: ([a-z0-9-]+)@([0-9a-f]{40}) deploy/prometheus/alerts\.yml$", re.MULTILINE)
 
 
 def _registry() -> dict[str, Any]:
@@ -73,9 +73,18 @@ def test_weather_rules_need_both_weather_jobs() -> None:
     assert "kor-travel-weather-dagster" not in reverted_jobs
 
 
-def test_weather_rule_copy_names_its_source_commit() -> None:
-    text = (_RULES_DIR / "kor-travel-weather.yml").read_text(encoding="utf-8")
-    assert _SOURCE.search(text), "사본 머리에 `# source: kor-travel-weather@<40자 sha> deploy/prometheus/alerts.yml`이 없다"
+def test_every_rule_copy_names_its_source_commit() -> None:
+    """모든 사본(`<repo>.yml`)이 머리에 자기 저장소의 정본 commit을 한 줄로 적는다 — 새 사본도 빠짐없이."""
+
+    files = _rule_files()
+    assert {path.name for path in files} >= {"kor-travel-weather.yml", "kor-travel-geo.yml"}
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        sources = _SOURCE.findall(text)
+        assert len(sources) == 1, (path.name, "머리에 `# source: <repo>@<40자 sha> deploy/prometheus/alerts.yml` 한 줄이 없다")
+        repo, _sha = sources[0]
+        assert repo == path.stem, (path.name, repo)
+        assert text.index("# source: ") < text.index("groups:"), path.name
 
 
 def test_rule_directory_is_mounted_and_loaded() -> None:
