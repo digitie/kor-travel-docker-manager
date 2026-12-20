@@ -21,7 +21,6 @@ import json
 import os
 import re
 import secrets
-import stat
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -31,6 +30,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .db_backup import (
+    _RUN_STATES,
     ADVISORY_CLASS_INSTANCE,
     DEFAULT_MODES,
     ArtifactModes,
@@ -48,6 +48,7 @@ from .db_backup import (
     _ident,
     _margin,
     _mkdir,
+    _read_role_run,
     _role,
     check_trust,
     dump_path,
@@ -91,7 +92,7 @@ __all__ = [
 PLAN_TOKEN_VERSION = "2"
 PHASES = ("preflight", "restoring", "carrying", "validating", "draining", "switching",
           "verifying", "done")
-RUN_STATES = ("running", "done", "failed", "rolled_back", "failed_latched")
+RUN_STATES = _RUN_STATES
 _RUN_ID = re.compile(r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}\Z")
 _LIST_GUC = re.compile(
     r'^(?:"(?:[^"]|"")*"|[A-Za-z0-9_$]+)(?:\s*,\s*(?:"(?:[^"]|"")*"|[A-Za-z0-9_$]+))*\Z'
@@ -277,26 +278,10 @@ def _write_run(target: SwapTarget, record: dict[str, Any]) -> None:
 
 
 def _read_run(target: SwapTarget, path: Path) -> dict[str, Any]:
-    """symlink를 따르지 않고 읽고, 이 대상(역할·DB)의 기록인지 확인한다."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-        with os.fdopen(fd, encoding="utf-8") as handle:
-            info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_size > 4 * 1024 * 1024:
-                raise BackupError("RUN_MISSING", "실행 기록의 종류 또는 크기를 확인하세요")
-            data = json.load(handle)
-    except (OSError, ValueError, RecursionError) as exc:
-        raise BackupError("RUN_MISSING", "실행 기록을 읽지 못했습니다") from exc
-    if (not isinstance(data, dict) or data.get("role") != target.role
-            or not isinstance(data.get("database"), dict)
-            or data["database"].get("name") != target.database
-            or data.get("state") not in RUN_STATES
-            or data.get("kind") not in ("drill", "restore_swap", "rollback")
-            or (data["kind"] == "rollback"
-                and not _RUN_ID.fullmatch(str(data.get("parent_run_id"))))
-            or data.get("run_id") != path.stem):
+    record = _read_role_run(target.role, path)
+    if record["database"]["name"] != target.database:
         raise BackupError("RUN_MISSING", "이 대상의 실행 기록이 아닙니다")
-    return dict(data)
+    return record
 
 
 def load_run(target: SwapTarget, run_id: str) -> dict[str, Any]:

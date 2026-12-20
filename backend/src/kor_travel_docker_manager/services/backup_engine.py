@@ -507,7 +507,21 @@ def execute_restore(ctx: EngineContext, backup_id: str, *, run_id: str, plan_dig
 def read_run(role: str, run_id: str) -> dict[str, Any] | None:
     target = swap_target(_check_role(role))
     try:
-        return load_run(target, run_id)
+        record = load_run(target, run_id)
+        if (record.get("state") != "running" or record.get("kind") == "drill"
+                or os.name != "posix"):
+            return record
+        try:
+            # 중지된 실행을 감지한다. 잠금 획득 직전 완료됐을 수 있어 다시 읽는다.
+            with eng.role_lock(target.root, target.role, target.modes):
+                latest = load_run(target, run_id)
+                if latest.get("state") == "running":
+                    return {**latest, "abandoned": True}
+                return latest
+        except BackupError as exc:
+            if exc.code == "ROLE_BUSY":
+                return record
+            raise
     except BackupError as exc:
         if exc.code in ("RUN_MISSING", "NAME_INVALID"):
             return None

@@ -1629,6 +1629,55 @@ def _safe_bytes(path: Path) -> int:
         return 0
 
 
+_RUN_STATES = ("running", "done", "failed", "rolled_back", "failed_latched")
+
+
+def _read_role_run(role: str, path: Path) -> dict[str, Any]:
+    """symlink를 따르지 않고 읽고, 해당 역할의 기록인지 확인한다."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, encoding="utf-8") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 4 * 1024 * 1024:
+                raise BackupError("RUN_MISSING", "실행 기록의 종류 또는 크기를 확인하세요")
+            data = json.load(handle)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise BackupError("RUN_MISSING", "실행 기록을 읽지 못했습니다") from exc
+    if (not isinstance(data, dict) or data.get("role") != role
+            or not isinstance(data.get("database"), dict)
+            or not isinstance(data["database"].get("name"), str)
+            or data.get("state") not in _RUN_STATES
+            or data.get("kind") not in ("drill", "restore_swap", "rollback")
+            or (data["kind"] == "rollback"
+                and not _BACKUP_ID.fullmatch(str(data.get("parent_run_id"))))
+            or data.get("run_id") != path.stem):
+        raise BackupError("RUN_MISSING", "이 대상의 실행 기록이 아닙니다")
+    return dict(data)
+
+
+def _assert_retention_safe(root: Path, role: str) -> None:
+    """복원 해소가 manifest를 다시 읽을 수 있도록 역할 잠금 안에서 확인한다."""
+    directory = root / role / ".runs"
+    try:
+        mode = directory.lstat().st_mode
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        raise BackupError("RUN_MISSING", "실행 기록 경로를 확인하지 못했습니다") from exc
+    if not stat.S_ISDIR(mode):
+        raise BackupError("RUN_MISSING", "실행 기록 디렉터리를 확인하세요")
+    try:
+        paths = list(directory.iterdir())
+    except OSError as exc:
+        raise BackupError("RUN_MISSING", "실행 기록 목록을 확인하지 못했습니다") from exc
+    for path in paths:
+        if path.suffix != ".json" or not _BACKUP_ID.fullmatch(path.stem):
+            continue
+        record = _read_role_run(role, path)
+        if record["kind"] != "drill" and record["state"] in ("running", "failed_latched"):
+            raise BackupError("RUN_LATCHED", "복원 실행을 해소한 뒤 보존 정리를 다시 시도하세요")
+
+
 def gc_backups(
     root: Path,
     role: str,
@@ -1666,6 +1715,7 @@ def gc_backups(
         stack.enter_context(role_lock(root, role, modes))
         lock = (stack.enter_context(_role_advisory(tools, role, maintenance_db))
                 if tools is not None else None)
+        _assert_retention_safe(root, role)
         records = list_backups(root, role)
         instances = {system_identifier, *policy.adopt_instances}
         mine = [r for r in records if r.manifest is not None

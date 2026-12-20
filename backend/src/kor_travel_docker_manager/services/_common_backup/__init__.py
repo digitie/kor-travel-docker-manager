@@ -4,7 +4,7 @@
 test_backup_engine이, 고정값이 Common 원본과 같은지는 저장소 루트 `kor-travel-common.backup.vendored.json`과
 Common의 `tools/check_vendored_copies.py`가 검증한다.
 
-**임시 고정(TEMPORARY)**: 원본은 kor-travel-common@6da7fffd2db95f3f25e9a9ada46aa1deea885c61 — 아직 머지되지 않은
+**임시 고정(TEMPORARY)**: 원본은 kor-travel-common@bc055b2c872a2c5a62f52f3d81e6ce13d35fd8b1 — 아직 머지되지 않은
 Common draft PR(백업 엔진 v2, Python 1.9.0 후보)의 head다. 그 PR이 릴리스되면 릴리스 커밋으로 다시
 고정한다. 그때까지 `vendored-copies-check`의 "common_commit이 main 조상" 검사는 실패한다.
 
@@ -20,8 +20,8 @@ from hashlib import sha256
 from pathlib import Path
 
 _SHA256 = {
-    "db_backup.py": "e9fecfc86c62b8c5eace746b4d2cdc3b4c090132b4fddb6cb4e339125341b036",
-    "db_restore_swap.py": "8d52b8f7e94b70d244a11e9a7f77627c35f6646021705aded8cdc8d627a42d30",
+    "db_backup.py": "de1cd3bce8b7258bace0417eb0a60c2833a66256b5478e97a166ab5f9854b522",
+    "db_restore_swap.py": "f52d4b7693900c1a4806be0aa5e5f69457164338eb2aba6811a4528ecf5dd631",
 }
 
 for _name, _expected in _SHA256.items():
