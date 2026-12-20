@@ -24,6 +24,8 @@ import {
   postJson,
 } from '@/lib/api';
 import { buildBackupRoleOptions } from '@/lib/backupRoles';
+import type { AdminRolesState } from '@kor-travel/ui/admin-roles-notice';
+import BackupRestoreSection from './BackupRestoreSection';
 
 function isUnreadableBackupEntry(
   entry: StandaloneBackupManifest | UnreadableBackupEntry
@@ -31,7 +33,6 @@ function isUnreadableBackupEntry(
   return 'state' in entry && entry.state === 'unreadable';
 }
 import { HumanError, humanizeError } from '@/lib/errors';
-import CopyableCommand from './CopyableCommand';
 import { InlineError } from '@kor-travel/ui/inline-error';
 
 // GM-18: role 목록의 정본은 backend standalone_backup.py의 BACKUP_ROLES고,
@@ -107,7 +108,7 @@ function formatTimestamp(createdAtUnix: number): string {
   return formatKst(createdAtUnix * 1000) ?? '—';
 }
 
-function useBackupHistoryPanelModel({ onClose }: { onClose: () => void }) {
+function useBackupHistoryPanelModel({ onClose, roles: sessionRoles }: { onClose: () => void; roles?: AdminRolesState }) {
   const { confirm, confirmation } = usePanelConfirm({ fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]') });
   const [role, setRole] = useState<string>('all');
   const [jobId, setJobId] = useState<string | null>(null);
@@ -229,6 +230,7 @@ function useBackupHistoryPanelModel({ onClose }: { onClose: () => void }) {
 
     return {
     onClose,
+    sessionRoles,
     confirm,
     confirmation,
     role,
@@ -280,9 +282,9 @@ return (
             DB 백업
           </h2>
           <p className="text-xs text-secondary mt-1">
-            생성은 이 화면에서 할 수 있습니다. 정리(GC)와 복원은 CLI 전용이며,
-            <strong> 복원은 아직 구현돼 있지 않습니다</strong> — 백업이 있다는 것과
-            복원할 수 있다는 것은 다릅니다. 아래 명령으로 그 차이를 미리 확인하세요.
+            생성은 이 화면에서 할 수 있습니다. 정리(GC)는 CLI 전용입니다. 복원은 아래 엔진 백업에서
+            계획을 확인한 뒤 실행합니다 — 백업이 있다는 것과 복원할 수 있다는 것은 다르므로 먼저
+            복원 검증(drill)으로 확인하세요.
           </p>
         </div>
         <Button variant="ghost"
@@ -296,6 +298,7 @@ return (
 
       <div className="overflow-y-auto p-6">
 <BackupControls model={model} /><BackupRetentionStatus model={model} /><BackupJobStatus model={model} /><BackupManifestTable model={model} />
+<BackupRestoreSection role={model.role} roles={model.sessionRoles} confirm={model.confirm} />
       </div>
     {confirmation}
     </OpsDialog>
@@ -410,18 +413,7 @@ function BackupRetentionStatus({ model }: { model: BackupHistoryPanelModel }) {
     role,
     offboxSync,
   } = model;
-  return (<>         {role !== 'all' ? (
-          // 목록에 보인다고 복원할 수 있는 것이 아니다 — dump가 잘렸거나 digest가
-          // 어긋났거나 live schema가 백업 시점과 달라도 이 표는 똑같이 보인다.
-          <div className="mb-4">
-            <CopyableCommand
-              command={`sudo -n backend/.venv/bin/ktdctl db-backup restore-plan ${role}`}
-              hint="이 백업으로 복원하면 무슨 일이 일어나는지 계산합니다(읽기 전용)."
-            />
-          </div>
-        ) : null}
-
-        {role === 'all' ? (
+  return (<>         {role === 'all' ? (
           // 이유를 hover title에만 두면 터치 기기와 마우스를 안 올리는 사람에게는
           // 기능이 그냥 고장 난 것으로 보인다.
           <p className="text-xs text-secondary mb-3">

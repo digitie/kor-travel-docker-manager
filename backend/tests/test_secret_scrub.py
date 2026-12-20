@@ -352,12 +352,13 @@ def test_every_cli_exception_print_goes_through_the_scrubber() -> None:
     ],
 )
 def test_url_password_is_redacted_even_when_glued_to_the_scheme(text: str) -> None:
-    # Common `redact_url_password`는 scheme 앞에 글자가 붙으면 건너뛴다 — Manager가 예전 규칙을 더해 막는다.
+    from kor_travel_docker_manager.services._common.secret_scrub import redact_url_password
     from kor_travel_docker_manager.services.secret_scrub import (
         redact_structure,
         redact_value_credentials,
     )
 
+    assert "planted-url-pw" not in redact_url_password(text)
     assert "planted-url-pw" not in redact_secret_text(text, {})
     assert "planted-url-pw" not in redact_value_credentials(text)
     assert "planted-url-pw" not in str(redact_structure({"k": [text, (text,)]}, {}))

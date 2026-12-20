@@ -1,3 +1,13 @@
+# Common Python py-v1.9.0
+
+- Common 커밋 bb84a156bec1303ebc87a3ed6e4f478e58dcb6bb, 패키지 트리 56bf136adc3494f26258e7d92ab9d976a100b5a2
+- 루트 .gitignore를 포함한 Git archive에서 uv 0.11.21로 두 번 빌드해 두 산출물의 바이트를 대조했다.
+- wheel SHA-256 bc440620a1cca4f8d12a0f41e629522ae3da25326b24e91df9c0a55ee52bd066, sdist SHA-256 487454294e15fdedd73162978204b1ea7484f0e2d7a69f345a4c7de77728663e
+- 패키지 파일 152개 원본 대조, RECORD 해시 158개. 호스트 입력 태그 ff4ba7be43aa710b.
+- backend 일반·백업 사본 모두 같은 wheel 증명과 대조한다. 이미지 빌드·배포는 별도 작업이다.
+
+## 이전 기록
+
 # Common Python 1.8.1
 
 - 릴리스 [py-v1.8.1](https://github.com/digitie/kor-travel-common/releases/tag/py-v1.8.1), 태그 커밋 ca529b50ebd9927924f54f7bb13b8f7bb27dd29f(Common #263 머지), 패키지 트리 62f83c73d82c98de6a1453849ccbd615bc905471

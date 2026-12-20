@@ -6257,3 +6257,60 @@ def test_map_metadata_user_is_not_a_map_principal_or_the_instance_admin(
             )
         else:
             c6c_deployment_module._validate_map_database_dsn_identities(environment)
+
+
+@pytest.mark.parametrize(
+    ("app", "service", "key"),
+    [
+        ("map", "kor-travel-map-ui", "KOR_TRAVEL_MAP_UI_PASSWORD_DB"),
+        ("weather", "kor-travel-weather-web", "WEATHER_UI_PASSWORD_DB"),
+        ("concierge", "kor-travel-concierge-ui", "KTC_UI_PASSWORD_DB"),
+        ("transport", "transport-admin-web", "TRANSPORT_UI_PASSWORD_DB"),
+    ],
+)
+def test_ui_password_storage_requires_the_app_override(app: str, service: str, key: str) -> None:
+    services = _source_compose()["services"]
+    assert key not in _COMPOSE_PATH.read_text()
+    override = yaml.safe_load(
+        (_COMPOSE_PATH.parent / "deploy" / "ui-password" / f"{app}.yml").read_text()
+    )
+    assert list(override["services"]) == [service]
+    ui = override["services"][service]
+    assert set(ui) == {"environment", "volumes"}
+    root = f"/var/lib/kor-travel/{app}-ui"
+    expected = {key: f"{root}/auth/password.sqlite"}
+    if app == "weather":
+        expected["WEATHER_UI_PASSWORD"] = ""
+    assert ui["environment"] == expected
+    mount, = _candidate_volume_mounts(ui["volumes"], environment={})
+    assert mount.kind == "volume" and not mount.read_only
+    assert mount.source == f"kor-travel-{app}-ui-auth" and mount.target == root
+    assert override["volumes"] == {mount.source: {}}
+    assert ui["volumes"][0]["volume"]["nocopy"] is True
+    if app == "concierge":
+        services[service]["environment"].update(ui["environment"])
+        services[service]["volumes"] = ui["volumes"]
+        validate = c6c_deployment_module._validate_concierge_ui_canonical_contract
+        validate(services, _compose_contract_environment(), resolved=False)
+        services[service]["volumes"] = []
+        with pytest.raises(ComposeCandidateContractError, match="password store"):
+            validate(services, _compose_contract_environment(), resolved=False)
+        services[service]["volumes"] = ui["volumes"]
+        services[service]["environment"][key] = ""
+        with pytest.raises(ComposeCandidateContractError, match="password store"):
+            validate(services, _compose_contract_environment(), resolved=False)
+
+
+@pytest.mark.parametrize("change", [
+    {"volume": {"nocopy": 1}},
+    {"volume": {"nocopy": False}},
+    {"volume": {"nocopy": True, "subpath": "other"}},
+    {"source": "other"},
+    {"target": "/other"},
+    {"type": "bind", "bind": {"nocopy": True}, "volume": None},
+])
+def test_nocopy_exception_is_limited_to_private_ui_volumes(change: dict) -> None:
+    mount = _source_compose()["services"]["kor-travel-geo-ui"]["volumes"][0]
+    mount.update(change)
+    with pytest.raises(ComposeCandidateContractError):
+        list(_candidate_volume_mounts([mount], environment={}))

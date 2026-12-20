@@ -1,9 +1,12 @@
-from typing import Annotated
+import asyncio
+from typing import Annotated, Literal
 
+import docker
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from kor_travel_docker_manager.api.roles import require_admin_role, require_viewer
+from kor_travel_docker_manager.services._common.health import ProbeFailure, bounded_probe
 from kor_travel_docker_manager.services.admin_password_service import (
     MIN_NEW_PASSWORD_LENGTH,
     AdminPasswordError,
@@ -27,6 +30,39 @@ router = APIRouter(
     prefix="/admin",
     tags=["admin"],
 )
+
+
+class AdminCheckResult(BaseModel):
+    id: str
+    status: Literal["ok", "failed", "timeout", "unconfigured"]
+    elapsed_ms: float
+
+
+def _docker_ping() -> bool:
+    client = docker.from_env(timeout=2)
+    try:
+        return client.ping()
+    finally:
+        client.close()
+
+
+@router.post("/api-checks/{check_id}")
+async def run_admin_check(
+    check_id: str,
+    _session: Annotated[AdminSessionContext, Depends(require_admin_role)],
+) -> AdminCheckResult:
+    # Manager는 Common의 health 모듈만 내장한다. 요청에서 대상이나 옵션을 받지 않는다.
+    checks = {"docker": _docker_ping}
+    if check_id not in checks:
+        raise HTTPException(status_code=404, detail="Unknown API check")
+    probe = await bounded_probe(lambda: asyncio.to_thread(checks[check_id]))
+    result = AdminCheckResult(id=check_id, status="failed", elapsed_ms=probe.latency_ms)
+    if isinstance(probe, ProbeFailure):
+        if probe.error_type == "TimeoutError":
+            result.status = "timeout"
+    elif probe.value is True:
+        result.status = "ok"
+    return result
 
 
 class PublicApiKeyCreateRequest(BaseModel):

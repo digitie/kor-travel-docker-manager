@@ -7,14 +7,13 @@
 
 backend는 kor-travel-common 패키지에 의존하지 않는다(test_application_stack_install). 대신 원본
 파일을 그대로 옮겨 두고 SHA-256으로 고정한다. 원본은
-kor-travel-common@ca529b50ebd9927924f54f7bb13b8f7bb27dd29f(Python 1.8.1 릴리스 — 태그 `py-v1.8.1`, #263 머지 커밋)의
+kor-travel-common@bb84a156bec1303ebc87a3ed6e4f478e58dcb6bb(py-v1.9.0)의
 packages/py/kor-travel-common/src/kortravelcommon/ 아래 파일이다. `context.py`·`request_id.py`는
 원본의 `ops/` 아래에 있다 — `request_id.py`의 `from .context import`가 그대로 풀리도록 같은
 디렉터리에 둔다. 나머지는 같은 이름의 최상위 파일이다. `yaml_strict.py`는 PyYAML을 쓰고(backend가
 이미 의존한다) 나머지는 표준 라이브러리만 쓴다. `secret_scrub.py`는 Manager `services/secret_scrub.py`가
 Common으로 승격된 것이고, Manager 쪽 파일은 `.env` 읽기·앱 key 조각·파생 토큰만 남긴 얇은 층이다.
-dagster-host 이미지도 같은 Common 1.8.1 wheel(py-v1.8.1 릴리스 자산)이라 모든 사본이 그 wheel 증명과 같다.
-사본만 먼저 올리면 wheel과 다른 사본을 `_HOST_WHEEL_LAGS`에 두고, dagster-host wheel을 따라 올리면 비운다.
+dagster-host wheel도 같은 커밋에서 만들어 두 사본 목록의 해시를 모두 대조한다.
 사본의 docstring·주석이 가리키는 `kortravelcommon.stall`·`kortravelcommon.scheduling`·
 `kortravelcommon.ops.redaction`은 Manager에 없다 — 해시가 깨지므로 고치지 않는다.
 갱신할 때는 해당 커밋의 `git cat-file blob` 결과를 그대로 쓰고 원본의 SHA-256을 대조한다.
@@ -33,14 +32,10 @@ _SHA256 = {
     "origins.py": "0cc2387c4742b89d9a479a97684eb5b93df0c323f429fe470627aba79b9ce724",
     "public_api_keys.py": "2fc194e82bd46373cbc9055b9279b941df30296d72964724c782c0adf1d9cca9",
     "request_id.py": "36db8d9db34ae0f56485508145b5a3765b1fc47c0fc9582b4158cbbb11479ce2",
-    "secret_scrub.py": "581453f599b3405c79f6c25bc86741ce335c58eec0701c92639e5a73cbc8a8f5",
+    "secret_scrub.py": "eef5a840d6c2af18aece9dfdda0d2a28d732294aa75006355116e21a4072e645",
     "secure_state_file.py": "a9715a228ba45ee38aee15d17a39395f3d4500e740b6838a513c644b4e17b3d8",
     "yaml_strict.py": "efa00283c385fd4bea2e434c2e544351ac7fb232e4a1d15364f1a0007f733ff7",
 }
-
-#: dagster-host 이미지의 Common wheel(증명 `common-source.json`)과 다른 사본 — 사본을 wheel보다 먼저 올렸을 때만
-#: 채운다. 지금은 사본과 wheel이 모두 1.8.1이라 비어 있다(채우면 test가 정말 다른지 확인한다).
-_HOST_WHEEL_LAGS: frozenset[str] = frozenset()
 
 for _name, _expected in _SHA256.items():
     _source = Path(__file__).with_name(_name)

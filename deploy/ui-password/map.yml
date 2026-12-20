@@ -1,0 +1,13 @@
+# docs/prod-deployment.md — 전용 볼륨을 수동 준비한 뒤에만 적용한다.
+services:
+  kor-travel-map-ui:
+    environment:
+      KOR_TRAVEL_MAP_UI_PASSWORD_DB: /var/lib/kor-travel/map-ui/auth/password.sqlite
+    volumes:
+    - type: volume
+      source: kor-travel-map-ui-auth
+      target: /var/lib/kor-travel/map-ui
+      volume:
+        nocopy: true
+volumes:
+  kor-travel-map-ui-auth: {}

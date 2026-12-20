@@ -164,10 +164,22 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     expect(calledPaths).not.toContain('/api/v1/admin/password/preflight');
   });
 
+  it('버튼을 누른 경우에만 Docker 연결을 점검한다', async () => {
+    routeApiJson({});
+    renderWithQueryClient(<AdminSettingsPanel canEdit onClose={() => {}} />);
+    const path = '/api/v1/admin/api-checks/docker';
+    expect(mockedApiJson.mock.calls.some(([url]) => url === path)).toBe(false);
+    mockedApiJson.mockResolvedValueOnce({ id: 'docker', status: 'ok', elapsed_ms: 4 });
+    await userEvent.click(screen.getByRole('button', { name: 'Docker 데몬 점검' }));
+    expect(mockedApiJson).toHaveBeenCalledWith(path, { method: 'POST', signal: expect.any(AbortSignal) });
+    expect(await screen.findByText('정상 · 4 ms')).toBeInTheDocument();
+  });
+
   it('admin이 아니면 로그인 기록을 부르지 않고 키 발급·비밀번호 변경 입력을 막는다', async () => {
     routeApiJson({ publicKeys: () => Promise.resolve([KEY_ITEM]) });
 
     renderWithQueryClient(<AdminSettingsPanel canEdit={false} onClose={() => {}} />);
+    expect(screen.queryByRole('button', { name: 'Docker 데몬 점검' })).toBeNull();
 
     expect(await screen.findByText('테스트 키')).toBeInTheDocument();
     expect(screen.getByText('관리자만 볼 수 있습니다.')).toBeInTheDocument();

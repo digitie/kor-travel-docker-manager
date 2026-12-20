@@ -114,6 +114,7 @@ export default function AppShell({
         </div>
       )}
       railTone="brand"
+      railService="manager"
       title={pageTitle}
     >
       {roles && onRetryRoles ? (

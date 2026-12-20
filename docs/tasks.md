@@ -1,3 +1,13 @@
+## 2026-12-18 — [향후] 컨테이너 베이스 이미지를 common T-510 권장안으로 통일
+
+- [ ] `T-BASEIMG-20261218` [향후] — 모든 이미지를 common [컨테이너 베이스 이미지 권장안](https://github.com/digitie/kor-travel-common/blob/main/docs/standards/container-base-images.md)
+  (Common `T-510`, 권장안·강제 아님)의 베이스로 통일하고, 발견 사항 최적화도 함께 진행한다. common §9 도입 순서 1번, 크기 S~M.
+  - [x] [공용 빌더·GC·binfmt 절차](prod-deployment.md#2-소스설정-전달)를 기록했다.
+  - [x] Dagster host는 Python 3.12 slim trixie, 두 gateway는 nginx 1.30 alpine의 다중 플랫폼 index에 고정했다.
+  - [ ] ADR-67에 따라 WSL에서 호스트별로 빌드하고 운반한 뒤 각 호스트의 실제 Compose 프로젝트를 확인해 전환한다.
+  - 증거(§9 측정 항목): 두 arch 빌드 성공, 전후 이미지 크기, 같은 builder cold·warm 빌드 시간. 고른 digest는 Common `T-510`
+    §최근 채택 digest 표에 남긴다(첫 채택 저장소). 권장과 다르게 남기는 것은 이유 한 줄(§10).
+
 ## 2026-12-16 — 공용 1.3.0 전환
 
 - [x] [공개 API 키 발급과 대화상자 초점 복귀](proposals/2026-12-16-common-shared-next.md)를 공용 모듈에 연결하고 격리 사본에서 회귀 시험을 마쳤다.

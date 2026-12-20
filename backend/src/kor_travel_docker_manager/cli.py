@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from kor_travel_docker_manager.cli_db_restore import register as register_db_restore
 from kor_travel_docker_manager.services.c6c_deployment import (
     DeploymentContractError,
     manager_mutation_lock,
@@ -2342,6 +2343,8 @@ def build_parser() -> argparse.ArgumentParser:
     pin_clear_pending.add_argument("--confirm", action="store_true")
     pin_clear_pending.set_defaults(func=_cmd_pin_clear_pending)
 
+    register_db_restore(subparsers)
+
     db_backup = subparsers.add_parser(
         "db-backup",
         help="전용 PostgreSQL 인스턴스(geo/concierge/map/pinvi) 백업을 생성/조회/정리합니다.",
@@ -2391,9 +2394,8 @@ def build_parser() -> argparse.ArgumentParser:
     db_backup_restore_plan = db_backup_subparsers.add_parser(
         "restore-plan",
         help=(
-            "이 백업으로 복원하면 무슨 일이 일어나는지 계산합니다(읽기 전용). "
-            "실제 role DB로 덮어쓰는 복원 명령은 아직 없습니다(scratch DB 검증은 "
-            "rehearse-restore)."
+            "[옛 3종 세트] 이 백업으로 복원하면 무슨 일이 일어나는지 계산합니다(읽기 전용). "
+            "엔진 백업의 계획·복원 교체는 'db-restore plan'·'db-restore swap'입니다."
         ),
     )
     db_backup_restore_plan.add_argument("role", choices=BACKUP_ROLES)
@@ -2406,9 +2408,9 @@ def build_parser() -> argparse.ArgumentParser:
     db_backup_rehearse_restore = db_backup_subparsers.add_parser(
         "rehearse-restore",
         help=(
-            "백업을 같은 인스턴스의 scratch DB에 실제로 복원해 검증합니다. 운영 DB는 "
-            "전혀 건드리지 않고 검증 후 scratch DB를 지웁니다. 실제 role DB로 "
-            "덮어쓰는 파괴적 복원은 아직 없습니다."
+            "[옛 3종 세트] 백업을 같은 인스턴스의 scratch DB에 실제로 복원해 검증합니다. "
+            "엔진 백업은 'db-restore drill'이고, 옛 백업은 'db-restore adopt-legacy'로 "
+            "등록하면 엔진 경로(복원 교체 포함)를 씁니다."
         ),
     )
     db_backup_rehearse_restore.add_argument("role", choices=BACKUP_ROLES)
