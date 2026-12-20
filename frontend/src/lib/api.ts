@@ -1,4 +1,5 @@
 import { errorFactsFromBody } from '@kor-travel/ui/human-error';
+import type { BackupRecord as EngineBackupRecord, RestoreFinding } from '@kor-travel/ui/backup-restore-model';
 
 export const BACKEND_URL = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:12901';
 
@@ -223,6 +224,30 @@ export type BackupJob = {
 };
 
 export type LatestBackupJobResponse = { job: BackupJob | null };
+
+/** Common 백업 엔진(manifest v1·v2) 목록 — `GET /api/v1/backup-engine/backups`. 행은 엔진 `BackupRecord.to_json()`이다. */
+export type EngineBackupListResponse = {
+  backups: EngineBackupRecord[];
+  roles: string[];
+};
+
+/** 엔진 drill(scratch DB 복원 검증) job. 결과는 엔진 `VerifyResult.to_json()`. */
+export type EngineDrillJob = {
+  job_id: string;
+  kind: 'db_restore_drill';
+  key: string;
+  state: 'running' | 'succeeded' | 'failed';
+  started_at_unix: number;
+  finished_at_unix: number | null;
+  result: { ok: boolean; level: string; trusted: boolean | null; findings: RestoreFinding[] } | null;
+  error: string | null;
+  audit_warning?: string;
+};
+
+/** 엔진에 아직 등록하지 않은 옛 3종 세트(`ktdctl db-restore adopt-legacy`로 등록). */
+export type LegacyCandidatesResponse = {
+  items: { backup_filename: string; created_at_unix: number; byte_size: number }[];
+};
 
 /** `ktdctl offbox-sync run`이 남기는 상태(GM-08) — 백업과 pin registry 보존본을
  * 설정된 원격 호스트로 옮기고 원격 `sha256sum -c`로 재검증한 마지막 결과다.

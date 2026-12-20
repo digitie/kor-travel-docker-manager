@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from kor_travel_docker_manager.api.admin import router as admin_router
 from kor_travel_docker_manager.api.auth import router as auth_router
+from kor_travel_docker_manager.api.backup_restore import router as backup_restore_router
 from kor_travel_docker_manager.api.routes import router as container_router
 from kor_travel_docker_manager.api.security import require_public_api_key
 from kor_travel_docker_manager.api.websocket import router as ws_router
@@ -275,6 +276,7 @@ app.add_middleware(RequestIdMiddleware)
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")
 app.include_router(container_router, prefix="/api/v1", tags=["containers"])
+app.include_router(backup_restore_router, prefix="/api/v1")
 app.include_router(ws_router, prefix="/api/v1", tags=["websocket"])
 
 

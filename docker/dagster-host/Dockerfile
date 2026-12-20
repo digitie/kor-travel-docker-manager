@@ -9,7 +9,7 @@
 # 다른 Python을 받는다).
 #
 # build context는 이 디렉터리뿐이다 — 저장소 전체(frontend/node_modules 포함)를 보내지 않는다.
-FROM python:3.12-slim@sha256:7a8b475003c4fe15a2cd4e55e5cfc2f3560bdc9333d624f24cdd6d4340fd7a17
+FROM python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -2962,3 +2962,143 @@ def test_operator_controls_containers_but_not_config_keys_or_audit(
         assert response.json()["detail"]["required_role"] == "admin"
     mock_docker_service.update_container_config.assert_not_called()
     mock_docker_service.reset_container_config.assert_not_called()
+
+
+# --- Common 백업 엔진 복원 API(`/api/v1/backup-engine`) ---------------------------------------
+
+_ENGINE_BACKUP = "20261217T030000Z-1a2b3c4d"
+_ENGINE_RUN = "20261218T040000Z-00aa11bb"
+
+
+class _EngineCtx:
+    def __init__(self, writers):
+        self.writers = writers
+        self.role = "geo"
+
+
+def test_backup_engine_list_is_viewer_readable(monkeypatch):
+    monkeypatch.setenv("KTDM_ADMIN_SESSION_ROLES", "viewer")
+    from kor_travel_docker_manager.services import backup_engine
+
+    monkeypatch.setattr(backup_engine, "list_engine_backups",
+                        lambda role=None: [{"role": "geo", "backup_id": _ENGINE_BACKUP}])
+    login_client()
+    response = client.get("/api/v1/backup-engine/backups?role=geo")
+    assert response.status_code == 200
+    assert response.json() == {"backups": [{"role": "geo", "backup_id": _ENGINE_BACKUP}],
+                                "roles": list(BACKUP_ROLES)}
+    assert client.get("/api/v1/backup-engine/backups?role=nope").status_code == 400
+
+
+def test_backup_engine_plan_needs_operator_and_restore_needs_admin(monkeypatch):
+    from kor_travel_docker_manager.services import backup_engine
+
+    monkeypatch.setattr(backup_engine.EngineContext, "for_role",
+                        classmethod(lambda cls, role, jobs=4: _EngineCtx(("api",))))
+    monkeypatch.setattr(backup_engine, "plan_json",
+                        lambda ctx, backup_id, run_id=None: {"backup_id": backup_id, "can_run": True})
+    body = {"backup_id": _ENGINE_BACKUP, "run_id": _ENGINE_RUN, "plan_digest": "d" * 64,
+            "confirm": f"RESTORE kor_travel_geo FROM {_ENGINE_BACKUP}", "reason": "장애 복구 시험"}
+
+    monkeypatch.setenv("KTDM_ADMIN_SESSION_ROLES", "viewer")
+    login_client()
+    plan_path = f"/api/v1/backup-engine/geo/backups/{_ENGINE_BACKUP}/plan"
+    assert client.get(plan_path).status_code == 403
+    assert client.post(f"/api/v1/backup-engine/geo/backups/{_ENGINE_BACKUP}/drill").status_code == 403
+
+    monkeypatch.setenv("KTDM_ADMIN_SESSION_ROLES", "operator")
+    login_client()
+    plan = client.get(plan_path)
+    assert plan.status_code == 200 and plan.json()["backup_id"] == _ENGINE_BACKUP
+    denied = client.post("/api/v1/backup-engine/geo/restore", json=body)
+    assert denied.status_code == 403
+    assert denied.json()["detail"]["required_role"] == "admin"
+
+
+def test_backup_engine_restore_requires_writer_configuration(monkeypatch):
+    from kor_travel_docker_manager.services import backup_engine
+
+    monkeypatch.setattr(backup_engine.EngineContext, "for_role",
+                        classmethod(lambda cls, role, jobs=4: _EngineCtx(None)))
+    monkeypatch.setenv("KTDM_ADMIN_SESSION_ROLES", "admin")
+    login_client()
+    response = client.post("/api/v1/backup-engine/geo/restore", json={
+        "backup_id": _ENGINE_BACKUP, "run_id": _ENGINE_RUN, "plan_digest": "d" * 64,
+        "confirm": "RESTORE x", "reason": "장애 복구 시험"})
+    assert response.status_code == 409
+    assert response.json()["detail"] == {"code": "PLAN_BLOCKED", "message": "WRITERS_UNCONFIGURED"}
+    bad = client.post("/api/v1/backup-engine/geo/restore", json={
+        "backup_id": "../x", "run_id": _ENGINE_RUN, "plan_digest": "d" * 64,
+        "confirm": "RESTORE x", "reason": "장애 복구 시험"})
+    assert bad.status_code == 422
+
+
+def test_backup_engine_restore_runs_in_a_job_and_polls_the_run_record(monkeypatch, clean_job_runner):
+    from kor_travel_docker_manager.services import backup_engine
+
+    monkeypatch.setattr(backup_engine.EngineContext, "for_role",
+                        classmethod(lambda cls, role, jobs=4: _EngineCtx(("api",))))
+    seen = {}
+    record = {"run_id": _ENGINE_RUN, "kind": "restore_swap", "role": "geo", "state": "done",
+              "phases": [], "database": {"name": "kor_travel_geo", "oid": 2}}
+    stored: dict[str, dict] = {}
+
+    def execute(ctx, backup_id, **kwargs):
+        seen.update(kwargs, backup_id=backup_id)
+        stored[_ENGINE_RUN] = record
+        return record
+
+    monkeypatch.setattr(backup_engine, "execute_restore", execute)
+    monkeypatch.setattr(backup_engine, "read_run", lambda role, run_id: stored.get(run_id))
+    monkeypatch.setenv("KTDM_ADMIN_SESSION_ROLES", "admin")
+    login_client()
+    started = client.post("/api/v1/backup-engine/geo/restore", json={
+        "backup_id": _ENGINE_BACKUP, "run_id": _ENGINE_RUN, "plan_digest": "d" * 64,
+        "confirm": f"RESTORE kor_travel_geo FROM {_ENGINE_BACKUP}", "reason": "장애 복구 시험"})
+    assert started.status_code == 202, started.text
+    assert started.json()["run_id"] == _ENGINE_RUN
+    deadline = time.time() + 5
+    body = None
+    while time.time() < deadline:
+        body = client.get(f"/api/v1/backup-engine/geo/runs/{_ENGINE_RUN}").json()
+        if body.get("state") == "done":
+            break
+        time.sleep(0.05)
+    assert body == record
+    assert seen["executor"] == "admin" and seen["plan_digest"] == "d" * 64
+    assert seen["backup_id"] == _ENGINE_BACKUP
+    assert client.get("/api/v1/backup-engine/geo/runs/20990101T000000Z-00000000").status_code == 404
+
+
+def test_backup_engine_pending_run_before_the_engine_record_exists(monkeypatch, clean_job_runner):
+    """엔진 기록이 생기기 전(계획 재계산 중)에는 표시용 running, 그 전에 실패하면 코드가 든 failed."""
+    import threading
+
+    from kor_travel_docker_manager.services import backup_engine
+
+    monkeypatch.setattr(backup_engine.EngineContext, "for_role",
+                        classmethod(lambda cls, role, jobs=4: _EngineCtx(("api",))))
+    gate = threading.Event()
+
+    def execute(ctx, backup_id, **kwargs):
+        gate.wait(5)
+        raise backup_engine.BackupEngineError("PLAN_CHANGED", "계획이 바뀌었습니다")
+
+    monkeypatch.setattr(backup_engine, "execute_restore", execute)
+    monkeypatch.setattr(backup_engine, "read_run", lambda role, run_id: None)
+    monkeypatch.setenv("KTDM_ADMIN_SESSION_ROLES", "admin")
+    login_client()
+    assert client.post("/api/v1/backup-engine/geo/restore", json={
+        "backup_id": _ENGINE_BACKUP, "run_id": _ENGINE_RUN, "plan_digest": "d" * 64,
+        "confirm": "RESTORE x", "reason": "장애 복구 시험"}).status_code == 202
+    pending = client.get(f"/api/v1/backup-engine/geo/runs/{_ENGINE_RUN}").json()
+    assert pending["state"] == "running" and pending["pending"] is True
+    assert pending["database"]["name"] == "kor_travel_geo"
+    gate.set()
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        failed = client.get(f"/api/v1/backup-engine/geo/runs/{_ENGINE_RUN}").json()
+        if failed["state"] == "failed":
+            break
+        time.sleep(0.05)
+    assert failed["phases"][0]["code"] == "PLAN_CHANGED"
