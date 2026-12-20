@@ -88,12 +88,17 @@ function useLegacyCandidates(role: string, enabled: boolean) {
 }
 
 function useDrill(confirm: ConfirmFn) {
+  const queryClient = useQueryClient();
   const [job, setJob] = useState<{ role: string; jobId: string; backupId: string } | null>(null);
   const [error, setError] = useState<HumanError | null>(null);
   const start = useMutation({
     mutationFn: ({ role, backupId }: RestoreTarget) =>
       postJson<EngineDrillJob>(enginePath(role, `/backups/${encodeURIComponent(backupId)}/drill`), {}),
-    onSuccess: (started, target) => { setError(null); setJob({ ...target, jobId: started.job_id }); },
+    onSuccess: (started, target) => {
+      setError(null);
+      queryClient.setQueryData(['backup-engine-drill', target.role, started.job_id], started);
+      setJob({ ...target, jobId: started.job_id });
+    },
     onError: (failure) => setError(humanizeError(failure, '복원 검증(drill) 시작')),
   });
   const { data: drill, error: pollError } = useQuery<EngineDrillJob>({
@@ -202,7 +207,7 @@ function RoleRestoreSection({ role, roles, confirm }: BackupRestoreSectionProps)
       <h3 id="engine-backup-title" className="text-sm font-semibold text-strong">엔진 백업 · 복원</h3>
       <p className="text-xs text-secondary mt-1 mb-3">
         Common 백업 엔진(manifest v2) artifact입니다. 복원은 staging DB에 복원·검증한 뒤 쓰기를 멈추고 이름을 바꾸며,
-        실패하면 원래 DB를 유지하거나 되돌립니다. 복원 교체는 관리자(admin)만, 복원 검증은 운영자(operator) 이상이 할 수 있습니다.
+        교체 후 확인이나 쓰기 서비스 재시작에 실패하면 복구가 잠깁니다. 두 DB와 서비스 상태를 확인한 뒤 관리자가 해제해야 합니다. 복원 교체는 관리자(admin)만, 복원 검증은 운영자(operator) 이상이 할 수 있습니다.
       </p>
       {legacy.data && legacy.data.items.length > 0 ? (
         <p className="text-xs text-secondary mb-3" data-slot="engine-legacy-candidates">
