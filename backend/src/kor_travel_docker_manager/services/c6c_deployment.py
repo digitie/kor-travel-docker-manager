@@ -371,6 +371,7 @@ _MAP_UI_AUTH_ENV_NAMES = frozenset(
         _MAP_UI_SESSION_SECRET_ENV,
     }
 )
+_CONCIERGE_CREDENTIAL_KEY_ENV = "KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY"
 _CONCIERGE_UI_CANONICAL_RAW_ENV_VALUES = {
     _CONCIERGE_UI_BACKEND_ORIGIN_ENV: _CONCIERGE_FIXED_BACKEND_ORIGIN,
     _CONCIERGE_UI_BACKEND_API_KEY_ENV: (
@@ -3696,6 +3697,13 @@ def validate_concierge_ui_canonical_compose_boundary(
 ) -> None:
     """Concierge 재생성(`compose-boundary activate-concierge`) 전 UI/API C6c raw·resolved 경계를 함께 검증한다."""
 
+    # compose는 이 key를 `:-`로 받는다(concierge 없는 호스트에서 compose 전체 해석이 멈추지 않게).
+    # 그래서 concierge를 실제로 띄우는 이 경로가 빈 값을 거부한다 — 빈 값으로 뜨면 설정 쓰기 503·저장 키 읽기 실패.
+    if not environment.get(_CONCIERGE_CREDENTIAL_KEY_ENV, "").strip():
+        raise ComposeCandidateContractError(
+            f"{_CONCIERGE_CREDENTIAL_KEY_ENV} must be explicitly set before activating Concierge"
+        )
+
     candidate_services = candidate.get("services")
     resolved_services = resolved.get("services")
     if not isinstance(candidate_services, Mapping) or not isinstance(
@@ -5924,6 +5932,13 @@ def _validate_problem(
 
 
 def _validate_pinvi_etl_summary(payload: Any | None) -> bool:
+    """PinVi `/admin/ops/pinvi/etl-summary`의 정본 모양 — Map ETL 요약만 담는다.
+
+    PinVi #915(d4865ba0)가 이 응답에서 PinVi Dagster 등록부 절(`data.pinvi`)을 걷어 내고
+    공용 `{ops}/dagster/catalog`·`{ops}/panels`로 옮겼다. 이 검사는 `data.pinvi`를 요구하지도,
+    거부하지도 않는다 — 요구하면 새 PinVi가 smoke에서 떨어지고(2026-12-18 n150), 거부하면
+    옛 PinVi와의 회전 중 rollback이 떨어진다.
+    """
     if not _pinvi_envelope_ok(payload):
         return False
     if not isinstance(payload, Mapping):
@@ -5931,41 +5946,10 @@ def _validate_pinvi_etl_summary(payload: Any | None) -> bool:
     data = payload.get("data")
     if not isinstance(data, Mapping):
         return False
-    pinvi = data.get("pinvi")
     kor_travel_map = data.get("kor_travel_map")
     status_values = {"ok", "degraded", "down", "unknown"}
     return (
         _is_iso8601(data.get("generated_at"))
-        and isinstance(pinvi, Mapping)
-        and pinvi.get("status") in status_values
-        and all(
-            _is_nonnegative_int(pinvi.get(field))
-            for field in (
-                "repository_count",
-                "job_count",
-                "asset_count",
-                "schedule_count",
-                "sensor_count",
-            )
-        )
-        and all(
-            isinstance(pinvi.get(field), list)
-            for field in (
-                "repositories",
-                "recent_runs",
-                "assets",
-                "jobs",
-                "schedules",
-                "sensors",
-            )
-        )
-        and all(_validate_dagster_run(item) for item in pinvi["recent_runs"])
-        and all(_validate_dagster_repository(item) for item in pinvi["repositories"])
-        and all(_validate_etl_asset(item) for item in pinvi["assets"])
-        and all(_validate_etl_job(item) for item in pinvi["jobs"])
-        and all(_validate_etl_schedule(item) for item in pinvi["schedules"])
-        and all(_validate_etl_sensor(item) for item in pinvi["sensors"])
-        and _is_nullable_iso8601(pinvi.get("checked_at"))
         and isinstance(kor_travel_map, Mapping)
         and kor_travel_map.get("status") in status_values
         and isinstance(kor_travel_map.get("dagster_status"), str)
@@ -6395,101 +6379,6 @@ def _validate_dagster_run(value: Any) -> bool:
             for field in ("start_time", "end_time", "update_time")
         )
         and isinstance(value.get("tags"), Mapping)
-    )
-
-
-def _validate_dagster_repository(value: Any) -> bool:
-    if not isinstance(value, Mapping):
-        return False
-    jobs = value.get("jobs")
-    schedules = value.get("schedules")
-    sensors = value.get("sensors")
-    return (
-        isinstance(value.get("name"), str)
-        and bool(value["name"])
-        and isinstance(value.get("location_name"), (str, type(None)))
-        and isinstance(jobs, list)
-        and all(
-            isinstance(item, Mapping)
-            and isinstance(item.get("name"), str)
-            and isinstance(item.get("is_job"), bool)
-            for item in jobs
-        )
-        and isinstance(schedules, list)
-        and all(_validate_repository_schedule(item) for item in schedules)
-        and isinstance(sensors, list)
-        and all(_validate_repository_sensor(item) for item in sensors)
-        and _is_nonnegative_int(value.get("asset_count"))
-        and isinstance(value.get("asset_groups"), list)
-        and all(isinstance(item, str) for item in value["asset_groups"])
-    )
-
-
-def _validate_repository_schedule(value: Any) -> bool:
-    return (
-        isinstance(value, Mapping)
-        and isinstance(value.get("name"), str)
-        and bool(value["name"])
-        and all(
-            isinstance(value.get(field), (str, type(None)))
-            for field in ("job_name", "cron_schedule", "execution_timezone", "status")
-        )
-    )
-
-
-def _validate_repository_sensor(value: Any) -> bool:
-    return (
-        isinstance(value, Mapping)
-        and isinstance(value.get("name"), str)
-        and bool(value["name"])
-        and isinstance(value.get("status"), (str, type(None)))
-    )
-
-
-def _validate_etl_asset(value: Any) -> bool:
-    return (
-        isinstance(value, Mapping)
-        and isinstance(value.get("key"), str)
-        and bool(value["key"])
-        and all(
-            isinstance(value.get(field), (str, type(None)))
-            for field in ("group_name", "description")
-        )
-    )
-
-
-def _validate_etl_job(value: Any) -> bool:
-    return (
-        isinstance(value, Mapping)
-        and all(
-            isinstance(value.get(field), str) and bool(value[field])
-            for field in ("name", "trigger")
-        )
-        and isinstance(value.get("description"), (str, type(None)))
-        and isinstance(value.get("asset_keys"), list)
-        and all(isinstance(item, str) for item in value["asset_keys"])
-    )
-
-
-def _validate_etl_schedule(value: Any) -> bool:
-    return (
-        isinstance(value, Mapping)
-        and all(
-            isinstance(value.get(field), str) and bool(value[field])
-            for field in ("name", "job_name", "cron_schedule", "status")
-        )
-        and isinstance(value.get("execution_timezone"), (str, type(None)))
-    )
-
-
-def _validate_etl_sensor(value: Any) -> bool:
-    return (
-        isinstance(value, Mapping)
-        and isinstance(value.get("name"), str)
-        and bool(value["name"])
-        and isinstance(value.get("job_name"), (str, type(None)))
-        and isinstance(value.get("status"), str)
-        and bool(value["status"])
     )
 
 
