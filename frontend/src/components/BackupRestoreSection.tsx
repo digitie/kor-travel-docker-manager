@@ -88,19 +88,19 @@ function useLegacyCandidates(role: string, enabled: boolean) {
 }
 
 function useDrill(confirm: ConfirmFn) {
-  const [job, setJob] = useState<{ role: string; jobId: string } | null>(null);
+  const [job, setJob] = useState<{ role: string; jobId: string; backupId: string } | null>(null);
   const [error, setError] = useState<HumanError | null>(null);
   const start = useMutation({
     mutationFn: ({ role, backupId }: RestoreTarget) =>
       postJson<EngineDrillJob>(enginePath(role, `/backups/${encodeURIComponent(backupId)}/drill`), {}),
-    onSuccess: (started, target) => { setError(null); setJob({ role: target.role, jobId: started.job_id }); },
+    onSuccess: (started, target) => { setError(null); setJob({ ...target, jobId: started.job_id }); },
     onError: (failure) => setError(humanizeError(failure, '복원 검증(drill) 시작')),
   });
-  const { data: drill } = useQuery<EngineDrillJob>({
+  const { data: drill, error: pollError } = useQuery<EngineDrillJob>({
     queryKey: ['backup-engine-drill', job?.role, job?.jobId],
     queryFn: () => apiJson<EngineDrillJob>(enginePath(job!.role, `/drills/${encodeURIComponent(job!.jobId)}`)),
     enabled: job !== null,
-    refetchInterval: (query) => (query.state.data?.state === 'running' || !query.state.data ? 3000 : false),
+    refetchInterval: (query) => !query.state.error && query.state.data?.state === 'running' ? 3000 : false,
     retry: false,
   });
   const request = async (target: RestoreTarget) => {
@@ -112,7 +112,10 @@ function useDrill(confirm: ConfirmFn) {
     });
     if (ok) start.mutate(target);
   };
-  return { request, drill, error, pending: start.isPending };
+  return {
+    request, job, drill, pending: start.isPending,
+    error: error ?? (pollError ? humanizeError(pollError, '복원 검증 결과 조회') : null),
+  };
 }
 
 function DrillStatus({ drill, error }: { drill: EngineDrillJob | undefined; error: HumanError | null }) {
@@ -168,7 +171,11 @@ function RowActions({ item, canDrill, canRestore, onDrill, onRestore, drillPendi
 }
 
 /** 엔진 백업 목록 + drill + 복원 교체 대화. */
-export default function BackupRestoreSection({ role, roles, confirm }: BackupRestoreSectionProps) {
+export default function BackupRestoreSection(props: BackupRestoreSectionProps) {
+  return <RoleRestoreSection key={props.role} {...props} />;
+}
+
+function RoleRestoreSection({ role, roles, confirm }: BackupRestoreSectionProps) {
   const queryClient = useQueryClient();
   const { data, isLoading, error } = useEngineBackups(role);
   const canDrill = hasAdminRole(roles, 'operator');
@@ -203,6 +210,7 @@ export default function BackupRestoreSection({ role, roles, confirm }: BackupRes
           <code>sudo -n backend/.venv/bin/ktdctl db-restore adopt-legacy {role} --file &lt;파일명&gt;</code>으로 등록하세요.
         </p>
       ) : null}
+      {drill.job && <p data-slot="engine-drill-target" className="mb-1 break-all text-xs">{drill.job.role} · {drill.job.backupId}</p>}
       <DrillStatus drill={drill.drill} error={drill.error} />
       <BackupHistoryTable<BackupRecord>
         caption="엔진 백업"

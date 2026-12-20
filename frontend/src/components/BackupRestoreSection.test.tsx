@@ -70,6 +70,9 @@ it('운영자는 복원 검증만, 패널 확인 뒤 drill을 시작한다', asy
   expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: '복원 검증' }));
   await waitFor(() => expect(postJson).toHaveBeenCalledWith(
     `/api/v1/backup-engine/map_application/backups/${BACKUP_ID}/drill`, {}));
+  expect(await screen.findByText(`map_application · ${BACKUP_ID}`)).toBeInTheDocument();
+  await waitFor(() => expect(apiJson).toHaveBeenCalledWith('/api/v1/backup-engine/map_application/drills/drill-1'));
+  expect(await screen.findByRole('alert')).toBeInTheDocument();
 });
 
 it('관리자 복원: 위험 표시 버튼 → 패널 확인 → 계획·사유·정확 문구 → 실행 → 진행 조회', async () => {
