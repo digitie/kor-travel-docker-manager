@@ -32,3 +32,24 @@ def test_geo_api_runs_as_production_unless_explicitly_overridden(env, expected):
 def test_env_example_keeps_the_production_default():
     lines = (ROOT / ".env.example").read_text().splitlines()
     assert "KOR_TRAVEL_GEO_ENVIRONMENT=production" in lines
+
+
+def test_geo_password_store_is_private_persistent_and_absent_from_default_environment():
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    services = compose["services"]
+    ui = services["kor-travel-geo-ui"]
+    assert "KTG_UI_PASSWORD_DB" not in ui["environment"]
+    assert ui["env_file"] == [{
+        "path": "${KOR_TRAVEL_GEO_UI_ENV_FILE:-.env.kor-travel-geo-ui.local}",
+        "format": "raw", "required": False,
+    }]
+    mount, = ui["volumes"]
+    assert mount["type"] == "volume" and mount["volume"]["nocopy"]
+    assert mount["source"] in compose["volumes"]
+    assert mount["target"] == "/var/lib/ktg-ui-auth"
+    line = f"KTG_UI_PASSWORD_DB={mount['target']}/private/password.sqlite"
+    assert line in (ROOT / "docs/prod-deployment.md").read_text().splitlines()
+    for service in services.values():
+        if service is not ui:
+            assert mount["source"] not in str(service.get("volumes", []))
+            assert "KTG_UI_PASSWORD_DB" not in service.get("environment", {})

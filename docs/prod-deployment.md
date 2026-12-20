@@ -19,6 +19,7 @@
 - dev 기본 네트워크는 host 모드(`KTDM_DOCKER_NETWORK_MODE=host`)이며 운영도 동일하게 둘 수 있다.
 
 ## 2. 소스·설정 전달
+
 ### 공용 다중 아키텍처 빌더(T-510)
 
 개발 PC의 Ubuntu-26.04 WSL2에서만 실행한다. 소스·의존성·출력과 Docker data-root,
@@ -78,6 +79,43 @@ installer를 쓴다. 다른 점은 셋이다: (1) wheelhouse는 n150 사본을 �
 그 밖의 이미지 운반 경로는 ADR-67 후속); (3) 설치 **전제**로 `docker compose` v2 플러그인과 buildx가 있어야 한다 —
 2026-10-13 실측 odroid에는 둘 다 없다(python docker-compose 1.29.2만; Manager는 `docker compose` subprocess를 전제한다). 전체 초기화
 순서와 플립 절차는 §9.
+
+### Geo UI 비밀번호 교체(선택)
+
+기본은 기존 해시 인증이다. `KOR_TRAVEL_GEO_UI_ENV_FILE`이 가리키는 raw 파일에
+`KTG_UI_PASSWORD_DB`를 **쓰지 않는다**. 빈 문자열도 설정으로 간주한다. 이 상태에서는
+교체 API가 503을 돌려준다. 전용 로컬 볼륨은 Geo UI만 연결한다. 다른 UI와 공유하지 않는다.
+
+최초 도입은 점검 시간에 Geo UI를 중지하고 수행한다. 같은 호스트·Compose 프로젝트에서
+볼륨이 이미 생성됐는지 확인한다. 기존 설치라면 먼저 DB 경로 미설정 상태로 볼륨을 붙인다.
+아래 VOLUME은 해당 컨테이너의 마운트에서 확인한 실제 이름, IMAGE는 배포할 검증된
+Node 26 Geo UI 이미지, ACTOR는 Geo UI가 사용하는 공백 제거 후 사용자명(기본 admin)이다.
+로컬 이미지에 Common 모듈이 있어야 한다. 새 볼륨에서 한 번만 실행한다.
+
+```bash
+set -eu
+: "${VOLUME:?}" "${IMAGE:?}" "${ACTOR:?}"
+docker volume inspect "$VOLUME" >/dev/null
+mount="type=volume,src=$VOLUME,dst=/var/lib/ktg-ui-auth,volume-nocopy"
+docker run --rm --network none --pull never --mount "$mount" --user root --entrypoint sh "$IMAGE" -ec '
+  mkdir -m 0700 /var/lib/ktg-ui-auth/private
+  chown node:node /var/lib/ktg-ui-auth/private'
+docker run --rm --network none --pull never --mount "$mount" --user node --workdir /app \
+  --env ACTOR="$ACTOR" --entrypoint node "$IMAGE" --input-type=module -e '
+  import { initializePasswordStore } from "@kor-travel/ui/admin-password-rotation";
+  await initializePasswordStore("/var/lib/ktg-ui-auth/private/password.sqlite", process.env.ACTOR);'
+```
+
+성공한 뒤에만 위 raw 파일에 다음 한 줄을 넣고 Geo UI만 기존 배포 절차로 다시 만든다.
+
+```dotenv
+KTG_UI_PASSWORD_DB=/var/lib/ktg-ui-auth/private/password.sqlite
+```
+
+버전 0에서는 기존 해시가 필요하다. 로그인·인증된 버전 조회·교체·재생성 뒤 새 암호 성공과
+옛 암호 거부를 확인한다. 프로젝트·호스트·사용자명·볼륨을 유지하고 `down -v`를 금한다.
+DB가 없거나 손상되면 로그인을 차단한다. 재초기화하거나 설정을 빼서 옛 암호를 살리지 않는다.
+교체 후 복구도 같은 DB를 읽는 버전과 일관된 최신 저장소로만 진행한다.
 
 ### 2.1 runtime pin registry는 배포 트리 밖에 둔다 (설치 전 필수 준비)
 
