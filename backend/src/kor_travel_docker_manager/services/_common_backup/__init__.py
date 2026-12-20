@@ -4,13 +4,8 @@
 test_backup_engine이, 고정값이 Common 원본과 같은지는 저장소 루트 `kor-travel-common.backup.vendored.json`과
 Common의 `tools/check_vendored_copies.py`가 검증한다.
 
-**임시 고정(TEMPORARY)**: 원본은 kor-travel-common@bc055b2c872a2c5a62f52f3d81e6ce13d35fd8b1 — 아직 머지되지 않은
-Common draft PR(백업 엔진 v2, Python 1.9.0 후보)의 head다. 그 PR이 릴리스되면 릴리스 커밋으로 다시
-고정한다. 그때까지 `vendored-copies-check`의 "common_commit이 main 조상" 검사는 실패한다.
-
-`services/_common/`과 따로 둔 이유: 그 표는 dagster-host wheel 증명(`common-source.json`)과 대조되는데
-엔진 두 파일은 그 wheel에 없다. 같은 표에 넣으면 wheel을 올리는 PR과 서로 엮인다. 릴리스 고정 때
-`_common/`으로 합칠 수 있다.
+원본은 kor-travel-common@bb84a156bec1303ebc87a3ed6e4f478e58dcb6bb(py-v1.9.0)이다.
+백업 사본도 test_common_copy_pins_match_the_vendored_wheel_proof에서 같은 wheel과 대조한다.
 
 두 파일은 표준 라이브러리와 같은 디렉터리의 상대 import(`from .db_backup import`)만 쓴다. 갱신할 때는
 해당 커밋의 `git cat-file blob` 결과를 그대로 쓰고 원본의 SHA-256을 대조한다(고치지 않는다).

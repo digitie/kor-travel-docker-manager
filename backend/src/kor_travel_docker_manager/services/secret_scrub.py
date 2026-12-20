@@ -69,9 +69,7 @@ SENSITIVE_KEY_PARTS: tuple[str, ...] = (
 _DERIVED_DIGEST_KEYS = frozenset({"PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN"})
 
 
-# Common `redact_url_password`는 scheme 앞에 영숫자·`+.-`가 붙거나 scheme이 32자를 넘으면 건너뛴다(긴 줄 성능).
-# compose 보간 기본값(`${DB_URL:-postgres://u:pw@h}`)·붙여 쓴 인자(`-dpostgresql://u:pw@h`)는 그 모양이라, 예전
-# Manager 규칙을 한 번 더 적용해 이전 가림 범위를 지킨다(적대 리뷰 2026-12-18, Common 후속 gap).
+# Common 1.9.0도 붙여 쓴 인자와 긴 scheme의 비밀번호를 가린다. Manager는 기존 규칙을 한 번 더 적용한다.
 _LEGACY_URL_USERINFO = re.compile(
     r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]*://)(?P<user>[^:/?#@\s]+):(?P<password>[^@/?#\s]+)@"
 )

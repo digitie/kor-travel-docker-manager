@@ -1,9 +1,10 @@
-# Common Python 1.9.0 후보
+# Common Python py-v1.9.0
 
-- Common 커밋 8b67a15edb3a8b2644a0526f9d3950dddc027163, 패키지 트리 bccc6d5f2aae849f814bde477766868d4a58cad0
-- Git archive에서 uv 0.11.21로 두 번 빌드한 wheel SHA-256 72bfa98785e88d3bc07ea685a65da6782fa4a6d901bbb712c558e9a5a1c6c9a9
-- 패키지 파일 152개 원본 대조, RECORD 해시 158개. 호스트 입력 태그 f31f46c8f20573c1.
-- 릴리스 및 이미지 빌드 전 후보이며 backend 사본은 별도로 유지한다.
+- Common 커밋 bb84a156bec1303ebc87a3ed6e4f478e58dcb6bb, 패키지 트리 56bf136adc3494f26258e7d92ab9d976a100b5a2
+- 루트 .gitignore를 포함한 Git archive에서 uv 0.11.21로 두 번 빌드해 두 산출물의 바이트를 대조했다.
+- wheel SHA-256 bc440620a1cca4f8d12a0f41e629522ae3da25326b24e91df9c0a55ee52bd066, sdist SHA-256 487454294e15fdedd73162978204b1ea7484f0e2d7a69f345a4c7de77728663e
+- 패키지 파일 152개 원본 대조, RECORD 해시 158개. 호스트 입력 태그 ff4ba7be43aa710b.
+- backend 일반·백업 사본 모두 같은 wheel 증명과 대조한다. 이미지 빌드·배포는 별도 작업이다.
 
 ## 이전 기록
 
@@ -12,7 +13,7 @@
 - 릴리스 [py-v1.8.1](https://github.com/digitie/kor-travel-common/releases/tag/py-v1.8.1), 태그 커밋 ca529b50ebd9927924f54f7bb13b8f7bb27dd29f(Common #263 머지), 패키지 트리 62f83c73d82c98de6a1453849ccbd615bc905471
 - wheel SHA-256 439097879e3cf50e0f914165ada0b014703bc9a5fb1b7c2e009665cf0e7e9a3a(573263바이트), sdist SHA-256 dbf4b6b62a6c408459a0d11e5eef1419fff4ee2418490dc27b1a3000205ccc46 — 릴리스 SHA256SUMS와 같다(같은 릴리스 파일이라 전송 무결성만 뜻한다).
 - 출처 증명: 릴리스 sdist를 python:3.13-slim·uv 0.11.21로 두 번 `uv build --wheel`한 wheel이 서로·릴리스 자산과 SHA-256까지 같다(METADATA·entry point·RECORD 포함 전체).
-- wheel의 패키지 파일 138개를 태그 커밋의 Git blob과 바이트로 대조했고 RECORD 해시 144개를 검증했다. 호스트 입력 태그 f31f46c8f20573c1.
+- wheel의 패키지 파일 138개를 태그 커밋의 Git blob과 바이트로 대조했고 RECORD 해시 144개를 검증했다. 호스트 입력 태그 f44779a480ae6a47.
 - 이 이미지가 실제로 import하는 모듈(`daemon_pool`·`dagster_webserver`·두 SQLAlchemy plugin·`__init__`)과 console/plugin entry point, core 의존성(없음)은 1.6.0과 바이트·선언이 같다. 1.6.0 이후의 변경(바뀐 모듈 17개·새 모듈 52개)은 이 이미지가 import하지 않는 모듈과 extra뿐이다.
 
 ## 이전 기록

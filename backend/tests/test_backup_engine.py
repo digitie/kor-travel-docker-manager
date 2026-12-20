@@ -34,10 +34,9 @@ def test_engine_copies_match_pins_and_vendored_manifest():
     # 엔진 v2 사본이다(v1 사본이면 v2 artifact를 읽지 못한다).
     assert eng.SCHEMA_VERSION == 2 and eng.SUPPORTED_SCHEMA_VERSIONS == (2,)
     assert swap.PLAN_TOKEN_VERSION == "2"
-    # Common 사본 규칙: `_common_backup/__init__.py`의 docstring이 임시 고정 커밋을 적는다.
+    # Common 사본 규칙: `_common_backup/__init__.py`의 docstring이 고정 커밋을 적는다.
     init = (COPY_DIR / "__init__.py").read_text(encoding="utf-8")
     assert f"kor-travel-common@{manifest['common_commit']}" in init
-    assert "TEMPORARY" in init
 
 
 # --- 설정 ---------------------------------------------------------------------------------

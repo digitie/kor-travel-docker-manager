@@ -6,7 +6,8 @@
 #   redact_secret_text, redact_structure
 # Modified: 2026-12-18 — `.env` 읽기(python-dotenv)·Manager 고유 key 조각·파생 토큰을 걷어내고 key 조각·
 #   치환 문자열·최소 길이를 인자로 받는다. 값 변형(SQL `''`·JSON escape·percent-encoding)을 더하고
-#   여러 번 쓰는 호출자를 위해 미리 계산한 `SecretScrubber`를 둔다.
+#   여러 번 쓰는 호출자를 위해 미리 계산한 `SecretScrubber`를 둔다. URL 비밀번호 규칙은 `://`에서
+#   시작해 scheme 앞에 글자가 붙은 꼴도 가린다(Manager 예전 규칙의 가림 범위).
 """알려진 비밀 **값**으로 가리는 스크러버(표준 라이브러리만).
 
 `ops.redaction`이 모양(이름=값·헤더·토큰 형식)으로 가린다면, 이 모듈은 프로세스 환경·`.env`에 실제로
@@ -66,12 +67,13 @@ DEFAULT_SENSITIVE_KEY_PARTS: tuple[str, ...] = (
     "CREDENTIAL",
 )
 
-# scheme 머리는 앞 글자가 scheme 글자가 아닐 때만 시작한다(긴 글자 줄에서 시작점마다 끝까지 읽지 않게).
-# 사용자 이름은 비어도 되고(`redis://:pw@`), 비밀번호는 authority 안 마지막 `@`까지다(`#`·`@` 포함).
-_URL_USERINFO = re.compile(
-    r"(?P<head>(?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]{0,31}://[^:/?#@\s]*:)"
-    r"(?P<password>[^/?\s]*)@"
-)
+# 일치는 scheme 머리가 아니라 `://`에서 시작한다 — 바로 앞 한 글자가 scheme 글자(`[A-Za-z0-9+.-]`)면
+# 된다. scheme 앞에 글자가 붙은 꼴(compose 기본값 `${DB_URL:-postgres://…}`, 붙여 쓴 인자
+# `-dpostgresql://…`, `1postgres://…`)과 32자를 넘는 scheme 꼴 글자 줄도 가린다. scheme 글자는 바꾸지
+# 않으므로 일치에 넣지 않는다. `://`는 `/`를 품고 사용자·비밀번호 구간은 `/`에서 끝나므로 시작점마다
+# 읽는 구간이 겹치지 않는다(선형, 64 KiB 시험). 사용자 이름은 비어도 되고(`redis://:pw@`), 비밀번호는
+# authority 안 마지막 `@`까지다(`#`·`@` 포함).
+_URL_USERINFO = re.compile(r"(?P<head>(?<=[A-Za-z0-9+.\-])://[^:/?#@\s]*:)(?P<password>[^/?\s]*)@")
 _PERCENT = re.compile(r"%[0-9A-F]{2}")
 
 #: 가릴 원천. key 하나가 여러 값을 가질 수 있어 쌍의 목록도 받는다.

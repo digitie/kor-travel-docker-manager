@@ -30,9 +30,9 @@ def test_vendor_whole_record_source_and_official_metadata() -> None:
     proof = json.loads((_VENDOR / "common-source.json").read_text())
     assert hashlib.sha256(_WHEEL.read_bytes()).hexdigest() == proof["wheel_sha256"]
     assert _WHEEL.stat().st_size == proof["wheel_bytes"]
-    assert proof["common"] == "8b67a15edb3a8b2644a0526f9d3950dddc027163"
-    assert proof["release"] is None
-    assert proof["package_tree"] == "bccc6d5f2aae849f814bde477766868d4a58cad0"
+    assert proof["common"] == "bb84a156bec1303ebc87a3ed6e4f478e58dcb6bb"
+    assert proof["release"] == "py-v1.9.0"
+    assert proof["package_tree"] == "56bf136adc3494f26258e7d92ab9d976a100b5a2"
     assert proof["product"] == proof["common"]
     # 호스트의 heartbeat 모듈은 dev7과 동일하다.
     assert proof["heartbeat_product"] == "088fa9450471b5317580f0c23139633115a1728e"
@@ -287,25 +287,18 @@ print(json.dumps(seen))
 
 
 def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
-    """backend `services/_common/` 사본 고정값은 같은 Common wheel 증명(현재 1.9.0)의 원본 해시와 같아야 한다.
+    """backend `services/_common/·_common_backup/` 사본 고정값은 같은 Common wheel 증명(현재 1.9.0)의 원본 해시와 같아야 한다.
 
     두 곳(사본 `_SHA256`, `common-source.json` `package_files`)이 같은 사실을 따로 적으므로 여기서 결박한다
     (AGENTS.md 15). 사본의 `context.py`·`request_id.py`는 원본 `ops/` 아래 파일이다.
     """
-    from kor_travel_docker_manager.services import _common
+    from kor_travel_docker_manager.services import _common, _common_backup
 
     proof = json.loads((_VENDOR / "common-source.json").read_text())
-    nested = {"context.py", "request_id.py"}
-    files = proof["package_files"]
-    for name, digest in _common._SHA256.items():
-        source = f"kortravelcommon/{'ops/' if name in nested else ''}{name}"
-        if name == "secret_scrub.py":
-            # 호스트가 먼저 갱신됐다. 두 원본을 각각 검증하고 사본이 따라오면 합친다.
-            assert digest == "581453f599b3405c79f6c25bc86741ce335c58eec0701c92639e5a73cbc8a8f5"
-            assert files[source] == "eef5a840d6c2af18aece9dfdda0d2a28d732294aa75006355116e21a4072e645"
-            continue
-        if name in _common._HOST_WHEEL_LAGS:
-            # 사본을 wheel보다 먼저 올린 경우다. wheel을 올려 같아지면 예외 목록에서 빼야 한다.
-            assert files.get(source) != digest, name
-            continue
-        assert files[source] == digest, name
+    for suffix, module in (("", _common), (".backup", _common_backup)):
+        manifest = json.loads((_ROOT / f"kor-travel-common{suffix}.vendored.json").read_text())
+        assert manifest["common_commit"] == proof["common"]
+        assert module._SHA256 == {Path(c["path"]).name: c["sha256"] for c in manifest["copies"]}
+        for copy in manifest["copies"]:
+            source = copy["source"].split("/src/")[1]
+            assert proof["package_files"][source] == copy["sha256"], source
