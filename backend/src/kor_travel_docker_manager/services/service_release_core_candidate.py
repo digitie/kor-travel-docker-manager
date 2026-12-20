@@ -55,6 +55,11 @@ from kor_travel_docker_manager.services.service_release import ServiceReleaseErr
 
 RUNTIME = {"backend", "frontend", "dagster-code-server"}
 LOCATION = "kor-travel-transport"
+# Transport #430 전용. test_transport_mobility_publication에서 전체 이름을 대조한다.
+_MOBILITY_SCHEDULES = frozenset(
+    f"mobility_{slug}_collection_job_schedule"
+    for slug in ("parking", "parking_live", "shelters", "ev", "ferry", "specs", "forecast")
+)
 _STATE_VOLUME = persistent.policy_for("transport", "dagster-code-server")
 _ACTIVE = ["NOT_STARTED", "QUEUED", "STARTING", "STARTED", "CANCELING"]
 _SCHEMA_PROBE = r"""
@@ -458,7 +463,9 @@ def _probe(
 
 
 def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd: int, *,
-           location: str = LOCATION, docker_host: str | None = None) -> None:
+           location: str = LOCATION, docker_host: str | None = None,
+           transport_post: bool = False) -> bool:
+    """모든 정지 검사를 통과한 뒤 Transport #430 추가 여부를 반환한다."""
     try:
         from ._common.dagster_deploy_runs import IncompleteActiveRuns, assess_active_runs
     except (ImportError, OSError):
@@ -490,7 +497,15 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
         k: "STOPPED" if k[0] == location else v
         for k, v in _instigators(runtime["instigators"], location=location).items()
     }
-    if _instigators(rows, location=location) != expected:
+    observed = _instigators(rows, location=location)
+    expanded = observed != expected
+    if expanded and transport_post and location == LOCATION:
+        # 원본 증빙은 보존한다. 이미 일부가 있거나 역방향으로 사라지면 거부한다.
+        repository = next(k[1] for k in expected if k[0] == LOCATION)
+        additions = {(LOCATION, repository, "schedule", name): "STOPPED" for name in _MOBILITY_SCHEDULES}
+        if additions.keys().isdisjoint(expected):
+            expected.update(additions)
+    if observed != expected:
         raise ServiceReleaseError("Transport가 pause되지 않았거나 다른 instigator가 변경되었습니다")
     runs = _graphql(
         "{runsOrError(filter:{statuses:["
@@ -508,6 +523,7 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
     probe_options = {} if docker_host is None else {"docker_host": docker_host}
     if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
         raise ServiceReleaseError("Transport worker가 실행 중입니다")
+    return expanded
 
 
 def _fingerprint(cid: str, lease_fd: int, *, docker_host: str | None = None) -> dict:
@@ -1136,7 +1152,10 @@ def _apply(
                 raise ServiceReleaseError("선택 core 시작 뒤 health 대기 시간이 초과되었습니다")
             time.sleep(1)
 
+        mobility_added = None
+
         def healthy():
+            nonlocal mobility_added
             records = common()
             actual = _selected(records, project, RUNTIME)
             if any(
@@ -1158,7 +1177,13 @@ def _apply(
                     raise ServiceReleaseError("시작 뒤 state 의미가 보존되지 않았습니다")
             else:
                 verify_volume(records, actual["dagster-code-server"], running=True)
-            _quiet(runtime, new_cs, candidate._inventory(client), config, lease_fd, docker_host=docker_host)
+            expanded = _quiet(
+                runtime, new_cs, candidate._inventory(client), config, lease_fd,
+                docker_host=docker_host, transport_post=True,
+            )
+            if mobility_added is not None and mobility_added != expanded:
+                raise ServiceReleaseError("발행 검사 중 Transport 예약 목록이 변경되었습니다")
+            mobility_added = expanded
             _images(client, normal, runtime, sha, tree, url)
 
         result["phase"] = "postproof"
