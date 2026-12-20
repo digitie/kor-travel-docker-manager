@@ -3539,6 +3539,22 @@ def _validate_concierge_ui_canonical_contract(
         raise ComposeCandidateContractError(
             "Concierge API and UI must use mapping environment"
         )
+    if ui_environment is not None and "KTC_UI_PASSWORD_DB" in ui_environment:
+        # 별도 override에서만 허용한다. 기본 환경 목록과 명령 검증은 그대로 둔다.
+        source = "kor-travel-concierge-ui-auth"
+        root = _UI_AUTH_VOLUME_TARGETS[source]
+        expected_mount = {
+            "type": "volume", "source": source, "target": root, "volume": {"nocopy": True},
+        }
+        mounts = ui_service.get("volumes")
+        if (
+            ui_environment["KTC_UI_PASSWORD_DB"] != f"{root}/auth/password.sqlite"
+            or mounts != [expected_mount]
+            or mounts[0]["volume"]["nocopy"] is not True
+        ):
+            raise ComposeCandidateContractError("Concierge UI password store is invalid")
+        ui_environment = dict(ui_environment)
+        del ui_environment["KTC_UI_PASSWORD_DB"]
     if ui_environment is not None and set(ui_environment) != set(
         _CONCIERGE_UI_CANONICAL_RAW_ENV_VALUES
     ):
@@ -7718,6 +7734,15 @@ def _candidate_named_volume_definitions(
     return frozenset(names)
 
 
+_UI_AUTH_VOLUME_TARGETS = {
+    "kor-travel-geo-ui-auth": "/var/lib/ktg-ui-auth",
+    "kor-travel-map-ui-auth": "/var/lib/kor-travel/map-ui",
+    "kor-travel-weather-ui-auth": "/var/lib/kor-travel/weather-ui",
+    "kor-travel-transport-ui-auth": "/var/lib/kor-travel/transport-ui",
+    "kor-travel-concierge-ui-auth": "/var/lib/kor-travel/concierge-ui",
+}
+
+
 def _candidate_volume_mounts(
     value: Any,
     *,
@@ -7827,6 +7852,13 @@ def _candidate_volume_mounts(
             allowed_options = (
                 {"create_host_path"} if volume_type == "bind" else set()
             )
+            if (
+                volume_type == "volume"
+                and _UI_AUTH_VOLUME_TARGETS.get(raw_source) == raw_target
+                and options.get("nocopy") is True
+                and not read_only
+            ):
+                allowed_options.add("nocopy")
             if set(options) - allowed_options:
                 raise ComposeCandidateContractError(
                     "compose candidate long volume options are not allowed"
