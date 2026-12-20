@@ -41,6 +41,7 @@ import PlaneAlertsPanel from './PlaneAlertsPanel';
 import SourceStatusPanel from './SourceStatusPanel';
 import ContainerDetailModal from './ContainerDetailModal';
 import { isDagsterControlTarget } from '@/lib/dagsterOperations';
+import { logoutAdminSession, readAdminSession, watchAdminSession } from '@/lib/adminSession';
 import LoginScreen from './LoginScreen';
 import ToastStack from './Toast';
 import { type ToastItem, errorToast, successToast } from '@/lib/toasts';
@@ -48,7 +49,6 @@ import StatStrip from './StatStrip';
 import AppShell from './layout/AppShell';
 import { humanizeError } from '@/lib/errors';
 import {
-  ApiError,
   DiskUsageResponse,
   AuthMe,
   BACKEND_URL,
@@ -58,7 +58,6 @@ import {
   apiJson,
   apiWsUrl,
   notifyUnauthorized,
-  setUnauthorizedHandler,
 } from '@/lib/api';
 import { mergeChartData } from '@/lib/chartData';
 import { diffEnv, diffList } from '@/lib/configDiff';
@@ -133,18 +132,7 @@ function useDashboardModel(initialService?: string) {
     refetch: refetchAuth,
   } = useQuery<AuthMe>({
     queryKey: ['auth-me'],
-    queryFn: async (): Promise<AuthMe> => {
-      try {
-        return await apiJson<AuthMe>('/api/v1/auth/me', { redirectOnUnauthorized: false });
-      } catch (error) {
-        // 미인증(401)은 오류가 아니라 유효한 상태로 취급한다. throw하면 react-query가 직전
-        // 성공 데이터(authenticated:true)를 유지해 로그아웃/세션만료 후에도 대시보드가 남는다.
-        if (error instanceof ApiError && error.status === 401) {
-          return { authenticated: false, username: '', expires_at: '' };
-        }
-        throw error;
-      }
-    },
+    queryFn: readAdminSession,
     retry: false,
     refetchInterval: 5 * 60_000, // 살아 있는 소켓만으로 세션이 무한 연장되지 않게 주기 재확인
     refetchOnWindowFocus: true,
@@ -166,14 +154,7 @@ function useDashboardModel(initialService?: string) {
     fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]'),
   });
 
-  // 백그라운드 요청이 401을 받으면 하드 리로드 대신 auth-me 쿼리를 무효화해 SPA 내에서
-  // LoginScreen 으로 전환한다(logout 경로와 동작 일치, in-flight UI 상태 보존).
-  useEffect(() => {
-    setUnauthorizedHandler(() => {
-      void queryClient.invalidateQueries({ queryKey: ['auth-me'] });
-    });
-    return () => setUnauthorizedHandler(null);
-  }, [queryClient]);
+  useEffect(() => watchAdminSession(queryClient, () => logoutInFlight.current), [queryClient]);
 
   // WebSocket State - Default initialized directly to resolve 'State initialized from a mount effect'
   const [wsContainers, setWsContainers] = useState<ContainerStatus[] | null>(null);
@@ -892,7 +873,7 @@ function useDashboardModel(initialService?: string) {
         predicate: ({ queryKey }) => ['containers', 'targets', 'disk-usage', 'metrics-history'].includes(String(queryKey[0])),
       });
     },
-    mutationFn: () => apiJson<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
+    mutationFn: logoutAdminSession,
     onSettled: async () => {
       setWsContainers(null);
       setIsWsConnected(false);

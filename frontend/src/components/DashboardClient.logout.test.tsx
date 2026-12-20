@@ -89,6 +89,7 @@ const containerCalls = () => calls.filter(path => path === '/api/v1/containers')
 
 it('로그아웃 요청과 인증 재조회 중 폴링·WS를 멈추고 성공 뒤 로그인 화면에 남는다', async () => {
   await mount();
+  localStorage.removeItem('manager.admin.logout');
   authNext = deferred<Response>();
   fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
   await waitFor(() => expect(steps).toContain('logout_post'));
@@ -102,6 +103,7 @@ it('로그아웃 요청과 인증 재조회 중 폴링·WS를 멈추고 성공 �
   expect(Socket.instances).toHaveLength(1);
   await act(async () => { authNext!.resolve(json({ detail: '미인증' }, 401)); });
   await screen.findByLabelText('비밀번호');
+  expect(localStorage.getItem('manager.admin.logout')).not.toBeNull();
   expect(screen.queryByRole('button', { name: '로그아웃' })).not.toBeInTheDocument();
   expect(Socket.instances).toHaveLength(1);
 });
@@ -295,4 +297,18 @@ it('같은 렌더 프레임에서 빠른 명령을 두 번 실행해도 로그�
   await act(async () => { logout.resolve(json({ ok: true })); });
   await screen.findByLabelText('비밀번호');
   expect(Socket.instances).toHaveLength(1);
+});
+
+it.each(['storage', '4401'])('%s 세션 무효화는 다시 확인하고 로그아웃을 전파하지 않는다', async (source) => {
+  await mount();
+  localStorage.removeItem('manager.admin.logout');
+  authenticated = false;
+  act(() => {
+    if (source === 'storage') window.dispatchEvent(new StorageEvent('storage', { key: 'manager.admin.logout' }));
+    else Socket.instances[0].onclose?.({ code: 4401 });
+  });
+  await screen.findByLabelText('비밀번호');
+  expect(calls.filter(path => path === '/api/v1/auth/me')).toHaveLength(2);
+  expect(steps).not.toContain('logout_post');
+  expect(localStorage.getItem('manager.admin.logout')).toBeNull();
 });
