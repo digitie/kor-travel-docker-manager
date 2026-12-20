@@ -1211,7 +1211,7 @@ if (isAuthLoading) {
 
       {isBackupHistoryOpen && (
         <>
-          <BackupHistoryPanel onClose={() => setIsBackupHistoryOpen(false)} />
+          <BackupHistoryPanel onClose={() => setIsBackupHistoryOpen(false)} roles={sessionRoles} />
         </>
       )}
 
