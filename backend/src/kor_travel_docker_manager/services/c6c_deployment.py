@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from io import StringIO
+from itertools import combinations
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, Final, Literal, TypeVar, cast
@@ -3212,6 +3213,8 @@ def load_c6c_deployment_config_from_environment(
     environment: Mapping[str, str],
 ) -> C6cDeploymentConfig:
     values = derive_curation_service_principal_environment(environment)
+    # Map 전용 설정으로 좁히면 다른 앱의 수집 자격은 남지 않는다.
+    _validate_metrics_credential_distinctness(values, DeploymentContractError)
     deployment_environment = values.get("KTDM_DEPLOYMENT_ENVIRONMENT", "").strip().lower()
     pinvi_environment = values.get("PINVI_ENVIRONMENT", "").strip().lower()
 
@@ -4155,6 +4158,17 @@ def _validate_map_production_secrets(config: C6cDeploymentConfig) -> None:
     )
 
 
+def _validate_metrics_credential_distinctness(
+    values: Mapping[str, str],
+    error_type: type[DeploymentContractError],
+) -> None:
+    names = (_MAP_METRICS_TOKEN_ENV, "TRANSPORT_METRICS_TOKEN", "KOR_TRAVEL_WEATHER_METRICS_TOKEN")
+    for first, second in combinations(names, 2):
+        left, right = values.get(first), values.get(second)
+        if left and right and hmac.compare_digest(left.encode(), right.encode()):
+            raise error_type(f"{first} must differ from {second}")
+
+
 def _validate_map_production_secret_values(
     values: Mapping[str, str],
     *,
@@ -4184,8 +4198,7 @@ def _validate_map_production_secret_values(
     if metrics_enabled == "true" or metrics_token:
         if len(metrics_token) < 32 or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", metrics_token):
             raise error_type(f"{_MAP_METRICS_TOKEN_ENV} requires a Bearer token of at least 32 characters")
-        if metrics_token == values.get("TRANSPORT_METRICS_TOKEN"):
-            raise error_type(f"{_MAP_METRICS_TOKEN_ENV} must differ from TRANSPORT_METRICS_TOKEN")
+    _validate_metrics_credential_distinctness(values, error_type)
     geo_api_key = values.get(_MAP_GEO_API_KEY_SOURCE_ENV, "")
     geo_api_key_required = values.get("KTDM_DEPLOYMENT_ENVIRONMENT") in {
         "production",
