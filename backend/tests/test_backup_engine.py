@@ -25,15 +25,15 @@ posix = pytest.mark.skipif(os.name != "posix", reason="POSIX 권한·fcntl 필�
 
 
 def test_engine_copies_match_pins_and_vendored_manifest():
-    manifest = json.loads((REPO / "kor-travel-common.vendored.json").read_text(encoding="utf-8"))
+    manifest = json.loads((REPO / "kor-travel-common.backup.vendored.json").read_text(encoding="utf-8"))
     pinned = {Path(c["path"]).name: c["sha256"] for c in manifest["copies"]
               if "/_common_backup/" in c["path"]}
     assert pinned == _SHA256
     for name, digest in _SHA256.items():
         assert hashlib.sha256((COPY_DIR / name).read_bytes()).hexdigest() == digest
     # 엔진 v2 사본이다(v1 사본이면 v2 artifact를 읽지 못한다).
-    assert eng.SCHEMA_VERSION == 2 and eng.SUPPORTED_SCHEMA_VERSIONS == (1, 2)
-    assert swap.ENGINE_VERSION == "2"
+    assert eng.SCHEMA_VERSION == 2 and eng.SUPPORTED_SCHEMA_VERSIONS == (2,)
+    assert swap.PLAN_TOKEN_VERSION == "2"
     # Common 사본 규칙: `_common_backup/__init__.py`의 docstring이 임시 고정 커밋을 적는다.
     init = (COPY_DIR / "__init__.py").read_text(encoding="utf-8")
     assert f"kor-travel-common@{manifest['common_commit']}" in init
@@ -91,6 +91,9 @@ class Recorder:
     def __call__(self, argv, **kwargs):
         argv = [str(a) for a in argv]
         self.calls.append(argv)
+        if argv[1] == "inspect":
+            state = b"exited" if argv[-1] == "offline" else b"running"
+            return subprocess.CompletedProcess(argv, 0, stdout=state, stderr=b"")
         failed = self.fail_on is not None and any(self.fail_on in a for a in argv)
         stdout = b"pg_dump (PostgreSQL) 18.1\n" if "--version" in argv else b""
         return subprocess.CompletedProcess(argv, 1 if failed else 0, stdout=stdout,
@@ -160,12 +163,13 @@ def test_writer_hooks_stop_and_restart_in_reverse(monkeypatch):
     result = hooks.drain()
     assert not result.ok and result.code == "WRITER_STOP_FAILED:second"
     assert hooks.undrain().ok
-    assert [c[1] for c in recorder.calls] == ["stop", "stop", "start"]
+    assert [c[1] for c in recorder.calls] == ["inspect", "stop", "inspect", "stop", "start"]
     assert recorder.calls[-1][-1] == "first"
-    ok = be.ContainerWriterHooks(writers=("a", "b"))
+    ok = be.ContainerWriterHooks(writers=("a", "offline", "b"))
     recorder.fail_on = None
     assert ok.drain().ok and ok.undrain().ok
     assert [c[-1] for c in recorder.calls[-2:]] == ["b", "a"]
+    assert not any(c[1] in ("stop", "start") and c[-1] == "offline" for c in recorder.calls)
     assert ok.schema_revision("db") is None
     assert be.ContainerWriterHooks(revision=lambda db: f"rev-{db}").schema_revision("x") == "rev-x"
 
@@ -233,7 +237,7 @@ def _legacy_set(root: Path, role: str, stamp: int, data: bytes) -> str:
 
 
 @posix
-def test_adopt_legacy_registers_a_v1_artifact_without_rewriting_the_dump(monkeypatch, tmp_path):
+def test_adopt_legacy_registers_a_v2_artifact_without_rewriting_the_dump(monkeypatch, tmp_path):
     monkeypatch.setenv("KTDM_BACKUP_ROOT", str(tmp_path))
     monkeypatch.delenv("KTDM_BACKUP_SHARED_GROUP", raising=False)
     name = _legacy_set(tmp_path, "geo", 1_797_000_000, b"legacy-dump")
@@ -241,19 +245,21 @@ def test_adopt_legacy_registers_a_v1_artifact_without_rewriting_the_dump(monkeyp
                            ())
     assert [i["backup_filename"] for i in be.legacy_candidates("geo")] == [name]
     manifest = be.adopt_legacy(ctx, name)
-    assert manifest.schema_version == 1 and manifest.dump_format == "custom"
+    assert manifest.schema_version == 2 and manifest.dump_format == "custom"
     assert manifest.schema_revision == "rev7"
     assert manifest.labels == {"legacy_manifest": "geo-1797000000.manifest",
                                "legacy_db_info": "current"}
     assert manifest.source == {"instance": "kor-travel-shared-postgres", "system_identifier": "7412"}
     artifact = tmp_path / "geo" / manifest.backup_id
     assert (artifact / "db.dump").read_bytes() == b"legacy-dump"
-    assert (artifact / "db.dump").stat().st_ino == (tmp_path / "geo" / name).stat().st_ino
+    assert (artifact / "db.dump").stat().st_ino != (tmp_path / "geo" / name).stat().st_ino
+    (tmp_path / "geo" / name).write_bytes(b"changed after adoption")
     result = eng.verify_backup(None, tmp_path, "geo", manifest.backup_id,
                                trust=be.engine_trust(), block_untrusted=True)
     assert result.ok, result.findings
+    (tmp_path / "geo" / name).write_bytes(b"legacy-dump")
     rows = be.list_engine_backups("geo")
-    assert [(r["backup_id"], r["schema_version"]) for r in rows] == [(manifest.backup_id, 1)]
+    assert [(r["backup_id"], r["schema_version"]) for r in rows] == [(manifest.backup_id, 2)]
     assert be.legacy_candidates("geo") == []
     with pytest.raises(be.BackupEngineError) as again:
         be.adopt_legacy(ctx, name)
@@ -319,3 +325,23 @@ def test_directory_toc_listing_stages_only_toc_dat(monkeypatch, tmp_path):
     single.write_bytes(b"x")
     tools.list_toc(single)
     assert len(recorder.calls) == 1 and recorder.calls[0][-1] == "--list"
+
+
+def test_v2_adapter_binds_create_and_gc_to_the_local_context(monkeypatch, tmp_path):
+    from unittest.mock import create_autospec
+
+    monkeypatch.setenv("KTDM_BACKUP_ROOT", str(tmp_path))
+    monkeypatch.setenv(be.MANIFEST_VERSION_ENV, "1")
+    with pytest.raises(be.BackupEngineError, match="CONFIG_INVALID"):
+        be.CreateOptions.from_env()
+    ctx = be.EngineContext("geo", FakeTools(), be.swap_target("geo"), be.ContainerWriterHooks(), ())
+    create = create_autospec(eng.create_backup)
+    collect = create_autospec(eng.gc_backups)
+    monkeypatch.setattr(be, "create_backup", create)
+    monkeypatch.setattr(be, "gc_backups", collect)
+    be.create(ctx, options=be.CreateOptions())
+    assert create.call_args.kwargs["dump_format"] == "custom"
+    be.gc(ctx, keep=3, system_identifier="7412")
+    assert collect.call_args.kwargs["dry_run"] and collect.call_args.kwargs["tools"] is None
+    be.gc(ctx, keep=3, system_identifier="7412", dry_run=False)
+    assert collect.call_args.kwargs["tools"] is ctx.tools

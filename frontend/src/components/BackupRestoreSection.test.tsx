@@ -1,3 +1,4 @@
+import { parseAdminIdentity } from '@kor-travel/ui/admin-identity';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -47,11 +48,11 @@ function mockEngine(rows: BackupRecord[] = [record()]) {
 }
 
 it('조회 권한만 있으면 형식 열과 행은 보이고 동작 버튼은 없다', async () => {
-  mockEngine([record(), record({ backup_id: '20261216T030000Z-00000001', schema_version: 1, dump_format: 'custom', file_count: 1 })]);
-  renderWithQueryClient(<BackupRestoreSection role="all" roles={['viewer']} confirm={vi.fn()} />);
+  mockEngine([record(), record({ backup_id: '20261216T030000Z-00000001', schema_version: 2, dump_format: 'custom', file_count: 1 })]);
+  renderWithQueryClient(<BackupRestoreSection role="all" roles={parseAdminIdentity({ roles: ['viewer'] })} confirm={vi.fn()} />);
   const table = await screen.findByRole('table', { name: '엔진 백업' });
   await waitFor(() => expect(table).toHaveTextContent('directory · 파일 3개'));
-  expect(table).toHaveTextContent('custom · v1');
+  expect(table).toHaveTextContent('custom');
   expect(within(table).queryByRole('button', { name: /복원/ })).toBeNull();
 });
 
@@ -60,7 +61,7 @@ it('운영자는 복원 검증만, 패널 확인 뒤 drill을 시작한다', asy
   vi.mocked(postJson).mockResolvedValue({ job_id: 'drill-1', kind: 'db_restore_drill', key: 'map_application', state: 'running',
     started_at_unix: 1, finished_at_unix: null, result: null, error: null } as never);
   const confirm = vi.fn(async () => true);
-  renderWithQueryClient(<BackupRestoreSection role="map_application" roles={['viewer', 'operator']} confirm={confirm} />);
+  renderWithQueryClient(<BackupRestoreSection role="map_application" roles={parseAdminIdentity({ roles: ['viewer', 'operator'] })} confirm={confirm} />);
   const user = userEvent.setup();
   const table = await screen.findByRole('table', { name: '엔진 백업' });
   await waitFor(() => expect(within(table).getByRole('button', { name: `${BACKUP_ID} 복원 검증` })).toBeInTheDocument());
@@ -75,7 +76,7 @@ it('관리자 복원: 위험 표시 버튼 → 패널 확인 → 계획·사유�
   mockEngine();
   vi.mocked(postJson).mockResolvedValue({ run_id: PLAN.run_id, job_id: 'job-1' } as never);
   const confirm = vi.fn(async () => true);
-  renderWithQueryClient(<BackupRestoreSection role="map_application" roles={['viewer', 'operator', 'admin']} confirm={confirm} />);
+  renderWithQueryClient(<BackupRestoreSection role="map_application" roles={parseAdminIdentity({ roles: ['viewer', 'operator', 'admin'] })} confirm={confirm} />);
   const user = userEvent.setup();
   const table = await screen.findByRole('table', { name: '엔진 백업' });
   const restore = await within(table).findByRole('button', { name: `${BACKUP_ID}로 복원 교체` });
@@ -102,7 +103,7 @@ it('관리자 복원: 위험 표시 버튼 → 패널 확인 → 계획·사유�
 it('서버가 실행을 거절하면(409 PLAN_BLOCKED) 진행으로 넘어가지 않고 계획 다시 조회를 안내한다', async () => {
   mockEngine();
   vi.mocked(postJson).mockRejectedValue(new ApiError(409, JSON.stringify({ detail: { code: 'PLAN_BLOCKED', message: 'WRITERS_UNCONFIGURED' } })));
-  renderWithQueryClient(<BackupRestoreSection role="map_application" roles={['admin']} confirm={vi.fn(async () => true)} />);
+  renderWithQueryClient(<BackupRestoreSection role="map_application" roles={parseAdminIdentity({ roles: ['admin'] })} confirm={vi.fn(async () => true)} />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: `${BACKUP_ID}로 복원 교체` }));
   const dialog = await screen.findByRole('dialog', { name: 'map_application 복원 교체' });
@@ -116,7 +117,7 @@ it('서버가 실행을 거절하면(409 PLAN_BLOCKED) 진행으로 넘어가지
 
 it('패널 확인을 취소하면 복원 대화를 열지 않고, 읽지 못한 행에는 동작이 없다', async () => {
   mockEngine([record(), record({ backup_id: '20261215T030000Z-00000002', state: 'unreadable', reason: 'MANIFEST_UNSUPPORTED' })]);
-  renderWithQueryClient(<BackupRestoreSection role="all" roles={['admin']} confirm={vi.fn(async () => false)} />);
+  renderWithQueryClient(<BackupRestoreSection role="all" roles={parseAdminIdentity({ roles: ['admin'] })} confirm={vi.fn(async () => false)} />);
   const user = userEvent.setup();
   const table = await screen.findByRole('table', { name: '엔진 백업' });
   await waitFor(() => expect(table).toHaveTextContent('MANIFEST_UNSUPPORTED'));

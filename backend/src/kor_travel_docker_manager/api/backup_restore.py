@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -32,6 +32,7 @@ from kor_travel_docker_manager.services.job_runner import (
 )
 from kor_travel_docker_manager.services.standalone_backup import (
     BACKUP_ROLES,
+    BackupRole,
     StandaloneBackupError,
     role_database,
 )
@@ -94,7 +95,7 @@ async def _audit(request: Request, session: AdminSessionContext, *, reason: str,
 
 @router.get("/backups")
 def get_engine_backups(role: str | None = Query(default=None)) -> dict[str, Any]:
-    """엔진 artifact 목록(v1·v2). 옛 3종 세트 목록은 `GET /backups`."""
+    """엔진 artifact 목록(v2). 옛 3종 세트 목록은 `GET /backups`."""
     if role is not None:
         _role(role)
     try:
@@ -107,7 +108,7 @@ def get_engine_backups(role: str | None = Query(default=None)) -> dict[str, Any]
 
 @router.get("/{role}/legacy-candidates")
 def get_legacy_candidates(role: str) -> dict[str, Any]:
-    """엔진에 아직 등록하지 않은 옛 백업. 등록은 CLI `ktdctl db-backup adopt-legacy`(root)."""
+    """엔진에 아직 등록하지 않은 옛 백업. 등록은 CLI `ktdctl db-restore adopt-legacy`(root)."""
     _role(role)
     return {"items": backup_engine.legacy_candidates(role)}
 
@@ -166,7 +167,7 @@ async def post_restore(
 
 def _pending_record(role: str, run_id: str, job: Any) -> dict[str, Any]:
     """엔진 기록이 생기기 전(또는 그 전에 실패한) 실행의 표시용 기록. 정본이 아니다."""
-    database = role_database(role)
+    database = role_database(cast(BackupRole, role))
     phases: list[dict[str, Any]] = []
     state = "running"
     if job.state == "failed":

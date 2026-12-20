@@ -42,6 +42,15 @@ jobs:
       common-ref: ca529b50ebd9927924f54f7bb13b8f7bb27dd29f
       manifest: kor-travel-common.vendored.json
 
+  vendored-backup:
+    permissions:
+      contents: read
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@ca529b50ebd9927924f54f7bb13b8f7bb27dd29f
+    with:
+      name: Common 백업 사본 동기화
+      common-ref: ca529b50ebd9927924f54f7bb13b8f7bb27dd29f
+      manifest: kor-travel-common.backup.vendored.json
+
   backend:
     name: 백엔드 검사
     runs-on: ubuntu-24.04

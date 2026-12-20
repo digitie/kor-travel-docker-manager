@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from kor_travel_docker_manager.cli_db_restore import register as register_db_restore
 from kor_travel_docker_manager.services.c6c_deployment import (
     DeploymentContractError,
     manager_mutation_lock,
@@ -76,7 +77,6 @@ from kor_travel_docker_manager.services.runtime_pin_request import (
     read_runtime_pin_request,
     runtime_pin_request_path,
 )
-from kor_travel_docker_manager.cli_db_restore import register as register_db_restore
 from kor_travel_docker_manager.services.secret_scrub import (
     load_secret_environment,
     redact_secret_text,

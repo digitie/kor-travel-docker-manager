@@ -17,12 +17,12 @@ import sys
 from typing import Any
 
 from kor_travel_docker_manager.services import backup_engine
+from kor_travel_docker_manager.services.compose_service import get_env_path
+from kor_travel_docker_manager.services.secret_scrub import scrub_failure_text
 from kor_travel_docker_manager.services.standalone_backup import (
     BACKUP_ROLES,
     StandaloneBackupError,
 )
-from kor_travel_docker_manager.services.compose_service import get_env_path
-from kor_travel_docker_manager.services.secret_scrub import scrub_failure_text
 
 _DESTRUCTIVE = ("swap", "rollback", "resolve", "drop-previous", "create", "gc", "adopt-legacy")
 
@@ -147,7 +147,7 @@ def _cmd(args: argparse.Namespace) -> int:
             return 0
         if action == "gc":
             info = backup_engine.read_database_info(ctx.tools, ctx.target.database)
-            result = backup_engine.gc(args.role, keep=args.keep, dry_run=not args.apply,
+            result = backup_engine.gc(ctx, keep=args.keep, dry_run=not args.apply,
                                       system_identifier=info.system_identifier if info else None)
             _out(args, result, json.dumps(result, ensure_ascii=False))
             return 0
@@ -181,7 +181,7 @@ def register(subparsers: Any) -> None:
         sub.set_defaults(func=_cmd)
         return sub
 
-    listing = actions.add_parser("list", help="엔진 백업 목록(v1·v2).")
+    listing = actions.add_parser("list", help="엔진 백업 목록(v2).")
     listing.add_argument("role", nargs="?", choices=BACKUP_ROLES)
     listing.add_argument("--json", action="store_true")
     listing.set_defaults(func=_cmd)
@@ -207,10 +207,10 @@ def register(subparsers: Any) -> None:
     drop.add_argument("--confirm", required=True, help="DROP <prev>")
     create = add("create", "엔진 형식으로 백업한다(root).")
     create.add_argument("--format", choices=("directory", "custom"), default="custom")
-    create.add_argument("--manifest-version", type=int, choices=(1, 2), default=2)
+    create.add_argument("--manifest-version", type=int, choices=(2,), default=2)
     create.add_argument("--jobs", type=int, default=1)
     gc = add("gc", "엔진 백업 보존 정리(기본 dry-run, root).")
     gc.add_argument("--keep", type=int, required=True)
     gc.add_argument("--apply", action="store_true", help="실제로 지운다")
-    adopt = add("adopt-legacy", "옛 3종 세트 하나를 엔진 v1 artifact로 등록한다(root).")
+    adopt = add("adopt-legacy", "옛 3종 세트 하나를 엔진 v2 artifact로 등록한다(root).")
     adopt.add_argument("--file", required=True, help="<role>-<ts>.dump")

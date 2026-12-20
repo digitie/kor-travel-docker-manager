@@ -39,13 +39,13 @@ async function openBackups(page: Page) {
 
 test('백업 이력: 엔진 백업 형식 열과 관리자 복원 교체(계획 → 사유·문구 → 진행)', async ({ page }, testInfo) => {
   const backend = await mockBackend(page, testInfo, { backupEngine: {
-    backups: [engineRow(), engineRow({ backup_id: '20261216T030000Z-00000001', schema_version: 1, dump_format: 'custom', file_count: 1 })],
+    backups: [engineRow(), engineRow({ backup_id: '20261216T030000Z-00000001', schema_version: 2, dump_format: 'custom', file_count: 1 })],
     plan, run: doneRun } });
   await login(page);
   const panel = await openBackups(page);
   const table = panel.getByRole('table', { name: '엔진 백업' });
   await expect(table).toContainText('directory · 파일 3개');
-  await expect(table).toContainText('custom · v1');
+  await expect(table).toContainText('custom');
 
   const restore = table.getByRole('button', { name: `${BACKUP_ID}로 복원 교체` });
   await expect(restore).toHaveAttribute('data-dangerous', 'true');

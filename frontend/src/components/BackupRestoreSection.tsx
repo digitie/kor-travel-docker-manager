@@ -33,7 +33,7 @@ import {
 import { humanizeError, type HumanError } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
 
-const ENGINE_COLUMNS = ['created_at', 'role', 'backup_id', 'format', 'size', 'revision', 'sha256', 'state'] as const;
+const ENGINE_COLUMNS = ['created_at', 'role', 'backup_id', 'dump_format', 'size', 'revision', 'sha256', 'state'] as const;
 const ENGINE_HEADER_LABELS = { revision: 'alembic' };
 /** 4xx 거절 코드(서버가 판정을 끝내고 거절). 그 밖의 실패는 결과 불명 — 대화가 진행을 조회한다. */
 const REJECT_STATUS = new Set([400, 401, 403, 404, 409, 422]);

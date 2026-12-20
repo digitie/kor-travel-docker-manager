@@ -171,7 +171,7 @@ class CreateOptions:
     """생성 형식. 기본은 운영 전환 전 안전값(custom·v2 manifest·병렬 없음)."""
 
     dump_format: Literal["directory", "custom"] = "custom"
-    manifest_version: Literal[1, 2] = 2
+    manifest_version: Literal[2] = 2
     jobs: int = 1
 
     @classmethod
@@ -179,7 +179,7 @@ class CreateOptions:
         fmt = os.environ.get(DUMP_FORMAT_ENV, "custom").strip() or "custom"
         version = os.environ.get(MANIFEST_VERSION_ENV, "2").strip() or "2"
         jobs = os.environ.get(JOBS_ENV, "1").strip() or "1"
-        if fmt not in ("directory", "custom") or version not in ("1", "2") or not jobs.isdigit():
+        if fmt not in ("directory", "custom") or version != "2" or not jobs.isdigit():
             raise BackupEngineError("CONFIG_INVALID", "백업 엔진 형식 설정이 올바르지 않습니다")
         return cls(fmt, int(version), int(jobs))  # type: ignore[arg-type]
 
@@ -335,6 +335,12 @@ class ContainerWriterHooks(DbOnlyHooks):
     def drain(self) -> HookResult:
         for name in self.writers:
             try:
+                state = _docker(["inspect", "--type", "container", "--format",
+                                 "{{.State.Status}}", name], label=f"inspect {name}", timeout=15)
+                if state.strip() in (b"created", b"exited"):
+                    continue
+                if state.strip() != b"running":
+                    return HookResult(False, f"WRITER_STATE_UNKNOWN:{name}")
                 _docker(["stop", "--time", str(self.stop_timeout), name], label=f"stop {name}",
                         timeout=self.stop_timeout + 30)
             except BackupError:
@@ -546,39 +552,41 @@ def create(ctx: EngineContext, *, options: CreateOptions | None = None,
             return create_backup(
                 ctx.tools, ctx.target.root, ctx.role, ctx.target.database,
                 instance=container, schema_revision=schema_revision,
-                modes=ctx.target.modes, dump_format=opts.dump_format, jobs=opts.jobs,
-                manifest_version=opts.manifest_version)
+                modes=ctx.target.modes, dump_format=opts.dump_format, jobs=opts.jobs)
     except (BackupError, StandaloneBackupError) as exc:
         raise _engine_error(exc) from exc
 
 
-def gc(role: str, *, keep: int, system_identifier: str | None, dry_run: bool = True
+def gc(ctx: EngineContext, *, keep: int, system_identifier: str | None, dry_run: bool = True
        ) -> dict[str, Any]:
-    checked = _check_role(role)
+    checked = ctx.role
     try:
         with _legacy_lock(checked, "gc"):
-            return gc_backups(engine_root(), checked, RetentionPolicy(keep_count=keep),
+            return gc_backups(ctx.target.root, checked, RetentionPolicy(keep_count=keep),
                               system_identifier=system_identifier, dry_run=dry_run,
-                              modes=engine_modes()).to_json()
+                              modes=ctx.target.modes, tools=None if dry_run else ctx.tools).to_json()
     except (BackupError, StandaloneBackupError) as exc:
         raise _engine_error(exc) from exc
 
 
 def adopt_legacy(ctx: EngineContext, backup_filename: str) -> Manifest:
-    """옛 3종 세트(`<role>-<ts>.dump`·`.sha256`·`.manifest`)를 엔진 v1 artifact로 등록한다.
+    """옛 3종 세트(`<role>-<ts>.dump`·`.sha256`·`.manifest`)를 엔진 v2 artifact로 등록한다.
 
-    덤프 bytes는 다시 쓰지 않는다(같은 파일시스템이면 hard link, 아니면 복사). 옛 manifest가 없는 값
+    덤프 bytes는 다시 쓰지 않는다(독립 복사). 옛 manifest가 없는 값
     (DB 소유자·encoding·locale·tablespace·서버 버전·OID)은 **지금 대상 DB**에서 읽어 채우고
     `labels.legacy_db_info=current`로 표시한다 — 백업 시점 값이 아니므로 계획의 `LOCALE_MISMATCH`가
     그 차이를 잡지 못한다는 뜻이다. sha256은 옛 manifest 값과 실측이 같을 때만 등록한다. 옛 파일은
-    그대로 둔다(옛 gc가 지워도 hard link는 남는다).
+    그대로 둔다(옛 gc가 지워도 복사본는 남는다).
     """
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,32}-[0-9]{1,20}\.dump", backup_filename):
         raise BackupEngineError("NAME_INVALID", "옛 백업 파일 이름 형식이 아닙니다")
     legacy_root = backup_root_for_role(ctx.role)
     stem = backup_filename[: -len(".dump")]
+    manifest_path = legacy_root / f"{stem}.manifest"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise BackupEngineError("MANIFEST_INVALID", backup_filename)
     try:
-        legacy = _read_manifest(legacy_root / f"{stem}.manifest", expected_role=ctx.role)
+        legacy = _read_manifest(manifest_path, expected_role=ctx.role)
     except StandaloneBackupError as exc:
         raise _engine_error(exc) from exc
     source = legacy_root / backup_filename
@@ -595,21 +603,28 @@ def adopt_legacy(ctx: EngineContext, backup_filename: str) -> Manifest:
     if final.exists():
         raise BackupEngineError("NAME_TAKEN", f"이미 등록했습니다: {backup_id}")
     try:
-        with _legacy_lock(ctx.role, "legacy adopt"):
+        with _legacy_lock(ctx.role, "legacy adopt"), eng.role_lock(root, ctx.role, modes):
+            if final.exists():
+                raise BackupEngineError("NAME_TAKEN", backup_id)
             info = read_database_info(ctx.tools, ctx.target.database)
             if info is None:
                 raise BackupEngineError("TARGET_MISSING", "대상 DB가 없습니다")
             majors = ctx.tools.tool_majors()
-            toc_sha, entries, owners = toc_digest(ctx.tools.list_toc(source))
             partial = root / ctx.role / f".{backup_id}.partial"
             eng._mkdir(partial, modes)
             try:
                 dump = partial / DUMP_NAME
-                try:
-                    os.link(source, dump)
-                except OSError:
-                    shutil.copyfile(source, dump)
-                    os.chmod(dump, modes.file_mode)
+                with source.open("rb") as src, dump.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+                    dst.flush()
+                    os.fchmod(dst.fileno(), modes.file_mode)
+                    os.fsync(dst.fileno())
+                if eng._sha256_file(dump) != actual:
+                    raise BackupEngineError("CHECKSUM_MISMATCH", backup_filename)
+                listing = ctx.tools.list_toc(dump)
+                toc_sha, entries, owners = toc_digest(listing)
+                if not entries:
+                    raise BackupEngineError("TOC_UNREADABLE", backup_filename)
                 manifest = Manifest(
                     backup_id=backup_id, role=ctx.role,
                     created_at=created.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -627,14 +642,17 @@ def adopt_legacy(ctx: EngineContext, backup_filename: str) -> Manifest:
                     source={"instance": legacy.instance.partition(":")[0],
                             "system_identifier": info.system_identifier},
                     schema_revision=legacy.alembic_head,
-                    dump={"format": "custom", "compression": "gzip:6", "filename": DUMP_NAME,
+                    dump={"format": "custom", "compression": "gzip:6", "path": DUMP_NAME,
+                          "jobs": 1, "file_count": 1, "table_count": len(eng.toc_tables(listing)),
                           "size_bytes": legacy.byte_size, "sha256": actual,
                           "toc_sha256": toc_sha, "toc_entries": entries, "owners": owners,
                           "pg_dump_major": majors["pg_dump"],
                           "pg_restore_major": majors["pg_restore"], "no_owner": False},
                     labels={"legacy_manifest": f"{stem}.manifest", "legacy_db_info": "current"},
-                    schema_version=1,
+                    engine_version=eng.BACKUP_ENGINE_VERSION,
+                    files=({"path": DUMP_NAME, "size_bytes": legacy.byte_size, "sha256": actual},),
                 )
+                Manifest.from_json(manifest.to_json())
                 body = json.dumps(manifest.to_json(), ensure_ascii=False, indent=2, sort_keys=True)
                 eng._write_file(partial / eng.MANIFEST_NAME, body.encode() + b"\n",
                                 modes.file_mode)
