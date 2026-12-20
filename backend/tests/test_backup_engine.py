@@ -177,6 +177,52 @@ def test_writer_hooks_stop_and_restart_in_reverse(monkeypatch):
     assert be.ContainerWriterHooks(revision=lambda db: f"rev-{db}").schema_revision("x") == "rev-x"
 
 
+def test_failed_restart_tracks_only_failed_writers(monkeypatch):
+    recorder = Recorder()
+    monkeypatch.setattr(subprocess, "run", recorder)
+    hooks = be.ContainerWriterHooks(writers=("first", "second", "offline"))
+    assert hooks.drain().ok
+    recorder.fail_on = "second"
+    result = hooks.undrain()
+    assert not result.ok and result.failed_writers == ("second",)
+    assert [c[-1] for c in recorder.calls[-2:]] == ["second", "first"]
+
+
+def test_rollback_requires_explicit_inventory(monkeypatch, tmp_path):
+    monkeypatch.setenv("KTDM_BACKUP_ROOT", str(tmp_path))
+    ctx = be.EngineContext("geo", object(), be.swap_target("geo"), object(), None)
+    calls = []
+
+    def rollback(*args, **kwargs):
+        calls.append(kwargs["confirm"])
+        return {"state": "done"}
+
+    monkeypatch.setattr(be, "rollback_restore_swap", rollback)
+    args = dict(confirm="ROLLBACK geo TO previous", reason="복원 취소 시험", executor="t")
+    with pytest.raises(be.BackupEngineError, match="WRITERS_UNCONFIGURED"):
+        be.rollback(ctx, "run", **args)
+    assert calls == []
+    ctx.writers = ()
+    assert be.rollback(ctx, "run", **args)["state"] == "done"
+    assert calls == [args["confirm"]]
+
+
+def test_resolve_requires_restarted_writers(monkeypatch, tmp_path):
+    monkeypatch.setenv("KTDM_BACKUP_ROOT", str(tmp_path))
+    ctx = be.EngineContext("geo", object(), be.swap_target("geo"), object(), ())
+    monkeypatch.setattr(subprocess, "run", Recorder())
+    saved = {"failed_writers": ["offline"]}
+    monkeypatch.setattr(be, "load_run", lambda *a: saved)
+    monkeypatch.setattr(be, "resolve_latched_run", lambda *a, **kw: {"state": "done"})
+    with pytest.raises(be.BackupEngineError, match="WRITER_NOT_CONFIGURED"):
+        be.resolve(ctx, "run", confirm="RESOLVE run", executor="t")
+    ctx.writers = ("offline", "api")
+    with pytest.raises(be.BackupEngineError, match="UNDRAIN_FAILED"):
+        be.resolve(ctx, "run", confirm="RESOLVE run", executor="t")
+    saved["failed_writers"] = ["api"]
+    assert be.resolve(ctx, "run", confirm="RESOLVE run", executor="t")["state"] == "done"
+
+
 # --- 계획 --------------------------------------------------------------------------------
 
 

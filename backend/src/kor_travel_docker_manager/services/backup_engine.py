@@ -358,7 +358,8 @@ class ContainerWriterHooks(DbOnlyHooks):
             except BackupError:
                 failed.append(name)
         self._stopped = [name for name in self._stopped if name in failed]
-        return HookResult(not failed, f"WRITER_START_FAILED:{','.join(failed)}" if failed else None)
+        return HookResult(not failed, f"WRITER_START_FAILED:{','.join(failed)}" if failed else None,
+                          tuple(failed))
 
     def schema_revision(self, database: str) -> str | None:
         return self.revision(database) if self.revision is not None else None
@@ -517,6 +518,8 @@ def verify(ctx: EngineContext, backup_id: str, *, level: Literal["quick", "toc"]
 
 def rollback(ctx: EngineContext, run_id: str, *, confirm: str, reason: str, executor: str
              ) -> dict[str, Any]:
+    if ctx.writers is None:
+        raise BackupEngineError("PLAN_BLOCKED", "WRITERS_UNCONFIGURED")
     try:
         with _legacy_lock(ctx.role, "restore rollback"):
             return rollback_restore_swap(ctx.tools, ctx.target, run_id, confirm=confirm,
@@ -528,8 +531,20 @@ def rollback(ctx: EngineContext, run_id: str, *, confirm: str, reason: str, exec
 def resolve(ctx: EngineContext, run_id: str, *, confirm: str, executor: str) -> dict[str, Any]:
     try:
         with _legacy_lock(ctx.role, "restore resolve"):
-            return resolve_latched_run(ctx.tools, ctx.target, run_id, confirm=confirm,
-                                       executor=executor, hooks=ctx.hooks)
+            # 새 CLI의 정지 목록은 비어 있다. 실패했던 쓰기 컨테이너를 운영자가
+            # 재개했는지 확인한다. 기록만 믿고 컨테이너를 기동하지 않는다.
+            for name in load_run(ctx.target, run_id).get("failed_writers", []):
+                if not ctx.writers or name not in ctx.writers:
+                    raise BackupEngineError("PLAN_BLOCKED", "WRITER_NOT_CONFIGURED")
+                state = _docker(["inspect", "--type", "container", "--format",
+                                 "{{.State.Status}}", name], label=f"inspect {name}", timeout=15)
+                if state.strip() != b"running":
+                    raise BackupEngineError("UNDRAIN_FAILED", name)
+            record = resolve_latched_run(ctx.tools, ctx.target, run_id, confirm=confirm,
+                                        executor=executor, hooks=ctx.hooks)
+            if record["state"] == "failed_latched":
+                raise BackupEngineError("UNDRAIN_FAILED", run_id)
+            return record
     except (BackupError, StandaloneBackupError) as exc:
         raise _engine_error(exc) from exc
 

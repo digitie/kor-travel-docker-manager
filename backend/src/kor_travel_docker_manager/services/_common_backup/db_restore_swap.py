@@ -7,7 +7,7 @@
 표준 라이브러리와 같은 디렉터리의 `db_backup`만 쓴다(Manager `services/_common/` 사본 호환).
 
 교체는 staging DB 복원 → DB 수준 속성 이월 → 검증 → 쓰기 정지·세션 종료 → **한 transaction 안의
-재이월 + 두 rename + 연결 허용** → 확인 → 실패 시 자동 되돌림이다. 어떤 경로로 끝나든 `<db>` 이름의
+재이월 + 두 rename + 연결 허용** → 확인 → 실패 시 수동 확인이다. 어떤 경로로 끝나든 `<db>` 이름의
 DB는 연결을 받는 상태로 남긴다(불변식). 실행자는 superuser여야 한다.
 
 덤프는 manifest v2(directory 또는 custom 한 파일)만 받는다. 복원 뒤에는
@@ -100,6 +100,7 @@ _LIST_GUC = re.compile(
 class HookResult:
     ok: bool
     code: str | None = None
+    failed_writers: tuple[str, ...] = ()
 
 
 class RestoreHooks(Protocol):
@@ -985,38 +986,40 @@ def _execute(tools: PgTools, target: SwapTarget, run: _Run, manifest: dict[str, 
             phase = "verifying"
             run.phase(phase, "running")
             problem = _smoke(tools, target, run, manifest, hooks, app)
-            if problem is None:
-                hooks.undrain()
-                drained = False
-                run.phase(phase, "done")
-                run.phase("done", "done")
-                run.finish("done")
-                return run.record
-            after = _writes(tools, target, run.record["staging"]["oid"], app)
-            if after[0] != baseline[0] or seen_untagged or after[1] > 0:
-                run.phase(phase, "failed", "WRITES_AFTER_SWAP", problem)
-                hooks.undrain()
-                drained = False
+            if problem is not None:
+                # 연결을 허용한 뒤에는 마지막 통계 조회 직후에도 쓰기가 가능하다.
+                # 통계는 진단에만 쓰고, 서비스 DB를 자동으로 바꾸지 않는다.
+                after = _writes(tools, target, run.record["staging"]["oid"], app)
+                writes = after[0] != baseline[0] or seen_untagged or after[1] > 0
+                code = "WRITES_AFTER_SWAP" if writes else "SMOKE_FAILED"
+                run.phase(phase, "failed", code, problem)
+            else:
+                run.phase("verifying", "done")
+            drained = False
+            if not _undrain(run, hooks) or problem is not None:
                 run.finish("failed_latched")
                 return run.record
-            run.phase(phase, "failed", "SMOKE_FAILED", problem)
-            _auto_rollback(tools, target, run, app)
-            drained = False
+            run.phase("done", "done")
+            run.finish("done")
             return run.record
     except BackupError as exc:
         run.phase(phase, "failed", exc.code, exc.message)
         _ensure_serving(tools, target, app)
+        restart_ok = True
+        if drained:
+            drained = False
+            restart_ok = _undrain(run, hooks)
         if switched:
             # 교체는 끝났다. 서비스 DB는 복원본이고 판단은 운영자 몫이다.
             run.finish("failed_latched")
             return run.record
         _cleanup_failed(tools, target, run, app)
-        run.finish("failed")
+        run.finish("failed" if restart_ok else "failed_latched")
         return run.record
     finally:
         _ensure_serving(tools, target, app)
-        if drained:
-            hooks.undrain()
+        if drained and not _undrain(run, hooks):
+            run.finish("failed_latched")
 
 
 def _smoke(tools: PgTools, target: SwapTarget, run: _Run, manifest: dict[str, Any],
@@ -1051,20 +1054,14 @@ def _cleanup_failed(tools: PgTools, target: SwapTarget, run: _Run, app: str) -> 
         pass
 
 
-def _auto_rollback(tools: PgTools, target: SwapTarget, run: _Run, app: str) -> None:
-    staging, previous = run.record["staging"], run.record["previous"]
-    try:
-        _set_connections(tools, target, target.database, False, app)
-        if not _terminate_until_empty(tools, target, [target.database], app):
-            raise BackupError("DRAIN_TIMEOUT", "세션이 남아 있습니다")
-        _swap_names(tools, target, app, away=staging["name"], back=previous["name"])
-        _set_connections(tools, target, staging["name"], False, app)
-        run.phase("verifying", "rolled_back", "ROLLED_BACK")
-        run.finish("rolled_back")
-    except BackupError as exc:
-        _ensure_serving(tools, target, app)
-        run.phase("verifying", "failed", "ROLLBACK_FAILED", exc.message)
-        run.finish("failed_latched")
+def _undrain(run: _Run, hooks: RestoreHooks) -> bool:
+    """재개 실패는 원래 실패 단계와 별도로 남긴다."""
+    result = hooks.undrain()
+    if result.ok:
+        return True
+    run.set(failed_writers=list(result.failed_writers))
+    run.phase("undraining", "failed", "UNDRAIN_FAILED", result.code or "undrain hook")
+    return False
 
 
 # --- 수동 되돌림·latch 해소·삭제 -----------------------------------------------------------
@@ -1124,13 +1121,14 @@ def rollback_restore_swap(
                 run.phase("verifying", "running")
                 ok = (_oid_of(tools, target, target.database) == previous["oid"]
                       and safe.smoke(target.database).ok)
-                safe.undrain()
-                drained = False
                 if not ok:
                     run.phase("verifying", "failed", "SMOKE_FAILED")
+                else:
+                    run.phase("verifying", "done")
+                drained = False
+                if not _undrain(run, safe) or not ok:
                     run.finish("failed_latched")
                     return run.record
-                run.phase("verifying", "done")
                 original["rolled_back_by"] = new_id
                 _write_run(target, original)
                 run.finish("done")
@@ -1138,12 +1136,17 @@ def rollback_restore_swap(
         except BackupError as exc:
             run.phase(run.record["phases"][-1]["name"] if run.record["phases"] else "preflight",
                       "failed", exc.code, exc.message)
-            run.finish("failed")
+            _ensure_serving(tools, target, app)
+            restart_ok = True
+            if drained:
+                drained = False
+                restart_ok = _undrain(run, safe)
+            run.finish("failed" if restart_ok else "failed_latched")
             return run.record
         finally:
             _ensure_serving(tools, target, app)
-            if drained:
-                safe.undrain()
+            if drained and not _undrain(run, safe):
+                run.finish("failed_latched")
 
 
 def _terminate_run_backends(tools: PgTools, target: SwapTarget, record: dict[str, Any]) -> int:
@@ -1157,11 +1160,6 @@ def _terminate_run_backends(tools: PgTools, target: SwapTarget, record: dict[str
         bs=str(lock.get("backend_start", "")),
     )
     return int(rows[0][0])
-
-
-def _had_writes(record: dict[str, Any]) -> bool:
-    return bool(record.get("ever_latched")) and any(
-        p.get("code") == "WRITES_AFTER_SWAP" for p in record.get("phases", []))
 
 
 def resolve_latched_run(
@@ -1195,22 +1193,15 @@ def resolve_latched_run(
             if swapped:
                 manifest = load_manifest(target.root, target.role, record["backup_id"]).to_json()
                 problem = _smoke(tools, target, run, manifest, safe, app)
-                writes = _had_writes(record) or _writes(tools, target, staging["oid"], app)[1] > 0
-                _ensure_serving(tools, target, app)
-                if problem is None or writes:
-                    safe.undrain()
-                    run.set(resolved_by=executor, resolved_at=_now(),
-                            resolution="kept_restored" if problem else "smoke_passed")
-                    run.finish("done" if problem is None else "failed")
-                    return run.record
-                _auto_rollback(tools, target, run, app)
-                safe.undrain()
-                run.set(resolved_by=executor, resolved_at=_now(), resolution="rolled_back")
-                if run.record["state"] == "failed_latched":
-                    run.finish("failed")
-                return run.record
             _ensure_serving(tools, target, app)
-            safe.undrain()
+            if not _undrain(run, safe):
+                run.finish("failed_latched")
+                return run.record
+            if swapped:
+                run.set(resolved_by=executor, resolved_at=_now(), ever_latched=True,
+                        resolution="kept_restored" if problem else "smoke_passed")
+                run.finish("done" if problem is None else "failed")
+                return run.record
             if record.get("kind") == "restore_swap":
                 _cleanup_failed(tools, target, run, app)
             run.set(resolved_by=executor, resolved_at=_now(), resolution="not_swapped",
