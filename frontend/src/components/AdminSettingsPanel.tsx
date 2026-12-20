@@ -4,6 +4,7 @@ import { Button } from '@kor-travel/ui/button';
 import { Input } from '@kor-travel/ui/input';
 import { Field, FieldLabel } from '@kor-travel/ui/field';
 import {
+  ApiCheckList,
   PublicApiKeyPanel,
   SettingsSection,
   type PublicApiKeyCreateInput,
@@ -231,6 +232,16 @@ export default function AdminSettingsPanel(props: AdminSettingsPanelProps) {
         <LoginAuditHistory model={model} />
 
         <PasswordSettings model={model} />
+
+        {model.canEdit && (
+          <SettingsSection title="연결 점검">
+            <ApiCheckList
+              sessionKey="admin"
+              checks={[{ id: 'docker', label: 'Docker 데몬' }]}
+              run={(id, signal) => apiJson('/api/v1/admin/api-checks/' + id, { method: 'POST', signal })}
+            />
+          </SettingsSection>
+        )}
       </div>
     </OpsDialog>
   );

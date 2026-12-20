@@ -168,6 +168,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     routeApiJson({ publicKeys: () => Promise.resolve([KEY_ITEM]) });
 
     renderWithQueryClient(<AdminSettingsPanel canEdit={false} onClose={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Docker 데몬 점검" })).toBeNull();
 
     expect(await screen.findByText('테스트 키')).toBeInTheDocument();
     expect(screen.getByText('관리자만 볼 수 있습니다.')).toBeInTheDocument();
