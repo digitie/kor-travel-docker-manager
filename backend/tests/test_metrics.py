@@ -3,18 +3,11 @@ import datetime
 import os
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
-
-# 몽키 패칭을 위해 임시 인메모리 DB 엔진 및 세션 생성
-test_engine = create_engine(
-    "sqlite://",
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool,
-)
-TestSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
 
 import kor_travel_docker_manager.database
 from kor_travel_docker_manager._time import utcnow
@@ -27,8 +20,6 @@ os.environ["KTDM_ADMIN_PASSWORD_HASH"] = hash_password_for_env(TEST_ADMIN_PASSWO
 os.environ["KTDM_SESSION_SECRET"] = "test-session-secret-minimum-32-bytes-value"
 os.environ["KTDM_FRONTEND_ORIGINS"] = FRONTEND_ORIGIN
 
-kor_travel_docker_manager.database.engine = test_engine
-kor_travel_docker_manager.database.SessionLocal = TestSessionLocal
 
 from kor_travel_docker_manager.main import app
 from kor_travel_docker_manager.models import Base, Metric
@@ -36,6 +27,20 @@ from kor_travel_docker_manager.services.metrics_service import metrics_service
 
 client = TestClient(app)
 client.headers.update({"Origin": FRONTEND_ORIGIN})
+
+
+@pytest.fixture
+def metrics_db(monkeypatch):
+    # 다른 API 시험이 수집되는 순서와 무관하게 이 시험 전용 연결을 사용한다.
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    database = kor_travel_docker_manager.database
+    monkeypatch.setattr(database, "engine", engine)
+    monkeypatch.setattr(database, "SessionLocal", sessionmaker(autoflush=False, bind=engine))
+    try:
+        Base.metadata.create_all(bind=engine)
+        yield
+    finally:
+        engine.dispose()
 
 
 def login_client():
@@ -53,10 +58,7 @@ def clear_metrics():
         session.commit()
 
 
-def test_metrics_service_save_and_retrieve():
-    # 테이블 스키마 초기화
-    Base.metadata.create_all(bind=test_engine)
-    
+def test_metrics_service_save_and_retrieve(metrics_db):
     # 1. Test save_metric
     metrics_service.save_metric("test-container", 12.5, 1024, 4096, 25.0, 100, 200)
     
@@ -74,9 +76,7 @@ def test_metrics_service_save_and_retrieve():
     # 테이블 데이터 삭제
     clear_metrics()
 
-def test_metrics_service_cleanup():
-    Base.metadata.create_all(bind=test_engine)
-    
+def test_metrics_service_cleanup(metrics_db):
     # 현재 시점 메트릭 저장
     metrics_service.save_metric("test-container", 10.0, 100, 200, 50.0, 10, 20)
     
