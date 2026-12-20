@@ -2,7 +2,8 @@
 
 `config/prometheus/prometheus.yml`은 **커밋된 파생물**이다 — Prometheus는 registry를 읽지 못한다. 규칙 하나:
 
-- registry 컨테이너 중 `metrics_path`가 있는 것마다 job 하나(`job_name` = 컨테이너 id). 포트는 connection의 포트,
+- registry 컨테이너 중 `metrics_path`가 있는 것마다 job 하나(`job_name` = 컨테이너 id). 수집 전환을 기다리는 `metrics_enabled: false`는 제외한다.
+  포트는 connection의 포트,
   metrics가 다른 포트에서 나오면 컨테이너의 `metrics_port`. 외부 소유 rule 파일(`config/prometheus/rules/`)이 다른 job
   이름을 고르면 `metrics_job`, `/metrics`가 bearer 토큰을 요구하면 `metrics_bearer_secret`(compose secret 이름 →
   `authorization.credentials_file`; 값은 파일에도 저장소에도 없다), 전역과 다른 수집 주기는 `metrics_interval`.

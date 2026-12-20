@@ -115,6 +115,7 @@ def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
         for item in compose["services"]["prometheus"].get("x-pending-metrics-secrets", [])
     }
     assert not pending.keys() & service_secrets.keys()
+    assert pending.keys() | service_secrets.keys() == set(with_secret.values())
     for name, secret in with_secret.items():
         mounts = service_secrets if config["containers"][name].get("metrics_enabled", True) else pending
         assert mounts.get(secret) == secret
@@ -234,7 +235,8 @@ def test_registry_rejects_a_bad_metrics_interval(value: Any) -> None:
 def test_staged_scrape(name: str, host: str, port: int, path: str, source: str | None) -> None:
     config = _registry()
     spec = config["containers"][name]
-    assert spec["metrics_enabled"] is False
+    # 전환한 앱도 보류·활성 양쪽을 계속 검사한다. 실제 상태는 커밋한 파생 설정과 대조한다.
+    spec["metrics_enabled"] = False
     assert name not in {job["job_name"] for job in prometheus_targets.derived_scrape_configs(config)}
     spec["metrics_enabled"] = True
     registry._validate_targets_config(config, label="test")
