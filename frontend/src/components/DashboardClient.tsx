@@ -109,24 +109,9 @@ function useSessionIdentity(auth: AuthMe | undefined) {
   return { sessionRoles, sessionUsername: auth?.username, isAdmin: hasAdminRole(sessionRoles, 'admin') };
 }
 
-function useDashboardModel(initialService?: string) {
+function useDashboardSession() {
   const queryClient = useQueryClient();
   const [isAdminSettingsOpen, setIsAdminSettingsOpen] = useState<boolean>(false);
-  const [isBackupHistoryOpen, setIsBackupHistoryOpen] = useState<boolean>(false);
-  const [isRuntimePinsOpen, setIsRuntimePinsOpen] = useState<boolean>(false);
-  const [isSourceStatusOpen, setIsSourceStatusOpen] = useState<boolean>(false);
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  // 실패는 사람이 읽고 닫아야 하므로 쌓이되, 화면을 덮지 않게 최근 것만 남긴다.
-  const pushToast = useCallback((item: ToastItem) => {
-    setToasts((current) => [...current, item].slice(-3));
-  }, []);
-  const dismissToast = useCallback((id: number) => {
-    setToasts((current) => current.filter((item) => item.id !== id));
-  }, []);
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
-  const [commandQuery, setCommandQuery] = useState('');
-  const commandInputRef = useRef<HTMLInputElement>(null);
-
   const {
     data: cachedAuth,
     isError: authFailed,
@@ -146,14 +131,14 @@ function useDashboardModel(initialService?: string) {
   if (!isAuthenticated && isAdminSettingsOpen) setIsAdminSettingsOpen(false);
   const { sessionRoles, sessionUsername, isAdmin } = useSessionIdentity(auth);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const logoutInFlight = useRef(false);
+  const logoutInFlightRef = useRef(false);
   // 역할 안내의 "다시 시도"는 사용자가 누른 재조회일 때만 진행 중으로 본다(배경 재조회는 안내 문구를 바꾸지 않는다).
   const [rolesRetrying, setRolesRetrying] = useState(false);
   const retryRoles = useCallback(() => {
     setRolesRetrying(true);
     // 배경 캐시 갱신은 읽기 차단을 풀지 않는다. 직접 재확인한 성공 응답만 사용한다.
     void refetchAuth().then((result) => {
-      if (result.isSuccess && result.data.authenticated === true && !logoutInFlight.current) {
+      if (result.isSuccess && result.data.authenticated === true && !logoutInFlightRef.current) {
         setIsLoggingOut(false);
       }
     }).finally(() => setRolesRetrying(false));
@@ -170,20 +155,39 @@ function useDashboardModel(initialService?: string) {
   const settingsSessionKey = canReadSession && sessionUsername && auth.expires_at
     ? JSON.stringify([sessionUsername, auth.expires_at, sessionRoles.roles])
     : null;
-  const { confirm, confirmation } = usePanelConfirm({
-    enabled: canReadSession,
-    fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]'),
-  });
+  useEffect(() => watchAdminSession(queryClient, () => logoutInFlightRef.current), [queryClient]);
 
-  useEffect(() => watchAdminSession(queryClient, () => logoutInFlight.current), [queryClient]);
+  return {
+    queryClient, isAdminSettingsOpen, setIsAdminSettingsOpen, isAuthLoading, refetchAuth,
+    isAuthenticated, sessionRoles, sessionUsername, isAdmin, isLoggingOut, setIsLoggingOut,
+    logoutInFlightRef, rolesRetrying, retryRoles, canReadSession, verificationFailed, settingsSessionKey,
+  };
+}
 
-  // WebSocket State - Default initialized directly to resolve 'State initialized from a mount effect'
-  const [wsContainers, setWsContainers] = useState<ContainerStatus[] | null>(null);
-  const [isWsConnected, setIsWsConnected] = useState<boolean>(false);
-  if (verificationFailed && isWsConnected) setIsWsConnected(false);
-  if (verificationFailed && wsContainers) setWsContainers(null);
-  // 서버가 1013(혼잡)으로 흘려보낸 상태. 폴백 폴링 주기를 늦추는 데만 쓴다.
-  const [isWsShedding, setIsWsShedding] = useState<boolean>(false);
+type TargetSummary = {
+  id: string;
+  display_name?: string;
+  containers?: string[];
+  resolved_services?: string[];
+};
+
+// 공유 컨테이너의 상세와 그룹은 가장 좁은 대상을 쓰고 동률이면 등록 순서를 유지한다.
+function narrowestTarget(matches: TargetSummary[] = []) {
+  return matches.reduce<TargetSummary | null>((current, candidate) =>
+    !current || (candidate.containers?.length ?? Infinity) < (current.containers?.length ?? Infinity)
+      ? candidate
+      : current, null);
+}
+
+function useDashboardInventory({
+  canReadSession, wsContainers, isWsConnected, isWsShedding, initialService,
+}: {
+  canReadSession: boolean;
+  wsContainers: ContainerStatus[] | null;
+  isWsConnected: boolean;
+  isWsShedding: boolean;
+  initialService?: string;
+}) {
   // inspect 상세 패널 대상 컨테이너(null이면 닫힘).
   const [detailChoice, setDetailChoice] = useState<ContainerStatus | null>(null);
   const [linkedService, setLinkedService] = useState(initialService);
@@ -192,6 +196,117 @@ function useDashboardModel(initialService?: string) {
     setLinkedService(undefined);
   }, []);
 
+  // Fallback Polling (Query) - Versioned v1
+  const { data: fallbackContainers = [], isLoading, error } = useQuery<ContainerStatus[]>({
+    queryKey: ['containers'],
+    queryFn: ({ signal }) => apiJson<ContainerStatus[]>('/api/v1/containers', { signal }),
+    // 서버가 혼잡(1013)해서 WS를 흘려보낸 경우에는 폴백 폴링을 늦춘다. 5초 폴링은
+    // 요청마다 전체 docker sweep을 돌아 WS 한 건보다 비싸므로, 그대로 두면 부하를
+    // 덜어내려던 shed가 오히려 서버 부하를 올린다.
+    refetchInterval: isWsShedding ? 30000 : 5000,
+    enabled: canReadSession && !isWsConnected,
+  });
+
+  // target registry — 상세 패널의 `ensure --build`가 어떤 target에 속하고 실제로 몇 개
+  // 서비스를 재생성하는지 알기 위해 쓴다. 정적 설정이라 한 번만 받는다. 모달이 열리기 전에
+  // 미리 캐시해 두어야 패널이 열린 뒤 footer가 뒤늦게 튀어나오지 않는다.
+  const { data: targets = [] } = useQuery<TargetSummary[]>({
+    queryKey: ['targets'],
+    queryFn: ({ signal }) => apiJson<TargetSummary[]>('/api/v1/targets', { signal }),
+    enabled: canReadSession,
+    staleTime: Infinity,
+    refetchInterval: false,
+  });
+
+  const targetsByContainer = useMemo(() => {
+    const index = new Map<string, TargetSummary[]>();
+    for (const target of targets) {
+      for (const id of Array.from(new Set(target.containers ?? []))) {
+        const matches = index.get(id) ?? [];
+        matches.push(target); index.set(id, matches);
+      }
+    }
+    return index;
+  }, [targets]);
+
+  const allContainers = wsContainers || fallbackContainers;
+  const detailContainer = detailChoice ?? (linkedService
+    ? allContainers.find((container) => container.id === linkedService)
+    : undefined) ?? null;
+  const detailTarget = detailContainer ? narrowestTarget(targetsByContainer.get(detailContainer.id)) : null;
+
+  const [includeStopped, setIncludeStopped] = useState(false);
+  const localContainers = visibleLocalContainers(allContainers, true);
+  const displayContainers = visibleLocalContainers(allContainers, includeStopped);
+  const observedHost = localContainers.find((container) => container.observed_host)?.observed_host;
+  const inventoryUnavailable = allContainers.some((container) =>
+    !container.remote && (container.inventory_complete === false || ['offline', 'error'].includes(container.status))
+  );
+
+  // "디스크 참"은 비전문 관리자가 이 시스템을 죽이는 가장 그럴듯한 경로인데 어느
+  // 화면에도 없었다. 원시 수치가 아니라 "정리 시 약 N GB 확보 가능"으로 보여 준다.
+  const { data: diskUsage } = useQuery<DiskUsageResponse>({
+    queryKey: ['disk-usage'],
+    queryFn: ({ signal }) => apiJson<DiskUsageResponse>('/api/v1/system/disk-usage', { signal }),
+    enabled: canReadSession,
+    refetchInterval: 60_000,
+    retry: false,
+  });
+
+  // 관리도구 자신의 상태. `/health`는 인증이 필요 없고 부작용도 없으므로 가볍게 폴링한다.
+  const { data: healthData, isError: healthErrored } = useQuery<{ status?: string }>({
+    queryKey: ['manager-health'],
+    queryFn: () => apiJson<{ status?: string }>('/health', { redirectOnUnauthorized: false }),
+    enabled: canReadSession,
+    refetchInterval: 30_000,
+    retry: false,
+  });
+  const managerHealth: 'healthy' | 'checking' | 'down' = healthErrored
+    ? 'down'
+    : healthData?.status === 'ok'
+      ? 'healthy'
+      : 'checking';
+
+  return {
+    detailContainer, detailTarget, setDetailChoice, closeDetailModal, targetsByContainer,
+    allContainers, includeStopped, setIncludeStopped, displayContainers, observedHost,
+    inventoryUnavailable, isLoading, error, diskUsage, managerHealth,
+  };
+}
+
+function useDashboardModel(initialService?: string) {
+  const {
+    queryClient, isAdminSettingsOpen, setIsAdminSettingsOpen, isAuthLoading, refetchAuth,
+    isAuthenticated, sessionRoles, sessionUsername, isAdmin, isLoggingOut, setIsLoggingOut,
+    logoutInFlightRef, rolesRetrying, retryRoles, canReadSession, verificationFailed, settingsSessionKey,
+  } = useDashboardSession();
+  const [isBackupHistoryOpen, setIsBackupHistoryOpen] = useState<boolean>(false);
+  const [isRuntimePinsOpen, setIsRuntimePinsOpen] = useState<boolean>(false);
+  const [isSourceStatusOpen, setIsSourceStatusOpen] = useState<boolean>(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  // 실패는 사람이 읽고 닫아야 하므로 쌓이되, 화면을 덮지 않게 최근 것만 남긴다.
+  const pushToast = useCallback((item: ToastItem) => {
+    setToasts((current) => [...current, item].slice(-3));
+  }, []);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((current) => current.filter((item) => item.id !== id));
+  }, []);
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
+  const [commandQuery, setCommandQuery] = useState('');
+  const commandInputRef = useRef<HTMLInputElement>(null);
+
+  const { confirm, confirmation } = usePanelConfirm({
+    enabled: canReadSession,
+    fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]'),
+  });
+
+  // WebSocket State - Default initialized directly to resolve 'State initialized from a mount effect'
+  const [wsContainers, setWsContainers] = useState<ContainerStatus[] | null>(null);
+  const [isWsConnected, setIsWsConnected] = useState<boolean>(false);
+  if (verificationFailed && isWsConnected) setIsWsConnected(false);
+  if (verificationFailed && wsContainers) setWsContainers(null);
+  // 서버가 1013(혼잡)으로 흘려보낸 상태. 폴백 폴링 주기를 늦추는 데만 쓴다.
+  const [isWsShedding, setIsWsShedding] = useState<boolean>(false);
   // Modal States
   const [isConfigModalOpen, setIsConfigModalOpen] = useState<boolean>(false);
   const [configTargetContainer, setConfigTargetContainer] = useState<ContainerStatus | null>(null);
@@ -253,123 +368,16 @@ function useDashboardModel(initialService?: string) {
     commandInputRef.current?.focus();
   }, [isCommandPaletteOpen]);
 
-  // Fallback Polling (Query) - Versioned v1
-  const { data: fallbackContainers = [], isLoading, error } = useQuery<ContainerStatus[]>({
-    queryKey: ['containers'],
-    queryFn: ({ signal }) => apiJson<ContainerStatus[]>('/api/v1/containers', { signal }),
-    // 서버가 혼잡(1013)해서 WS를 흘려보낸 경우에는 폴백 폴링을 늦춘다. 5초 폴링은
-    // 요청마다 전체 docker sweep을 돌아 WS 한 건보다 비싸므로, 그대로 두면 부하를
-    // 덜어내려던 shed가 오히려 서버 부하를 올린다.
-    refetchInterval: isWsShedding ? 30000 : 5000,
-    enabled: canReadSession && !isWsConnected,
-  });
+  const {
+    detailContainer, detailTarget, setDetailChoice, closeDetailModal, targetsByContainer,
+    allContainers, includeStopped, setIncludeStopped, displayContainers, observedHost,
+    inventoryUnavailable, isLoading, error, diskUsage, managerHealth,
+  } = useDashboardInventory({ canReadSession, wsContainers, isWsConnected, isWsShedding, initialService });
 
-  // target registry — 상세 패널의 `ensure --build`가 어떤 target에 속하고 실제로 몇 개
-  // 서비스를 재생성하는지 알기 위해 쓴다. 정적 설정이라 한 번만 받는다. 모달이 열리기 전에
-  // 미리 캐시해 두어야 패널이 열린 뒤 footer가 뒤늦게 튀어나오지 않는다.
-  type TargetSummary = {
-    id: string;
-    display_name?: string;
-    containers?: string[];
-    resolved_services?: string[];
-  };
-  const { data: targets = [] } = useQuery<TargetSummary[]>({
-    queryKey: ['targets'],
-    queryFn: ({ signal }) => apiJson<TargetSummary[]>('/api/v1/targets', { signal }),
-    enabled: canReadSession,
-    staleTime: Infinity,
-    refetchInterval: false,
-  });
-
-  const targetsByContainer = useMemo(() => {
-    const index = new Map<string, TargetSummary[]>();
-    for (const target of targets) {
-      for (const id of Array.from(new Set(target.containers ?? []))) {
-        const matches = index.get(id) ?? [];
-        matches.push(target); index.set(id, matches);
-      }
-    }
-    return index;
-  }, [targets]);
-
-  // `containers`는 depends_on 전이 폐포에서 기계적으로 유도된 목록이 아니다 —
-  // config/docker-targets.yml에 target마다 손으로 직접 채운 고정 목록이고,
-  // registry.py의 `_validate_targets_config`는 그 목록이 서로 참조 무결성을
-  // 지키는지만 검증한다(유도를 시도하지 않는다). 그래서 공유 인프라 컨테이너가
-  // 여러 target의 목록에 각각 독립적으로 반복 등재된다 — 예를 들어 `rustfs`는
-  // `geo`/`conc`/`map`/`pinvi`/`all` target의 `containers`에 전부 손으로
-  // 반복해서 적혀 있다. 따라서 첫 매치를 쓰면 `dependency_order`가 좁은
-  // 것부터 나열된다는 우연에 기대게 된다.
-  // (`all` target은 현재 21개 서비스를 담는다 — 순서가 바뀌면 전체 스택 범위가 달라진다.)
-  // 순서와 무관하게 **가장 좁은** target을 고른다.
-  const detailContainer = detailChoice ?? (linkedService
-    ? (wsContainers || fallbackContainers).find((container) => container.id === linkedService)
-    : undefined) ?? null;
-  const detailTarget = useMemo(() => {
-    if (!detailContainer) return null;
-    const matches = (targetsByContainer.get(detailContainer.id) ?? []);
-    if (matches.length === 0) return null;
-    return matches.reduce((narrowest, t) =>
-      (t.containers?.length ?? Infinity) < (narrowest.containers?.length ?? Infinity)
-        ? t
-        : narrowest
-    );
-  }, [targetsByContainer, detailContainer]);
-
-  // Active containers dataset (WS if available, fallback query otherwise)
-  const allContainers = wsContainers || fallbackContainers;
-
-
-  const [includeStopped, setIncludeStopped] = useState(false);
-  const localContainers = visibleLocalContainers(allContainers, true);
-  const displayContainers = visibleLocalContainers(allContainers, includeStopped);
-  const observedHost = localContainers.find((container) => container.observed_host)?.observed_host;
-  const inventoryUnavailable = allContainers.some((container) =>
-    !container.remote && (container.inventory_complete === false || ['offline', 'error'].includes(container.status))
-  );
-
-  // "디스크 참"은 비전문 관리자가 이 시스템을 죽이는 가장 그럴듯한 경로인데 어느
-  // 화면에도 없었다. 원시 수치가 아니라 "정리 시 약 N GB 확보 가능"으로 보여 준다.
-  const { data: diskUsage } = useQuery<DiskUsageResponse>({
-    queryKey: ['disk-usage'],
-    queryFn: ({ signal }) => apiJson<DiskUsageResponse>('/api/v1/system/disk-usage', { signal }),
-    enabled: canReadSession,
-    refetchInterval: 60_000,
-    retry: false,
-  });
-
-  // 관리도구 자신의 상태. `/health`는 인증이 필요 없고 부작용도 없으므로 가볍게 폴링한다.
-  const { data: healthData, isError: healthErrored } = useQuery<{ status?: string }>({
-    queryKey: ['manager-health'],
-    queryFn: () => apiJson<{ status?: string }>('/health', { redirectOnUnauthorized: false }),
-    enabled: canReadSession,
-    refetchInterval: 30_000,
-    retry: false,
-  });
-  const managerHealth: 'healthy' | 'checking' | 'down' = healthErrored
-    ? 'down'
-    : healthData?.status === 'ok'
-      ? 'healthy'
-      : 'checking';
-
-  // 21개 컨테이너가 평면 테이블 하나라 "PinVi 쪽이 지금 정상인가"에 답하려면 행을 눈으로
-  // 골라 세야 했다. 앱 단위로 묶어 한 줄 요약을 준다.
-  //
-  // `targets.containers`는 depends_on에서 유도된 목록이 아니라 config/docker-targets.yml에
-  // target마다 손으로 직접 채운 고정 목록이라(위 `detailTarget` 주석 참고), 공용 인프라가
-  // 여러 target의 목록에 각각 독립적으로 반복 등재된다. 그래서 컨테이너마다 **가장 좁은**
-  // target에 한 번만 배정한다(`detailTarget`이 쓰는 것과 같은 규칙).
   const containerGroups = useMemo(() => {
     const groups = new Map<string, { label: string; containers: ContainerStatus[] }>();
     for (const container of displayContainers) {
-      const matches = (targetsByContainer.get(container.id) ?? []);
-      const narrowest = matches.length
-        ? matches.reduce((current, candidate) =>
-            (candidate.containers?.length ?? Infinity) < (current.containers?.length ?? Infinity)
-              ? candidate
-              : current
-          )
-        : null;
+      const narrowest = narrowestTarget(targetsByContainer.get(container.id));
       const key = narrowest?.id ?? '__other__';
       const label = narrowest ? narrowest.display_name || narrowest.id : '기타';
       const bucket = groups.get(key) ?? { label, containers: [] };
@@ -909,15 +917,15 @@ function useDashboardModel(initialService?: string) {
         // 재확인이 실패하면 이전 인증 캐시로 읽기를 재개하지 않는다. 로그아웃 재시도는 가능하다.
         pushToast(errorToast(humanizeError(error, '인증 상태 확인')));
       } finally {
-        logoutInFlight.current = false;
+        logoutInFlightRef.current = false;
       }
     },
   });
 
   const requestLogout = async () => {
     // React 재렌더 전의 같은 tick와 빠른 명령 진입도 하나의 요청으로 묶는다.
-    if (logoutInFlight.current) return;
-    logoutInFlight.current = true;
+    if (logoutInFlightRef.current) return;
+    logoutInFlightRef.current = true;
     await logoutMutation.mutateAsync();
   };
 

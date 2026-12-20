@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 
 const fixture = vi.hoisted(() => ({
   mutate: vi.fn(),
+  targets: [] as { id: string; containers: string[] }[],
   client: { invalidateQueries: vi.fn() },
   containers: [{ id: 'remote-api', name: 'remote-api', display_name: '원격 API', status: 'up',
     state: 'Remote HTTP observation', ports: [], remote: true }] as ContainerStatus[],
@@ -12,7 +13,7 @@ vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }: { queryKey: string[] }) => ({
     data: queryKey[0] === 'auth-me' ? { authenticated: true, username: 'tester' }
       : queryKey[0] === 'containers' ? fixture.containers
-      : queryKey[0] === 'targets' ? [] : undefined,
+      : queryKey[0] === 'targets' ? fixture.targets : undefined,
     isLoading: false, refetch: vi.fn(),
   }),
   useMutation: () => ({ mutate: fixture.mutate, isPending: false }),
@@ -30,6 +31,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   fixture.mutate.mockClear();
+  fixture.targets = [];
 });
 
 it('원격 HTTP 응답을 Docker 실행으로 표시하거나 로컬 제어·상세 도구를 열지 않는다', () => {
@@ -64,4 +66,23 @@ it('중지·미생성은 숨기고 실제 health·관측 실패를 오류 집계
   fireEvent.click(screen.getByRole('checkbox', { name: '중지 항목 포함' }));
   expect(screen.getByText('옛 릴리스')).toBeInTheDocument();
   expect(screen.queryByText('미사용 선언')).not.toBeInTheDocument();
+});
+
+it('공유 관측 컨테이너는 가장 좁은 첫 대상에 한 번만 표시하고 재시작을 허용하지 않는다', () => {
+  fixture.containers = [
+    { id: 'worker', name: 'worker', display_name: '수집기', status: 'running',
+      state: 'running', ports: [], observed_only: true },
+  ];
+  fixture.targets = [
+    { id: 'wide', containers: ['worker', 'other'] },
+    { id: 'first', containers: ['worker'] },
+    { id: 'second', containers: ['worker'] },
+  ];
+  vi.stubGlobal('WebSocket', class { close() {} });
+  render(<DashboardClient />);
+  const groups = within(screen.getByRole('region', { name: '앱별 상태' }));
+  expect(groups.getByText('first')).toBeInTheDocument();
+  expect(groups.queryByText('wide')).toBeNull();
+  expect(groups.queryByText('second')).toBeNull();
+  expect(groups.getByRole('button', { name: '재시작' })).toBeDisabled();
 });
