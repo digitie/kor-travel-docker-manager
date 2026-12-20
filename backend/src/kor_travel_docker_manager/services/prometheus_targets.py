@@ -123,7 +123,7 @@ def derived_scrape_configs(config: Mapping[str, Any], *, manager_port: int | Non
     ]
     for name, spec in config["containers"].items():
         path = spec.get("metrics_path")
-        if path is None:
+        if path is None or spec.get("metrics_enabled") is False:
             continue
         # metrics가 connection과 다른 포트에서 나오면 `metrics_port`(T-MGR-04r), 아니면 connection의 포트(형태는 로더가 강제한다).
         port = spec.get("metrics_port") or registry.HOST_URL.fullmatch(spec["connection"]).group(1)

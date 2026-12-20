@@ -3000,6 +3000,12 @@ services:
     secrets:
     - source: kor-travel-weather-metrics-token
       target: kor-travel-weather-metrics-token
+    # T-509: 토큰을 준비한 앱만 해당 항목을 위 secrets로 옮긴다. 미설정 환경에서도 기존 수집을 유지한다.
+    x-pending-metrics-secrets:
+    - source: kor-travel-map-metrics-token
+      target: kor-travel-map-metrics-token
+    - source: kor-travel-transport-metrics-token
+      target: kor-travel-transport-metrics-token
     volumes:
     - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     # 경보 규칙 디렉터리(ADR-70). 파일이 아니라 디렉터리를 붙인다(weather Prometheus 주석과 같은 inode 이유).
@@ -4037,5 +4043,9 @@ secrets:
   # `.env`에서 모든 compose 명령이 죽는다(onboarding §6.5). 비었으면 gateway가 스스로 기동을 거부한다.
   kor-travel-dagster-ui-password:
     environment: KOR_TRAVEL_DAGSTER_UI_PASSWORD
+  kor-travel-map-metrics-token:
+    environment: KOR_TRAVEL_MAP_API_METRICS_TOKEN
+  kor-travel-transport-metrics-token:
+    environment: TRANSPORT_METRICS_TOKEN
   kor-travel-weather-metrics-token:
     environment: KOR_TRAVEL_WEATHER_METRICS_TOKEN

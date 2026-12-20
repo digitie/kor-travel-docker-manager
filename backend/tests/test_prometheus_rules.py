@@ -105,9 +105,19 @@ def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
         name: spec["metrics_bearer_secret"] for name, spec in config["containers"].items()
         if spec.get("metrics_bearer_secret")
     }
-    assert with_secret == {"kor-travel-weather-api": "kor-travel-weather-metrics-token"}
-    for secret in with_secret.values():
-        assert service_secrets.get(secret) == secret
+    assert with_secret == {
+        "kor-travel-weather-api": "kor-travel-weather-metrics-token",
+        "kor-travel-map-api": "kor-travel-map-metrics-token",
+        "kor-travel-transport-backend": "kor-travel-transport-metrics-token",
+    }
+    pending = {
+        item["target"]: item["source"]
+        for item in compose["services"]["prometheus"].get("x-pending-metrics-secrets", [])
+    }
+    assert not pending.keys() & service_secrets.keys()
+    for name, secret in with_secret.items():
+        mounts = service_secrets if config["containers"][name].get("metrics_enabled", True) else pending
+        assert mounts.get(secret) == secret
         assert secret in compose["secrets"]
     for job in prometheus_targets.derived_scrape_configs(config):
         authorization = job.get("authorization")
@@ -210,4 +220,41 @@ def test_registry_rejects_a_bad_metrics_interval(value: Any) -> None:
     config = _registry()
     config["containers"]["kor-travel-weather-api"]["metrics_interval"] = value
     with pytest.raises(registry.TargetsConfigError, match="metrics_interval"):
+        registry._validate_targets_config(config, label="test")
+
+
+@pytest.mark.parametrize(
+    ("name", "host", "port", "path", "source"),
+    [
+        ("kor-travel-map-api", "n150", 12701, "/metrics", "KOR_TRAVEL_MAP_API_METRICS_TOKEN"),
+        ("kor-travel-concierge-api", "n150", 12601, "/metrics", None),
+        ("kor-travel-transport-backend", "odroid", 12302, "/v1/ops/metrics", "TRANSPORT_METRICS_TOKEN"),
+    ],
+)
+def test_staged_scrape(name: str, host: str, port: int, path: str, source: str | None) -> None:
+    config = _registry()
+    spec = config["containers"][name]
+    assert spec["metrics_enabled"] is False
+    assert name not in {job["job_name"] for job in prometheus_targets.derived_scrape_configs(config)}
+    spec["metrics_enabled"] = True
+    registry._validate_targets_config(config, label="test")
+    jobs = {job["job_name"]: job for job in prometheus_targets.derived_scrape_configs(config)}
+    job = jobs[name]
+    addr = "127.0.0.1" if host == "n150" else config["hosts"][host]["addr"]
+    assert job["metrics_path"] == path
+    assert job["static_configs"] == [{"targets": [f"{addr}:{port}"], "labels": {"host": host}}]
+    assert host in {row["labels"]["host"] for row in jobs["kor-travel-node-exporter"]["static_configs"]}
+    if source:
+        secret = spec["metrics_bearer_secret"]
+        assert _compose_prometheus()["secrets"][secret] == {"environment": source}
+        assert job["authorization"] == {"type": "Bearer", "credentials_file": f"/run/secrets/{secret}"}
+    else:
+        assert "authorization" not in job
+
+
+@pytest.mark.parametrize("value", ["false", 0, None])
+def test_metrics_enabled_requires_boolean(value: Any) -> None:
+    config = _registry()
+    config["containers"]["kor-travel-map-api"]["metrics_enabled"] = value
+    with pytest.raises(registry.TargetsConfigError, match="metrics_enabled"):
         registry._validate_targets_config(config, label="test")

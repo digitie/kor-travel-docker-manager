@@ -149,6 +149,8 @@ containers:
     role: concierge-api
     display_name: Kor Travel Concierge API
     connection: http://{host}:12601
+    metrics_enabled: false  # T-509: 앱 배포 후 수집 전환
+    metrics_path: /metrics
     prod_url_env: KTDM_PROD_URL_CONCIERGE_API
     prod_url_path: /docs
     expected_ports:
@@ -192,6 +194,9 @@ containers:
     role: map-api
     display_name: Kor Travel Map API
     connection: http://{host}:12701
+    metrics_enabled: false  # T-509: 앱 배포 후 수집 전환
+    metrics_path: /metrics
+    metrics_bearer_secret: kor-travel-map-metrics-token
     prod_url_env: KTDM_PROD_URL_MAP_API
     prod_url_path: /health
     expected_ports:
@@ -435,6 +440,9 @@ containers:
     role: transport-backend
     display_name: Kor Travel Transport 백엔드
     connection: "http://{host}:12302"
+    metrics_enabled: false  # T-509: 앱 배포 후 수집 전환
+    metrics_path: /v1/ops/metrics
+    metrics_bearer_secret: kor-travel-transport-metrics-token
     # host network다 — 운영 overlay(`docker-compose.shared.yml`)가 `network_mode: host`와
     # `ports: !reset []`를 걸어 uvicorn이 호스트 포트에 직접 listen한다(PortBindings 없음). 포트는 odroid 실측 `12302`
     # (2026-10-17, uvicorn `--port 12302` — 2026-10-14 통일 포트; n150 시절 `14001`). 소비자(Map)는 이것이 아니라 API
