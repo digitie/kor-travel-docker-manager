@@ -80,6 +80,29 @@ installer를 쓴다. 다른 점은 셋이다: (1) wheelhouse는 n150 사본을 �
 2026-10-13 실측 odroid에는 둘 다 없다(python docker-compose 1.29.2만; Manager는 `docker compose` subprocess를 전제한다). 전체 초기화
 순서와 플립 절차는 §9.
 
+### 두 호스트 전환 순서(T-510·백업 v2)
+
+1. Common 릴리스 뒤 백업 사본 전용 매니페스트와 프런트 제작본을 다시 고정하고 CI·리뷰를 마친다.
+   승인된 같은 병합 SHA로 §3의 backend wheel·§4의 필요한 프런트·§8.2의 두 arch 이미지를 WSL에서 만든다.
+   두 호스트 각각 이전 revision·wheelhouse·이미지·프런트와 실제 Compose 프로젝트·파일·overlay 경로를 기록한다.
+   운영 중인 컨테이너의 `com.docker.compose.project`와 `com.docker.compose.project.config_files`를 확인한다.
+2. 호스트별 점검 창에서 §8.2의 해당 arch tar를 load하고 §3의 신뢰 설치(미리 만든 wheel 옵션 포함)와
+   설치 뒤 대조를 수행한다. n150은 pinned 실행 결박·검증과 §4의 대시보드 교체를 포함한다.
+   odroid는 자체 arm64 wheelhouse와 기존 서비스 범위를 유지한다. 두 곳 다 `ktdctl targets validate --json`과
+   backend 상태를 확인한다. 한 호스트가 실패하면 다음 호스트 전환을 중단한다.
+3. Manager 소유 plane만 §8.2의 사전 점검·dry-run 후 승인된 차이를 반영한다. odroid가 여전히
+   `kor-travel-odroid` 소유라면 Manager에서 confirm하지 않는다. 해당 프로젝트의 실제 compose와 overlay에
+   새 이미지·Geo 전용 마운트를 먼저 반영하고 그 프로젝트로만 교체한다. 파일이나 서비스 소유가 불명확하면 중단한다.
+4. plane 명령은 gateway를 바꾸지 않는다. Manager 소유 호스트의 설치 루트에서 **소유한 서비스만**
+   `docker compose pull kor-travel-dagster-gateway kor-travel-prometheus-query-gateway`로 받은 뒤
+   `docker compose up -d --no-deps --no-build kor-travel-dagster-gateway kor-travel-prometheus-query-gateway`로
+   교체한다. 상태·이미지 digest·인증 경계·질의 경로를 대조한다. 실패 시 보존한 이미지와 §3·§4의 이전 릴리스를
+   사용해 되돌린다. 볼륨이나 DB를 지우지 않는다.
+5. 백업 엔진은 v2만 읽는다. 옛 세 파일과 예약 작업은 그대로 둔다. v1 엔진 산출물은 자동 이관하지 않는다.
+   등록은 독립 사본을 만들므로 공간과 출처를 먼저 확인한다. `KTDM_RESTORE_WRITERS_<ROLE>` 미설정 시 교체가 막힌다.
+   빈 값은 쓰는 컨테이너가 전혀 없다는 명시적 선언이다. 배포 점검은 인증된 이력 조회까지만 한다.
+   실제 생성·교체·정리·리허설을 배포 점검으로 실행하지 않는다.
+
 ### Geo UI 비밀번호 교체(선택)
 
 기본은 기존 해시 인증이다. `KOR_TRAVEL_GEO_UI_ENV_FILE`이 가리키는 raw 파일에
@@ -824,14 +847,14 @@ sudo rm -rf /run/lock/kor-travel-docker-manager   # 진행 중인 mutation이 �
 3. **빌드(WSL Docker).** `frontend/package.json`의 `engines`와 같은 Node `26.13.1`·npm `12.0.1`에서 한다
    (`.npmrc`가 engine-strict라 패치 버전이 달라도 `npm ci`가 실패한다).
    ```bash
-   docker run --rm -v <작업 디렉터리>/frontend:/app -w /app node:26.13.1 bash -c '
+   docker run --rm --platform linux/amd64 -v <작업 디렉터리>/frontend:/app -w /app node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 bash -c '
      npm install --global npm@12.0.1 &&
      npm ci --engine-strict &&
      npm run check:dependencies &&
      npm run build'          # = next build
    ```
    빌드가 끝나면 **바로 env 사본을 지운다**. 아래 tar에도 env 파일을 넣지 않는다.
-   운영 박스와 CPU arch가 같아야 한다(n150은 amd64 — `node_modules`의 native 부품이 arch를 탄다).
+   위 예시는 n150이다. 별도 승인된 odroid 프론트엔드는 linux/arm64로 바꿔 따로 빌드한다. 운영 박스와 CPU arch가 같아야 한다(n150은 amd64 — `node_modules`의 native 부품이 arch를 탄다).
 4. **운반과 대조.** 빌드한 `frontend` 디렉터리를 tar로 묶어 운영 박스로 옮긴다. 개발 장비에서 tar의 SHA-256과
    파일별 sha256 manifest(`find frontend -type f -print0 | sort -z | xargs -0 sha256sum`)를 만들고, 운영 박스에서 새
    staging 디렉터리에 푼 뒤 같은 manifest를 다시 만들어 **양쪽이 같을 때만** 다음으로 간다. `.next/BUILD_ID`도 기록해 둔다.
