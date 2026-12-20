@@ -163,14 +163,18 @@ def test_writer_hooks_stop_and_restart_in_reverse(monkeypatch):
     recorder = Recorder(fail_on="second")
     monkeypatch.setattr(subprocess, "run", recorder)
     hooks = be.ContainerWriterHooks(writers=("first", "second", "third"))
-    result = hooks.drain()
+    intents = []
+    result = hooks.drain_with_intent(intents.append)
+    assert intents == [("first",), ("first", "second")]
     assert not result.ok and result.code == "WRITER_STOP_FAILED:second"
-    assert hooks.undrain().ok
-    assert [c[1] for c in recorder.calls] == ["inspect", "stop", "inspect", "stop", "start"]
+    assert hooks.undrain().failed_writers == ("second",)
+    assert [c[1] for c in recorder.calls] == ["inspect", "stop", "inspect", "stop", "inspect", "start"]
     assert recorder.calls[-1][-1] == "first"
     ok = be.ContainerWriterHooks(writers=("a", "offline", "b"))
     recorder.fail_on = None
-    assert ok.drain().ok and ok.undrain().ok
+    intents.clear()
+    assert ok.drain_with_intent(intents.append).ok and ok.undrain().ok
+    assert intents == [("a",), ("a", "b")]
     assert [c[-1] for c in recorder.calls[-2:]] == ["b", "a"]
     assert not any(c[1] in ("stop", "start") and c[-1] == "offline" for c in recorder.calls)
     assert ok.schema_revision("db") is None
@@ -181,7 +185,7 @@ def test_failed_restart_tracks_only_failed_writers(monkeypatch):
     recorder = Recorder()
     monkeypatch.setattr(subprocess, "run", recorder)
     hooks = be.ContainerWriterHooks(writers=("first", "second", "offline"))
-    assert hooks.drain().ok
+    assert hooks.drain_with_intent(lambda names: None).ok
     recorder.fail_on = "second"
     result = hooks.undrain()
     assert not result.ok and result.failed_writers == ("second",)
@@ -406,3 +410,66 @@ def test_adopt_rejects_untrusted_source_before_copying(monkeypatch, tmp_path):
     with pytest.raises(be.BackupEngineError, match="ARTIFACT_UNTRUSTED"):
         be.adopt_legacy(ctx, name)
     assert not be.list_engine_backups("geo")
+
+
+def test_no_stop_without_durable_intent(monkeypatch):
+    recorder = Recorder()
+    monkeypatch.setattr(subprocess, "run", recorder)
+    hooks = be.ContainerWriterHooks(writers=("api",))
+    assert not hooks.drain().ok
+
+    def reject(names):
+        raise OSError("disk full")
+
+    with pytest.raises(OSError):
+        hooks.drain_with_intent(reject)
+    assert hooks.undrain().ok
+    assert [c[1] for c in recorder.calls] == ["inspect"]
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_writer_latch_survives_lost_stop_and_fresh_cli(monkeypatch, tmp_path, crash):
+    monkeypatch.setenv("KTDM_BACKUP_ROOT", str(tmp_path))
+    target = be.swap_target("geo")
+    run_id = swap.new_run_id()
+    run = swap._Run(target, swap._new_record(
+        "restore_swap", run_id, target, executor="t", requester=None, reason="시험"), None)
+    states = {"manual": b"exited", "api": b"running"}
+    calls = []
+
+    def docker(argv, **kwargs):
+        calls.append(argv[1])
+        name = argv[-1]
+        if argv[1] == "stop":
+            assert swap.load_run(target, run_id)["writer_intent"] == ["api"]
+            states[name] = b"exited"
+            if not crash:
+                raise subprocess.TimeoutExpired(argv, 90)
+        else:
+            assert argv[1] == "inspect"
+        return subprocess.CompletedProcess(argv, 0, stdout=states[name])
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    hooks = be.ContainerWriterHooks(writers=tuple(states))
+    result = hooks.drain_with_intent(lambda names: run.set(writer_intent=list(names)))
+    if crash:
+        assert result.ok  # undrain 전에 실행자를 잃었다.
+    else:
+        assert not result.ok
+        assert calls[-2:] == ["stop", "inspect"]
+        assert not swap._undrain(run, hooks)
+        run.finish("failed_latched")
+        assert swap.load_run(target, run_id)["failed_writers"] == ["api"]
+    assert swap._latched(target) == [run_id]
+    ctx = be.EngineContext("geo", object(), target, be.ContainerWriterHooks(), ())
+    args = dict(confirm=f"RESOLVE {run_id}", executor="t")
+    with pytest.raises(be.BackupEngineError, match="WRITER_NOT_CONFIGURED"):
+        be.resolve(ctx, run_id, **args)
+    ctx.writers = tuple(states)
+    with pytest.raises(be.BackupEngineError, match="UNDRAIN_FAILED"):
+        be.resolve(ctx, run_id, **args)
+    assert swap._latched(target) == [run_id]
+    states["api"] = b"running"
+    monkeypatch.setattr(be, "resolve_latched_run", lambda *a, **kw: {"state": "done"})
+    assert be.resolve(ctx, run_id, **args)["state"] == "done"
+    assert "start" not in calls

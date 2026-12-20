@@ -324,6 +324,11 @@ class DockerExecPgTools(LocalPgTools):
             os.chown(path, -1, gid)
 
 
+def _writer_state(name: str) -> bytes:
+    return _docker(["inspect", "--type", "container", "--format", "{{.State.Status}}", name],
+                   label=f"inspect {name}", timeout=15).strip()
+
+
 @dataclass
 class ContainerWriterHooks(DbOnlyHooks):
     """쓰는 컨테이너 정지·재개 + alembic head(`schema_revision`). 나머지는 DB만 보는 기본값."""
@@ -332,33 +337,52 @@ class ContainerWriterHooks(DbOnlyHooks):
     revision: Callable[[str], str | None] | None = None
     stop_timeout: int = 60
     _stopped: list[str] = field(default_factory=list)
+    _uncertain: str | None = None
 
     def drain(self) -> HookResult:
+        # 실행 기록을 남길 수 없는 엔진에서는 정지하지 않는다.
+        return HookResult(False, "WRITER_INTENT_REQUIRED") if self.writers else HookResult(True)
+
+    def drain_with_intent(self, persist: Callable[[tuple[str, ...]], None]) -> HookResult:
         for name in self.writers:
             try:
-                state = _docker(["inspect", "--type", "container", "--format",
-                                 "{{.State.Status}}", name], label=f"inspect {name}", timeout=15)
-                if state.strip() in (b"created", b"exited"):
-                    continue
-                if state.strip() != b"running":
-                    return HookResult(False, f"WRITER_STATE_UNKNOWN:{name}")
+                state = _writer_state(name)
+            except BackupError:
+                return HookResult(False, f"WRITER_STATE_UNKNOWN:{name}")
+            if state in (b"created", b"exited"):
+                continue
+            if state != b"running":
+                return HookResult(False, f"WRITER_STATE_UNKNOWN:{name}")
+
+            persist((*self._stopped, name))
+            self._uncertain = name
+            try:
                 _docker(["stop", "--time", str(self.stop_timeout), name], label=f"stop {name}",
                         timeout=self.stop_timeout + 30)
             except BackupError:
-                return HookResult(False, f"WRITER_STOP_FAILED:{name}")
+                # 응답을 잃으면 running이어도 뒤늦게 멈출 수 있다. 재확인 결과와 무관하게 잠근다.
+                try:
+                    state = _writer_state(name)
+                except BackupError:
+                    state = b"unknown"
+                code = "WRITER_STOP_FAILED" if state == b"running" else "WRITER_STOP_UNCERTAIN"
+                return HookResult(False, f"{code}:{name}")
             self._stopped.append(name)
+            self._uncertain = None
         return HookResult(True)
 
     def undrain(self) -> HookResult:
-        failed = []
-        # 멈춘 것만, 역순으로 다시 켠다. 하나가 실패해도 나머지는 켠다.
-        for name in reversed(self._stopped):
+        failed = [self._uncertain] if self._uncertain else []
+        # 정지 성공을 확인한 것만 역순으로 한 번씩 켠다. 실패한 대상은 운영자가 확인한다.
+        while self._stopped:
+            name = self._stopped.pop()
             try:
                 _docker(["start", name], label=f"start {name}", timeout=120)
             except BackupError:
                 failed.append(name)
-        self._stopped = [name for name in self._stopped if name in failed]
-        return HookResult(not failed, f"WRITER_START_FAILED:{','.join(failed)}" if failed else None,
+        code = "WRITER_STOP_UNCERTAIN" if self._uncertain else "WRITER_START_FAILED"
+        self._uncertain = None
+        return HookResult(not failed, f"{code}:{','.join(failed)}" if failed else None,
                           tuple(failed))
 
     def schema_revision(self, database: str) -> str | None:
@@ -531,14 +555,14 @@ def rollback(ctx: EngineContext, run_id: str, *, confirm: str, reason: str, exec
 def resolve(ctx: EngineContext, run_id: str, *, confirm: str, executor: str) -> dict[str, Any]:
     try:
         with _legacy_lock(ctx.role, "restore resolve"):
-            # 새 CLI의 정지 목록은 비어 있다. 실패했던 쓰기 컨테이너를 운영자가
-            # 재개했는지 확인한다. 기록만 믿고 컨테이너를 기동하지 않는다.
-            for name in load_run(ctx.target, run_id).get("failed_writers", []):
+            # 강제 종료 시 재개 실패 목록이 없을 수 있다. 정지 시도 전체를 대조하되
+            # 기록으로 컨테이너를 기동하지 않는다.
+            saved = load_run(ctx.target, run_id)
+            names = (*saved.get("writer_intent", []), *saved.get("failed_writers", []))
+            for name in dict.fromkeys(names):
                 if not ctx.writers or name not in ctx.writers:
                     raise BackupEngineError("PLAN_BLOCKED", "WRITER_NOT_CONFIGURED")
-                state = _docker(["inspect", "--type", "container", "--format",
-                                 "{{.State.Status}}", name], label=f"inspect {name}", timeout=15)
-                if state.strip() != b"running":
+                if _writer_state(name) != b"running":
                     raise BackupEngineError("UNDRAIN_FAILED", name)
             record = resolve_latched_run(ctx.tools, ctx.target, run_id, confirm=confirm,
                                         executor=executor, hooks=ctx.hooks)
