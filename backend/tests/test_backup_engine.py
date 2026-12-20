@@ -50,6 +50,9 @@ def test_writer_containers_and_trust_and_create_options(monkeypatch):
     assert be.writer_containers("geo") == ("kor-travel-geo-api", "kor-travel-geo-dagster")
     monkeypatch.setenv("KTDM_RESTORE_WRITERS_GEO", "")
     assert be.writer_containers("geo") == ()
+    monkeypatch.setenv("KTDM_RESTORE_WRITERS_GEO", " , ")
+    with pytest.raises(be.BackupEngineError, match="CONFIG_INVALID"):
+        be.writer_containers("geo")
     monkeypatch.setenv("KTDM_RESTORE_WRITERS_GEO", "bad name;rm")
     with pytest.raises(be.BackupEngineError) as exc:
         be.writer_containers("geo")
@@ -233,6 +236,7 @@ def _legacy_set(root: Path, role: str, stamp: int, data: bytes) -> str:
         "sha256": hashlib.sha256(data).hexdigest(), "backup_filename": name,
         "instance": "kor-travel-shared-postgres:127.0.0.1:11000/kor_travel_geo",
         "db_size_bytes": 4096, "toc_entry_count": 2, "alembic_head": "rev7"}), encoding="utf-8")
+    (directory / f"{role}-{stamp}.manifest").chmod(0o600)
     return name
 
 
@@ -345,3 +349,14 @@ def test_v2_adapter_binds_create_and_gc_to_the_local_context(monkeypatch, tmp_pa
     assert collect.call_args.kwargs["dry_run"] and collect.call_args.kwargs["tools"] is None
     be.gc(ctx, keep=3, system_identifier="7412", dry_run=False)
     assert collect.call_args.kwargs["tools"] is ctx.tools
+
+
+@posix
+def test_adopt_rejects_untrusted_source_before_copying(monkeypatch, tmp_path):
+    monkeypatch.setenv("KTDM_BACKUP_ROOT", str(tmp_path))
+    name = _legacy_set(tmp_path, "geo", 1_797_000_000, b"legacy-dump")
+    ctx = be.EngineContext("geo", FakeTools(), be.swap_target("geo"), be.ContainerWriterHooks(), ())
+    (tmp_path / "geo" / name).chmod(0o660)
+    with pytest.raises(be.BackupEngineError, match="ARTIFACT_UNTRUSTED"):
+        be.adopt_legacy(ctx, name)
+    assert not be.list_engine_backups("geo")

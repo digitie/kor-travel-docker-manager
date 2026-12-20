@@ -27,6 +27,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -159,7 +160,7 @@ def writer_containers(role: BackupRole) -> tuple[str, ...] | None:
     raw = os.environ.get(WRITERS_ENV_PREFIX + role.upper())
     if raw is None:
         return None
-    names = tuple(part.strip() for part in raw.split(",") if part.strip())
+    names = tuple(part.strip() for part in raw.split(",")) if raw else ()
     for name in names:
         if not _CONTAINER.fullmatch(name):
             raise BackupEngineError("CONFIG_INVALID", f"{WRITERS_ENV_PREFIX}{role.upper()} 형식")
@@ -576,22 +577,30 @@ def adopt_legacy(ctx: EngineContext, backup_filename: str) -> Manifest:
     (DB 소유자·encoding·locale·tablespace·서버 버전·OID)은 **지금 대상 DB**에서 읽어 채우고
     `labels.legacy_db_info=current`로 표시한다 — 백업 시점 값이 아니므로 계획의 `LOCALE_MISMATCH`가
     그 차이를 잡지 못한다는 뜻이다. sha256은 옛 manifest 값과 실측이 같을 때만 등록한다. 옛 파일은
-    그대로 둔다(옛 gc가 지워도 복사본는 남는다).
+    그대로 둔다(옛 gc가 지워도 복사본은 남는다).
     """
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,32}-[0-9]{1,20}\.dump", backup_filename):
         raise BackupEngineError("NAME_INVALID", "옛 백업 파일 이름 형식이 아닙니다")
     legacy_root = backup_root_for_role(ctx.role)
     stem = backup_filename[: -len(".dump")]
     manifest_path = legacy_root / f"{stem}.manifest"
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        raise BackupEngineError("MANIFEST_INVALID", backup_filename)
+    source = legacy_root / backup_filename
+    trust = ctx.target.trust
+    for path in (legacy_root.parent, legacy_root, manifest_path, source):
+        try:
+            st = path.lstat()
+        except OSError as exc:
+            raise BackupEngineError("TARGET_MISSING", path.name) from exc
+        directory = path in (legacy_root.parent, legacy_root)
+        if (not (stat.S_ISDIR if directory else stat.S_ISREG)(st.st_mode)
+                or st.st_uid not in trust.trusted_uids
+                or st.st_mode & stat.S_IWOTH
+                or (st.st_mode & stat.S_IWGRP and (not directory or st.st_gid != trust.trusted_gid))):
+            raise BackupEngineError("ARTIFACT_UNTRUSTED", path.name)
     try:
         legacy = _read_manifest(manifest_path, expected_role=ctx.role)
     except StandaloneBackupError as exc:
         raise _engine_error(exc) from exc
-    source = legacy_root / backup_filename
-    if source.is_symlink() or not source.is_file():
-        raise BackupEngineError("TARGET_MISSING", "옛 덤프 파일이 없습니다")
     actual = eng._sha256_file(source)
     if actual != legacy.sha256 or source.stat().st_size != legacy.byte_size:
         raise BackupEngineError("CHECKSUM_MISMATCH", "옛 manifest와 덤프가 다릅니다")
@@ -600,8 +609,6 @@ def adopt_legacy(ctx: EngineContext, backup_filename: str) -> Manifest:
     created = datetime.fromtimestamp(legacy.created_at_unix, UTC).replace(microsecond=0)
     backup_id = f"{created.strftime('%Y%m%dT%H%M%SZ')}-{actual[:8]}"
     final = root / ctx.role / backup_id
-    if final.exists():
-        raise BackupEngineError("NAME_TAKEN", f"이미 등록했습니다: {backup_id}")
     try:
         with _legacy_lock(ctx.role, "legacy adopt"), eng.role_lock(root, ctx.role, modes):
             if final.exists():
