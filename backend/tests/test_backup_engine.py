@@ -473,3 +473,12 @@ def test_writer_latch_survives_lost_stop_and_fresh_cli(monkeypatch, tmp_path, cr
     monkeypatch.setattr(be, "resolve_latched_run", lambda *a, **kw: {"state": "done"})
     assert be.resolve(ctx, run_id, **args)["state"] == "done"
     assert "start" not in calls
+
+
+def test_resolve_distinguishes_unverified_database_from_stopped_writer(monkeypatch, tmp_path):
+    monkeypatch.setenv("KTDM_BACKUP_ROOT", str(tmp_path))
+    ctx = be.EngineContext("geo", object(), be.swap_target("geo"), object(), ())
+    monkeypatch.setattr(be, "load_run", lambda *a: {})
+    monkeypatch.setattr(be, "resolve_latched_run", lambda *a, **kw: {"state": "failed_latched"})
+    with pytest.raises(be.BackupEngineError, match="RESTORE_UNRESOLVED"):
+        be.resolve(ctx, "run", confirm="RESOLVE run", executor="t")

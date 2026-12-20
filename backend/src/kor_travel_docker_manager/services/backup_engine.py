@@ -567,7 +567,7 @@ def resolve(ctx: EngineContext, run_id: str, *, confirm: str, executor: str) -> 
             record = resolve_latched_run(ctx.tools, ctx.target, run_id, confirm=confirm,
                                         executor=executor, hooks=ctx.hooks)
             if record["state"] == "failed_latched":
-                raise BackupEngineError("UNDRAIN_FAILED", run_id)
+                raise BackupEngineError("RESTORE_UNRESOLVED", run_id)
             return record
     except (BackupError, StandaloneBackupError) as exc:
         raise _engine_error(exc) from exc

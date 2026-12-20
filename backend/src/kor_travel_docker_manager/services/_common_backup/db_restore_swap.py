@@ -21,6 +21,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -278,13 +279,21 @@ def _write_run(target: SwapTarget, record: dict[str, Any]) -> None:
 def _read_run(target: SwapTarget, path: Path) -> dict[str, Any]:
     """symlink를 따르지 않고 읽고, 이 대상(역할·DB)의 기록인지 확인한다."""
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
         with os.fdopen(fd, encoding="utf-8") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 4 * 1024 * 1024:
+                raise BackupError("RUN_MISSING", "실행 기록의 종류 또는 크기를 확인하세요")
             data = json.load(handle)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise BackupError("RUN_MISSING", "실행 기록을 읽지 못했습니다") from exc
     if (not isinstance(data, dict) or data.get("role") != target.role
-            or (data.get("database") or {}).get("name") != target.database
+            or not isinstance(data.get("database"), dict)
+            or data["database"].get("name") != target.database
+            or data.get("state") not in RUN_STATES
+            or data.get("kind") not in ("drill", "restore_swap", "rollback")
+            or (data["kind"] == "rollback"
+                and not _RUN_ID.fullmatch(str(data.get("parent_run_id"))))
             or data.get("run_id") != path.stem):
         raise BackupError("RUN_MISSING", "이 대상의 실행 기록이 아닙니다")
     return dict(data)
@@ -295,19 +304,29 @@ def load_run(target: SwapTarget, run_id: str) -> dict[str, Any]:
 
 
 def list_runs(target: SwapTarget) -> list[dict[str, Any]]:
+    """화면 목록만 부분 결과를 허용한다. 변경·감시 경로는 전체 기록이 필요하다."""
+    return _scan_runs(target, strict=False)
+
+
+def _scan_runs(target: SwapTarget, *, strict: bool = True) -> list[dict[str, Any]]:
     runs = []
-    for path in sorted(_runs_dir(target).glob("*.json"), reverse=True):
-        if not _RUN_ID.match(path.stem):
+    try:
+        paths = sorted(_runs_dir(target).iterdir(), reverse=True)
+    except OSError as exc:
+        raise BackupError("RUN_MISSING", "실행 기록 목록을 확인하지 못했습니다") from exc
+    for path in paths:
+        if path.suffix != ".json" or not _RUN_ID.fullmatch(path.stem):
             continue
         try:
             runs.append(_read_run(target, path))
         except BackupError:
-            continue
+            if strict:
+                raise
     return runs
 
 
 def _latched(target: SwapTarget) -> list[str]:
-    return [r["run_id"] for r in list_runs(target)
+    return [r["run_id"] for r in _scan_runs(target)
             if r.get("kind") != "drill" and r.get("state") in ("running", "failed_latched")]
 
 
@@ -1136,16 +1155,23 @@ def rollback_restore_swap(
                              staging={"name": staging["name"], "oid": staging["oid"]},
                              previous={"name": previous["name"], "oid": previous["oid"]})
         record["database"]["oid"] = staging["oid"]
-        run = _Run(target, record, None)
+        if (_runs_dir(target) / f"{new_id}.json").exists():
+            raise BackupError("RUN_EXISTS", "같은 run_id의 실행 기록이 이미 있습니다")
+        # 사전 검증 중 죽어도 오래된 부모로부터 해소 불가능한 실행이 생기지 않게 한다.
+        run = _Run.resume(target, record)
         drained = False
         try:
-            with _sigterm_raises(), _locks(tools, target, run, app) as session:
+            with _sigterm_raises(), _locks(tools, target, None, app) as session:
                 # 확인은 잠금 안에서 한다(확인과 rename 사이 경쟁 방지).
                 if (_oid_of(tools, target, previous["name"]) != previous["oid"]
                         or _oid_of(tools, target, target.database) != staging["oid"]):
                     raise BackupError("NAME_TAKEN", "이전 DB 또는 현재 DB가 실행 기록과 다릅니다")
                 if _oid_of(tools, target, staging["name"]) is not None:
                     raise BackupError("NAME_TAKEN", staging["name"])
+                owner = session.query(
+                    "SELECT pg_backend_pid(), backend_start FROM pg_catalog.pg_stat_activity "
+                    "WHERE pid = pg_backend_pid()")
+                record["lock_session"] = {"pid": int(owner[0][0]), "backend_start": owner[0][1]}
                 run.phase("draining", "running")
                 drained = True
                 result = safe.drain_recorded(run)
@@ -1177,8 +1203,12 @@ def rollback_restore_swap(
                 run.finish("done")
                 return run.record
         except BackupError as exc:
-            run.phase(run.record["phases"][-1]["name"] if run.record["phases"] else "preflight",
-                      "failed", exc.code, exc.message)
+            if not run.record["phases"]:
+                # 실패한 사전 검사의 첫 영속 기록부터 종료 상태로 남긴다.
+                run.record.update(state="failed", finished_at=_now())
+                run.phase("preflight", "failed", exc.code, exc.message)
+                return run.record
+            run.phase(run.record["phases"][-1]["name"], "failed", exc.code, exc.message)
             uncertain = any(p["name"] == "switching" for p in run.record["phases"])
             if not drained and not uncertain:
                 # 아직 연결을 막지 않았다. 더 최근 교체의 서비스 DB는 건드리지 않는다.
@@ -1326,9 +1356,7 @@ def _drop_candidate(tools: PgTools, target: SwapTarget, app: str, record: dict[s
                     kind: str, entry: dict[str, Any], executor: str) -> bool:
     """역할·인스턴스 잠금 안에서 미해결 되돌림의 양쪽 DB를 보존한다."""
     run_id = record["run_id"]
-    if any(child.get("kind") == "rollback" and child.get("parent_run_id") == run_id
-           and child.get("state") in ("running", "failed_latched")
-           for child in list_runs(target)):
+    if _latched(target):
         return False
     if kind != "drill" and not _closed(tools, target, entry["oid"], app):
         return False
@@ -1363,7 +1391,7 @@ def check_serving(tools: PgTools, target: SwapTarget) -> dict[str, Any]:
               "SELECT oid, datallowconn FROM pg_catalog.pg_database WHERE datname = :'n'",
               n=target.database)
     alive = _process_alive(target)
-    latched = [r["run_id"] for r in list_runs(target) if r.get("kind") != "drill" and (
+    latched = [r["run_id"] for r in _scan_runs(target) if r.get("kind") != "drill" and (
         r.get("state") == "failed_latched" or (r.get("state") == "running" and not alive))]
     exists = bool(rows)
     allow = exists and rows[0][1] == "t"
@@ -1460,7 +1488,7 @@ def gc_databases(tools: PgTools, target: SwapTarget, policy: RetentionPolicy, *,
     report = []
     app = _app(new_run_id())
     alive = _process_alive(target)
-    for record in list_runs(target):
+    for record in _scan_runs(target, strict=drop_databases):
         state = record.get("state")
         finished = record.get("finished_at") or record.get("started_at")
         try:
