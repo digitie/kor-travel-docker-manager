@@ -403,7 +403,10 @@ def _compose_with_canonical_c6c_services(
                 "KOR_TRAVEL_MAP_API_FEATURES_ROUTES_ENABLED": "true",
                 "KOR_TRAVEL_MAP_API_DESTRUCTIVE_ENABLED": "true",
                 "KOR_TRAVEL_MAP_API_DEBUG_ROUTES_ENABLED": "false",
-                "KOR_TRAVEL_MAP_API_PROMETHEUS_METRICS_ENABLED": "false",
+                "KOR_TRAVEL_MAP_API_PROMETHEUS_METRICS_ENABLED": (
+                    "${KOR_TRAVEL_MAP_API_PROMETHEUS_METRICS_ENABLED:-false}"
+                ),
+                "KOR_TRAVEL_MAP_API_METRICS_TOKEN": "${KOR_TRAVEL_MAP_API_METRICS_TOKEN:-}",
                 "KOR_TRAVEL_MAP_API_ADMIN_TRUSTED_PROXY_CIDRS": ('["127.0.0.1/32","::1/128"]'),
             },
         },

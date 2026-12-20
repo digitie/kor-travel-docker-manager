@@ -123,6 +123,8 @@ def _runtime_secret_config() -> SimpleNamespace:
         map_admin_proxy_secret="a" * 32,
         map_service_token="s" * 32,
         map_cursor_signing_secret="u" * 32,
+        map_metrics_enabled="false",
+        map_metrics_token="",
         map_geo_api_key="g" * 32,
         admin_features_read_token="",
         research_token="",
@@ -167,6 +169,7 @@ def _valid_runtime_configs(config: Any) -> dict[str, dict[str, Any]]:
         c6c_deployment_module._MAP_FEATURE_CREATE_ENABLED_ENV: (
             config.feature_create_enabled
         ),
+        c6c_deployment_module._MAP_PROMETHEUS_METRICS_ENABLED_ENV: config.map_metrics_enabled,
         **c6c_deployment_module._MAP_PRODUCTION_API_LITERAL_VALUES,
     }
     runtime_configs = {
@@ -6314,3 +6317,38 @@ def test_nocopy_exception_is_limited_to_private_ui_volumes(change: dict) -> None
     mount.update(change)
     with pytest.raises(ComposeCandidateContractError):
         list(_candidate_volume_mounts([mount], environment={}))
+
+
+@pytest.mark.parametrize(
+    ("enabled", "token"),
+    [("yes", ""), ("true", ""), ("true", "a" * 31), ("true", "x " * 32), ("true", "t" * 32)],
+)
+def test_map_metrics_rejects_invalid_or_shared_credentials(enabled: str, token: str) -> None:
+    values = _compose_contract_environment()
+    values["KOR_TRAVEL_MAP_API_PROMETHEUS_METRICS_ENABLED"] = enabled
+    values["KOR_TRAVEL_MAP_API_METRICS_TOKEN"] = token
+    with pytest.raises(DeploymentContractError, match="METRICS"):
+        c6c_deployment_module._validate_map_production_secret_values(values)
+
+
+def test_map_metrics_runtime_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
+    values = _compose_contract_environment()
+    token = "Z" * 40
+    values["KOR_TRAVEL_MAP_API_PROMETHEUS_METRICS_ENABLED"] = "true"
+    values["KOR_TRAVEL_MAP_API_METRICS_TOKEN"] = token
+    c6c_deployment_module._validate_map_production_secret_values(values)
+    with pytest.raises(DeploymentContractError, match="TRANSPORT_METRICS_TOKEN"):
+        c6c_deployment_module._validate_map_production_secret_values({**values, "TRANSPORT_METRICS_TOKEN": token})
+
+    monkeypatch.setattr(c6c_deployment_module, "_validate_map_production_secrets", lambda _config: None)
+    config = _runtime_secret_config()
+    config.map_metrics_enabled = "true"
+    config.map_metrics_token = token
+    runtime = _valid_runtime_configs(config)
+    with pytest.raises(DeploymentContractError, match="missing"):
+        validate_runtime_secret_isolation(runtime, config)
+    runtime[config.map_container]["Env"].append(f"KOR_TRAVEL_MAP_API_METRICS_TOKEN={token}")
+    validate_runtime_secret_isolation(runtime, config)
+    runtime[config.pinvi_container]["Env"].append(f"OTHER={token}")
+    with pytest.raises(DeploymentContractError, match="leaks"):
+        validate_runtime_secret_isolation(runtime, config)
