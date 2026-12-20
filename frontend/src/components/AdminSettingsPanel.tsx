@@ -4,7 +4,8 @@ import { Button } from '@kor-travel/ui/button';
 import { Input } from '@kor-travel/ui/input';
 import { Field, FieldLabel } from '@kor-travel/ui/field';
 import {
-  ApiCheckList,
+  ApiCheckSection,
+  SettingsBoundary,
   PublicApiKeyPanel,
   SettingsSection,
   type PublicApiKeyCreateInput,
@@ -54,6 +55,7 @@ type PasswordState = {
 };
 
 type AdminSettingsPanelProps = {
+  sessionKey: string | null;
   onClose: () => void;
   /** 세션이 admin 역할인지. 아니면 키 발급·폐기, 로그인 기록, 비밀번호 변경을 막고 읽기만 보인다. */
   canEdit: boolean;
@@ -195,6 +197,14 @@ function useAdminSettingsPanelModel({ onClose, canEdit }: AdminSettingsPanelProp
 type AdminSettingsPanelModel = ReturnType<typeof useAdminSettingsPanelModel>;
 
 export default function AdminSettingsPanel(props: AdminSettingsPanelProps) {
+  return (
+    <SettingsBoundary sessionKey={props.sessionKey} state="ready" deniedFallback={null}>
+      <SessionSettingsPanel {...props} />
+    </SettingsBoundary>
+  );
+}
+
+function SessionSettingsPanel(props: AdminSettingsPanelProps) {
   const model = useAdminSettingsPanelModel(props);
   const {
     onClose,
@@ -234,13 +244,11 @@ export default function AdminSettingsPanel(props: AdminSettingsPanelProps) {
         <PasswordSettings model={model} />
 
         {model.canEdit && (
-          <SettingsSection title="연결 점검">
-            <ApiCheckList
-              sessionKey="admin"
-              checks={[{ id: 'docker', label: 'Docker 데몬' }]}
-              run={(id, signal) => apiJson('/api/v1/admin/api-checks/' + id, { method: 'POST', signal })}
-            />
-          </SettingsSection>
+          <ApiCheckSection
+            sessionKey={props.sessionKey}
+            checks={[{ id: 'docker', label: 'Docker 데몬' }]}
+            run={(id, signal) => apiJson('/api/v1/admin/api-checks/' + id, { method: 'POST', signal })}
+          />
         )}
       </div>
     </OpsDialog>

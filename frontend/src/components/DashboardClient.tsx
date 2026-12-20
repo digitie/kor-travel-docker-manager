@@ -149,6 +149,10 @@ function useDashboardModel(initialService?: string) {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const logoutInFlight = useRef(false);
   const canReadSession = isAuthenticated && !isLoggingOut;
+  // 만료 시각은 세션 생성 시 고정된다. 같은 계정의 새 로그인도 이전 설정 상태를 재사용하지 않는다.
+  const settingsSessionKey = canReadSession && sessionUsername && auth.expires_at
+    ? JSON.stringify([sessionUsername, auth.expires_at, sessionRoles.roles])
+    : null;
   const { confirm, confirmation } = usePanelConfirm({
     enabled: canReadSession,
     fallbackFocus: () => document.querySelector<HTMLElement>('main[tabindex]'),
@@ -969,6 +973,7 @@ function useDashboardModel(initialService?: string) {
     retryRoles,
     sessionRoles,
     sessionUsername,
+    settingsSessionKey,
     isAdmin,
     refetchAuth,
     isAuthenticated,
@@ -1082,6 +1087,7 @@ export default function DashboardClient({ initialService }: { initialService?: s
     retryRoles,
     sessionRoles,
     sessionUsername,
+    settingsSessionKey,
     isAdmin,
     refetchAuth,
     isAuthenticated,
@@ -1184,6 +1190,7 @@ if (isAuthLoading) {
 <CommandPalette model={model} />      {isAdminSettingsOpen && (
         <>
           <AdminSettingsPanel
+            sessionKey={settingsSessionKey}
             canEdit={isAdmin}
             onClose={() => setIsAdminSettingsOpen(false)}
           />
