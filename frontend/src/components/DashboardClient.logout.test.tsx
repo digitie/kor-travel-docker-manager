@@ -234,7 +234,8 @@ it.each([503, 401, 200])('새 로그인 뒤 인증 재확인이 %s이면 읽기 
   // 이후 별도 인증 캐시 갱신이 오더라도 실패한 onLogin이 latch를 미리 풀면 안 된다.
   authNext = null;
   await act(async () => { await client.invalidateQueries({ queryKey: ['auth-me'] }); });
-  await screen.findByRole('button', { name: '로그아웃' });
+  await screen.findByRole('button', { name: '다시 확인' });
+  expect(screen.queryByText('test-user 설정')).toBeNull();
   await act(async () => { await client.invalidateQueries({ queryKey: ['containers'] }); });
   expect(Socket.instances).toHaveLength(1);
   expect(containerCalls()).toBe(before);
@@ -358,4 +359,30 @@ it.each([403, 503])('관리자 배경 재확인 %s 뒤 이전 설정을 폐기�
   expect(screen.queryByText('로그인 · previous')).toBeNull();
   expect(screen.queryByLabelText('현재 비밀번호')).toBeNull();
   expect(calls.filter(path => path === '/api/v1/admin/login-audit-events')).toHaveLength(2);
+});
+
+it('로그아웃과 재검증이 모두 실패해도 명시적 재확인이 성공하면 조회와 설정을 복구한다', async () => {
+  await mount();
+  authNext = deferred<Response>();
+  fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
+  await waitFor(() => expect(steps).toContain('logout_post'));
+  await act(async () => { logout.resolve(json({}, 503)); });
+  await act(async () => { authNext!.resolve(json({}, 503)); });
+  const retry = await screen.findByRole('button', { name: '다시 확인' });
+  const before = containerCalls();
+  authNext = deferred<Response>();
+  fireEvent.click(retry);
+  await waitFor(() => expect(calls.filter(path => path === '/api/v1/auth/me')).toHaveLength(3));
+  expect(containerCalls()).toBe(before);
+  expect(Socket.instances).toHaveLength(1);
+  await act(async () => {
+    authNext!.resolve(json({
+      authenticated: true, username: 'verified', roles: ['admin'], expires_at: '2099-01-01T00:00:00Z',
+    }));
+  });
+  await waitFor(() => expect(containerCalls()).toBeGreaterThan(before));
+  await waitFor(() => expect(Socket.instances).toHaveLength(2));
+  fireEvent.click(await screen.findByRole('button', { name: 'verified 설정' }));
+  expect(await screen.findByLabelText('현재 비밀번호')).toBeVisible();
+  expect(steps).toEqual(['logout_post']);
 });

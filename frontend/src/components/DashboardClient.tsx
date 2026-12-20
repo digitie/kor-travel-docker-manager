@@ -145,14 +145,19 @@ function useDashboardModel(initialService?: string) {
   const isAuthenticated = auth?.authenticated === true;
   if (!isAuthenticated && isAdminSettingsOpen) setIsAdminSettingsOpen(false);
   const { sessionRoles, sessionUsername, isAdmin } = useSessionIdentity(auth);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const logoutInFlight = useRef(false);
   // 역할 안내의 "다시 시도"는 사용자가 누른 재조회일 때만 진행 중으로 본다(배경 재조회는 안내 문구를 바꾸지 않는다).
   const [rolesRetrying, setRolesRetrying] = useState(false);
   const retryRoles = useCallback(() => {
     setRolesRetrying(true);
-    void refetchAuth().finally(() => setRolesRetrying(false));
+    // 배경 캐시 갱신은 읽기 차단을 풀지 않는다. 직접 재확인한 성공 응답만 사용한다.
+    void refetchAuth().then((result) => {
+      if (result.isSuccess && result.data.authenticated === true && !logoutInFlight.current) {
+        setIsLoggingOut(false);
+      }
+    }).finally(() => setRolesRetrying(false));
   }, [refetchAuth]);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const logoutInFlight = useRef(false);
   const canReadSession = isAuthenticated && !isLoggingOut;
   const verificationFailed = authFailed && cachedAuth?.authenticated === true;
   useEffect(() => {
@@ -983,7 +988,7 @@ function useDashboardModel(initialService?: string) {
     setCommandQuery,
     commandInputRef,
     isAuthLoading,
-    verificationFailed,
+    verificationFailed: verificationFailed || (isLoggingOut && !logoutMutation.isPending && isAuthenticated),
     rolesRetrying,
     retryRoles,
     sessionRoles,
@@ -1133,7 +1138,7 @@ if (isAuthLoading) {
     return (
       <div className="min-h-screen bg-page text-ink flex items-center justify-center gap-3">
         <p role="alert">관리자 권한을 확인하지 못했습니다.</p>
-        <Button variant="outline" onClick={retryRoles} loading={rolesRetrying}>다시 확인</Button>
+        <Button variant="outline" onClick={retryRoles} disabled={logoutMutation.isPending} loading={rolesRetrying}>다시 확인</Button>
         <AdminLogoutButton pending={logoutMutation.isPending} onLogout={requestLogout} />
         <ToastStack items={toasts} onDismiss={dismissToast} />
       </div>
