@@ -1,6 +1,7 @@
 'use client';
 
 import { DagsterServiceControls, type DagsterServiceAction } from '@kor-travel/ui/dagster-workbench';
+import { AdminLogoutButton } from '@kor-travel/ui/admin-shell';
 import { Button } from '@kor-travel/ui/button';
 import { Input } from '@kor-travel/ui/input';
 import { NativeSelect, NativeSelectOption } from '@kor-travel/ui/native-select';
@@ -127,7 +128,8 @@ function useDashboardModel(initialService?: string) {
   const commandInputRef = useRef<HTMLInputElement>(null);
 
   const {
-    data: auth,
+    data: cachedAuth,
+    isError: authFailed,
     isLoading: isAuthLoading,
     refetch: refetchAuth,
   } = useQuery<AuthMe>({
@@ -138,7 +140,10 @@ function useDashboardModel(initialService?: string) {
     refetchOnWindowFocus: true,
     staleTime: 60_000,
   });
+  // 배경 조회가 실패하면 TanStack Query는 이전 성공 값을 유지한다. 권한 판단에는 쓰지 않는다.
+  const auth = authFailed ? undefined : cachedAuth;
   const isAuthenticated = auth?.authenticated === true;
+  if (!isAuthenticated && isAdminSettingsOpen) setIsAdminSettingsOpen(false);
   const { sessionRoles, sessionUsername, isAdmin } = useSessionIdentity(auth);
   // 역할 안내의 "다시 시도"는 사용자가 누른 재조회일 때만 진행 중으로 본다(배경 재조회는 안내 문구를 바꾸지 않는다).
   const [rolesRetrying, setRolesRetrying] = useState(false);
@@ -149,6 +154,13 @@ function useDashboardModel(initialService?: string) {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const logoutInFlight = useRef(false);
   const canReadSession = isAuthenticated && !isLoggingOut;
+  const verificationFailed = authFailed && cachedAuth?.authenticated === true;
+  useEffect(() => {
+    if (!verificationFailed) return;
+    queryClient.removeQueries({
+      predicate: ({ queryKey }) => ['containers', 'targets', 'disk-usage', 'metrics-history', 'manager-health'].includes(String(queryKey[0])),
+    });
+  }, [queryClient, verificationFailed]);
   // 만료 시각은 세션 생성 시 고정된다. 같은 계정의 새 로그인도 이전 설정 상태를 재사용하지 않는다.
   const settingsSessionKey = canReadSession && sessionUsername && auth.expires_at
     ? JSON.stringify([sessionUsername, auth.expires_at, sessionRoles.roles])
@@ -163,6 +175,8 @@ function useDashboardModel(initialService?: string) {
   // WebSocket State - Default initialized directly to resolve 'State initialized from a mount effect'
   const [wsContainers, setWsContainers] = useState<ContainerStatus[] | null>(null);
   const [isWsConnected, setIsWsConnected] = useState<boolean>(false);
+  if (verificationFailed && isWsConnected) setIsWsConnected(false);
+  if (verificationFailed && wsContainers) setWsContainers(null);
   // 서버가 1013(혼잡)으로 흘려보낸 상태. 폴백 폴링 주기를 늦추는 데만 쓴다.
   const [isWsShedding, setIsWsShedding] = useState<boolean>(false);
   // inspect 상세 패널 대상 컨테이너(null이면 닫힘).
@@ -969,6 +983,7 @@ function useDashboardModel(initialService?: string) {
     setCommandQuery,
     commandInputRef,
     isAuthLoading,
+    verificationFailed,
     rolesRetrying,
     retryRoles,
     sessionRoles,
@@ -1083,6 +1098,7 @@ export default function DashboardClient({ initialService }: { initialService?: s
     dismissToast,
     setIsCommandPaletteOpen,
     isAuthLoading,
+    verificationFailed,
     rolesRetrying,
     retryRoles,
     sessionRoles,
@@ -1109,6 +1125,17 @@ if (isAuthLoading) {
           <RefreshCw className="w-4 h-4 text-brand animate-spin" />
           <span>인증 상태를 확인하는 중입니다...</span>
         </div>
+      </div>
+    );
+  }
+
+  if (verificationFailed) {
+    return (
+      <div className="min-h-screen bg-page text-ink flex items-center justify-center gap-3">
+        <p role="alert">관리자 권한을 확인하지 못했습니다.</p>
+        <Button variant="outline" onClick={retryRoles} loading={rolesRetrying}>다시 확인</Button>
+        <AdminLogoutButton pending={logoutMutation.isPending} onLogout={requestLogout} />
+        <ToastStack items={toasts} onDismiss={dismissToast} />
       </div>
     );
   }
