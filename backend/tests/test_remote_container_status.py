@@ -100,19 +100,27 @@ def test_remote_http_observation_reads_no_body_redirect_auth_or_environment_prox
 
 def test_remote_probe_checks_all_connections_and_bounds_concurrency_and_total_time():
     import asyncio
+    from unittest.mock import patch
 
     import httpx
 
     from kor_travel_docker_manager.services.remote_status import _probe_connections
 
     active = maximum = completed = 0
+    cancelled = []
+    clock_ms = 0
     async def handle(request):
         nonlocal active, maximum, completed
         active += 1
         maximum = max(maximum, active)
         try:
             if request.url.path == "/slow":
-                await asyncio.sleep(10)
+                started = clock_ms
+                try:
+                    await asyncio.sleep(10)
+                except asyncio.CancelledError:
+                    cancelled.append(clock_ms - started)
+                    raise
             elif request.url.path == "/refused":
                 raise httpx.ConnectError("private raw cause", request=request)
             else:
@@ -121,14 +129,32 @@ def test_remote_probe_checks_all_connections_and_bounds_concurrency_and_total_ti
         finally:
             active -= 1
             completed += 1
-    result = asyncio.run(_probe_connections({
+
+    connections = {
         "all": "http://example.invalid/slow http://example.invalid/refused http://example.invalid/fast",
         **{str(index): f"http://example.invalid/{index}" for index in range(8)},
         "credential": "https://user:never-send@example.invalid/auth",
-    }, timeout_seconds=0.05, transport=httpx.MockTransport(handle)))
+    }
+
+    async def run_probes():
+        nonlocal clock_ms
+        # CI 부하와 무관하게 이 테스트의 전용 루프만 한 차례에 1ms씩 진행한다.
+        # 실제 asyncio.timeout과 세마포어, 5ms 응답과 50ms 예산은 그대로 검증한다.
+        loop = asyncio.get_running_loop()
+        with patch.object(loop, "time", lambda: clock_ms / 1000):
+            task = asyncio.create_task(_probe_connections(
+                connections, timeout_seconds=0.05, transport=httpx.MockTransport(handle),
+            ))
+            while not task.done():
+                await asyncio.sleep(0)
+                clock_ms += 1
+            return await task
+
+    result = asyncio.run(run_probes())
+    assert len(cancelled) == 1 and 50 <= cancelled[0] <= 52
     assert result["all"] == "unreachable" and result["credential"] == "unreachable"
     assert all(result[str(index)] == "up" for index in range(8))
-    assert completed == 11 and active == 0 and maximum <= 4
+    assert completed == 11 and active == 0 and maximum == 4
 
 
 def test_remote_status_uses_one_registry_snapshot(remote_registry, monkeypatch):

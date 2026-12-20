@@ -6,8 +6,11 @@ import { AdminLogoutButton } from '@kor-travel/ui/admin-shell';
 
 vi.mock('next/dynamic', () => ({ default: () => () => null }));
 vi.mock('./layout/AppShell', () => ({
-  default: ({ children, onLogout, isLoggingOut }: { children: ReactNode; onLogout: () => Promise<void>; isLoggingOut: boolean }) =>
-    <div><AdminLogoutButton pending={isLoggingOut} onLogout={onLogout} />{children}</div>,
+  default: ({ children, onLogout, isLoggingOut, onOpenAdminSettings, username }: {
+    children: ReactNode; onLogout: () => Promise<void>; isLoggingOut: boolean;
+    onOpenAdminSettings: () => void; username: string;
+  }) =>
+    <div><button onClick={onOpenAdminSettings}>{username} 설정</button><AdminLogoutButton pending={isLoggingOut} onLogout={onLogout} />{children}</div>,
 }));
 
 import DashboardClient from './DashboardClient';
@@ -60,6 +63,10 @@ beforeEach(() => {
     if (path === '/api/v1/auth/me') return authNext?.promise ?? Promise.resolve(json({
       authenticated, username: 'test-user', expires_at: '2099-01-01T00:00:00Z',
     }));
+    if (path === '/api/v1/admin/public-api-keys') return Promise.resolve(json([]));
+    if (path === '/api/v1/admin/login-audit-events') return Promise.resolve(json([{
+      audit_event_id: 'example', event_type: 'login', attempted_username: 'previous', outcome: 'succeeded',
+    }]));
     if (path === '/api/v1/auth/login') { authenticated = true; return Promise.resolve(json({ ok: true })); }
     if (path === '/api/v1/auth/logout') { steps.push('logout_post'); return (logoutQueue.shift() ?? logout).promise; }
     if (path === '/api/v1/containers') {
@@ -89,6 +96,7 @@ const containerCalls = () => calls.filter(path => path === '/api/v1/containers')
 
 it('로그아웃 요청과 인증 재조회 중 폴링·WS를 멈추고 성공 뒤 로그인 화면에 남는다', async () => {
   await mount();
+  localStorage.removeItem('manager.admin.logout');
   authNext = deferred<Response>();
   fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
   await waitFor(() => expect(steps).toContain('logout_post'));
@@ -102,6 +110,7 @@ it('로그아웃 요청과 인증 재조회 중 폴링·WS를 멈추고 성공 �
   expect(Socket.instances).toHaveLength(1);
   await act(async () => { authNext!.resolve(json({ detail: '미인증' }, 401)); });
   await screen.findByLabelText('비밀번호');
+  expect(localStorage.getItem('manager.admin.logout')).not.toBeNull();
   expect(screen.queryByRole('button', { name: '로그아웃' })).not.toBeInTheDocument();
   expect(Socket.instances).toHaveLength(1);
 });
@@ -225,7 +234,8 @@ it.each([503, 401, 200])('새 로그인 뒤 인증 재확인이 %s이면 읽기 
   // 이후 별도 인증 캐시 갱신이 오더라도 실패한 onLogin이 latch를 미리 풀면 안 된다.
   authNext = null;
   await act(async () => { await client.invalidateQueries({ queryKey: ['auth-me'] }); });
-  await screen.findByRole('button', { name: '로그아웃' });
+  await screen.findByRole('button', { name: '다시 확인' });
+  expect(screen.queryByText('test-user 설정')).toBeNull();
   await act(async () => { await client.invalidateQueries({ queryKey: ['containers'] }); });
   expect(Socket.instances).toHaveLength(1);
   expect(containerCalls()).toBe(before);
@@ -295,4 +305,84 @@ it('같은 렌더 프레임에서 빠른 명령을 두 번 실행해도 로그�
   await act(async () => { logout.resolve(json({ ok: true })); });
   await screen.findByLabelText('비밀번호');
   expect(Socket.instances).toHaveLength(1);
+});
+
+it.each(['storage', '4401'])('%s 세션 무효화는 다시 확인하고 로그아웃을 전파하지 않는다', async (source) => {
+  await mount();
+  localStorage.removeItem('manager.admin.logout');
+  authenticated = false;
+  act(() => {
+    if (source === 'storage') window.dispatchEvent(new StorageEvent('storage', { key: 'manager.admin.logout' }));
+    else Socket.instances[0].onclose?.({ code: 4401 });
+  });
+  await screen.findByLabelText('비밀번호');
+  expect(calls.filter(path => path === '/api/v1/auth/me')).toHaveLength(2);
+  expect(steps).not.toContain('logout_post');
+  expect(localStorage.getItem('manager.admin.logout')).toBeNull();
+});
+
+it.each([403, 503])('관리자 배경 재확인 %s 뒤 이전 설정을 폐기하고 새 계정으로 복구한다', async (status) => {
+  const verified = (username: string, roles: string[]) =>
+    json({ authenticated: true, username, roles, expires_at: '2099-01-01T00:00:00Z' });
+  authNext = deferred<Response>();
+  authNext.resolve(verified('first', ['admin']));
+  await mount();
+  fireEvent.click(screen.getByRole('button', { name: 'first 설정' }));
+  await screen.findByText('로그인 · previous');
+  fireEvent.change(screen.getByLabelText('현재 비밀번호'), { target: { value: 'fixture' } });
+
+  async function recheck(response: Response) {
+    authNext = deferred<Response>();
+    authNext.resolve(response);
+    await act(async () => { await client.invalidateQueries({ queryKey: ['auth-me'] }); });
+  }
+  await recheck(json({ detail: 'private detail' }, status));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.queryByText('로그인 · previous')).toBeNull();
+  expect(screen.queryByText('first 설정')).toBeNull();
+  expect(document.body).not.toHaveTextContent('private detail');
+  expect(Socket.instances[0].readyState).toBe(3);
+
+  expect(client.getQueryData(['targets'])).toBeUndefined();
+  authNext = deferred<Response>();
+  fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
+  expect(screen.queryByText('first 설정')).toBeNull();
+  await act(async () => { authNext!.resolve(verified('first', ['admin'])); });
+  fireEvent.click(await screen.findByRole('button', { name: 'first 설정' }));
+  expect(await screen.findByLabelText('현재 비밀번호')).toHaveValue('');
+  await screen.findByText('로그인 · previous');
+  await recheck(json({}, status));
+  await screen.findByText('관리자 권한을 확인하지 못했습니다.');
+  await recheck(verified('second', ['viewer']));
+  fireEvent.click(await screen.findByRole('button', { name: 'second 설정' }));
+  expect(await screen.findByText('관리자만 볼 수 있습니다.')).toBeVisible();
+  expect(screen.queryByText('로그인 · previous')).toBeNull();
+  expect(screen.queryByLabelText('현재 비밀번호')).toBeNull();
+  expect(calls.filter(path => path === '/api/v1/admin/login-audit-events')).toHaveLength(2);
+});
+
+it('로그아웃과 재검증이 모두 실패해도 명시적 재확인이 성공하면 조회와 설정을 복구한다', async () => {
+  await mount();
+  authNext = deferred<Response>();
+  fireEvent.click(screen.getByRole('button', { name: '로그아웃' }));
+  await waitFor(() => expect(steps).toContain('logout_post'));
+  await act(async () => { logout.resolve(json({}, 503)); });
+  await act(async () => { authNext!.resolve(json({}, 503)); });
+  const retry = await screen.findByRole('button', { name: '다시 확인' });
+  const before = containerCalls();
+  authNext = deferred<Response>();
+  fireEvent.click(retry);
+  await waitFor(() => expect(calls.filter(path => path === '/api/v1/auth/me')).toHaveLength(3));
+  expect(containerCalls()).toBe(before);
+  expect(Socket.instances).toHaveLength(1);
+  await act(async () => {
+    authNext!.resolve(json({
+      authenticated: true, username: 'verified', roles: ['admin'], expires_at: '2099-01-01T00:00:00Z',
+    }));
+  });
+  await waitFor(() => expect(containerCalls()).toBeGreaterThan(before));
+  await waitFor(() => expect(Socket.instances).toHaveLength(2));
+  fireEvent.click(await screen.findByRole('button', { name: 'verified 설정' }));
+  expect(await screen.findByLabelText('현재 비밀번호')).toBeVisible();
+  expect(steps).toEqual(['logout_post']);
 });

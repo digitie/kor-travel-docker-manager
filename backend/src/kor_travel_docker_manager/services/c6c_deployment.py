@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from io import StringIO
+from itertools import combinations
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, Final, Literal, TypeVar, cast
@@ -448,6 +449,7 @@ _MAP_PRODUCTION_SECRET_ENV_NAMES = frozenset(
         _MAP_ADMIN_PROXY_ENV,
         _MAP_SERVICE_TOKEN_ENV,
         _MAP_CURSOR_SIGNING_SECRET_ENV,
+        _MAP_METRICS_TOKEN_ENV,
         _MAP_GEO_API_KEY_SOURCE_ENV,
         _MAP_UI_GEO_API_KEY_ENV,
         _PINVI_MAP_SERVICE_TOKEN_ENV,
@@ -485,11 +487,10 @@ _MAP_PRODUCTION_API_LITERAL_VALUES = {
     _MAP_DEBUG_ROUTES_ENABLED_ENV: "false",
     _MAP_FEATURES_ROUTES_ENABLED_ENV: "true",
     _MAP_DESTRUCTIVE_ENABLED_ENV: "true",
-    _MAP_PROMETHEUS_METRICS_ENABLED_ENV: "false",
     _MAP_ADMIN_TRUSTED_PROXY_CIDRS_ENV: '["127.0.0.1/32","::1/128"]',
 }
-_MAP_PRODUCTION_API_LITERAL_ENV_NAMES = frozenset(
-    _MAP_PRODUCTION_API_LITERAL_VALUES
+_MAP_PRODUCTION_API_CONTROL_ENV_NAMES = frozenset(
+    {*_MAP_PRODUCTION_API_LITERAL_VALUES, _MAP_PROMETHEUS_METRICS_ENABLED_ENV}
 )
 def _candidate_protected_service_order() -> tuple[str, ...]:
     """후보 계약이 서비스별로 보는 필수 서비스(순서). Map Dagster 자리는 스위치를 따른다."""
@@ -791,6 +792,10 @@ def _build_candidate_canonical_api_env_values() -> dict[tuple[str, str], str]:
             "${KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256:?"
             "KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256 must be explicitly set}"
         ),
+        (_MAP_API_SERVICE, _MAP_PROMETHEUS_METRICS_ENABLED_ENV): (
+            "${KOR_TRAVEL_MAP_API_PROMETHEUS_METRICS_ENABLED:-false}"
+        ),
+        (_MAP_API_SERVICE, _MAP_METRICS_TOKEN_ENV): "${KOR_TRAVEL_MAP_API_METRICS_TOKEN:-}",
         (_MAP_API_SERVICE, _MAP_FEATURE_CREATE_ENABLED_ENV): (
             "${KOR_TRAVEL_MAP_API_ADMIN_MANUAL_FEATURE_CREATE_ENABLED:-false}"
         ),
@@ -2779,6 +2784,8 @@ class C6cDeploymentConfig:
     feature_create_token: str = field(default="", repr=False)
     feature_create_token_digest: str = field(default="", repr=False)
     feature_create_enabled: str = field(default="false", repr=False)
+    map_metrics_enabled: str = "false"
+    map_metrics_token: str = field(default="", repr=False)
 
     @property
     def research_digest(self) -> str:
@@ -3206,6 +3213,8 @@ def load_c6c_deployment_config_from_environment(
     environment: Mapping[str, str],
 ) -> C6cDeploymentConfig:
     values = derive_curation_service_principal_environment(environment)
+    # Map 전용 설정으로 좁히면 다른 앱의 수집 자격은 남지 않는다.
+    _validate_metrics_credential_distinctness(values, DeploymentContractError)
     deployment_environment = values.get("KTDM_DEPLOYMENT_ENVIRONMENT", "").strip().lower()
     pinvi_environment = values.get("PINVI_ENVIRONMENT", "").strip().lower()
 
@@ -3309,6 +3318,8 @@ def load_c6c_deployment_config_from_environment(
             _MAP_FEATURE_CREATE_TOKEN_DIGEST_ENV, ""
         ),
         feature_create_enabled=feature_create_enabled,
+        map_metrics_enabled=values.get(_MAP_PROMETHEUS_METRICS_ENABLED_ENV, "false"),
+        map_metrics_token=values.get(_MAP_METRICS_TOKEN_ENV, ""),
     )
     validate_c6c_operation_tokens(
         values,
@@ -3868,7 +3879,6 @@ def _validate_scoped_credential_distinctness(
         "PINVI_KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET",
         *_CURATION_PRINCIPAL_RAW_ENV_NAMES,
         _MAP_FEATURE_CREATE_TOKEN_ENV,
-        _MAP_METRICS_TOKEN_ENV,
         _MAP_UI_PASSWORD_HASH_ENV,
         _MAP_UI_SESSION_SECRET_ENV,
         _MAP_UI_PASSWORD_ENV,
@@ -4135,6 +4145,8 @@ def _validate_map_production_secrets(config: C6cDeploymentConfig) -> None:
             _MAP_FEATURE_CREATE_TOKEN_ENV: config.feature_create_token,
             _MAP_FEATURE_CREATE_TOKEN_DIGEST_ENV: config.feature_create_token_digest,
             _MAP_FEATURE_CREATE_ENABLED_ENV: config.feature_create_enabled,
+            _MAP_PROMETHEUS_METRICS_ENABLED_ENV: config.map_metrics_enabled,
+            _MAP_METRICS_TOKEN_ENV: config.map_metrics_token,
             _MAP_UI_PASSWORD_HASH_ENV: config.map_ui_password_hash,
             _MAP_UI_SESSION_SECRET_ENV: config.map_ui_session_secret,
             _MAP_UI_PASSWORD_ENV: config.smoke.map_ui_password,
@@ -4144,6 +4156,17 @@ def _validate_map_production_secrets(config: C6cDeploymentConfig) -> None:
         },
         reject_published_examples=config.production,
     )
+
+
+def _validate_metrics_credential_distinctness(
+    values: Mapping[str, str],
+    error_type: type[DeploymentContractError],
+) -> None:
+    names = (_MAP_METRICS_TOKEN_ENV, "TRANSPORT_METRICS_TOKEN", "KOR_TRAVEL_WEATHER_METRICS_TOKEN")
+    for first, second in combinations(names, 2):
+        left, right = values.get(first), values.get(second)
+        if left and right and hmac.compare_digest(left.encode(), right.encode()):
+            raise error_type(f"{first} must differ from {second}")
 
 
 def _validate_map_production_secret_values(
@@ -4168,6 +4191,14 @@ def _validate_map_production_secret_values(
         values,
         error_type=error_type,
     )
+    metrics_enabled = values.get(_MAP_PROMETHEUS_METRICS_ENABLED_ENV, "false")
+    metrics_token = values.get(_MAP_METRICS_TOKEN_ENV, "")
+    if metrics_enabled not in ("true", "false"):
+        raise error_type(f"{_MAP_PROMETHEUS_METRICS_ENABLED_ENV} must be exactly true or false")
+    if metrics_enabled == "true" or metrics_token:
+        if len(metrics_token) < 32 or not re.fullmatch(r"[A-Za-z0-9._~+/-]+=*", metrics_token):
+            raise error_type(f"{_MAP_METRICS_TOKEN_ENV} requires a Bearer token of at least 32 characters")
+    _validate_metrics_credential_distinctness(values, error_type)
     geo_api_key = values.get(_MAP_GEO_API_KEY_SOURCE_ENV, "")
     geo_api_key_required = values.get("KTDM_DEPLOYMENT_ENVIRONMENT") in {
         "production",
@@ -4222,6 +4253,7 @@ def _validate_map_production_secret_values(
             )
 
     protected_credential_names = (
+        _MAP_METRICS_TOKEN_ENV,
         _MAP_READ_ENV,
         _MAP_CANCEL_ENV,
         _MAP_FIXTURE_ENV,
@@ -6918,6 +6950,7 @@ def validate_current_map_ui_auth_runtime(
         config.map_ui_password_hash,
         config.map_ui_session_secret,
         config.map_admin_proxy_secret,
+        config.map_metrics_token,
         config.map_geo_api_key,
         config.feature_create_token,
         plaintext,
@@ -6926,7 +6959,7 @@ def validate_current_map_ui_auth_runtime(
         _MANAGER_ONLY_CREDENTIAL_NAMES
         | _MAP_UI_AUTH_ENV_NAMES
         | _MAP_PRODUCTION_SECRET_ENV_NAMES
-        | _MAP_PRODUCTION_API_LITERAL_ENV_NAMES
+        | _MAP_PRODUCTION_API_CONTROL_ENV_NAMES
         | _MAP_FEATURE_CREATE_CONTROL_ENV_NAMES
         | _ADMIN_FEATURES_READ_ENV_NAMES | _RESEARCH_ENV_NAMES
     )
@@ -6970,6 +7003,8 @@ def validate_runtime_secret_isolation(
                 config.feature_create_token.encode("utf-8")
             ).hexdigest(),
             _MAP_FEATURE_CREATE_ENABLED_ENV: config.feature_create_enabled,
+            _MAP_PROMETHEUS_METRICS_ENABLED_ENV: config.map_metrics_enabled,
+            _MAP_METRICS_TOKEN_ENV: config.map_metrics_token,
             **_MAP_PRODUCTION_API_LITERAL_VALUES,
         },
         config.pinvi_container: {
@@ -7013,6 +7048,7 @@ def validate_runtime_secret_isolation(
             config.map_admin_proxy_secret,
             config.map_service_token,
             config.map_cursor_signing_secret,
+            config.map_metrics_token,
             config.map_geo_api_key,
             config.feature_create_token,
             hashlib.sha256(config.feature_create_token.encode("utf-8")).hexdigest(),
@@ -7028,7 +7064,7 @@ def validate_runtime_secret_isolation(
         | _MANAGER_ONLY_CREDENTIAL_NAMES
         | _MAP_UI_AUTH_ENV_NAMES
         | _MAP_PRODUCTION_SECRET_ENV_NAMES
-        | _MAP_PRODUCTION_API_LITERAL_ENV_NAMES
+        | _MAP_PRODUCTION_API_CONTROL_ENV_NAMES
         | _MAP_FEATURE_CREATE_CONTROL_ENV_NAMES
         | _ADMIN_FEATURES_READ_ENV_NAMES | _RESEARCH_ENV_NAMES
     )
@@ -7053,7 +7089,7 @@ def validate_runtime_secret_isolation(
                 _OPS_ENV_NAMES
                 | _MAP_UI_AUTH_ENV_NAMES
                 | _MAP_PRODUCTION_SECRET_ENV_NAMES
-                | _MAP_PRODUCTION_API_LITERAL_ENV_NAMES
+                | _MAP_PRODUCTION_API_CONTROL_ENV_NAMES
                 | _MAP_FEATURE_CREATE_CONTROL_ENV_NAMES
                 | _ADMIN_FEATURES_READ_ENV_NAMES | _RESEARCH_ENV_NAMES
             ):
@@ -7074,6 +7110,8 @@ def validate_runtime_secret_isolation(
         for env_name in allowed:
             if env_name in _RESEARCH_ENV_NAMES and allowed[env_name] in ("", "false"):
                 continue
+            if env_name == _MAP_METRICS_TOKEN_ENV and not config.map_metrics_token:
+                continue  # 수집 전환 전 런타임에는 빈 키가 없어도 된다.
             if env_name in _ADMIN_FEATURES_READ_ENV_NAMES and not config.admin_features_read_token:
                 continue  # 미 provision 상태의 이전 runtime에 빈 신규 키를 강제하지 않는다.
             if env_name not in environment:

@@ -19,6 +19,7 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
+from test_c6c_cancel_probe_resume import _rehearsal_environment
 
 from kor_travel_docker_manager.services import c6c_deployment as c6c_deployment_module
 from kor_travel_docker_manager.services import compose_service as compose_service_module
@@ -123,6 +124,8 @@ def _runtime_secret_config() -> SimpleNamespace:
         map_admin_proxy_secret="a" * 32,
         map_service_token="s" * 32,
         map_cursor_signing_secret="u" * 32,
+        map_metrics_enabled="false",
+        map_metrics_token="",
         map_geo_api_key="g" * 32,
         admin_features_read_token="",
         research_token="",
@@ -167,6 +170,7 @@ def _valid_runtime_configs(config: Any) -> dict[str, dict[str, Any]]:
         c6c_deployment_module._MAP_FEATURE_CREATE_ENABLED_ENV: (
             config.feature_create_enabled
         ),
+        c6c_deployment_module._MAP_PROMETHEUS_METRICS_ENABLED_ENV: config.map_metrics_enabled,
         **c6c_deployment_module._MAP_PRODUCTION_API_LITERAL_VALUES,
     }
     runtime_configs = {
@@ -6314,3 +6318,80 @@ def test_nocopy_exception_is_limited_to_private_ui_volumes(change: dict) -> None
     mount.update(change)
     with pytest.raises(ComposeCandidateContractError):
         list(_candidate_volume_mounts([mount], environment={}))
+
+
+@pytest.mark.parametrize(
+    ("enabled", "token"),
+    [("yes", ""), ("true", ""), ("true", "a" * 31), ("true", "x " * 32), ("true", "t" * 32)],
+)
+def test_map_metrics_rejects_invalid_or_shared_credentials(enabled: str, token: str) -> None:
+    values = _compose_contract_environment()
+    values["KOR_TRAVEL_MAP_API_PROMETHEUS_METRICS_ENABLED"] = enabled
+    values["KOR_TRAVEL_MAP_API_METRICS_TOKEN"] = token
+    with pytest.raises(DeploymentContractError, match="METRICS"):
+        c6c_deployment_module._validate_map_production_secret_values(values)
+
+
+_MAP_METRICS = "KOR_TRAVEL_MAP_API_METRICS_TOKEN"
+_TRANSPORT_METRICS = "TRANSPORT_METRICS_TOKEN"
+_WEATHER_METRICS = "KOR_TRAVEL_WEATHER_METRICS_TOKEN"
+_METRICS_ENABLED = "KOR_TRAVEL_MAP_API_PROMETHEUS_METRICS_ENABLED"
+
+
+@pytest.mark.parametrize("pair", [
+    (_MAP_METRICS, _TRANSPORT_METRICS),
+    (_MAP_METRICS, _WEATHER_METRICS),
+    (_TRANSPORT_METRICS, _WEATHER_METRICS),
+])
+def test_metrics_credentials_are_distinct_before_projection(tmp_path: Path, pair: tuple[str, str]) -> None:
+    shared = "Z" * 40
+    values = dict.fromkeys(pair, shared)
+    with pytest.raises(DeploymentContractError, match="must differ") as loader:
+        c6c_deployment_module.load_c6c_deployment_config_from_environment({**_rehearsal_environment(), **values})
+    candidate, environment, root_env = _bootstrap_candidate(tmp_path)
+    options = dict(compose_path=str(_COMPOSE_PATH), root_env_path=str(root_env))
+    with pytest.raises(ComposeCandidateContractError, match="must differ") as raw:
+        validate_compose_candidate_protected_values(candidate, environment={**environment, **values}, **options)
+    with pytest.raises(ComposeCandidateContractError, match="must differ") as resolved:
+        validate_resolved_compose_candidate_protected_values(
+            _bootstrap_resolved(environment), environment={**environment, **values}, **options,
+        )
+    for failure in (loader, raw, resolved):
+        assert all(name in str(failure.value) for name in pair)
+        assert shared not in str(failure.value)
+
+
+@pytest.mark.parametrize("values", [
+    {},
+    {_MAP_METRICS: "", _TRANSPORT_METRICS: "", _WEATHER_METRICS: "W" * 40},
+    {_METRICS_ENABLED: "true", _MAP_METRICS: "Z" * 40, _TRANSPORT_METRICS: "T" * 40, _WEATHER_METRICS: "W" * 40},
+])
+def test_metrics_credentials_allow_distinct_or_absent_values(tmp_path: Path, values: dict[str, str]) -> None:
+    config = c6c_deployment_module.load_c6c_deployment_config_from_environment({**_rehearsal_environment(), **values})
+    assert config.map_metrics_token == values.get(_MAP_METRICS, "")
+    assert "T" * 40 not in vars(config).values()
+    assert "W" * 40 not in vars(config).values()
+    candidate, environment, root_env = _bootstrap_candidate(tmp_path)
+    environment.update(values)
+    options = dict(compose_path=str(_COMPOSE_PATH), root_env_path=str(root_env))
+    validate_compose_candidate_protected_values(candidate, environment=environment, **options)
+    resolved = _bootstrap_resolved(environment)
+    resolved["services"]["kor-travel-map-api"]["environment"].update({
+        _MAP_METRICS: config.map_metrics_token, _METRICS_ENABLED: config.map_metrics_enabled,
+    })
+    validate_resolved_compose_candidate_protected_values(resolved, environment=environment, **options)
+
+
+def test_map_metrics_runtime_isolation() -> None:
+    token = "Z" * 40
+    config = c6c_deployment_module.load_c6c_deployment_config_from_environment({
+        **_rehearsal_environment(), _METRICS_ENABLED: "true", _MAP_METRICS: token,
+    })
+    runtime = _valid_runtime_configs(config)
+    with pytest.raises(DeploymentContractError, match="missing"):
+        validate_runtime_secret_isolation(runtime, config)
+    runtime[config.map_container]["Env"].append(f"KOR_TRAVEL_MAP_API_METRICS_TOKEN={token}")
+    validate_runtime_secret_isolation(runtime, config)
+    runtime[config.pinvi_container]["Env"].append(f"OTHER={token}")
+    with pytest.raises(DeploymentContractError, match="leaks"):
+        validate_runtime_secret_isolation(runtime, config)

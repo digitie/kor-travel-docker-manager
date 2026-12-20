@@ -856,6 +856,10 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
         ):
             raise TargetsConfigError(f"{label} containers.{container_id}.prod_url_path: must be an absolute path")
         metrics_path = spec.get("metrics_path")
+        if "metrics_enabled" in spec and (type(spec["metrics_enabled"]) is not bool or metrics_path is None):
+            raise TargetsConfigError(
+                f"{label} containers.{container_id}.metrics_enabled: must be a boolean next to metrics_path"
+            )
         metrics_port = spec.get("metrics_port")
         if metrics_port is not None and (
             type(metrics_port) is not int or not 0 < metrics_port < 65536 or metrics_path is None
@@ -1163,6 +1167,7 @@ _ALLOWED_CONTAINER_FIELDS: Final = frozenset(
         "prod_url_path",
         "expected_ports",
         "external_project",
+        "metrics_enabled",
         "metrics_path",
         "metrics_port",
         "metrics_job",

@@ -73,7 +73,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     });
     const user = userEvent.setup();
 
-    renderWithQueryClient(<AdminSettingsPanel canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
 
     // 최초 로드가 실패했다는 것부터 확인한다 — 이게 없으면 아래 "사라짐" 단언이
     // 애초에 아무것도 검증하지 않는 헛단언이 된다.
@@ -100,7 +100,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
         ),
     });
 
-    renderWithQueryClient(<AdminSettingsPanel canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('로그인 기록 조회 실패 — 감사 로그 저장소에 연결할 수 없습니다.');
@@ -111,7 +111,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     mockedPostJson.mockRejectedValue(new Error('일시적인 오류입니다.'));
     const user = userEvent.setup();
 
-    renderWithQueryClient(<AdminSettingsPanel canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
 
     // 최초 로드가 끝난 상태에서 시작한다 — 로드 중 상태 갱신과 입력이 섞이지 않게 한다.
     await screen.findByText('발급한 공개 API 키가 없습니다.');
@@ -138,7 +138,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     mockedPostJson.mockResolvedValue({ ok: true });
     const user = userEvent.setup();
 
-    renderWithQueryClient(<AdminSettingsPanel canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
     await screen.findByText('발급한 공개 API 키가 없습니다.');
 
     const currentPassword = screen.getByLabelText('현재 비밀번호');
@@ -166,7 +166,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
 
   it('버튼을 누른 경우에만 Docker 연결을 점검한다', async () => {
     routeApiJson({});
-    renderWithQueryClient(<AdminSettingsPanel canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
     const path = '/api/v1/admin/api-checks/docker';
     expect(mockedApiJson.mock.calls.some(([url]) => url === path)).toBe(false);
     mockedApiJson.mockResolvedValueOnce({ id: 'docker', status: 'ok', elapsed_ms: 4 });
@@ -175,10 +175,29 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     expect(await screen.findByText('정상 · 4 ms')).toBeInTheDocument();
   });
 
+  it('같은 관리자도 새 세션에서 입력과 점검을 초기화하고 세션이 없으면 닫는다', async () => {
+    routeApiJson({});
+    const panel = (sessionKey: string | null) =>
+      <AdminSettingsPanel sessionKey={sessionKey} canEdit onClose={() => {}} />;
+    const { rerender } = renderWithQueryClient(panel('first'));
+    await screen.findByText('발급한 공개 API 키가 없습니다.');
+    await userEvent.type(screen.getByLabelText('현재 비밀번호'), 'fixture');
+    mockedApiJson.mockResolvedValueOnce({ id: 'docker', status: 'ok', elapsed_ms: 4 });
+    await userEvent.click(screen.getByRole('button', { name: 'Docker 데몬 점검' }));
+    await screen.findByText('정상 · 4 ms');
+    rerender(panel('first'));
+    expect(screen.getByLabelText('현재 비밀번호')).toHaveValue('fixture');
+    rerender(panel('second'));
+    expect(screen.getByLabelText('현재 비밀번호')).toHaveValue('');
+    expect(screen.getByText('점검 전')).toBeInTheDocument();
+    rerender(panel(null));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('admin이 아니면 로그인 기록을 부르지 않고 키 발급·비밀번호 변경 입력을 막는다', async () => {
     routeApiJson({ publicKeys: () => Promise.resolve([KEY_ITEM]) });
 
-    renderWithQueryClient(<AdminSettingsPanel canEdit={false} onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit={false} onClose={() => {}} />);
     expect(screen.queryByRole('button', { name: 'Docker 데몬 점검' })).toBeNull();
 
     expect(await screen.findByText('테스트 키')).toBeInTheDocument();
