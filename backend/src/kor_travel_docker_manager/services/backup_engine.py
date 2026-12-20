@@ -29,6 +29,7 @@ import secrets
 import shutil
 import stat
 import subprocess
+import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -329,6 +330,26 @@ def _writer_state(name: str) -> bytes:
                    label=f"inspect {name}", timeout=15).strip()
 
 
+def _unverified_writers(names: tuple[str, ...]) -> set[str]:
+    """전체 기동 직후와 1초 뒤 모두 running인 대상만 재개로 인정한다."""
+    failed: set[str] = set()
+    for attempt in range(2):
+        if len(failed) == len(names):
+            break
+        if attempt:
+            time.sleep(1)
+        for name in names:
+            if name in failed:
+                continue
+            try:
+                if _writer_state(name) == b"running":
+                    continue
+            except BackupError:
+                pass
+            failed.add(name)
+    return failed
+
+
 @dataclass
 class ContainerWriterHooks(DbOnlyHooks):
     """쓰는 컨테이너 정지·재개 + alembic head(`schema_revision`). 나머지는 DB만 보는 기본값."""
@@ -372,14 +393,19 @@ class ContainerWriterHooks(DbOnlyHooks):
         return HookResult(True)
 
     def undrain(self) -> HookResult:
-        failed = [self._uncertain] if self._uncertain else []
+        order = tuple(reversed(self._stopped))
+        start_failed: set[str] = set()
         # 정지 성공을 확인한 것만 역순으로 한 번씩 켠다. 실패한 대상은 운영자가 확인한다.
         while self._stopped:
             name = self._stopped.pop()
             try:
                 _docker(["start", name], label=f"start {name}", timeout=120)
             except BackupError:
-                failed.append(name)
+                # 응답 유실은 재시도하지 않고 이후 running이어도 실패로 남긴다.
+                start_failed.add(name)
+        failed = [self._uncertain] if self._uncertain else []
+        start_failed.update(_unverified_writers(order))
+        failed.extend(name for name in order if name in start_failed)
         code = "WRITER_STOP_UNCERTAIN" if self._uncertain else "WRITER_START_FAILED"
         self._uncertain = None
         return HookResult(not failed, f"{code}:{','.join(failed)}" if failed else None,
@@ -573,11 +599,13 @@ def resolve(ctx: EngineContext, run_id: str, *, confirm: str, executor: str) -> 
             # 기록으로 컨테이너를 기동하지 않는다.
             saved = load_run(ctx.target, run_id)
             names = (*saved.get("writer_intent", []), *saved.get("failed_writers", []))
-            for name in dict.fromkeys(names):
+            intended = tuple(dict.fromkeys(names))
+            for name in intended:
                 if not ctx.writers or name not in ctx.writers:
                     raise BackupEngineError("PLAN_BLOCKED", "WRITER_NOT_CONFIGURED")
-                if _writer_state(name) != b"running":
-                    raise BackupEngineError("UNDRAIN_FAILED", name)
+            failed = _unverified_writers(intended)
+            if failed:
+                raise BackupEngineError("UNDRAIN_FAILED", ",".join(sorted(failed)))
             record = resolve_latched_run(ctx.tools, ctx.target, run_id, confirm=confirm,
                                         executor=executor, hooks=ctx.hooks)
             if record["state"] == "failed_latched":

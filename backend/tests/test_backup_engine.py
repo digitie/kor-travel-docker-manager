@@ -168,17 +168,61 @@ def test_writer_hooks_stop_and_restart_in_reverse(monkeypatch):
     assert intents == [("first",), ("first", "second")]
     assert not result.ok and result.code == "WRITER_STOP_FAILED:second"
     assert hooks.undrain().failed_writers == ("second",)
-    assert [c[1] for c in recorder.calls] == ["inspect", "stop", "inspect", "stop", "inspect", "start"]
+    assert [c[1] for c in recorder.calls] == [
+        "inspect", "stop", "inspect", "stop", "inspect", "start", "inspect", "inspect",
+    ]
     assert recorder.calls[-1][-1] == "first"
     ok = be.ContainerWriterHooks(writers=("a", "offline", "b"))
+    recorder.calls.clear()
     recorder.fail_on = None
     intents.clear()
     assert ok.drain_with_intent(intents.append).ok and ok.undrain().ok
     assert intents == [("a",), ("a", "b")]
-    assert [c[-1] for c in recorder.calls[-2:]] == ["b", "a"]
+    assert [c[-1] for c in recorder.calls if c[1] == "start"] == ["b", "a"]
     assert not any(c[1] in ("stop", "start") and c[-1] == "offline" for c in recorder.calls)
     assert ok.schema_revision("db") is None
     assert be.ContainerWriterHooks(revision=lambda db: f"rev-{db}").schema_revision("x") == "rev-x"
+
+
+@pytest.mark.parametrize("state", [b"exited", b"restarting", b"", None])
+def test_restart_checks_all_writers_after_last_start(monkeypatch, state):
+    starts = []
+    checks = []
+    waits = []
+
+    def docker(args, **kwargs):
+        name = args[-1]
+        if args[0] == "start":
+            starts.append(name)
+            if name == "lost":
+                raise eng.BackupError("DOCKER_FAILED", "timeout")
+        if args[0] == "inspect" and starts:
+            checks.append((tuple(starts), name))
+            if name == "api" and waits:
+                if state is None:
+                    raise eng.BackupError("DOCKER_FAILED", "inspect")
+                return state
+        return b"running"
+
+    monkeypatch.setattr(be, "_docker", docker)
+    monkeypatch.setattr(be.time, "sleep", waits.append)
+    hooks = be.ContainerWriterHooks(writers=("ok", "lost", "api"))
+    assert hooks.drain_with_intent(lambda names: None).ok
+    result = hooks.undrain()
+    assert not result.ok and result.failed_writers == ("api", "lost")
+    assert starts == ["api", "lost", "ok"]
+    assert waits == [1]
+    assert checks == [(tuple(starts), name) for name in starts * 2]
+
+
+def test_resolve_keeps_latch_on_late_exit(monkeypatch, tmp_path):
+    monkeypatch.setenv("KTDM_BACKUP_ROOT", str(tmp_path))
+    ctx = be.EngineContext("geo", object(), be.swap_target("geo"), object(), ("api",))
+    monkeypatch.setattr(be, "load_run", lambda *a: {"writer_intent": ["api"]})
+    states = iter([b"running", b"exited"])
+    monkeypatch.setattr(be, "_writer_state", lambda name: next(states))
+    with pytest.raises(be.BackupEngineError, match="UNDRAIN_FAILED"):
+        be.resolve(ctx, "run", confirm="RESOLVE run", executor="t")
 
 
 def test_failed_restart_tracks_only_failed_writers(monkeypatch):
@@ -189,7 +233,7 @@ def test_failed_restart_tracks_only_failed_writers(monkeypatch):
     recorder.fail_on = "second"
     result = hooks.undrain()
     assert not result.ok and result.failed_writers == ("second",)
-    assert [c[-1] for c in recorder.calls[-2:]] == ["second", "first"]
+    assert [c[-1] for c in recorder.calls if c[1] == "start"] == ["second", "first"]
 
 
 def test_rollback_requires_explicit_inventory(monkeypatch, tmp_path):
