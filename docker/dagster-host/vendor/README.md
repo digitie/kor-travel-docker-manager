@@ -1,3 +1,12 @@
+# Common Python 1.9.0 후보
+
+- Common 커밋 8b67a15edb3a8b2644a0526f9d3950dddc027163, 패키지 트리 bccc6d5f2aae849f814bde477766868d4a58cad0
+- Git archive에서 uv 0.11.21로 두 번 빌드한 wheel SHA-256 72bfa98785e88d3bc07ea685a65da6782fa4a6d901bbb712c558e9a5a1c6c9a9
+- 패키지 파일 152개 원본 대조, RECORD 해시 158개. 호스트 입력 태그 ab230d12ab904216.
+- 릴리스 및 이미지 빌드 전 후보이며 backend 사본은 별도로 유지한다.
+
+## 이전 기록
+
 # Common Python 1.8.1
 
 - 릴리스 [py-v1.8.1](https://github.com/digitie/kor-travel-common/releases/tag/py-v1.8.1), 태그 커밋 ca529b50ebd9927924f54f7bb13b8f7bb27dd29f(Common #263 머지), 패키지 트리 62f83c73d82c98de6a1453849ccbd615bc905471
