@@ -19,6 +19,38 @@
 - dev 기본 네트워크는 host 모드(`KTDM_DOCKER_NETWORK_MODE=host`)이며 운영도 동일하게 둘 수 있다.
 
 ## 2. 소스·설정 전달
+### 공용 다중 아키텍처 빌더(T-510)
+
+개발 PC의 Ubuntu-26.04 WSL2에서만 실행한다. 소스·의존성·출력과 Docker data-root,
+BuildKit 캐시 볼륨의 실제 경로가 모두 ext4여야 한다. 원격 context·Docker Desktop
+전달 소켓·별도 원격 buildx node는 쓰지 않는다. 아래 확인 결과가 다르면 중단한다.
+
+```bash
+findmnt -n -o FSTYPE -T "$PWD"
+docker context inspect --format '{{.Endpoints.docker.Host}}'
+docker info --format '{{.Name}} {{.DockerRootDir}}'
+findmnt -n -o FSTYPE -T "$(docker info --format '{{.DockerRootDir}}')"
+docker buildx inspect kt-multiarch
+```
+
+로컬 dockerd와 unix 소켓, DOCKER_HOST·DOCKER_CONTEXT 재지정 여부를 확인한다.
+빌더가 없을 때만 아래처럼 만든다. 기존 공용 빌더를 지우거나 기본값을 바꾸지 않는다.
+GC는 40GB를 목표로 설정한다. 공간 부족 시 다른 작업의 캐시를 지우지 말고 중단한다.
+
+```bash
+mkdir -p "$HOME/dev/wsl-builds"
+printf '%s\n' '[worker.oci]' '  gc = true' '  maxUsedSpace = "40GB"' > "$HOME/dev/wsl-builds/kt-multiarch.toml"
+docker buildx create --name kt-multiarch --driver docker-container --buildkitd-config "$HOME/dev/wsl-builds/kt-multiarch.toml" unix:///var/run/docker.sock
+```
+
+WSL 재시작 뒤 arm64 binfmt 등록이 없을 때만 승인 후
+`docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install arm64`를 실행한다.
+`docker buildx inspect kt-multiarch --bootstrap`에서 두 플랫폼과 단일 로컬 노드를,
+`docker volume inspect buildx_buildkit_kt-multiarch0_state --format '{{.Mountpoint}}'`로
+얻은 경로의 파일시스템을 위 findmnt로 확인한다. 빌드·운반은 이 문서의 ADR-67 순서를 따른다.
+같은 빌더에서 두 플랫폼의 전후 크기와 최초·반복 빌드 시간을 기록한다.
+
+
 
 Manager 릴리스는 n150과 odroid에 동일한 병합 리비전을 같은 배포 작업으로 설치한다. 각 호스트의 배포 전 점검을 통과한 뒤
 해당 아키텍처의 오프라인 의존성을 사용한다. 두 호스트에서 설치 리비전과 Manager `/health` 200, 대상 설정 검증을 확인해야
@@ -1084,8 +1116,8 @@ revision의 체크아웃으로:
 
 ```bash
 # 개발 장비(WSL) — build context 내용 해시가 compose 태그와 같아야 빌드한다. 운영 박스에서는 거부한다.
-python3 scripts/dagster_host_image.py build --platform linux/amd64 --output-dir ~/ktdm-dagster-host-dist   # n150
-python3 scripts/dagster_host_image.py build --platform linux/arm64 --output-dir ~/ktdm-dagster-host-dist   # odroid(qemu binfmt:
+python3 scripts/dagster_host_image.py build --builder kt-multiarch --platform linux/amd64 --output-dir ~/ktdm-dagster-host-dist   # n150
+python3 scripts/dagster_host_image.py build --builder kt-multiarch --platform linux/arm64 --output-dir ~/ktdm-dagster-host-dist   # odroid(qemu binfmt:
 #   docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install arm64 — WSL 재시작마다)
 # 개발 장비 → 운영 박스: tar sha256을 receipt와 대조 → ssh docker load → 받은 쪽 platform·내용 label·layer digest 대조.
 python3 scripts/dagster_host_image.py load --ssh <host> ~/ktdm-dagster-host-dist/kor-travel-dagster-host_<tag>_<arch>.tar

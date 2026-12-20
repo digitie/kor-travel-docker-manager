@@ -943,7 +943,7 @@ services:
   # (ADR-67) — 개발 장비(WSL)에서 `scripts/dagster_host_image.py build`로 만들어 `... load --ssh <host>`로 옮긴다. plane 수렴은
   # 받은 이미지(내용 label·arch)만 쓴다. `build:`는 개발 환경의 `ensure dagster --build`용이다. env override는 두지 않는다(정본이 둘이 된다).
   kor-travel-dagster-storage-migrate:
-    image: kor-travel-dagster-host:f44779a480ae6a47
+    image: kor-travel-dagster-host:8b5c9c3bdc1875b2
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_STORAGE_MIGRATE_CONTAINER:-kor-travel-dagster-storage-migrate}
@@ -982,7 +982,7 @@ services:
   # 둘 다 code-server에 `depends_on`하지 않는다 — 어느 code-server가 합류했는지는 workspace가
   # 말하고, 합류한 location이 떴는지는 두 probe가 본다(아래).
   kor-travel-dagster-daemon:
-    image: kor-travel-dagster-host:f44779a480ae6a47
+    image: kor-travel-dagster-host:8b5c9c3bdc1875b2
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_DAEMON_CONTAINER:-kor-travel-dagster-daemon}
@@ -1086,7 +1086,7 @@ services:
   # - gRPC를 부르지 않는다 — `locationOrLoadError`·`dagsterLibraryVersions`는 webserver가 이미 들고 있는
   #   location 상태를 읽을 뿐 code-server에 닿지 않는다. 느린 code-server가 probe를 붙잡지 못한다.
   kor-travel-dagster-webserver:
-    image: kor-travel-dagster-host:f44779a480ae6a47
+    image: kor-travel-dagster-host:8b5c9c3bdc1875b2
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_WEBSERVER_CONTAINER:-kor-travel-dagster-webserver}
@@ -1177,7 +1177,7 @@ services:
   # `DAGSTER_FRAME_ANCESTORS`: Dagster UI를 iframe으로 여는 프로젝트 UI의 origin(geo admin).
   # 공백으로 여럿을 줄 수 있다. `DAGSTER_PUBLIC_ORIGIN`: 브라우저가 POST에 싣는 공개 origin.
   kor-travel-dagster-gateway:
-    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    image: nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     container_name: ${KOR_TRAVEL_DAGSTER_GATEWAY_CONTAINER:-kor-travel-dagster-gateway}
     restart: unless-stopped
     logging: *default-logging
@@ -3004,7 +3004,7 @@ services:
   # 리터럴로 싣는다 — 손으로 고치지 않는다(`test_ops_console_env_is_derived.py`가 대조). 이미지는 공용 Dagster gateway와
   # 같은 digest 핀이다.
   kor-travel-prometheus-query-gateway:
-    image: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+    image: nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     container_name: ${KOR_TRAVEL_PROMETHEUS_QUERY_GATEWAY_CONTAINER:-kor-travel-prometheus-query-gateway}
     restart: unless-stopped
     logging: *default-logging
