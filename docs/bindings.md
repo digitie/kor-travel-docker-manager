@@ -140,13 +140,17 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
 ### B-8. Prometheus scrape 타깃(2026-10-16 T-MGR-04 구현)
 
 - **사실**: 중앙 Prometheus(registry에서 파생 — `prometheus.yml`을 마운트하는 compose 서비스의 호스트, 오늘 n150)가 긁는 job·주소·경로
-- **정본**: registry — `metrics_path`가 있는 컨테이너마다 job 하나(`job_name` = 컨테이너 id), 그 컨테이너가 있는 호스트
+- **정본**: registry — `metrics_path`가 있고 `metrics_enabled: false`가 아닌 컨테이너마다 job 하나(`job_name` = 컨테이너 id), 그 컨테이너가 있는 호스트
   (`container_hosts`)마다 static_config 하나: 주소는 R1(Prometheus 호스트면 `127.0.0.1`, 아니면 `hosts.<이름>.addr`), 포트는
   `connection`(`scheme://{host}:<port>`)의 포트 — metrics가 다른 포트에서 나오면 컨테이너의 `metrics_port`(2026-10-17
   T-MGR-04r, weather code-server), `labels: {host: <이름>}`(`services/prometheus_targets.py`). 2026-12-03 ADR-70: 외부 소유 규칙
   (`config/prometheus/rules/`)이 다른 job 이름을 고르면 `metrics_job`(weather code-server → `kor-travel-weather-dagster`), `/metrics`가
   bearer를 요구하면 `metrics_bearer_secret`(compose secret 이름 → `authorization.credentials_file: /run/secrets/<이름>`), 전역과 다른 수집 주기는 `metrics_interval`(weather API 30초) — 규칙이 고르는
-  job·secret 배선은 `backend/tests/test_prometheus_rules.py`가 본다
+  job·secret 배선은 `backend/tests/test_prometheus_rules.py`가 본다.
+  인증 job은 최상위 `follow_redirects: false`로 고정한다. Weather와 Map은 각각 다른 파일을 읽고 Concierge는 자격을 보내지 않는다.
+  Transport는 job 없이 최상위 선언과 서비스 마운트를 모두 보류한다. 전체 문서와 n150 설치 검사는 활성 자격을 요구한다.
+  odroid의 공용 Dagster 전환은 모든 서비스를 유지하되 n150 전용 Map 수집 선언과 그 단독 마운트만 검증 입력에서 함께 뺀다.
+  다른 소비자가 있거나 선언이 다르면 중단한다. 호스트별 설치와 고정 런타임 재구축은 기존 서비스 의존 범위를 따른다.
   Manager backend job(`kor-travel-docker-manager`, systemd)도 같은 파일 안에서 파생한다(2026-10-17 NH-6): 선언된 모든 호스트마다
   static_config 하나(R1 주소·`host` label), 포트는 `deploy/systemd/ktdm-backend.service`의 `ExecStart … --port`, 경로는 backend `/metrics` route
 - **사본**: `config/prometheus/prometheus.yml` — 손으로 쓴 job은 없다
@@ -261,16 +265,13 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
   이 항목에 든다(odroid weather API ↔ n150 root `.env`). 완화는 효과: 불일치면 `up{job="kor-travel-weather-api"}`가 0(401)이고
   weather 규칙 `KorTravelWeatherScrapeDown`이 울린다. 적용 전 해시 비교 절차는 `docs/weather-alerting.md` §5
 
-### U-3. 형제 저장소 경보 규칙 사본(weather·geo, 교차 저장소, ADR-70)
+### U-3. 중앙 경보 규칙 사본(교차 저장소, ADR-70)
 
-- **사실**: weather·geo 경보 규칙
-- **정본**: kor-travel-weather·kor-travel-geo 각자의 `deploy/prometheus/alerts.yml`(odroid에 **배포된** commit의 것)
-- **사본**: `config/prometheus/rules/<repo>.yml` — `kor-travel-weather.yml`·`kor-travel-geo.yml`(머리 주석 `# source: <repo>@<sha> deploy/prometheus/alerts.yml`)
-- **왜 결박할 수 없나**: 다른 저장소이고, 맞춰야 할 것은 weather main이 아니라 odroid 배포본이다 — 그 배포 좌표는 저장소 밖(odroid host
-  compose)에 있다. n150에는 weather 체크아웃도 없다
-- **완화**: 저장소 안의 반쪽은 결박한다 — 규칙이 고르는 job이 파생 job인지(`test_every_job_a_rule_selects_is_a_derived_job`), 사본에 source
-  commit이 있는지(`test_every_rule_copy_names_its_source_commit` — 모든 사본, repo는 파일 이름과 같아야 한다), CI promtool이 운영 이미지로 구문을 본다. 어긋남은 효과로 보인다:
-  사본이 앞서면 weather `absent()` 규칙이 울리고(수집 경보 패널 — geo 규칙은 `absent()`가 없어 조용히 아무것도 고르지 않는다), 뒤처지면 새 경보가 없다. 갱신 절차는 `docs/weather-alerting.md` §4
+- **사실**: Manager·Geo·Weather·Pinvi·Map·Concierge 경보 규칙
+- **정본**: 각 승인 commit의 `deploy/prometheus/alerts.yml`(Pinvi만 `infra/prometheus/alerts.yml`). Manager는 기준 commit과 설치 후보의 원문이 같아야 한다.
+- **사본**: `config/prometheus/rules/<repo>.yml`은 `# source: <repo>@<sha> <경로>` 한 줄 다음에 원문 전체를 둔다.
+- **검증 범위**: `test_central_rule_bundle_matches_active_scrapes`가 여섯 파일과 규칙 수, 선택자·job 일치, Manager 본문을 검사한다. CI의 promtool은 설정과 규칙을 해석한다.
+- **운영 대조**: 다른 저장소의 원문과 실제 배포 좌표는 CI만으로 확인할 수 없다. 배포본보다 앞선 규칙은 거짓 경보를 내거나 아무것도 고르지 못한다. [갱신과 인수](weather-alerting.md) §3–5를 따른다.
 
 
 ### U-4. 공용 운영 Telegram 두 키(두 호스트 `.env`, ADR-73)
