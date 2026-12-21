@@ -206,6 +206,11 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
         raise
     except Exception as exc:
         raise ServiceReleaseError("resolved Compose의 소유 이미지 ID를 확인할 수 없습니다") from exc
+    if plan["service"] == "transport":
+        from kor_travel_docker_manager.services.transport_runtime import preserve_current
+        preserve_current(client, manifests["transport"], plan["group"], resolved)
+        if secrets is not None:
+            secrets.extend(_resolved_secrets(resolved))
     result["images"] = expected
     if not execute:
         result.update(success=True, result="resolved")
