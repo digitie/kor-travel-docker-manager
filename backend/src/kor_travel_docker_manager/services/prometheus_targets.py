@@ -182,6 +182,7 @@ def scrape_fragments(config: Mapping[str, Any]) -> dict[str, Any]:
 
 if __name__ == "__main__":
     import yaml
+
     from kor_travel_docker_manager.services._common.yaml_strict import (
         load_yaml_rejecting_duplicate_keys,
     )

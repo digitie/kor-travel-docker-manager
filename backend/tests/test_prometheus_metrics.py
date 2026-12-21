@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 from fastapi.testclient import TestClient
+
 from kor_travel_docker_manager.main import app
 from kor_travel_docker_manager.services.docker_service import MANAGED_CONTAINERS
 from kor_travel_docker_manager.services.metrics_collector import MetricsCollector
