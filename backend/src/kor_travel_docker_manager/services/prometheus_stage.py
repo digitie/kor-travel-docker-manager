@@ -26,12 +26,14 @@ CREDENTIALS = {
     "kor-travel-weather-metrics-token": "KOR_TRAVEL_WEATHER_METRICS_TOKEN",
     "kor-travel-transport-metrics-token": "TRANSPORT_METRICS_TOKEN",
 }
+_NODE = "kor-travel-node-exporter"
+_MANAGER = "kor-travel-docker-manager"
 JOBS = {
     **{app: {job} for app, job in TARGETS.items()},
     "geo": {"kor-travel-geo-api", "kor-travel-geo-ui"},
     "pinvi": {"pinvi-api"},
     "weather": {"kor-travel-weather-api", "kor-travel-weather-dagster"},
-    "manager": {"kor-travel-docker-manager", "kor-travel-node-exporter"},
+    "manager": {_MANAGER, _NODE},
 }
 
 
@@ -149,6 +151,108 @@ def rule_paths(app: str) -> tuple[str, str]:
     return f"{RULES}/{repo}.yml", source
 
 
+# 중앙 반입에 쓰는 PromQL 부분집합만 읽는다. 토큰 사이를 건너뛰지 않으며
+# 전체 문법과 형식 검사는 별도 promtool 단계에서 수행한다.
+_NAME = r"[a-zA-Z_][a-zA-Z_0-9]*"
+_MATCHER = re.compile(rf'\s*({_NAME})\s*(=~|!~|!=|=)\s*"([^"\\{{}}#\n]*)"\s*')
+_LABELS = rf"\(\s*(?:{_NAME}(?:\s*,\s*{_NAME})*)?\s*\)"
+_OPERAND = re.compile(
+    rf"(?P<metric>{_NAME})\{{(?P<labels>[^{{}}]+)\}}"
+    r"(?:\[\d+[mh]\](?:\s+offset\s+(?:\d+h)?\d+m|\s+offset\s+\d+h)?)?"
+    r"|time\(\)|\d+(?:\.\d+)?(?:e-\d+)?"
+    rf"|(?P<open>(?:(?:sum|max|count)(?:\s+by\s*{_LABELS})?"
+    r"|rate|increase|absent|max_over_time|count_over_time|clamp_min)?\s*\()"
+)
+_OPERATOR = re.compile(rf"(?:and\b|or\b|unless\b|==|>=|<=|>|-|/)(?:\s+on\s*{_LABELS})?")
+
+
+def _selector_jobs(labels: str) -> set[str]:
+    matches: list[tuple[str, str]] = []
+    pos = 0
+    while True:
+        matcher = _MATCHER.match(labels, pos)
+        if matcher is None:
+            raise ValueError("unsupported label matcher")
+        if matcher[1] == "job":
+            matches.append((matcher[2], matcher[3]))
+        pos = matcher.end()
+        if pos == len(labels):
+            break
+        _require(labels[pos] == ",", "unsupported label separator")
+        pos += 1
+    _require(len(matches) == 1, "one job per selector required")
+    op, value = matches[0]
+    # 런타임 job 추가로 선택 범위가 넓어지는 패턴은 허용하지 않는다.
+    if (op, value) == ("=~", "kor-travel-weather-(api|dagster)"):
+        return {f"kor-travel-weather-{suffix}" for suffix in ("api", "dagster")}
+    _require(op == "=", "unsupported job matcher")
+    return {value}
+
+
+def _rule_jobs(app: str, alert: str, expr: str, available: set[str]) -> set[str]:
+    _require(isinstance(expr, str) and isinstance(alert, str), "invalid expression")
+    text = " ".join(
+        line.strip()
+        for line in expr.split("\n")
+        if line.strip() and not line.lstrip().startswith("#")
+    )
+    node = f'up{{job="{_NODE}"}}'
+    manager = f'up{{job="{_MANAGER}"}}'
+    if app == "manager" and alert == "KorTravelManagerNodeScrapeDown":
+        _require(text == f"{node} == 0", "unknown job or invalid node alert")
+        return {_NODE}
+    if app == "manager" and alert == "KorTravelManagerTargetMissing":
+        _require(
+            text == f"({node} == 1 unless on(host) {manager}) or "
+            f"({manager} == 1 unless on(host) {node})",
+            "invalid host pairing",
+        )
+        return {_MANAGER, _NODE}
+
+    # 다른 앱은 호스트 장애 억제식에서만 node-exporter를 참조한다.
+    suffix = f" unless on(host) {node} == 0"
+    if text.endswith(suffix):
+        text = text.removesuffix(suffix)
+        _require(
+            _NODE in available and bool(re.fullmatch(r"up\{[^{}]+\} == 0", text)),
+            "invalid host suppression",
+        )
+
+    selected: set[str] = set()
+    depth = pos = 0
+    operand = True
+    while pos < len(text):
+        if text[pos] == " ":
+            pos += 1
+            continue
+        if not operand and text[pos] == ")" and depth:
+            depth -= 1
+            pos += 1
+            continue
+        if not operand and text.startswith("or vector(0)", pos):
+            pos += len("or vector(0)")
+            continue
+        if not operand and text[pos] == "," and depth:
+            operand = True
+            pos += 1
+            continue
+        token = (_OPERAND if operand else _OPERATOR).match(text, pos)
+        if token is None:
+            raise ValueError("unsupported PromQL or unscoped selector")
+        pos = token.end()
+        if operand and token["open"]:
+            depth += 1
+            continue
+        if operand and token["metric"]:
+            jobs = _selector_jobs(token["labels"])
+            _require(jobs <= available, "unknown job")
+            _require(jobs <= JOBS[app] - {_NODE}, "unexpected rule jobs")
+            selected.update(jobs)
+        operand = not operand
+    _require(not operand and depth == 0 and bool(selected), "incomplete or unscoped rule")
+    return selected
+
+
 def rule_copy(app: str, sha: str, body: str, jobs: list[dict]) -> str:
     """배포한 commit의 본문을 그대로 두고 source 머리만 붙인다."""
     _require(bool(re.fullmatch("[a-f0-9]{40}", sha)) and sha != "0" * 40, "invalid source commit")
@@ -162,19 +266,11 @@ def rule_copy(app: str, sha: str, body: str, jobs: list[dict]) -> str:
     _require([g["name"] for g in groups] == [repo], "wrong rule group")
     available = {job["job_name"] for job in jobs}
     _require(JOBS[app] <= available, "scrape registration required first")
-    selected = set()
+    selected: set[str] = set()
     for rule in groups[0]["rules"]:
-        for op, value in re.findall(r'\bjob\s*(=~|=)\s*"([^"]+)"', rule["expr"]):
-            matches = {
-                job
-                for job in available
-                if (value == job if op == "=" else re.fullmatch(value, job))
-            }
-            _require(bool(matches), "unknown job")
-            selected.update(matches)
-    _require(
-        JOBS[app] <= selected <= JOBS[app] | {"kor-travel-node-exporter"}, "unexpected rule jobs"
-    )
+        _require("alert" in rule and "expr" in rule and "record" not in rule, "invalid alert")
+        selected.update(_rule_jobs(app, rule["alert"], rule["expr"], available))
+    _require(JOBS[app] <= selected, "unexpected rule jobs")
     return f"# source: {repo}@{sha} {source}\n" + body
 
 

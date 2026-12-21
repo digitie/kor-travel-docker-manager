@@ -392,3 +392,84 @@ def test_prometheus_stage_rejects_drift_and_premature_import() -> None:
     files[stage.CONFIG] = files[stage.CONFIG].replace("127.0.0.1:12901", "127.0.0.1:1")
     with pytest.raises(ValueError, match="drift"):
         stage.check_sources(files)
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "up",
+        'up{job!="kor-travel-docker-manager"}',
+        'up{job!~"kor-travel-geo-.*"}',
+        'up{job=~".*"}',
+        'up{job=~"kor-travel-docker-manager|future-app"}',
+        'up{job="kor-travel-geo-api"}',
+        'up{job="kor-travel-node-exporter"}',
+        'up{job="kor-travel-docker-manager",job!="bad"}',
+        'up{exported_job="kor-travel-docker-manager"}',
+        'up{job="kor-travel-docker-manager"} or up',
+    ],
+)
+def test_rule_copy_requires_scoped_scrape_selector(selector: str) -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    jobs = prometheus_targets.derived_scrape_configs(_registry())
+    body = (_ROOT / "deploy/prometheus/alerts.yml").read_text()
+    changed = body.replace('up{job="kor-travel-docker-manager"} == 0', selector + " == 0", 1)
+    assert changed != body
+    with pytest.raises(ValueError):
+        stage.rule_copy("manager", "a" * 40, changed, jobs)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "or up == 0",
+        "or sum(rate(other_total[5m])) > 0",
+        'or up{job="kor-travel-geo-api"} == 0',
+        'or up{job="kor-travel-node-exporter"} == 0',
+        'or up{job!="other"} == 0',
+        'or up == 0 # job="kor-travel-docker-manager"',
+        'or up{note=\'job="kor-travel-docker-manager"\'} == 0',
+        'or sum == 0',
+        'or {job="kor-travel-docker-manager"} == 0',
+        'or up{job="kor-travel-docker-manager"} @ end()',
+    ],
+)
+def test_rule_copy_checks_each_operand_even_with_valid_sibling(extra: str) -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    jobs = prometheus_targets.derived_scrape_configs(_registry())
+    body = (_ROOT / "deploy/prometheus/alerts.yml").read_text()
+    original = 'ktdm_docker_daemon_up{job="kor-travel-docker-manager"} == 0'
+    assert body.count(original) == 1
+    with pytest.raises(ValueError):
+        stage.rule_copy("manager", "a" * 40, body.replace(original, f"{original} {extra}"), jobs)
+
+
+def test_rule_copy_restricts_weather_jobs_and_host_suppression() -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    jobs = prometheus_targets.derived_scrape_configs(_registry())
+    body = """groups:
+  - name: kor-travel-weather
+    rules:
+      - alert: WeatherDown
+        expr: |
+          up{job=~"kor-travel-weather-(api|dagster)"} == 0
+          unless on(host) up{job="kor-travel-node-exporter"} == 0
+      - alert: Errors
+        expr: |
+          # 주석은 선택자가 아니다.
+          sum(rate(ktw_http_requests_total{job="kor-travel-weather-api",status_class="5xx"}[5m])) > 0
+"""
+    assert stage.rule_copy("weather", "a" * 40, body, jobs).endswith(body)
+    for changed in (
+        body.replace("unless on(host)", "or on(host)"),
+        body.replace("unless on(host)", "unless on(instance)"),
+        body.replace('job="kor-travel-weather-api",', ""),
+        body.replace("api|dagster", "api|dagster|other"),
+    ):
+        with pytest.raises(ValueError):
+            stage.rule_copy("weather", "a" * 40, changed, jobs)
+    with pytest.raises(ValueError):
+        stage.rule_copy("weather", "a" * 40, body, [job for job in jobs if job["job_name"] != "kor-travel-node-exporter"])

@@ -3,6 +3,20 @@ rule_files:
 evaluation_interval: 1m
 tests:
 
+  # 동일 호스트에서 Geo만 실패해도 Manager 장애로 발화하면 안 된다.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '1x6'
+      - series: 'up{job="kor-travel-node-exporter",host="odroid"}'
+        values: '1x6'
+      - series: 'up{job="kor-travel-geo-api",host="odroid"}'
+        values: '0x6'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: KorTravelManagerScrapeDown
+        exp_alerts: []
+
   - interval: 1m
     input_series:
       - series: 'up{job="kor-travel-node-exporter",host="odroid"}'
