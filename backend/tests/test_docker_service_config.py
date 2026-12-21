@@ -118,8 +118,6 @@ _TRANSPORT_SERVICE_TOKEN_ENV = "${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TO
 #: transport 주소·token을 받는 곳 — run worker(적재 fetcher)와 Map API(가격 추이 T4 프록시, Map ADR-114 결정 4).
 _MAP_TRANSPORT_CONSUMER_SERVICES = (*_MAP_RUN_WORKER_SERVICES, _MAP_API_SERVICE)
 _TRANSPORT_PRICE_HISTORY_FLAG = "KOR_TRAVEL_MAP_TRANSPORT_PRICE_HISTORY_ENABLED"
-#: `:-` — Map만 렌더하는 경로(bootstrap·fragment)가 weather 비밀 없이 렌더돼야 한다. 비면 Map이 미설정으로 본다.
-_WEATHER_SERVICE_TOKEN_ENV = "${KOR_TRAVEL_WEATHER_ADMIN_TOKEN:-}"
 #: Map이 직접 부르던 시절의 수집 provider 설정 접두. 이 접두의 이름은 어느 서비스의 environment
 #: 키로도, 그 값의 `${...}` 보간 원천으로도, `.env.example`에도 없어야 한다(이름을 하나씩 베끼지
 #: 않고 접두로 센다).
@@ -779,7 +777,7 @@ def test_pinvi_api_reads_transport_exports_from_the_map_sources() -> None:
 
 def test_pinvi_api_alone_reads_the_weather_detail_read_token() -> None:
     """장소 상세 날씨 직결(Map ADR-135·PinVi ADR-086, weather ADR-107) — 읽기 전용 token 원천
-    `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`은 pinvi-api 하나에만, 빈 값 허용(= PinVi가 Map 경로로 읽음)으로 간다.
+    `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`은 pinvi-api 하나에만 준다. 전환 전 구성도 렌더할 수 있도록 빈 값은 허용한다.
     관리자 token과 섞지 않는다(weather는 admin token을 이 표면에서 401로 거부한다)."""
 
     compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
@@ -962,45 +960,15 @@ def test_pinvi_retention_switches_default_off_and_reach_only_their_readers() -> 
         assert [line for line in env_example_lines if line.startswith(f"{name}=")] == [f"{name}=false"], name
 
 
-def test_map_weather_export_token_is_the_weather_admin_token_by_reference() -> None:
-    """Map weather 상태 적재(Map ADR-114 2단계)의 token은 weather 자신의 `KOR_TRAVEL_WEATHER_ADMIN_TOKEN`을
-    **참조로만** 받는다(새 비밀·리터럴 없음). run worker를 낳는 code-server에만 있고 Map API·UI·webserver·daemon에는
-    없다. 인증 header는 Map 기본값(`X-Admin-Token`)을 쓰므로 Manager가 두지 않는다."""
-
+def test_retired_weather_routes_are_absent_even_from_interpolation_and_examples() -> None:
+    """구 환경에 남은 입력으로 Map 날씨 경로를 되살릴 수 없다."""
+    retired = ("KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_", "PINVI_KOR_TRAVEL_MAP_WEATHER_")
+    for name in ("docker-compose.yml", ".env.example"):
+        text = (_ROOT / name).read_text(encoding="utf-8")
+        assert not any(prefix in text for prefix in retired)
     compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    for key in ("KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_SERVICE_TOKEN", "KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_BASE_URL"):
-        holders = {name for name, service in compose["services"].items() if key in service.get("environment", {})}
-        assert holders == set(_MAP_RUN_WORKER_SERVICES), key
-    for service_name in _MAP_RUN_WORKER_SERVICES:
-        environment = compose["services"][service_name]["environment"]
-        assert environment["KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_SERVICE_TOKEN"] == _WEATHER_SERVICE_TOKEN_ENV
-    # weather 자신이 받는 원천 변수와 같은 이름이다 — 이름이 갈라지면 두 값이 어긋난다.
-    assert "${KOR_TRAVEL_WEATHER_ADMIN_TOKEN:" in (
-        compose["services"]["kor-travel-weather-api"]["environment"]["KOR_TRAVEL_WEATHER_ADMIN_TOKEN"]
-    )
-    assert not any(
-        "KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_AUTH_HEADER" in service.get("environment", {})
-        for service in compose["services"].values()
-    )
-    example = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
-    assert not [line for line in example if line.startswith("KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_SERVICE_TOKEN=")]
-
-
-def test_map_weather_export_timeout_reaches_only_the_run_worker_and_defaults_in_map() -> None:
-    """weather export read timeout은 run worker를 낳는 code-server에만 있고, 비면 Map이 기본값을 정한다.
-
-    Map 설정은 `env_ignore_empty`라 빈 값을 무시한다 — Manager가 숫자 기본값을 두면 Map 기본값과 두 정본이 된다.
-    `.env.example`에는 주석으로만 둔다(운영값은 root `.env`)."""
-
-    key = "KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_TIMEOUT_SECONDS"
-    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    holders = {name for name, service in compose["services"].items() if key in service.get("environment", {})}
-    assert holders == set(_MAP_RUN_WORKER_SERVICES)
-    for service_name in _MAP_RUN_WORKER_SERVICES:
-        assert compose["services"][service_name]["environment"][key] == f"${{{key}:-}}"
-    lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
-    assert not [line for line in lines if line.startswith(f"{key}=")]
-    assert [line for line in lines if line.strip().startswith(f"#   {key}=")] == [f"#   {key}="]
+    weather = compose["services"]["kor-travel-weather-api"]["environment"]
+    assert "${KOR_TRAVEL_WEATHER_ADMIN_TOKEN:" in weather["KOR_TRAVEL_WEATHER_ADMIN_TOKEN"]
 
 
 def test_concierge_ui_uses_canonical_production_command_and_auth_allowlist() -> None:
@@ -1358,15 +1326,6 @@ def test_pinvi_api_reuses_the_map_service_token_for_transport() -> None:
     assert pinvi_environment["PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED"] == (
         "${PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED:-true}"
     )
-    # 지도 날씨 레이어(PinVi #600)는 기본 꺼짐이다 — Map weather 상태 적재가 채워진 뒤 켠다.
-    assert pinvi_environment["PINVI_KOR_TRAVEL_MAP_WEATHER_ENABLED"] == (
-        "${PINVI_KOR_TRAVEL_MAP_WEATHER_ENABLED:-false}"
-    )
-    assert {
-        service_name
-        for service_name, service in services.items()
-        if "PINVI_KOR_TRAVEL_MAP_WEATHER_ENABLED" in (service.get("environment") or {})
-    } == {_PINVI_API_SERVICE}
     # 장소 상세 카드 containing-areas(Map 국립공원·보호지역). PinVi 앱 기본값은 false지만 운영은 켠다(소유자 2026-11-28) —
     # 빈 값도 켜짐으로 읽히고(`:-`), root `.env`의 false가 kill switch다. pinvi-api만 받는다.
     assert pinvi_environment["PINVI_MAP_CONTAINING_AREAS_ENABLED"] == "${PINVI_MAP_CONTAINING_AREAS_ENABLED:-true}"
@@ -1385,16 +1344,8 @@ def test_pinvi_api_reuses_the_map_service_token_for_transport() -> None:
         for service_name, service in services.items()
         if "PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED" in (service.get("environment") or {})
     } == {_PINVI_API_SERVICE}
-    # 선택 재정의 timeout 셋 — 기본값은 PinVi 앱 기본값(3·1·5초)과 같고 빈 값이 되지 않는다(`:-`).
-    for name, default in (
-        ("PINVI_KOR_TRAVEL_MAP_WEATHER_TIMEOUT_SECONDS", "3"),
-        ("PINVI_KOR_TRAVEL_MAP_WEATHER_CONNECT_TIMEOUT_SECONDS", "1"),
-        ("PINVI_KOR_TRAVEL_MAP_WEATHER_REQUEST_BUDGET_SECONDS", "5"),
-        # 동시 호출 상한 둘(T-READ-MGR-07) — 앱 기본값(2)이 아니라 배포값 16을 compose가 늘 준다.
-        ("PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY", "16"),
-        ("PINVI_KOR_TRAVEL_MAP_WEATHER_MAX_CONCURRENCY", "16"),
-    ):
-        assert pinvi_environment[name] == f"${{{name}:-{default}}}", name
+    limit = "PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY"
+    assert pinvi_environment[limit] == "${" + limit + ":-16}"
     assert {
         service_name
         for service_name, service in services.items()
@@ -1411,20 +1362,8 @@ def test_pinvi_api_reuses_the_map_service_token_for_transport() -> None:
     assert [line for line in env_example_lines if line.startswith("PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED=")] == [
         "PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED=true"
     ]
-    assert [line for line in env_example_lines if line.startswith("PINVI_KOR_TRAVEL_MAP_WEATHER_ENABLED=")] == [
-        "PINVI_KOR_TRAVEL_MAP_WEATHER_ENABLED=false"
-    ]
-    # timeout·동시 호출 상한 재정의는 주석으로만 보인다 — 값을 두면 그것을 베낀 `.env`가 compose 기본값을 가린다.
-    for name, default in (
-        ("PINVI_KOR_TRAVEL_MAP_WEATHER_TIMEOUT_SECONDS", "3"),
-        ("PINVI_KOR_TRAVEL_MAP_WEATHER_CONNECT_TIMEOUT_SECONDS", "1"),
-        ("PINVI_KOR_TRAVEL_MAP_WEATHER_REQUEST_BUDGET_SECONDS", "5"),
-        # 동시 호출 상한 둘(T-READ-MGR-07) — 앱 기본값(2)이 아니라 배포값 16을 compose가 늘 준다.
-        ("PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY", "16"),
-        ("PINVI_KOR_TRAVEL_MAP_WEATHER_MAX_CONCURRENCY", "16"),
-    ):
-        assert f"#   {name}={default}" in env_example_lines, name
-        assert not any(line.startswith(f"{name}=") for line in env_example_lines), name
+    assert f"#   {limit}=16" in env_example_lines
+    assert not any(line.startswith(f"{limit}=") for line in env_example_lines)
     assert not any(
         line.startswith("PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN=") for line in env_example_lines
     )
