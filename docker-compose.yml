@@ -3001,7 +3001,7 @@ services:
     secrets:
     - source: kor-travel-weather-metrics-token
       target: kor-travel-weather-metrics-token
-    # T-509: 토큰을 준비한 앱만 해당 항목을 위 secrets로 옮긴다. 미설정 환경에서도 기존 수집을 유지한다.
+    # T-509: 토큰을 준비한 앱만 아래 마운트와 최상위 x-pending-secrets의 선언을 함께 활성화한다. 미설정 환경에서도 기존 수집을 유지한다.
     x-pending-metrics-secrets:
     - source: kor-travel-map-metrics-token
       target: kor-travel-map-metrics-token
@@ -4044,9 +4044,13 @@ secrets:
   # `.env`에서 모든 compose 명령이 죽는다(onboarding §6.5). 비었으면 gateway가 스스로 기동을 거부한다.
   kor-travel-dagster-ui-password:
     environment: KOR_TRAVEL_DAGSTER_UI_PASSWORD
+  kor-travel-weather-metrics-token:
+    environment: KOR_TRAVEL_WEATHER_METRICS_TOKEN
+
+# 수집 활성화 시 선언과 prometheus의 x-pending-metrics-secrets 마운트를 함께 secrets로 옮긴다.
+# test_bearer_jobs_read_a_prometheus_compose_secret에서 미사용 선언과 마운트의 일치를 검사한다.
+x-pending-secrets:
   kor-travel-map-metrics-token:
     environment: KOR_TRAVEL_MAP_API_METRICS_TOKEN
   kor-travel-transport-metrics-token:
     environment: TRANSPORT_METRICS_TOKEN
-  kor-travel-weather-metrics-token:
-    environment: KOR_TRAVEL_WEATHER_METRICS_TOKEN
