@@ -51,10 +51,10 @@ unit 속성을 다시 적용하면(`systemctl daemon-reload`, `systemctl set-pro
 ## 4. 저장소 반영
 
 - `docker-compose.yml`: 호스트별 상한 다섯(PG·geo cs·weather cs·Map API·PinVi API)은 `KTDM_*_MEMSWAP_LIMIT` 변수 쌍 — 기본값
-  `0`/`0`, `4g`/`4097m`, `1g`/`1025m`. 리터럴 상한(concierge cs `2g`→`2049m`, map valkey `1536m`→`1537m`)도 같은 규칙. concierge cs는
+  `0`/`0`, `4g`/`4097m`, `1g`/`1025m`. 리터럴 상한(concierge cs `2g`→`2049m`)도 같은 규칙. concierge cs는
   종전에 memswap이 없었다(n150 swap 장치 없음 — 지금 효과 없음).
 - `.env.example`: 변수 쌍과 odroid 예시.
-- 시험: `test_postgres_host_tuning.py`(변수 쌍·기본값 렌더·판정 표), `test_map_valkey_service.py`, `test_pinned_runtime_rebuild.py`
+- 시험: `test_postgres_host_tuning.py`(변수 쌍·기본값 렌더·판정 표), `test_pinned_runtime_rebuild.py`
   (렌더 문서가 규칙을 어기면 해석 단계에서 거부 — memswap 누락·`== mem`), 실제 `docker compose config` 렌더에 같은 검사(Docker 없으면 건너뜀).
 - **이전 주의**: 예전처럼 `KTDM_*_MEM_LIMIT`만 주던 호스트는 짝 변수를 함께 준다 — 상한을 끄려고 `..._MEM_LIMIT=0`만 두면 memswap 기본값
   (Map API·PinVi API `1025m`, weather cs `4097m`)이 남아 렌더 단계에서 거부된다(fail-close). `..._MEMSWAP_LIMIT=0`도 둔다.

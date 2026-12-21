@@ -5884,7 +5884,7 @@ class ComposeService:
         topology: RuntimeTopology,
         companions: Mapping[str, RuntimeSlot],
     ) -> None:
-        """Map·PinVi target이 소유한 비-slot 상시 서비스(오늘은 Map Valkey, ADR-59)를 slot보다 먼저 올린다.
+        """Map·PinVi target이 소유한 비-slot 상시 서비스(이전 배포의 Map Valkey, ADR-59)를 slot보다 먼저 올린다.
 
         slot은 `up --no-deps`로 뜨므로 `depends_on`이 그것을 끌어오지 않는다. 설정이 같으면 compose가 다시 만들지
         않는다(무연산). 재구축은 이것을 멈추지 않는다 — 실패 정리의 `stop`도 slot·companion만 멈춘다. 호출은 두

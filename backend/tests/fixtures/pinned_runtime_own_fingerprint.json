@@ -1,5 +1,5 @@
 {
- "_source": "fingerprint of kor-travel-docker-manager 6f384ba (pre-ADR-54 derivation), seed-normalized; re-captured 2026-10-19 for platform-topology.md §7 stage 4 and remote Geo prerequisite (old Map/PinVi Dagster metadata DB dependencies removed; Geo checked by external health endpoint); 2026-10-23 ADR-59 adds kor-travel-map-valkey (c6c_describe, mutation_parse_up, and one infrastructure `up` before the first stop / converge up); 2026-10-23 PinVi ADR-076 adds the pinvi-api PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN canonical row and lock (c6c_candidate_canonical_api, c6c_contract_locked); 2026-11-02 the legacy Concierge APScheduler service (kor-travel-concierge-scheduler, legacy-scheduler profile) is removed from compose (one c6c_describe row and its mutation_parse_up entry); 2026-11-02 the one-time legacy override migration (stage/retire) is removed, so its geo_override_services entry is gone; 2026-12-03 T-MGR-06p removes the weather-own Prometheus service (kor-travel-weather-prometheus — ADR-70 central Prometheus evaluates weather rules), so one c6c_describe row and its mutation_parse_up entry are gone; 2026-12-12 ADR-73 adds kor-travel-prometheus-query-gateway (one c6c_describe row and its mutation_parse_up entry); 2026-12-12 ADR-74 adds kor-travel-shared-db-init-{geo,concierge}-runtime (c6c_describe, mutation_parse_up)",
+ "_source": "fingerprint of kor-travel-docker-manager 6f384ba (pre-ADR-54 derivation), seed-normalized; re-captured 2026-10-19 for platform-topology.md §7 stage 4 and remote Geo prerequisite (old Map/PinVi Dagster metadata DB dependencies removed; Geo checked by external health endpoint); 2026-10-23 ADR-59 adds kor-travel-map-valkey (c6c_describe, mutation_parse_up, and one infrastructure `up` before the first stop / converge up); 2026-10-23 PinVi ADR-076 adds the pinvi-api PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN canonical row and lock (c6c_candidate_canonical_api, c6c_contract_locked); 2026-11-02 the legacy Concierge APScheduler service (kor-travel-concierge-scheduler, legacy-scheduler profile) is removed from compose (one c6c_describe row and its mutation_parse_up entry); 2026-11-02 the one-time legacy override migration (stage/retire) is removed, so its geo_override_services entry is gone; 2026-12-03 T-MGR-06p removes the weather-own Prometheus service (kor-travel-weather-prometheus — ADR-70 central Prometheus evaluates weather rules), so one c6c_describe row and its mutation_parse_up entry are gone; 2026-12-12 ADR-73 adds kor-travel-prometheus-query-gateway (one c6c_describe row and its mutation_parse_up entry); 2026-12-12 ADR-74 adds kor-travel-shared-db-init-{geo,concierge}-runtime (c6c_describe, mutation_parse_up); #750 removes ADR-59 infrastructure from both up sequences, c6c_describe and mutation_parse_up",
  "build_compose_environment": {
   "KOR_TRAVEL_MAP_API_IMAGE": "sha256:0000000000000000000000000000000000000000000000000000000000000065",
   "KOR_TRAVEL_MAP_DAGSTER_IMAGE": "sha256:0000000000000000000000000000000000000000000000000000000000000066",
@@ -523,7 +523,6 @@
   "kor-travel-map-dagster-daemon",
   "kor-travel-map-db-role-bootstrap",
   "kor-travel-map-ui",
-  "<unrecognized service key sha256:d89e984c>",
   "<unrecognized service key sha256:600fc1cd>",
   "<unrecognized service key sha256:f0321e02>",
   "<unrecognized service key sha256:90787eb3>",
@@ -745,15 +744,6 @@
  "converge": {
   "operations": [
    [
-    "up",
-    "-d",
-    "--no-deps",
-    "--wait",
-    "--wait-timeout",
-    "945",
-    "kor-travel-map-valkey"
-   ],
-   [
     "ensure-map-databases-isolated",
     "kor_travel_map",
     "ktm_feature_service"
@@ -852,15 +842,6 @@
    ]
   ],
   "operations": [
-   [
-    "up",
-    "-d",
-    "--no-deps",
-    "--wait",
-    "--wait-timeout",
-    "945",
-    "kor-travel-map-valkey"
-   ],
    [
     "stop",
     "kor-travel-map-api",
@@ -1066,9 +1047,6 @@
   "kor-travel-map-ui": [
    "kor-travel-map-ui",
    "kor-travel-map-api"
-  ],
-  "kor-travel-map-valkey": [
-   "kor-travel-map-valkey"
   ],
   "kor-travel-prometheus-query-gateway": [
    "kor-travel-prometheus-query-gateway"

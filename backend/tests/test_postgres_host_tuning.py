@@ -155,14 +155,14 @@ def test_every_host_limited_service_pairs_a_memswap_variable():
 
 
 def test_every_memory_limit_in_the_compose_keeps_swap_at_one_mebibyte():
-    """상한이 있는 **모든** 서비스(리터럴 포함 — concierge cs·map valkey)가 기본값 렌더에서 memswap = 상한 + 1m.
+    """상한이 있는 **모든** 서비스(리터럴 포함 — concierge cs)가 기본값 렌더에서 memswap = 상한 + 1m.
     `memswap == mem`은 systemd cgroup driver에서 swap 무제한이 된다(`docs/memswap-systemd.md`)."""
     services = {
         name: {key: compose_default(str(service[key])) if key != "deploy" else service[key]
                for key in ("mem_limit", "memswap_limit", "deploy") if key in service}
         for name, service in _with_memory_keys(_compose()["services"]).items()
     }
-    assert {"kor-travel-concierge-dagster-code-server", "kor-travel-map-valkey"} <= set(services)
+    assert {"kor-travel-concierge-dagster-code-server"} <= set(services)
     assert memswap_violations(services) == []
 
 
@@ -173,7 +173,7 @@ def test_the_real_compose_render_obeys_the_memswap_rule(tmp_path):
 
     rendered = _rendered_services(tmp_path)
     limited = {name for name, service in rendered.items() if service.get("mem_limit")}
-    assert {"kor-travel-map-api", "pinvi-api", "kor-travel-map-valkey"} <= limited
+    assert {"kor-travel-map-api", "pinvi-api"} <= limited
     assert memswap_violations(rendered) == []
 
 

@@ -133,7 +133,7 @@ rules:
     critical_ratio: 0.95
     for_evaluations: 3
 
-  # Map Valkey(registry role `map-valkey`, 오늘 n150 `kor-travel-map-valkey`)의 메모리와 orphan 상태 키. registry가 그 컨테이너를
+  # Map Valkey(registry role `map-valkey`, 이전 n150 `kor-travel-map-valkey`)의 메모리와 orphan 상태 키. registry가 그 컨테이너를
   # 이 호스트에 두지 않으면 "해당 없음"이다. 평가마다 `docker exec … valkey-cli` 읽기 두 번(`INFO memory`, 읽기 전용 Lua `EVAL_RO`).
   # 메모리: used_memory / maxmemory(compose 1gb, noeviction — 넘치면 쓰기가 실패한다). maxmemory가 0이면 그 자체가 주의다.
   # orphan: current·previous 세대가 아니고 TTL이 없는 세대 키(영영 만료되지 않는다). Map 적재 job이 실행마다 치우므로 잠깐은

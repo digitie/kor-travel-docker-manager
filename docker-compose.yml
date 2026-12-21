@@ -17,12 +17,6 @@ name: kor-travel-docker-manager
 x-dagster-shared-control-env: &dagster-shared-control-env
   KOR_TRAVEL_DAGSTER_SHARED_PG_URL: &dagster-shared-pg-url postgresql+psycopg2://kor_travel_dagster_shared_app:${KOR_TRAVEL_DAGSTER_SHARED_APP_PASSWORD:?set KOR_TRAVEL_DAGSTER_SHARED_APP_PASSWORD in .env}@127.0.0.1:${KOR_TRAVEL_SHARED_DB_PORT:-11000}/dagster_shared
 
-# Map Valkey(`kor-travel-map-valkey`, Map ADR-114 · Manager ADR-59)의 접속 URL — 정의는 여기 하나다. 이것을 받는 것은
-# Valkey를 쓰는 Map API와 Map code-server(run worker가 그 자식)뿐이다. 비밀번호는 URI unreserved 문자만 쓴다(Valkey
-# 서비스가 기동에서 거부한다). 포트 `12704`는 Valkey 서비스의 `--port`·healthcheck와 같아야 한다 —
-# `backend/tests/test_map_valkey_service.py`가 렌더된 모델에서 셋을 대조한다.
-x-map-valkey-url: &map-valkey-url redis://:${KOR_TRAVEL_MAP_VALKEY_PASSWORD:?KOR_TRAVEL_MAP_VALKEY_PASSWORD must be explicitly set}@127.0.0.1:12704/0
-
 # 공용 Dagster 호스트 서비스(daemon·webserver)의 기동 가드(ADR-54) — **잘못된 instance storage 위에서 뜨지
 # 않는다**(PinVi daemon과 같은 가드). `dagster.yaml` bind가 빠지면 Dagster는 `$DAGSTER_HOME` 아래 SQLite로
 # 조용히 떨어지고, daemon은 자기 빈 DB를 dequeue하며 heartbeat도 거기 써서 liveness-check까지 초록이 되고,
@@ -1700,85 +1694,6 @@ services:
       KTC_OPS_LIVE_URL: ${KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL:-}
     ports:
     - ${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}:${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}
-  # Map의 교통 상태 저장소(Map ADR-114, Manager ADR-59). Map Dagster run worker(code-server의
-  # 자식)가 쓰고 Map API가 읽는다 — 그 둘만 `KOR_TRAVEL_MAP_VALKEY_URL`(위 `x-map-valkey-url`)을 받는다.
-  #
-  # - **포트는 loopback뿐이다.** host network라 `--bind 127.0.0.1`이 곧 호스트 loopback이다(공용 PostgreSQL과 같다).
-  #   `12704`는 Map 대역의 빈 자리다(docs/ports.md). 외부 포트는 열지 않는다.
-  # - **비밀번호는 argv에 두지 않는다.** n150의 `/proc`은 hidepid 없이 붙어 있어 호스트의 어느 프로세스든 argv를
-  #   읽는다(위 Map bootstrap 주석). 그래서 `requirepass`는 stdin 설정(`valkey-server -`)으로 넘긴다 — 셸 argv에는
-  #   `$PW` 글자 그대로만 남는다. healthcheck의 `valkey-cli`는 `VALKEYCLI_AUTH` env로 인증한다.
-  # - 비밀번호는 URI unreserved 문자만 받는다 — Map URL에 그대로 들어가기 때문이다(공용 Dagster app 비밀번호와 같은
-  #   규칙). 어기면 기동을 거부한다. `:?`라 값이 없으면 compose 렌더 자체가 실패한다(설치기가 flip 전에 본다).
-  # - 이미지 entrypoint(`docker-entrypoint.sh`)를 그대로 거친다 — `/data`를 valkey(uid 999)에게 chown하고
-  #   `setpriv`로 권한을 내린다. 이미지의 PID 1이던 tini 대신 `init: true`(docker-init)가 PID 1이다(ADR-52와 같은 이유).
-  # - `maxmemory 1gb` + `noeviction`: 넘치면 조용히 지우지 않고 쓰기를 실패시킨다. `mem_limit`은 그 위에
-  #   RDB fork의 copy-on-write 여유를 둔 값이고 swap으로 새지 않게 `memswap_limit`는 상한 + 1m(ADR-58 결정 8 ⅳ).
-  # - 지속성은 **RDB만**(`save 900 1`)이고 named volume `kor-travel-map-valkey-data`에 둔다. **백업 대상이 아니다** —
-  #   교통 원천에서 다시 받는다(Map ADR-114 "RDB만으로 충분"). 2026-11-04~07 n150에서 AOF `everysec`와
-  #   `save 60 10000`(weather 세대 교체가 매번 1만 키를 넘겨 1분마다 스냅샷)이 사흘에 53 GB를 썼고, 같은 SATA SSD의
-  #   flush 대기로 Map 적재의 Valkey 쓰기가 timeout났다. 정상 종료는 마지막 스냅샷을 쓰므로(`stop_grace_period`)
-  #   15분 간격은 비정상 종료 때 잃는 최대 범위일 뿐이고(그동안은 직전 세대를 그대로 낸다), 다음 schedule run이 다시
-  #   채운다. 하루 최대 96회 × 세대 크기(2026-11 약 50 MB)라 종전(1분마다 + AOF)의 몇 분의 일이다.
-  # - 이미지는 multi-arch index digest다(amd64·arm64가 같은 digest) — 호스트별 이미지 env가 필요 없다.
-  kor-travel-map-valkey:
-    image: valkey/valkey:9.0-alpine@sha256:187679e3bd4036959631e3f03983ab2ba503ab21e6fd0454d508e909db2ee989
-    container_name: kor-travel-map-valkey
-    restart: unless-stopped
-    logging: *default-logging
-    init: true
-    network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
-    # 종료 때 마지막 RDB 저장을 기다린다(docker 기본 10초는 디스크 대기 중 SIGKILL로 끊을 수 있다).
-    stop_grace_period: 60s
-    mem_limit: 1536m
-    memswap_limit: 1537m
-    environment:
-      # 서버 설정(아래 stdin)과 healthcheck의 `valkey-cli`가 같이 읽는 한 자리.
-      VALKEYCLI_AUTH: ${KOR_TRAVEL_MAP_VALKEY_PASSWORD:?KOR_TRAVEL_MAP_VALKEY_PASSWORD must be explicitly set}
-    entrypoint:
-    - /bin/sh
-    - -ec
-    command:
-    - |
-      PW="$${VALKEYCLI_AUTH}"
-      case "$$PW" in
-        '' | *[!A-Za-z0-9._~-]*)
-          echo "KOR_TRAVEL_MAP_VALKEY_PASSWORD must be non-empty URI unreserved characters [A-Za-z0-9._~-]" >&2
-          exit 64
-          ;;
-      esac
-      # 서버 프로세스의 environ에 남기지 않는다(healthcheck의 `docker exec`는 컨테이너 설정의 env를 다시 받는다).
-      unset VALKEYCLI_AUTH
-      exec docker-entrypoint.sh valkey-server - \
-        --bind 127.0.0.1 --port 12704 --dir /data \
-        --maxmemory 1gb --maxmemory-policy noeviction \
-        --save "900 1" \
-        --appendonly no <<CONF
-      requirepass $$PW
-      CONF
-    # project 범위 internal named volume(MOIS 원천과 같은 규칙 — 아래 최상위 `volumes:`). host bind가 아니므로 운영자가
-    # 디렉터리를 미리 만들 필요가 없다(C6c는 없는 bind source를 거부한다). 처음 붙을 때 이미지의 `/data`(valkey 소유)를
-    # 물려받는다. n150은 디스크가 하나라 Docker data root가 곧 데이터 디스크다.
-    volumes:
-    - kor-travel-map-valkey-data:/data
-    healthcheck:
-      # exec 형식(ADR-52). `-e`가 없으면 valkey-cli는 오류 응답(NOAUTH·LOADING)에도 0으로 끝난다(2026-10-23 n150 실측).
-      test:
-      - CMD
-      - valkey-cli
-      - -e
-      - -h
-      - 127.0.0.1
-      - -p
-      - '12704'
-      - ping
-      # 30초(2026-12-03, 호스트 fork 감축 — `docs/health-cadence.md`). 장애 판정 창 종전 60초 → 90초.
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      # RDB 적재(LOADING)가 끝나야 healthy다. 1 GB 상한의 적재도 n150에서 1분 안이다.
-      start_period: 120s
-      start_interval: 2s
   # Map 정본 스크립트를 source staging path에서 read-only로 실행한다. profile 밖의
   # `compose up`에는 포함되지 않으며 Manager는 `run --rm`으로만 호출한다.
   #
@@ -1886,8 +1801,6 @@ services:
     depends_on:
       kor-travel-shared-postgres:
         condition: service_healthy
-      kor-travel-map-valkey:
-        condition: service_healthy
       rustfs:
         condition: service_healthy
       kor-travel-concierge-api:
@@ -1941,15 +1854,6 @@ services:
       KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256: ${KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256:?KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256 must be explicitly set}
       KOR_TRAVEL_MAP_API_ADMIN_MANUAL_FEATURE_CREATE_ENABLED: ${KOR_TRAVEL_MAP_API_ADMIN_MANUAL_FEATURE_CREATE_ENABLED:-false}
       KOR_TRAVEL_MAP_PG_DSN: ${KOR_TRAVEL_MAP_PG_DSN:?KOR_TRAVEL_MAP_PG_DSN must be explicitly set}
-      # Map ADR-114 — 교통 상태를 읽는 Valkey(`kor-travel-map-valkey`).
-      KOR_TRAVEL_MAP_VALKEY_URL: *map-valkey-url
-      # Map ADR-114 결정 4 — 주유소 가격 추이는 Map API가 transport T4
-      # (`/v1/service/exports/fuel-stations/{station_key}/price-history`)에서 요청 시점에 읽어 전한다. 그래서 code-server와
-      # 같은 원천·기본값의 transport 주소·token을 받는다(`backend/tests/test_consumer_origin_defaults.py`). 플래그는 기본
-      # false다 — transport에 T4가 배포된 뒤 root `.env`에서 켠다(꺼져 있으면 추이는 `unavailable`이고 현재가만 준다).
-      KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}
-      KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}
-      KOR_TRAVEL_MAP_TRANSPORT_PRICE_HISTORY_ENABLED: ${KOR_TRAVEL_MAP_TRANSPORT_PRICE_HISTORY_ENABLED:-false}
       # 공공누리 유형 미확인 국가유산 이미지(Map ADR-126 개정 2026-11-29 — 내부 테스트 단계 한정). API는 끄면 공개 상세에서
       # 그 목록을 즉시 비운다. **정식 공개 전 false — 국가유산청 회신 전 미확인 이미지**다. code-server(적재)와 같은 값이어야
       # 한다 — 둘 다 같은 원천 변수다. 기본값은 Map 설정 기본값(true)과 같다.
@@ -2110,8 +2014,6 @@ services:
     depends_on:
       kor-travel-shared-postgres:
         condition: service_healthy
-      kor-travel-map-valkey:
-        condition: service_healthy
       rustfs:
         condition: service_healthy
       kor-travel-map-api:
@@ -2143,11 +2045,6 @@ services:
       # 재생성마다 사라졌다.
       KOR_TRAVEL_MAP_MOIS_SOURCE_DB_PATH: ${KOR_TRAVEL_MAP_DOCKER_MOIS_SOURCE_DIR:-/opt/dagster/state/mois}/mois_source.db
       KOR_TRAVEL_MAP_PG_DSN: ${KOR_TRAVEL_MAP_PG_DSN:?KOR_TRAVEL_MAP_PG_DSN must be explicitly set}
-      # Map ADR-114 — run worker(이 컨테이너의 자식)가 교통 상태를 Valkey에 세대 단위로 쓴다.
-      KOR_TRAVEL_MAP_VALKEY_URL: *map-valkey-url
-      # 적재 쓰기는 디스크 flush 대기를 기다린다(Map 기본 2초는 n150 sda 포화 때 세대 쓰기를 timeout냈다,
-      # 2026-11-07). 요청 경로인 Map API는 기본 2초 그대로 — Valkey가 멈추면 곧바로 503을 낸다.
-      KOR_TRAVEL_MAP_VALKEY_SOCKET_TIMEOUT_SECONDS: "10"
       KOR_TRAVEL_MAP_OBJECT_STORE_ENDPOINT_URL: http://127.0.0.1:${RUSTFS_API_CONTAINER_PORT:-12101}
       KOR_TRAVEL_MAP_OBJECT_STORE_BUCKET: ${KRTOUR_MAP_RUSTFS_BUCKET:-krtour-map}
       KOR_TRAVEL_MAP_OBJECT_STORE_REGION: ${KRTOUR_MAP_OBJECT_STORE_REGION:-us-east-1}
@@ -2199,18 +2096,6 @@ services:
       KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_BASE_URL: ${KOR_TRAVEL_MAP_DOCKER_GEO_BASE_URL:-http://192.168.1.13:12501}
       KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_BASE_URL:-http://127.0.0.1:12601}
       KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY: ${KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY:-}
-      # 휴게소·주유소·유가는 kor-travel-transport의 내부 export(`GET /v1/service/exports/*`)에서 읽는다 —
-      # run worker는 이 code-server의 자식이라 Dagster 쪽에서는 token을 여기에만 둔다(공용 plane의 webserver·daemon과
-      # legacy-dagster profile의 옛 webserver·daemon에는 넣지 않는다 — 노출 면을 줄인다). Map API도 같은 token을 받는다
-      # — 가격 추이 T4를 요청 시점에 읽기 때문이다(Map ADR-114 결정 4, `kor-travel-map-api`의 주석).
-      # OpiNet·KREX를 Map이 직접 부르지 않는다. token은 루트 `.env`의 이 한 이름이 원천이고, transport
-      # 쪽 `TRANSPORT_SERVICE_EXPORT_TOKEN`(transport 배포 사본의 `.env.server14`)과 같은 값이어야 한다.
-      # 비면 빈 문자열로 들어가며 Map은 그것을 미설정으로 본다(docs/docker-management.md 7.3).
-      # transport는 2026-10-14 odroid로 옮겼다 — 소비자는 backend(14001)가 아니라 odroid의 API gateway(12301)를
-      # 부른다(gateway가 `/v1/service/exports/*`를 n150 `192.168.1.14`에만 연다). 소비자 origin 기본값은 ADR-58 R2의
-      # 커밋된 파생물이고 `backend/tests/test_consumer_origin_defaults.py`가 렌더를 스캔해 대조한다.
-      KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}
-      KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}
       KOR_TRAVEL_MAP_SEOUL_OPEN_DATA_API_KEY: ${KOR_TRAVEL_MAP_SEOUL_OPEN_DATA_API_KEY:-${SEOUL_OPEN_DATA_API_KEY:-}}
       KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_API_KEY: ${KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_API_KEY}
     # 이미지에 구운 `dagster_home/dagster.yaml`(옛 전용 metadata DB) 대신 공용 instance 정의를 붙인다.
@@ -2501,15 +2386,10 @@ services:
       PINVI_KOR_TRAVEL_MAP_ADMIN_FEATURES_READ_TOKEN: ${PINVI_KOR_TRAVEL_MAP_ADMIN_FEATURES_READ_TOKEN:-}
       PINVI_KOR_TRAVEL_MAP_CURATION_SNAPSHOT_TOKEN: ${PINVI_KOR_TRAVEL_MAP_CURATION_SNAPSHOT_TOKEN:-}
       PINVI_KOR_TRAVEL_MAP_CURATION_CUTOVER_MAPPING_TOKEN: ${PINVI_KOR_TRAVEL_MAP_CURATION_CUTOVER_MAPPING_TOKEN:-}
-      # 지도 교통 레이어(PinVi ADR-076, Map ADR-114) — PinVi가 Map `/v1/service/transport/*`를 부른다. 운영 Map은
-      # service token 없이는 401이다. 새 비밀을 만들지 않고 Map API가 받는 같은 `KOR_TRAVEL_MAP_API_SERVICE_TOKEN`을
-      # 넘긴다(`:?` — Map API와 같은 필수 조건이라 빈 값으로 기동하지 않는다). 이 토큰이 있으면 PinVi의 다른 Map 호출도
-      # 같은 service token 헤더를 보낸다(PinVi `KorTravelMapClient`). C6c는 이 자리를 Map service token의 허용 경로로 본다.
+      # 장소 등 Map 서비스 인증은 유지한다. C6c는 Map API와 pinvi-api의 이 두 자리만 허용한다.
       PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN: ${KOR_TRAVEL_MAP_API_SERVICE_TOKEN:?KOR_TRAVEL_MAP_API_SERVICE_TOKEN must be explicitly set}
-      # 기본 켜짐(소유자 결정 2026-10-23). 끄려면 root `.env`에 `PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED=false` —
-      # 꺼지면 PinVi `/transport/status`가 enabled=false를 주고 web/mobile이 레이어 컨트롤을 숨긴다(Map 미호출).
+      # Pinvi 직결도 기존 표시 스위치와 동시성 한도를 쓴다. 이름만 이전 계약이며 Map으로 요청하지 않는다.
       PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED: ${PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED:-true}
-      # Map 교통 동시 호출 상한(PinVi #621, 1~64). 한 요청의 교통 조회 12개를 수용한다.
       PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY: ${PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY:-16}
       # 장소 상세 카드의 "이 장소가 속한 국립공원·보호지역"(PinVi detail-card → Map 공개 `GET /v1/features/{id}/containing-areas`).
       # PinVi 앱 기본값은 false다 — Map 국립공원 경계가 운영에 적재돼 소유자가 켜기로 했다(2026-11-28). 기본 켜짐; 끄려면
@@ -2548,14 +2428,10 @@ services:
       # 않는다 — 비면 geo 호출은 503 degrade, VWorld 키와 같으면 기동 거부). 키는 비밀이라 기본값이 없다.
       PINVI_KOR_TRAVEL_GEO_BASE_URL: ${PINVI_KOR_TRAVEL_GEO_BASE_URL:-http://192.168.1.13:12501}
       PINVI_KOR_TRAVEL_GEO_API_KEY: ${PINVI_KOR_TRAVEL_GEO_API_KEY:-}
-      # 주유소 상세(가격 분포·등급, 30일 가격 추이)는 pinvi-api가 transport의 token 보호 내부 export
-      # (`/v1/service/exports/*`, Opinet uni_id 키)를 직접 읽는다(소유자 결정 2026-12-02). 새 비밀을 만들지 않고 Map
-      # code-server·API와 **같은 원천 변수**를 넘긴다 — 주소는 registry 파생 기본값(odroid transport API gateway, ADR-58 R2,
-      # `backend/tests/test_consumer_origin_defaults.py`; root `.env` 재정의는 `targets validate`가 거부)이고 token은
-      # transport `TRANSPORT_SERVICE_EXPORT_TOKEN`과 같은 값이다(docs/docker-management.md 7.3). token이 비면 PinVi는
-      # 기능 꺼짐으로 보고 등급 없이 상세를 그린다. pinvi-api만 받는다(admin-bootstrap·web·ETL은 transport를 부르지 않는다).
-      PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}
-      PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}
+      # 교통 레이어·상세·export는 pinvi-api만 Odroid 내부 gateway로 직접 요청한다.
+      # 전환 전에 전용 원천에 Transport export 자격을 설정한다. Map 자격으로 대체하지 않는다.
+      PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL: ${PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}
+      PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}
       # Pinvi API만 Weather의 /v1/service/weather/*를 직접 읽는다. 관리자 자격과 분리한다.
       # 기존 배포도 렌더할 수 있도록 빈 값을 허용하되, 전환 전 인증된 조회를 확인한다(docs/docker-management.md 7.3d).
       PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN: ${KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN:-}
@@ -3990,8 +3866,6 @@ volumes:
   # Weather 승인 artifact: API·worker 교체 후에도 같은 파일을 읽는다. 운영 Docker data-root는 NVMe여야 한다.
   kor-travel-weather-export-artifacts: {}
   kor-travel-map-mois-source: {}
-  # Map Valkey의 RDB(ADR-59). 백업 대상이 아니다 — 잃으면 Map 적재 job이 원천에서 다시 채운다.
-  kor-travel-map-valkey-data: {}
 
 secrets:
   kor-travel-shared-postgres-password:

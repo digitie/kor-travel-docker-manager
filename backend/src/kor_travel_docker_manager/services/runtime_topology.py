@@ -524,7 +524,7 @@ def installed_dagster_families() -> Mapping[str, DagsterFamily]:
 def derive_pinned_infrastructure(
     targets: Mapping[str, Any], *, excluded: Collection[str]
 ) -> tuple[str, ...]:
-    """Map·PinVi target의 `runtime_services` 가운데 slot·companion(``excluded``)이 아닌 것 — 오늘은 Map Valkey(ADR-59).
+    """Map·PinVi target의 `runtime_services` 가운데 slot·companion(``excluded``)이 아닌 것 — 이전 배포의 Map Valkey(ADR-59).
 
     pinned 재구축은 `up --no-deps`라 slot이 `depends_on`으로 기대는 서비스를 끌어오지 않는다. 공용 PostgreSQL은
     다른 tenant의 것이라 readiness만 보지만, 이 서비스들은 그 target 자신이 소유하므로 재구축이 slot보다 먼저

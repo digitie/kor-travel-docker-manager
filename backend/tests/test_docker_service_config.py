@@ -72,7 +72,6 @@ _MAP_FETCH_SERVICES = (
     "kor-travel-map-dagster-code-server",
     "kor-travel-map-dagster-daemon",
 )
-#: transport export token은 run worker를 낳는 code-server에만 간다(webserver·daemon은 fetcher를 돌리지 않는다).
 _MAP_RUN_WORKER_SERVICES = ("kor-travel-map-dagster-code-server",)
 _MAP_API_SERVICE = "kor-travel-map-api"
 _MAP_UI_SERVICE = "kor-travel-map-ui"
@@ -112,16 +111,13 @@ _PINVI_MAP_BASE_URL_SOURCE = (
     "${KOR_TRAVEL_MAP_API_CONTAINER_PORT:-12701}}"
 )
 _TRANSPORT_BASE_URL_ENV = (
-    "${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}"
+    "${PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}"
 )
-_TRANSPORT_SERVICE_TOKEN_ENV = "${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}"
-#: transport 주소·token을 받는 곳 — run worker(적재 fetcher)와 Map API(가격 추이 T4 프록시, Map ADR-114 결정 4).
-_MAP_TRANSPORT_CONSUMER_SERVICES = (*_MAP_RUN_WORKER_SERVICES, _MAP_API_SERVICE)
-_TRANSPORT_PRICE_HISTORY_FLAG = "KOR_TRAVEL_MAP_TRANSPORT_PRICE_HISTORY_ENABLED"
+_TRANSPORT_SERVICE_TOKEN_ENV = "${PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}"
 #: Map이 직접 부르던 시절의 수집 provider 설정 접두. 이 접두의 이름은 어느 서비스의 environment
 #: 키로도, 그 값의 `${...}` 보간 원천으로도, `.env.example`에도 없어야 한다(이름을 하나씩 베끼지
 #: 않고 접두로 센다).
-#: - OpiNet·KREX: 휴게소·주유소·유가는 이제 kor-travel-transport 내부 export에서 읽는다.
+#: - OpiNet·KREX: 휴게소·주유소·유가는 Transport가 소유한다.
 #: - KMA·AirKorea: Map이 날씨를 떼어 kor-travel-weather에 넘겼다(Map ADR-104/105). Manager에서는
 #:   #452가 Map Dagster의 `KOR_TRAVEL_MAP_KMA_WEATHER_*`(원천 `KOR_TRAVEL_MAP_DOCKER_KMA_*`)를 지웠다.
 #:   weather 자신의 `KOR_TRAVEL_WEATHER_*`는 이 접두에 걸리지 않는다.
@@ -711,68 +707,26 @@ def test_map_services_share_single_concierge_read_key_source() -> None:
     assert key_lines == ["KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY="]
 
 
-def test_map_services_share_single_transport_service_token_source() -> None:
-    """transport 내부 export token은 루트 `.env` 한 이름이 원천이고, run worker를 낳는 Map
-    code-server와 가격 추이를 프록시하는 Map API에만 들어간다(webserver·daemon·UI에는 없다 — 노출 면 최소화)."""
-
-    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    services_with_token = {
-        service_name
-        for service_name, service in compose["services"].items()
-        if "KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN"
-        in service.get("environment", {})
-    }
-    assert services_with_token == set(_MAP_TRANSPORT_CONSUMER_SERVICES)
-    services_with_url = {
-        service_name
-        for service_name, service in compose["services"].items()
-        if "KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL" in service.get("environment", {})
-    }
-    assert services_with_url == set(_MAP_TRANSPORT_CONSUMER_SERVICES)
-
-    for service_name in _MAP_TRANSPORT_CONSUMER_SERVICES:
-        environment = compose["services"][service_name]["environment"]
-        assert environment["KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL"] == (
-            _TRANSPORT_BASE_URL_ENV
-        )
-        assert (
-            environment["KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN"]
-            == _TRANSPORT_SERVICE_TOKEN_ENV
-        )
-
-    token_lines = [
-        line
-        for line in (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
-        if line.startswith("KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN=")
-    ]
-    assert token_lines == ["KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN="]
-
-
-def test_pinvi_api_reads_transport_exports_from_the_map_sources() -> None:
-    """주유소 상세 transport 직결(2026-12-02) — pinvi-api는 Map과 **같은 원천 변수·기본값**을 자기 이름으로 받는다(새 비밀
-    없음, 빈 token 허용 = PinVi 기능 꺼짐). 원천 token 값은 Map transport 소비자와 pinvi-api 밖으로 가지 않는다."""
-
-    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    services = compose["services"]
-    environment = services[_PINVI_API_SERVICE]["environment"]
-    assert environment["PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL"] == _TRANSPORT_BASE_URL_ENV
-    assert environment["PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN"] == _TRANSPORT_SERVICE_TOKEN_ENV
-    for name in ("PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL", "PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN"):
-        assert {
-            service_name
-            for service_name, service in services.items()
-            if name in (service.get("environment") or {})
-        } == {_PINVI_API_SERVICE}, name
-    assert {
-        service_name
-        for service_name, service in services.items()
-        if any(
-            "KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN" in str(value)
-            for value in (service.get("environment") or {}).values()
-        )
-    } == {*_MAP_TRANSPORT_CONSUMER_SERVICES, _PINVI_API_SERVICE}
-    env_example = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
-    assert [line for line in env_example if line.startswith("PINVI_KOR_TRAVEL_TRANSPORT_")] == []
+def test_transport_is_direct_and_pinvi_api_only() -> None:
+    """Map 설정이나 옛 원천 변수 없이 PinVi 서버만 Transport 자격을 받는다."""
+    raw = (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    example = (_ROOT / ".env.example").read_text(encoding="utf-8")
+    for old in ("KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_", "KOR_TRAVEL_MAP_TRANSPORT_"):
+        assert old not in raw.replace("PINVI_KOR_TRAVEL_MAP_TRANSPORT_", "")
+        assert old not in example.replace("PINVI_KOR_TRAVEL_MAP_TRANSPORT_", "")
+    services = yaml.safe_load(raw)["services"]
+    for key, source in (
+        ("PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL", _TRANSPORT_BASE_URL_ENV),
+        ("PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN", _TRANSPORT_SERVICE_TOKEN_ENV),
+    ):
+        assert {name for name, model in services.items() if key in str(model)} == {_PINVI_API_SERVICE}
+        assert services[_PINVI_API_SERVICE]["environment"][key] == source
+    assert example.splitlines().count("PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN=") == 1
+    for suffix, default in (("ENABLED", "true"), ("MAX_CONCURRENCY", "16")):
+        name = "PINVI_KOR_TRAVEL_MAP_TRANSPORT_" + suffix
+        assert {n for n, s in services.items() if name in str(s)} == {_PINVI_API_SERVICE}
+        assert services[_PINVI_API_SERVICE]["environment"][name] == "${" + name + ":-" + default + "}"
+        assert f"{name}={default}" in example
 
 
 def test_pinvi_api_alone_reads_the_weather_detail_read_token() -> None:
@@ -797,24 +751,6 @@ def test_pinvi_api_alone_reads_the_weather_detail_read_token() -> None:
     assert "KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN=" in env_example
     assert [line for line in env_example if line.startswith("PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN")] == []
 
-
-def test_transport_price_history_flag_is_map_api_only_and_off_by_default() -> None:
-    """가격 추이 플래그(Map ADR-114 결정 4)는 Map API만 읽는다. 기본 false — transport T4가 배포된 뒤 켠다."""
-
-    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    holders = {
-        name
-        for name, service in compose["services"].items()
-        if _TRANSPORT_PRICE_HISTORY_FLAG in service.get("environment", {})
-    }
-    assert holders == {_MAP_API_SERVICE}
-    assert compose["services"][_MAP_API_SERVICE]["environment"][_TRANSPORT_PRICE_HISTORY_FLAG] == (
-        f"${{{_TRANSPORT_PRICE_HISTORY_FLAG}:-false}}"
-    )
-    lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
-    assert [line for line in lines if line.startswith(f"{_TRANSPORT_PRICE_HISTORY_FLAG}=")] == [
-        f"{_TRANSPORT_PRICE_HISTORY_FLAG}=false"
-    ]
 
 
 def test_unverified_heritage_image_switches_default_on_and_reach_only_their_readers() -> None:
@@ -1155,7 +1091,7 @@ def _map_collector_credentials_sourced_from_their_own_name() -> set[str]:
     compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     services = compose["services"]
     names: set[str] = set()
-    # code-server가 run worker의 부모다(공용 plane). transport token처럼 code-server에만 가는
+    # code-server가 run worker의 부모다(공용 plane). code-server에만 가는
     # credential도 운영자가 채울 자리이므로 함께 센다.
     for service_name in (*_MAP_RUN_WORKER_SERVICES, _MAP_DAGSTER_SERVICE, _MAP_DAGSTER_DAEMON_SERVICE):
         environment = services[service_name].get("environment") or {}
@@ -1171,7 +1107,7 @@ def test_map_provider_credentials_have_empty_env_example_placeholders() -> None:
     env_example_lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
     declared = _map_collector_credentials_sourced_from_their_own_name()
     # 검사가 공허하지 않은지 — 유도가 0건이면 아래 루프가 아무것도 세지 않는다.
-    assert len(declared) >= 3, f"유도된 credential이 너무 적다: {sorted(declared)}"
+    assert {"KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY", "KOR_TRAVEL_MAP_SEOUL_OPEN_DATA_API_KEY"} <= declared
     missing = sorted(
         key
         for key in declared
@@ -1309,12 +1245,8 @@ def test_pinvi_api_receives_the_telegram_admin_chat_id() -> None:
     assert [line for line in env_example_lines if line.startswith(f"{name}=")] == [f"{name}="]
 
 
-def test_pinvi_api_reuses_the_map_service_token_for_transport() -> None:
-    """PinVi ADR-076 / Map ADR-114 — pinvi-api는 Map API와 **같은** service token 변수를 필수로 받는다.
-
-    두 번째 비밀을 만들지 않고, 빈 값으로 기동하지 않는다(`:?`). 이 사본을 받는 서비스는 Map API와
-    pinvi-api 둘뿐이다. transport 플래그는 기본 켜짐이고 빈 값도 켜짐으로 읽힌다(`:-`).
-    """
+def test_pinvi_api_keeps_the_map_service_token_for_places() -> None:
+    """장소 조회용 Map 인증은 C6c가 허용한 두 서비스에만 남는다."""
 
     compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     services = compose["services"]
@@ -1323,9 +1255,6 @@ def test_pinvi_api_reuses_the_map_service_token_for_transport() -> None:
 
     assert pinvi_environment["PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN"] == map_source
     assert map_source.startswith("${KOR_TRAVEL_MAP_API_SERVICE_TOKEN:?")
-    assert pinvi_environment["PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED"] == (
-        "${PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED:-true}"
-    )
     # 장소 상세 카드 containing-areas(Map 국립공원·보호지역). PinVi 앱 기본값은 false지만 운영은 켠다(소유자 2026-11-28) —
     # 빈 값도 켜짐으로 읽히고(`:-`), root `.env`의 false가 kill switch다. pinvi-api만 받는다.
     assert pinvi_environment["PINVI_MAP_CONTAINING_AREAS_ENABLED"] == "${PINVI_MAP_CONTAINING_AREAS_ENABLED:-true}"
@@ -1344,8 +1273,6 @@ def test_pinvi_api_reuses_the_map_service_token_for_transport() -> None:
         for service_name, service in services.items()
         if "PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED" in (service.get("environment") or {})
     } == {_PINVI_API_SERVICE}
-    limit = "PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY"
-    assert pinvi_environment[limit] == "${" + limit + ":-16}"
     assert {
         service_name
         for service_name, service in services.items()
@@ -1355,15 +1282,12 @@ def test_pinvi_api_reuses_the_map_service_token_for_transport() -> None:
         )
     } == {_MAP_API_SERVICE, _PINVI_API_SERVICE}
     env_example_lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
-    assert "PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED=true" in env_example_lines
     assert [line for line in env_example_lines if line.startswith("PINVI_MAP_CONTAINING_AREAS_ENABLED=")] == [
         "PINVI_MAP_CONTAINING_AREAS_ENABLED=true"
     ]
     assert [line for line in env_example_lines if line.startswith("PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED=")] == [
         "PINVI_KOGL_NONCOMMERCIAL_IMAGES_ENABLED=true"
     ]
-    assert f"#   {limit}=16" in env_example_lines
-    assert not any(line.startswith(f"{limit}=") for line in env_example_lines)
     assert not any(
         line.startswith("PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN=") for line in env_example_lines
     )

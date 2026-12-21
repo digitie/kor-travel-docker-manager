@@ -292,7 +292,7 @@ def test_canonical_pair_roots_include_support_bootstrap_and_shared_plane(monkeyp
     oneshots = module._completed_oneshot_dependencies(candidate["services"], plane)
     assert oneshots and set(oneshots) <= set(scope)
     assert "kor-travel-shared-postgres" in scope
-    assert "kor-travel-map-valkey" in scope
+    assert "kor-travel-map-valkey" not in scope
     assert all("weather" not in name for name in scope)
     projected = module._project_compose_service_scope(candidate, scope, {})
     assert "prometheus" not in scope
