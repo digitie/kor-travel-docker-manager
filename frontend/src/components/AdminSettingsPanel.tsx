@@ -5,6 +5,10 @@ import { Input } from '@kor-travel/ui/input';
 import { Field, FieldLabel } from '@kor-travel/ui/field';
 import {
   ApiCheckSection,
+  AuthEventSection,
+  SettingsWorkspace,
+  useSettingsQuery,
+  type AuthEventRow,
   SettingsBoundary,
   PublicApiKeyPanel,
   SettingsSection,
@@ -16,7 +20,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import OpsDialog from './OpsDialog';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { RefreshButton } from '@kor-travel/ui/refresh-button';
 import {
@@ -27,8 +31,9 @@ import {
   deleteJson,
   postJson,
 } from '@/lib/api';
-import { HumanError, humanizeError } from '@/lib/errors';
+import { humanizeError } from '@/lib/errors';
 import { InlineError } from '@kor-travel/ui/inline-error';
+import { formatKst } from '@kor-travel/ui/ops';
 
 const MIN_PASSWORD_LENGTH = 12;
 const passwordSchema = z.object({
@@ -36,17 +41,6 @@ const passwordSchema = z.object({
 }).refine((value) => value.next === value.confirm && value.next !== value.current);
 type PasswordValues = z.infer<typeof passwordSchema>;
 
-
-type PublicKeyState = {
-  loading: boolean;
-  error: HumanError | null;
-  keys: PublicApiKeySummary[] | null;
-};
-
-type AuditState = {
-  events: LoginAuditEvent[] | null;
-  error: HumanError | null;
-};
 
 type PasswordState = {
   busy: boolean;
@@ -61,20 +55,53 @@ type AdminSettingsPanelProps = {
   canEdit: boolean;
 };
 
+// Manager의 DateTime 열은 naive UTC다. isoformat()에 오프셋이 이미 있으면 보존한다.
+function managerTime(value: string): string {
+  return /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?$/.test(value) ? value + 'Z' : value;
+}
+
 function toKeyRow(item: PublicApiKeySummary): PublicApiKeyRow {
   return {
     id: item.public_api_key_id,
     label: item.label,
     keyHint: item.key_hint,
     state: item.state,
-    createdAt: item.created_at,
-    revokedAt: item.revoked_at,
+    createdAt: managerTime(item.created_at),
+    revokedAt: item.revoked_at ? managerTime(item.revoked_at) : null,
   };
 }
 
-function useAdminSettingsPanelModel({ onClose, canEdit }: AdminSettingsPanelProps) {
-  const [keyState, setKeyState] = useState<PublicKeyState>({ loading: true, error: null, keys: null });
-  const [auditState, setAuditState] = useState<AuditState>({ events: null, error: null });
+function useAdminSettingsPanelModel({ onClose, canEdit, sessionKey }: AdminSettingsPanelProps) {
+  const keyQuery = useSettingsQuery({
+    sessionKey,
+    queryKey: 'public-api-keys',
+    read: (signal) => apiJson<PublicApiKeySummary[]>('/api/v1/admin/public-api-keys', { signal }),
+  });
+  // 목록 GET이 발급·폐기보다 늦어도 새 키를 잃거나 폐기된 키를 되살리지 않는다.
+  // 응답의 일회용 원문은 목록 상태에 넣지 않는다.
+  const [created, setCreated] = useState<PublicApiKeyRow[]>([]);
+  const [revoked, setRevoked] = useState<Map<string, PublicApiKeyRow>>(() => new Map());
+  const rows = new Map(created.map((row) => [row.id, row]));
+  for (const item of keyQuery.data ?? []) rows.set(item.public_api_key_id, toKeyRow(item));
+  const keys = Array.from(rows.values(), (row) => revoked.get(row.id) ?? row);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+
+  // 같은 세션에서 새로고침이 실패해도 마지막으로 확인한 기록은 남긴다.
+  const [audit, setAudit] = useState<{ sessionKey: string; events: LoginAuditEvent[] }>();
+  const auditQuery = useSettingsQuery({
+    sessionKey,
+    enabled: canEdit,
+    queryKey: 'login-audit-events',
+    read: async (signal) => {
+      const events = await apiJson<LoginAuditEvent[]>('/api/v1/admin/login-audit-events?limit=80', { signal });
+      if (sessionKey && !signal.aborted && active.current) setAudit({ sessionKey, events });
+    },
+  });
+  const loadAuditEvents = auditQuery.retry;
   const [passwordState, setPasswordState] = useState<PasswordState>({
     busy: false,
     message: null,
@@ -86,54 +113,20 @@ function useAdminSettingsPanelModel({ onClose, canEdit }: AdminSettingsPanelProp
     setPasswordState((current) => ({ ...current, ...patch }));
   }, []);
 
-  const loadPublicKeys = useCallback(async () => {
-    // 새로고침을 시작할 때 이전 실패를 지운다 — 안 지우면 다시 불러온 뒤에도 예전 실패가 남는다.
-    setKeyState((current) => ({ ...current, loading: true, error: null }));
-    try {
-      const keys = await apiJson<PublicApiKeySummary[]>('/api/v1/admin/public-api-keys');
-      setKeyState({ loading: false, error: null, keys });
-    } catch (error) {
-      setKeyState((current) => ({
-        ...current,
-        loading: false,
-        error: humanizeError(error, '공개 API 키 목록 조회'),
-      }));
-    }
-  }, []);
-
-  const loadAuditEvents = useCallback(async () => {
-    // 로그인 기록은 admin 전용 경로다. 권한이 없으면 부르지 않는다(403을 오류로 보이지 않는다).
-    if (!canEdit) return;
-    setAuditState((current) => ({ ...current, error: null }));
-    try {
-      const events = await apiJson<LoginAuditEvent[]>('/api/v1/admin/login-audit-events?limit=80');
-      setAuditState({ events, error: null });
-    } catch (error) {
-      setAuditState((current) => ({
-        ...current,
-        error: humanizeError(error, '로그인 기록 조회'),
-      }));
-    }
-  }, [canEdit]);
-
-  useEffect(() => {
-    void loadPublicKeys();
-    void loadAuditEvents();
-  }, [loadAuditEvents, loadPublicKeys]);
-
   const passwordForm = useForm<PasswordValues>({ defaultValues: { current: '', next: '', confirm: '' } });
   const passwordValues = useWatch({ control: passwordForm.control });
   const passwordReady = passwordSchema.safeParse(passwordValues).success;
 
   const changePassword = useCallback(
     async () => {
-      if (!canEdit || !passwordReady || passwordState.busy) return;
+      if (!active.current || !canEdit || !passwordReady || passwordState.busy) return;
       patchPasswordState({ busy: true, message: null, error: null });
       try {
         await postJson<{ ok: true }>('/api/v1/admin/password', {
           current_password: passwordValues.current,
           new_password: passwordValues.next,
         });
+        if (!active.current) return;
         patchPasswordState({
           busy: false,
           message:
@@ -144,7 +137,7 @@ function useAdminSettingsPanelModel({ onClose, canEdit }: AdminSettingsPanelProp
         });
         passwordForm.reset();
         // 감사 행이 변경의 눈에 보이는 증거다.
-        await loadAuditEvents();
+        loadAuditEvents();
       } catch (error) {
         const humanized = humanizeError(error, '비밀번호 변경');
         patchPasswordState({ busy: false, error: `${humanized.title} ${humanized.hint}` });
@@ -155,35 +148,38 @@ function useAdminSettingsPanelModel({ onClose, canEdit }: AdminSettingsPanelProp
 
   // PublicApiKeyPanel이 진행·성공·실패 안내와 확인창을 그린다. 여기서는 전송과 목록 갱신만 한다.
   const createKey = useCallback(async ({ label }: PublicApiKeyCreateInput) => {
+    if (!active.current || !canEdit) throw new Error('관리자 세션을 확인하세요.');
     const result = await postJson<PublicApiKeyCreateResponse>('/api/v1/admin/public-api-keys', {
       label: label || null,
     });
-    setKeyState((current) => ({ ...current, keys: [result.item, ...(current.keys ?? [])] }));
-    void loadAuditEvents();
+    if (!active.current) throw new Error('관리자 세션을 확인하세요.');
+    const row = toKeyRow(result.item);
+    setCreated((current) => [row, ...current]);
+    loadAuditEvents();
     return { key: result.key };
-  }, [loadAuditEvents]);
+  }, [canEdit, loadAuditEvents]);
 
   const revokeKey = useCallback(async (publicApiKeyId: string) => {
+    if (!active.current || !canEdit) throw new Error('관리자 세션을 확인하세요.');
     const result = await deleteJson<PublicApiKeySummary>(
       `/api/v1/admin/public-api-keys/${encodeURIComponent(publicApiKeyId)}`
     );
-    setKeyState((current) => ({
-      ...current,
-      keys: (current.keys ?? []).map((item) =>
-        item.public_api_key_id === result.public_api_key_id ? result : item
-      ),
-    }));
-    void loadAuditEvents();
-  }, [loadAuditEvents]);
+    if (!active.current) return;
+    const row = toKeyRow(result);
+    setRevoked((current) => new Map(current).set(row.id, row));
+    loadAuditEvents();
+  }, [canEdit, loadAuditEvents]);
 
   return {
     onClose,
     canEdit,
-    keyState,
-    auditState,
+    keys,
+    keyQuery,
+    sessionKey,
+    audit,
+    auditQuery,
     passwordState,
     dialogRef,
-    loadPublicKeys,
     loadAuditEvents,
     passwordForm,
     passwordValues,
@@ -199,28 +195,33 @@ type AdminSettingsPanelModel = ReturnType<typeof useAdminSettingsPanelModel>;
 export default function AdminSettingsPanel(props: AdminSettingsPanelProps) {
   return (
     <SettingsBoundary sessionKey={props.sessionKey} state="ready" deniedFallback={null}>
-      <SessionSettingsPanel {...props} />
+      <SessionSettingsPanel key={props.canEdit ? 'admin' : 'reader'} {...props} />
     </SettingsBoundary>
   );
 }
 
 function SessionSettingsPanel(props: AdminSettingsPanelProps) {
   const model = useAdminSettingsPanelModel(props);
-  const {
-    onClose,
-    dialogRef,
-  } = model;
+  const { onClose, dialogRef } = model;
+  const checks = model.canEdit ? (
+    <ApiCheckSection
+      headingLevel={3}
+      sessionKey={props.sessionKey}
+      checks={[{ id: 'docker', label: 'Docker 데몬' }]}
+      run={(id, signal) => apiJson('/api/v1/admin/api-checks/' + id, { method: 'POST', signal })}
+    />
+  ) : null;
   return (
     <OpsDialog
       aria-labelledby="admin-settings-title"
       className="ops-modal max-w-5xl flex flex-col focus-visible:outline-0"
       ref={dialogRef}
-
       tabIndex={-1}
-     onClose={onClose}>
+      onClose={onClose}
+    >
       <div className="ops-modal__header">
         <div>
-          <p className="text-xs text-secondary font-semibold">
+          <p className="text-xs text-muted-foreground font-semibold">
             설정
           </p>
           <h2 className="text-lg font-semibold text-strong mt-1" id="admin-settings-title">
@@ -228,7 +229,8 @@ function SessionSettingsPanel(props: AdminSettingsPanelProps) {
           </h2>
         </div>
         <Button variant="ghost"
-          className="ops-icon-button"
+          aria-label="설정 닫기"
+          className="ops-icon-button text-foreground"
           onClick={onClose}
           type="button"
         >
@@ -236,102 +238,119 @@ function SessionSettingsPanel(props: AdminSettingsPanelProps) {
         </Button>
       </div>
 
-      <div className="overflow-y-auto p-6 grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <PublicKeySettings model={model} />
-
-        <LoginAuditHistory model={model} />
-
-        <PasswordSettings model={model} />
-
-        {model.canEdit && (
-          <ApiCheckSection
-            sessionKey={props.sessionKey}
-            checks={[{ id: 'docker', label: 'Docker 데몬' }]}
-            run={(id, signal) => apiJson('/api/v1/admin/api-checks/' + id, { method: 'POST', signal })}
-          />
-        )}
+      <div className="min-h-0 overflow-y-auto p-4 sm:p-6">
+        <SettingsWorkspace
+          sections={{
+            credentials: (
+              <>
+                <PublicKeySettings model={model} />
+                <PasswordSettings model={model} />
+              </>
+            ),
+            audit: <LoginAuditHistory model={model} />,
+            checks,
+          }}
+        />
       </div>
     </OpsDialog>
   );
 }
 
 function PublicKeySettings({ model }: { model: AdminSettingsPanelModel }) {
-  const { canEdit, keyState, loadPublicKeys, createKey, revokeKey } = model;
+  const { canEdit, keys, keyQuery, createKey, revokeKey } = model;
   return (
-    <div className="min-w-0 lg:col-span-2">
-      <PublicApiKeyPanel
-        canEdit={canEdit}
-        createLabel="랜덤 키 생성"
-        description="생성된 키는 DB에 hash와 hint로 저장되며, 평문은 생성 직후 한 번만 표시됩니다."
-        error={keyState.error ? keyState.error.title : undefined}
-        headingLevel={3}
-        keys={keyState.keys?.map(toKeyRow) ?? null}
-        labelPlaceholder="운영 콘솔, 테스트 클라이언트"
-        loading={keyState.loading}
-        onCreate={createKey}
-        onRetry={() => void loadPublicKeys()}
-        onRevoke={revokeKey}
-      />
-    </div>
+    <PublicApiKeyPanel
+      canEdit={canEdit}
+      createLabel="랜덤 키 생성"
+      description="키 원문은 발급 직후 한 번만 표시됩니다. 이후에는 키 힌트로 구분하세요."
+      error={keyQuery.failed ? humanizeError(keyQuery.error, '공개 API 키 목록 조회').title : undefined}
+      headingLevel={3}
+      keys={keys}
+      labelPlaceholder="운영 콘솔, 테스트 클라이언트"
+      loading={keyQuery.loading}
+      onCreate={createKey}
+      onRetry={keyQuery.retry}
+      onRevoke={revokeKey}
+    />
   );
 }
 
 const ADMIN_ONLY_NOTICE = '관리자만 볼 수 있습니다.';
 const PASSWORD_FORM_ID = 'admin-password-form';
 
+function authRow(event: LoginAuditEvent): AuthEventRow | null {
+  if (event.event_type !== 'login' && event.event_type !== 'logout') return null;
+  if (event.outcome !== 'succeeded' && event.outcome !== 'failed') return null;
+  const at = managerTime(event.occurred_at);
+  if (!formatKst(at)) return null;
+  return {
+    id: event.audit_event_id,
+    at,
+    type: event.event_type,
+    outcome: event.outcome === 'succeeded' ? 'success' : 'failure',
+    username: event.attempted_username,
+    reason: event.reason,
+    client: clientHint(event),
+  };
+}
+
 function LoginAuditHistory({ model }: { model: AdminSettingsPanelModel }) {
-  const { canEdit, auditState, loadAuditEvents } = model;
+  const { canEdit, sessionKey, audit, auditQuery, loadAuditEvents } = model;
+  if (!canEdit) {
+    return (
+      <SettingsSection title="로그인 기록" headingLevel={3}>
+        <p className="text-sm text-muted-foreground">{ADMIN_ONLY_NOTICE}</p>
+      </SettingsSection>
+    );
+  }
+  const events = audit?.events ?? [];
+  const rows = events.map(authRow);
+  // 관리 작업·거부가 섞인 경우도 원본 시간순을 유지한다. 거부를 인증 실패로 치환하지 않는다.
+  const standard = rows.every((row) => row !== null);
+  const error = auditQuery.failed ? humanizeError(auditQuery.error, '로그인 기록 조회') : null;
   return (
-    <SettingsSection
-      actions={canEdit ? (
-        <RefreshButton className="ops-button" onClick={() => void loadAuditEvents()} />
-      ) : undefined}
-      description="로그인 시도, 성공, 실패, 로그아웃과 key 관리 이벤트를 최신순으로 표시합니다."
-      headingLevel={3}
+    <AuthEventSection
       title="로그인 기록"
+      description="로그인, 로그아웃과 관리자 작업을 한국 시간 기준 최신순으로 표시합니다."
+      headingLevel={3}
+      actions={<RefreshButton className="ops-button" busy={auditQuery.loading} onClick={loadAuditEvents} />}
+      sessionKey={sessionKey}
+      rowsSessionKey={audit?.sessionKey ?? sessionKey}
+      rows={standard ? rows : []}
+      loading={auditQuery.loading}
+      error={error ? <InlineError role="group" className="border-0 p-0" error={error} /> : undefined}
+      onRetry={loadAuditEvents}
+      emptyMessage={standard ? '저장된 기록이 없습니다.' : null}
     >
-      {!canEdit ? (
-        <p className="text-sm text-secondary">{ADMIN_ONLY_NOTICE}</p>
-      ) : (
+      {!standard && (
         <div className="space-y-2">
-          {auditState.events === null ? (
-            <p className="text-sm text-secondary">기록을 불러오는 중입니다.</p>
-          ) : auditState.events.length === 0 ? (
-            <p className="text-sm text-secondary">저장된 기록이 없습니다.</p>
-          ) : (
-            auditState.events.map((event) => (
-              <div
-                className="border border-line rounded-card px-3 py-2"
-                key={event.audit_event_id}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <strong className="block text-sm text-strong">
-                      {eventTitle(event)}
-                    </strong>
-                    <span className="block text-xs text-secondary mt-1 font-mono break-all">
-                      {eventDetail(event)}
-                    </span>
-                  </div>
-                  <span
-                    className={`text-xs font-semibold shrink-0 ${
-                      event.outcome === 'succeeded' ? 'text-ok' : 'text-danger'
-                    }`}
-                  >
-                    {outcomeLabel(event.outcome)}
+          {events.map((event) => (
+            <div
+              className="border border-line rounded-card px-3 py-2"
+              key={event.audit_event_id}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <strong className="block text-sm text-strong wrap-anywhere">
+                    {eventTitle(event)}
+                  </strong>
+                  <span className="block text-xs text-muted-foreground mt-1 font-mono break-all">
+                    {eventDetail(event)}
                   </span>
                 </div>
+                <span
+                  className={`text-xs font-semibold shrink-0 ${
+                    event.outcome === 'succeeded' ? 'text-ok' : 'text-danger'
+                  }`}
+                >
+                  {outcomeLabel(event.outcome)}
+                </span>
               </div>
-            ))
-          )}
-          {auditState.error ? (
-            <div className="mt-3">
-              <InlineError error={auditState.error} />
             </div>
-          ) : null}
+          ))}
         </div>
       )}
-    </SettingsSection>
+    </AuthEventSection>
   );
 }
 
@@ -349,9 +368,10 @@ function PasswordSettings({ model }: { model: AdminSettingsPanelModel }) {
     : passwordState.message
       ? { tone: 'success' as const, message: passwordState.message }
       : null;
+  // Manager는 버전 조회 없이 현재·새 비밀번호 두 필드만 받는다(ADR-51 B3).
   return (
     <SettingsSection
-      description="`.env`의 비밀번호 해시 한 줄만 바뀝니다. 재기동 없이 즉시 적용되고, 진행 중인 세션은 끊기지 않습니다."
+      description="변경한 비밀번호는 다음 로그인부터 사용합니다. 이미 로그인한 세션은 유지됩니다."
       headingLevel={3}
       save={canEdit ? {
         formId: PASSWORD_FORM_ID,
@@ -365,11 +385,11 @@ function PasswordSettings({ model }: { model: AdminSettingsPanelModel }) {
       title="관리자 비밀번호 변경"
     >
       {!canEdit ? (
-        <p className="text-sm text-secondary">관리자만 변경할 수 있습니다.</p>
+        <p className="text-sm text-muted-foreground">관리자만 변경할 수 있습니다.</p>
       ) : (
         <form className="space-y-3 max-w-md" id={PASSWORD_FORM_ID} onSubmit={passwordForm.handleSubmit(changePassword)}>
           <Field className="gap-0 space-y-1.5">
-            <FieldLabel className="text-xs font-semibold text-secondary" htmlFor="current-password">
+            <FieldLabel className="text-xs font-semibold text-foreground" htmlFor="current-password">
               현재 비밀번호
             </FieldLabel>
             <Input
@@ -381,7 +401,7 @@ function PasswordSettings({ model }: { model: AdminSettingsPanelModel }) {
             />
           </Field>
           <Field className="gap-0 space-y-1.5">
-            <FieldLabel className="text-xs font-semibold text-secondary" htmlFor="new-password">
+            <FieldLabel className="text-xs font-semibold text-foreground" htmlFor="new-password">
               새 비밀번호 ({MIN_PASSWORD_LENGTH}자 이상)
             </FieldLabel>
             <Input
@@ -393,7 +413,7 @@ function PasswordSettings({ model }: { model: AdminSettingsPanelModel }) {
             />
           </Field>
           <Field className="gap-0 space-y-1.5">
-            <FieldLabel className="text-xs font-semibold text-secondary" htmlFor="confirm-password">
+            <FieldLabel className="text-xs font-semibold text-foreground" htmlFor="confirm-password">
               새 비밀번호 확인
             </FieldLabel>
             <Input
@@ -424,13 +444,19 @@ function eventTitle(event: LoginAuditEvent): string {
   }
   if (event.event_type === 'runtime_pin') return `고정 버전 · ${event.reason ?? '-'}`;
   if (event.event_type === 'backup') return `백업 · ${event.reason ?? '-'}`;
+  if (event.event_type !== 'login') return '기타 관리 작업';
   return `로그인 · ${event.attempted_username ?? '-'}`;
 }
 
-function eventDetail(event: LoginAuditEvent): string {
+function clientHint(event: LoginAuditEvent): string {
   const ip = event.client_ip_hash ? `ip:${event.client_ip_hash.slice(0, 10)}` : 'ip:-';
   const ua = event.user_agent_hash ? `ua:${event.user_agent_hash.slice(0, 10)}` : 'ua:-';
-  return `${event.occurred_at} · ${event.reason ?? '-'} · ${ip} · ${ua}`;
+  return `${ip} · ${ua}`;
+}
+
+function eventDetail(event: LoginAuditEvent): string {
+  const at = formatKst(managerTime(event.occurred_at)) ?? event.occurred_at;
+  return `${at} · ${event.reason ?? '-'} · ${clientHint(event)}`;
 }
 
 function outcomeLabel(outcome: LoginAuditEvent['outcome']): string {

@@ -1,5 +1,6 @@
 import {
   expectAdminDrawerClosed,
+  expectAdminDrawerLeft,
   expectAdminShellHeader,
   expectAdminShellNavigation,
   expectAdminShellWidth,
@@ -51,8 +52,7 @@ test('관리자 셸: 한 줄 "영역 - 페이지" 상단 바와 좌측 rail·dra
 
     const drawer = await openMenu(page);
     // 좌측에서 들어와 화면 왼쪽 끝에 붙는다(애니메이션 종료까지 기다린다).
-    await expect.poll(async () => Math.round((await drawer.boundingBox())!.x)).toBe(0);
-    expect((await drawer.boundingBox())!.width).toBeLessThanOrEqual(280);
+    await expectAdminDrawerLeft(drawer);
     await expect(drawer.getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page');
     await expect(drawer.getByRole('button', { name: '로그아웃' })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('shell-mobile-drawer.png') });

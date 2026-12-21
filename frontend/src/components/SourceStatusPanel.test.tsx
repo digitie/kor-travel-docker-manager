@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 
 import { renderWithQueryClient } from '@/test-utils';
@@ -111,6 +112,10 @@ describe('SourceStatusPanel — 오류 표시 분기', () => {
 
     // 알림(role="alert")은 실패한 섹션 하나뿐이다 — 다른 두 섹션까지 오류로 오염되지 않았다.
     expect(screen.getAllByRole('alert')).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole('button', { name: '새로고침' }));
+    expect(mockedApiJson).toHaveBeenCalledWith('/api/v1/deployment-readiness?refresh=true');
+    expect(mockedApiJson).toHaveBeenCalledWith('/api/v1/pinned-rebuild/preflight?refresh=true');
   });
 
   it('사전 점검 섹션이 실패해도 재구축 실행 섹션의 blockers/command는 그대로 보인다', async () => {
