@@ -157,9 +157,26 @@ def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
     for job in prometheus_targets.derived_scrape_configs(config):
         authorization = job.get("authorization")
         if authorization:
+            assert job["follow_redirects"] is False
             assert authorization["type"] == "Bearer"
             target = authorization["credentials_file"].removeprefix(prometheus_targets.SECRETS_DIR + "/")
             assert target in service_secrets
+        else:
+            assert "follow_redirects" not in job
+
+
+@pytest.mark.parametrize("replacement", ["", "    follow_redirects: true\n", '    follow_redirects: "false"\n'])
+def test_bearer_redirect_policy_cannot_drift(replacement: str) -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    files = {p: (_ROOT / p).read_text() for p in (stage.COMPOSE, stage.CONFIG, stage.REGISTRY)}
+    original = files[stage.CONFIG]
+    matches = list(re.finditer(r"^    follow_redirects: false\n", original, re.MULTILINE))
+    assert matches
+    for match in matches:
+        files[stage.CONFIG] = original[:match.start()] + replacement + original[match.end():]
+        with pytest.raises(ValueError, match="drift"):
+            stage.check_sources(files)
 
 
 def test_the_prometheus_port_is_the_registry_metrics_port() -> None:
@@ -321,6 +338,7 @@ def test_scrape_transitions_preserve_unrelated_jobs_and_credentials(states: tupl
     for name in names[:2]:
         secret = config["containers"][name]["metrics_bearer_secret"]
         assert secret in (active if name in added else inactive)
+    assert all(j["follow_redirects"] is False for j in jobs if "authorization" in j)
     assert all(set(j["authorization"]) == {"type", "credentials_file"} for j in jobs if "authorization" in j)
 
     # 사본을 먼저 싣지 않는다. 수집만 켠 각 후보의 최상위 선언도 실제 후보 검사기로 확인한다.
