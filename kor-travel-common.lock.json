@@ -1,0 +1,43 @@
+{
+  "schema": "kor-travel-common.consumer-manifest.v1",
+  "repo": "kor-travel-docker-manager",
+  "app": "frontend",
+  "tokens": {
+    "version": "1.7.2",
+    "override": null
+  },
+  "ui": {
+    "version": "1.7.2"
+  },
+  "python": {
+    "version": "1.9.1"
+  },
+  "lockfiles": [
+    {
+      "kind": "npm",
+      "path": "frontend/package-lock.json",
+      "scope": "root"
+    },
+    {
+      "kind": "requirements",
+      "path": "backend/constraints.txt",
+      "scope": "backend"
+    },
+    {
+      "kind": "requirements",
+      "path": "docker/dagster-host/requirements.txt",
+      "scope": "docker/dagster-host"
+    }
+  ],
+  "contrast": {
+    "baseline": null,
+    "dark": false
+  },
+  "ux_gate": {
+    "baseline": null
+  },
+  "openapi": {
+    "exceptions": []
+  },
+  "exceptions": []
+}
