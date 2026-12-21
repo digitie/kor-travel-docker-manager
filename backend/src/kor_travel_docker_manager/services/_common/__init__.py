@@ -7,7 +7,7 @@
 
 backend는 kor-travel-common 패키지에 의존하지 않는다(test_application_stack_install). 대신 원본
 파일을 그대로 옮겨 두고 SHA-256으로 고정한다. 원본은
-kor-travel-common@4ac3230964295d161f95fa0fb1b03221f850bc22(py-v1.9.1)의
+kor-travel-common@83dbe7af6904a31036fdcffad8e2b9b2ec825bf3(py-v1.9.2)의
 packages/py/kor-travel-common/src/kortravelcommon/ 아래 파일이다. `context.py`·`request_id.py`는
 원본의 `ops/` 아래에 있다 — `request_id.py`의 `from .context import`가 그대로 풀리도록 같은
 디렉터리에 둔다. 나머지는 같은 이름의 최상위 파일이다. `yaml_strict.py`는 PyYAML을, `validation.py`는 pydantic-core를 쓴다(둘 다 기존 의존성).
@@ -28,6 +28,7 @@ _SHA256 = {
     "context.py": "5f361d4bee1a5f71c5020cf1a2f0d5dc1ce943f0f919bac5578e01bc4cf1ed6e",
     "cron_period.py": "e6819bcc8f4e038c1524de6e6b4ec19a9d94ef1f03283d1be7760e523cc7ef0e",
     "dagster_deploy_runs.py": "521768d8c7dfe11bee4a613c3bd1b2308a73c859f85b75f060b61e39448c0649",
+    "dagster_diagnostics.py": "3e753768bb6e3c69a02d7f4ad4ee74de0e039b0a3aa5c8a11987aa18df1dde1f",
     "dagster_tick_watch.py": "762dabaa6c7aad7643f4c2823cda101570762a5d67cdb3e7fec4575bef4be3ee",
     "health.py": "db85b22b98fde572c0a2e24fe909d9b3fd02c6b84048b36db07d08872400bb34",
     "openapi.py": "9961c3b88e3c94739648cb26a1e88256a29c1c825070abd58d53b0d4d5e0ce01",

@@ -21,14 +21,14 @@ permissions:
 jobs:
   # 작업 기록 조각(docs/journal.d → docs/journal.md) 형식·PR 규칙은 Common 도구가 정본이다
   # (docs/fragments.toml, Common docs/runbooks/repo-tooling.md §2).
-  # 고정: Common Python py-v1.9.1 — 두 backend 사본과 같은 커밋.
+  # 고정: Common Python py-v1.9.2 — 두 backend 사본과 같은 커밋.
   fragments:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@4ac3230964295d161f95fa0fb1b03221f850bc22
+    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@83dbe7af6904a31036fdcffad8e2b9b2ec825bf3
     with:
       name: 작업 기록 조각
-      common-ref: 4ac3230964295d161f95fa0fb1b03221f850bc22
+      common-ref: 83dbe7af6904a31036fdcffad8e2b9b2ec825bf3
       config: docs/fragments.toml
 
   # backend `services/_common/` 사본이 고정 Common 커밋 원본과 바이트가 같은지(kor-travel-common.vendored.json).
@@ -36,19 +36,19 @@ jobs:
   vendored-copies:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@4ac3230964295d161f95fa0fb1b03221f850bc22
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@83dbe7af6904a31036fdcffad8e2b9b2ec825bf3
     with:
       name: Common 사본 동기화
-      common-ref: 4ac3230964295d161f95fa0fb1b03221f850bc22
+      common-ref: 83dbe7af6904a31036fdcffad8e2b9b2ec825bf3
       manifest: kor-travel-common.vendored.json
 
   vendored-backup:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@4ac3230964295d161f95fa0fb1b03221f850bc22
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@83dbe7af6904a31036fdcffad8e2b9b2ec825bf3
     with:
       name: Common 백업 사본 동기화
-      common-ref: 4ac3230964295d161f95fa0fb1b03221f850bc22
+      common-ref: 83dbe7af6904a31036fdcffad8e2b9b2ec825bf3
       manifest: kor-travel-common.backup.vendored.json
 
   backend:
@@ -184,7 +184,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: digitie/kor-travel-common
-          ref: 3d279d7144474cfc58d89bba5af19a1e1973743b
+          ref: b55cb094a59d6e0e72d918ffd643a4b38a819600
           path: common-policy
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
