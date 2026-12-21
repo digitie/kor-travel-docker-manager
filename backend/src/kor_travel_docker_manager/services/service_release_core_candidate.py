@@ -34,6 +34,7 @@ from kor_travel_docker_manager.services import service_release_candidate as cand
 from kor_travel_docker_manager.services import service_release_component_candidate as component
 from kor_travel_docker_manager.services import service_release_compose as frozen
 from kor_travel_docker_manager.services import transport_core_state as state
+from kor_travel_docker_manager.services import transport_metrics_admission as metrics
 from kor_travel_docker_manager.services.c6c_deployment import manager_mutation_lock
 from kor_travel_docker_manager.services.compose_service import (
     _capture_compose_environment_snapshot,
@@ -696,6 +697,7 @@ def apply_transport_core_candidate(
     config: dict | None = None,
     execute: bool = False,
     client_factory: Any = None,
+    metrics_approval_fd: int | None = None,
 ) -> dict:
     """Transport 전용 공개 SDK. 원문 입력·오류의 secret 값을 반환하지 않는다."""
     try:
@@ -711,20 +713,19 @@ def apply_transport_core_candidate(
             config=config,
             execute=execute,
             client_factory=client_factory,
+            metrics_approval=metrics.read_approval(metrics_approval_fd)
+            if metrics_approval_fd is not None else None,
         )
-    except ServiceReleaseError:
+    except Exception as exc:
+        if metrics_approval_fd is not None:
+            raise ServiceReleaseError("Transport 계측 승인 또는 core 검증에 실패했습니다") from None
+        if isinstance(exc, ServiceReleaseError):
+            raise
+        if isinstance(exc, (OSError, ValueError, KeyError, TypeError, SyntaxError, subprocess.TimeoutExpired)):
+            raise ServiceReleaseError(
+                "core source/receipt/lease 입력을 안전하게 검증할 수 없습니다"
+            ) from exc
         raise
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-        SyntaxError,
-        subprocess.TimeoutExpired,
-    ) as exc:
-        raise ServiceReleaseError(
-            "core source/receipt/lease 입력을 안전하게 검증할 수 없습니다"
-        ) from exc
 
 
 def _apply_transport_core_candidate(
@@ -740,6 +741,7 @@ def _apply_transport_core_candidate(
     config: dict | None = None,
     execute: bool = False,
     client_factory: Any = None,
+    metrics_approval: bytes | None = None,
 ) -> dict:
     """승인한 Transport core 세 runtime만 적용한다. dry-run은 Docker/파일을 쓰지 않는다."""
     if (
@@ -767,6 +769,8 @@ def _apply_transport_core_candidate(
         normal = _receipt(build_receipt_path, build_receipt_sha256)
         runtime = _receipt(receipt_path, receipt_sha256)
         _receipts(normal, runtime, source_sha, tree, heads)
+        if metrics_approval is not None:
+            metrics.require(runtime["version"] == 2 and "seed" not in runtime["state"])
         plan, manifests = entry._compose_plan(service, group, root=root, config=config)
         if client_factory is not None:
             client = client_factory()
@@ -797,6 +801,7 @@ def _apply_transport_core_candidate(
                 lease_path,
                 client,
                 execute,
+                metrics_approval,
             )
         finally:
             client.close()
@@ -821,6 +826,7 @@ def _apply(
     lease_path,
     client,
     execute,
+    metrics_approval=None,
 ):
     own = manifests["transport"]
     group = own["groups"]["core"]
@@ -845,6 +851,26 @@ def _apply(
     }
     others = _others(records, project)
     pins = _paired_pin_baseline(config, records)
+
+    def capture():
+        return _capture_compose_environment_snapshot(
+            environment_override=None,
+            env_path=Path(group["env_file"]),
+            compose_path=Path(group["config_files"][0]),
+            override_path=Path(cwd) / "docker-compose.override.yml",
+            include_process_environment=False,
+            interpolate_env_file=False,
+        )
+
+    metrics_gate = None
+    if metrics_approval is not None:
+        addr, inputs_unchanged = metrics.authority(
+            config, group, plan["overlays"], _protected, metrics_approval,
+            sha=sha, root=root, receipt_path=receipt_path, receipt_hash=receipt_hash,
+            build_path=build_path, build_hash=build_hash, backend=selected["backend"],
+        )
+        env_snapshot = capture()
+        inputs_unchanged(env_snapshot)
     secrets = frozen._secrets(manifests)
     environments, bindings = {}, []
     for role in sorted(RUNTIME):
@@ -862,8 +888,17 @@ def _apply(
             source_sha=sha,
         )
         secrets.extend(values)
-        bindings.append(bind)
-        environments[role] = unchanged
+        if role == "backend" and metrics_approval is not None:
+            metrics_gate = metrics.Admission(
+                project=project, volume=volume, seed=seed, initial=selected[role],
+                image=runtime["images"][role], sha=sha, normal=(bind, unchanged, values),
+                snapshot=env_snapshot, addr=addr,
+            )
+            secrets.extend(metrics_gate.change.items())
+            bindings.append(metrics_gate.bind)
+        else:
+            bindings.append(bind)
+            environments[role] = unchanged
     rendered = candidate._render(
         [*_docker_args(docker_host), *plan["argv"][1:], "config", "--format", "json"],
         cwd=cwd,
@@ -873,6 +908,9 @@ def _apply(
         check=False,
         timeout=30,
     )
+    if metrics_gate is not None:
+        inputs_unchanged(env_snapshot)
+        _revalidate_compose_environment_snapshot(env_snapshot)
     if rendered.returncode:
         raise ServiceReleaseError("등록 core Compose config를 읽을 수 없습니다")
     materialized = json.loads(rendered.stdout)
@@ -946,14 +984,8 @@ def _apply(
             if m["Type"] == "bind" and Path(m["Source"]).is_file()
         )
     files = _protected(protected)
-    env_snapshot = _capture_compose_environment_snapshot(
-        environment_override=None,
-        env_path=Path(group["env_file"]),
-        compose_path=Path(group["config_files"][0]),
-        override_path=Path(cwd) / "docker-compose.override.yml",
-        include_process_environment=False,
-        interpolate_env_file=False,
-    )
+    if metrics_approval is None:
+        env_snapshot = capture()
     candidate_manifest = deepcopy(own)
     candidate_manifest["images"].update(metadata)
     candidate_manifest["images"]["migrate"] = metadata["backend"]
@@ -982,7 +1014,13 @@ def _apply(
         ):
             raise ServiceReleaseError("Transport state volume과 CS filesystem identity가 다릅니다")
 
-    def common():
+    projection = _escape_materialized_compose_environment_values(materialized)
+    if metrics_gate is not None:
+        metrics_gate.verify_projection(projection)
+        result["metrics_policy"] = metrics.POLICY
+    frozen_input = json.dumps(projection, ensure_ascii=False)
+
+    def common(*, after_create=False):
         public_inputs_unchanged()
         state.check_lease(lease_fd, lease_path)
         candidate._unchanged_pointers(manifests, root)
@@ -996,6 +1034,9 @@ def _apply(
         _revalidate_compose_environment_snapshot(env_snapshot)
         if _others(records, project) != others:
             raise ServiceReleaseError("비선택 runtime identity 또는 설정이 변경되었습니다")
+        if metrics_gate is not None:
+            inputs_unchanged(env_snapshot)
+            metrics_gate.check(records, after_create=after_create)
         for check in environments.values():
             check(records)
         return records
@@ -1042,7 +1083,7 @@ def _apply(
         frozen.preflight_capabilities(
             [*_docker_args(docker_host), "compose", "--project-name", project, "--project-directory", cwd,
              "--env-file", "/dev/null", "-f", "-"],
-            json.dumps(_escape_materialized_compose_environment_values(materialized), ensure_ascii=False),
+            frozen_input,
             sorted(RUNTIME), env=frozen._environment())
 
     admission()
@@ -1072,11 +1113,21 @@ def _apply(
         "-f",
         "-",
     ]
-    frozen_input = json.dumps(
-        _escape_materialized_compose_environment_values(materialized), ensure_ascii=False
-    )
 
     def compose(args):
+        if metrics_gate is not None:
+            latest = common()
+            if args[0] == "start":
+                stopped = _selected(latest, project, RUNTIME)
+                for role, row in stopped.items():
+                    metrics.require(
+                        row["Id"] == created[role]["Id"]
+                        and row["Image"] == runtime["images"][role]
+                        and row["State"]["Status"] == "created"
+                        and row["State"]["Running"] is False
+                        and _mounts(row) == _mounts(created[role])
+                    )
+                verify_volume(latest, stopped["dagster-code-server"])
         completed, interrupted = frozen._run_mutation(
             [*command, *args],
             additional_fds=(lease_fd,),
@@ -1091,7 +1142,7 @@ def _apply(
             result.update(
                 returncode=completed.returncode,
                 interrupted_signals=interrupted,
-                stderr=frozen._detail(completed.stderr, secrets),
+                stderr="Transport core 실행 실패" if metrics_gate is not None else frozen._detail(completed.stderr, secrets),
             )
             raise ServiceReleaseError("선택 core Compose 단계가 실패하거나 중단되었습니다")
 
@@ -1115,7 +1166,7 @@ def _apply(
                 *sorted(RUNTIME),
             ]
         )
-        created_records = common()
+        created_records = common(after_create=True)
         created = _selected(created_records, project, RUNTIME)
         for role, record in created.items():
             mounts = _mounts(record)
@@ -1185,6 +1236,14 @@ def _apply(
                 raise ServiceReleaseError("발행 검사 중 Transport 예약 목록이 변경되었습니다")
             mobility_added = expanded
             _images(client, normal, runtime, sha, tree, url)
+            if metrics_gate is not None:
+                script = metrics.probe_script(
+                    metrics_gate.addr, _transport_backend_api_port(config, project, internal=True)
+                )
+                if _probe(actual["backend"]["Id"], script, lease_fd, docker_host=docker_host) is not True:
+                    raise ServiceReleaseError("Transport 계측 인증 검증 실패")
+                common()
+                result["metrics_verified"] = True
 
         result["phase"] = "postproof"
         healthy()
@@ -1198,6 +1257,10 @@ def _apply(
             state_preserved=True,
         )
     except Exception as exc:
+        if metrics_gate is not None:
+            result.pop("metrics_verified", None)
+            result.update(message="Transport 계측 전환 중단. 발행 여부와 실제 상태를 확인하세요.")
+            return result
         result.update(
             error_type=type(exc).__name__,
             message=frozen._detail(str(exc), secrets)
@@ -1222,8 +1285,8 @@ class _WarmInterrupted(Exception):
     pass
 
 
-def _transport_backend_api_port(config: dict, project: str) -> int:
-    """target의 backend `expected_ports`(호스트 포트)에서 유도한다. 두 번 선언하지 않는다."""
+def _transport_backend_api_port(config: dict, project: str, *, internal: bool = False) -> int:
+    """backend expected_ports에서 warm용 호스트 포트 또는 내부 probe용 컨테이너 포트를 얻는다."""
     ports = [
         spec.get("expected_ports")
         for spec in config.get("containers", {}).values()
@@ -1234,7 +1297,7 @@ def _transport_backend_api_port(config: dict, project: str) -> int:
     if len(ports) != 1 or not isinstance(ports[0], list) or len(ports[0]) != 1:
         raise ServiceReleaseError("Transport backend의 단일 expected_ports 선언이 필요합니다")
     parts = str(ports[0][0]).split(":")  # HOST:CONTAINER 또는 IP:HOST:CONTAINER
-    host_port = parts[-2] if len(parts) >= 2 else ""
+    host_port = parts[-1 if internal else -2] if len(parts) >= 2 else ""
     if not host_port.isdigit() or not 1 <= int(host_port) <= 65535:
         raise ServiceReleaseError("Transport backend 호스트 포트가 올바르지 않습니다")
     return int(host_port)

@@ -184,6 +184,9 @@ def _run(args: argparse.Namespace) -> int:
         declaration = _declaration(args.service, config)
         root = Path(args.root)
         if args.release_action == 'apply-core-candidate':
+            metrics_fd = getattr(args, 'enable_transport_metrics', None)
+            if metrics_fd is not None and args.service != 'transport':
+                raise ServiceReleaseError('--enable-transport-metrics는 transport core 전용입니다')
             if args.skip_post_deploy_warm and args.service != 'transport':
                 raise ServiceReleaseError('--skip-post-deploy-warm은 transport에만 쓸 수 있습니다')
             from kor_travel_docker_manager.services.service_release_core_candidate import (
@@ -211,6 +214,7 @@ def _run(args: argparse.Namespace) -> int:
                 source_clone=Path(args.source_clone), receipt_path=Path(args.receipt),
                 receipt_sha256=args.sha256, build_receipt_path=Path(args.build_receipt),
                 build_receipt_sha256=args.build_sha256, execute=args.confirm,
+                **({'metrics_approval_fd': metrics_fd} if metrics_fd is not None else {}),
             )
             if args.service == 'transport' and args.confirm and payload.get('success') is True:
                 # G·project lease를 푼 뒤의 best-effort warm이다. 결과는 기록만 하고 exit code·current를 바꾸지 않는다.
@@ -230,6 +234,8 @@ def _run(args: argparse.Namespace) -> int:
                         )
                     except BaseException as exc:  # noqa: BLE001 - 발행된 배포 결과를 잃지 않는다.
                         warm = {'status': 'error', 'error_type': type(exc).__name__, 'clean': False}
+                    if metrics_fd is not None:
+                        warm = {key: warm[key] for key in ('status', 'clean', 'warning_count') if key in warm}
                     payload['post_deploy_warm'] = warm
                     for line in warm.get('warnings', []):
                         print(line, file=sys.stderr)
@@ -305,6 +311,14 @@ def _run(args: argparse.Namespace) -> int:
         return 2
 
 
+class _MetricsApproval(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        if (getattr(namespace, self.dest, None) is not None or not values.isascii()
+                or not values.isdecimal() or len(values) > 9 or int(values) < 3):
+            parser.error("Transport 계측 승인 FD는 한 번만 지정해야 합니다")
+        setattr(namespace, self.dest, int(values))
+
+
 def add_service_release_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser('service-release', help='현재 서비스 이미지의 등록·조회·차이를 확인합니다.')
     actions = parser.add_subparsers(dest='release_action', required=True)
@@ -320,6 +334,9 @@ def add_service_release_parser(subparsers: Any) -> None:
         if action in {'compose-args', 'resolve', 'recreate'}:
             child.add_argument('--group', default='main')
         if action == 'apply-core-candidate':
+            child.allow_abbrev = False
+            child.add_argument('--enable-transport-metrics', action=_MetricsApproval, metavar='FD',
+                               help='Transport 최초 계측 전환에만 봉인된 승인 FD를 전달합니다.')
             child.add_argument('--source-sha', required=True)
             child.add_argument('--source-clone', required=True)
             child.add_argument('--build-receipt', required=True)

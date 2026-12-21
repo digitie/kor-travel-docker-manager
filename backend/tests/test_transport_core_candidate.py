@@ -1296,3 +1296,201 @@ def test_last_admission_run_blocks_replacement_and_publication(core_case, monkey
         apply_core(s)
     assert len(reads) == 2 and "snapshot" not in s.steps and not s.calls
     assert release.read_current_release("transport", root=s.root) == s.current
+
+
+def approval_fd(raw, *, seals=15):
+    import ctypes
+    import os
+
+    fd = ctypes.CDLL(None).memfd_create(b"fixture", 3)
+    assert fd >= 3
+    os.fchmod(fd, 0o600)
+    os.write(fd, raw)
+    fcntl.fcntl(fd, 1033, seals)
+    return fd
+
+
+@pytest.fixture
+def metrics_case(volume_case, monkeypatch):
+    import os
+
+    s = volume_case
+    s.mount_state_volume()
+    m = core.metrics
+    addr = "192.168.50.13"
+    s.config["hosts"] = {"odroid": {"addr": addr}}
+    monkeypatch.setattr(m, "current_host", lambda _: "odroid")
+    s.token = "Z" * 40
+    changes = {m.FLAG: "true", m.TOKEN: s.token, m.HOSTS: "localhost,backend," + addr}
+    s.records["backend"]["Config"]["Env"].append(m.HOSTS + "=localhost,backend")
+    s.resolved["services"]["backend"]["environment"] = {**changes, "RUN_DB_MIGRATIONS": "false"}
+    s.env = s.source.parent / ".env.prod"
+    s.env.write_text(s.env.read_text() + "".join(f"{k}={v}\n" for k, v in changes.items()))
+    s.env.chmod(0o600)
+    s.receipt_path.write_text(json.dumps(s.runtime))
+    s.build_path.write_text(json.dumps(s.normal))
+    plan, manifests = entry._compose_plan("transport", "core", root=s.root, config=s.config)
+    group = manifests["transport"]["groups"]["core"]
+    paths = {s.env, *map(Path, group["config_files"]), *map(Path, plan["overlays"])}
+    runtime = hashlib.sha256(s.receipt_path.read_bytes()).hexdigest()
+    build = hashlib.sha256(s.build_path.read_bytes()).hexdigest()
+    s.digest = m.approval_digest(
+        sha=s.sha, root=s.root, receipt_path=s.receipt_path, receipt_hash=runtime,
+        build_path=s.build_path, build_hash=build, backend=s.records["backend"],
+        addr=addr, inputs=core._protected(paths),
+    )
+    old = core._probe
+    s.probes = []
+
+    def probe(cid, script, lease_fd, **kw):
+        if "/v1/ops/metrics" in script:
+            assert s.token not in script and s.locked
+            assert kw["docker_host"] == persistent.LOCAL_DOCKER_HOST
+            s.probes.append(cid)
+            return getattr(s, "auth_ok", True)
+        return old(cid, script, lease_fd, **kw)
+
+    monkeypatch.setattr(core, "_probe", probe)
+    fd = approval_fd(s.digest)
+    try:
+        def run(execute=False, approval=fd):
+            return core.apply_transport_core_candidate(
+                "transport", root=s.root, config=s.config, source_sha=s.sha,
+                source_clone=s.source, receipt_path=s.receipt_path, receipt_sha256=runtime,
+                build_receipt_path=s.build_path, build_receipt_sha256=build,
+                metrics_approval_fd=approval, client_factory=s.factory, execute=execute,
+            )
+
+        s.run_metrics = run
+        yield s
+    finally:
+        os.close(fd)
+
+
+def test_metrics_plan_and_confirm(metrics_case):
+    s = metrics_case
+    plan = s.run_metrics()
+    assert plan["success"] and plan["result"] == "planned"
+    assert plan["metrics_policy"] == "transport-metrics-v1"
+    assert plan["state_handoff"] == "persistent_volume" and not s.calls and not s.probes
+    result = s.run_metrics(True)
+    assert result["success"] and result["metrics_verified"]
+    assert s.probes and set(s.probes) == {s.records["backend"]["Id"]}
+    assert s.token not in json.dumps([plan, result])
+    assert s.calls[0][1]["input"] == s.calls[1][1]["input"]
+    assert s.calls[0][1]["input"].count(s.token) == 1
+    assert "PASSWORD=fixture$secret" in s.records["backend"]["Config"]["Env"]
+
+
+@pytest.mark.parametrize("drift", ["file", "mode", "overlay", "attempt", "address", "cid", "render"])
+def test_metrics_confirm_rejects_drift(metrics_case, drift):
+    s = metrics_case
+    assert s.run_metrics()["success"]
+    if drift == "file":
+        s.env.write_text(s.env.read_text() + "OTHER=changed\n")
+    elif drift == "mode":
+        s.env.chmod(0o644)
+    elif drift == "overlay":
+        plan, _ = entry._compose_plan("transport", "core", root=s.root, config=s.config)
+        p = Path(plan["overlays"][0])
+        p.write_bytes(p.read_bytes() + b"\n")
+    elif drift == "attempt":
+        s.receipt_path = s.receipt_path.with_name("retry.json")
+        s.receipt_path.write_text(json.dumps(s.runtime))
+    elif drift == "address":
+        s.config["hosts"]["odroid"]["addr"] = "192.168.50.14"
+    elif drift == "cid":
+        s.records["backend"]["Id"] = "7" * 64
+    else:
+        s.resolved["services"]["backend"]["environment"][core.metrics.TOKEN] = "Y" * 40
+    with pytest.raises(ServiceReleaseError, match="계측 승인") as err:
+        s.run_metrics(True)
+    assert s.token not in str(err.value) and not s.calls
+
+
+@pytest.mark.parametrize("stage", ["create", "start", "probe", "publish", "error"])
+def test_metrics_uncertain_failure_never_publishes(metrics_case, stage, monkeypatch):
+    s = metrics_case
+
+    def inject():
+        s.records["backend"]["Config"]["Env"].append("EXTRA=unsafe")
+
+    if stage in ("create", "start"):
+        s.hooks[stage] = inject
+    elif stage == "probe":
+        s.auth_ok = False
+    elif stage == "error":
+        s.exit_create = 1
+    else:
+        original = core.candidate._publish
+
+        def drift(*args):
+            inject()
+            return original(*args)
+
+        monkeypatch.setattr(core.candidate, "_publish", drift)
+    result = s.run_metrics(True)
+    assert not result["success"] and "metrics_verified" not in result
+    assert s.token not in json.dumps(result) and "fixture$secret" not in json.dumps(result)
+    assert len(s.calls) == (1 if stage in ("create", "error") else 2)
+    assert release.read_current_release("transport", root=s.root) == s.current
+
+
+@pytest.mark.parametrize("raw,seals", [(b"x"*32, 0), (b"x"*32, 7), (b"x", 15), (b"x"*32, 15)])
+def test_metrics_rejects_unsealed_short_or_wrong_digest(metrics_case, raw, seals):
+    import os
+
+    fd = approval_fd(raw, seals=seals)
+    try:
+        with pytest.raises(ServiceReleaseError, match="계측 승인"):
+            metrics_case.run_metrics(True, fd)
+        assert not metrics_case.calls
+    finally:
+        os.close(fd)
+
+
+def test_metrics_cli_scope(monkeypatch, capsys):
+    parser = argparse.ArgumentParser()
+    entry.add_service_release_parser(parser.add_subparsers())
+    args = [
+        "service-release", "apply-core-candidate", "transport", "--source-clone", "/fixture",
+        "--source-sha", "a"*40, "--build-receipt", "/build", "--build-sha256", "b"*64,
+        "--receipt", "/runtime", "--sha256", "c"*64, "--dry-run",
+    ]
+    opt = ["--enable-transport-metrics", "7"]
+    for invalid in [opt+opt, ["--enable-trans", "7"], [opt[0], "2"], [opt[0], "bad"]]:
+        with pytest.raises(SystemExit):
+            parser.parse_args(args+invalid)
+    assert parser.parse_args(args).enable_transport_metrics is None
+    parsed = parser.parse_args(args+opt)
+    assert parsed.enable_transport_metrics == 7
+    captured = {}
+    monkeypatch.setattr(core, "apply_transport_core_candidate",
+                        lambda service, **kw: captured.update(kw) or {"success": True})
+    monkeypatch.setattr(entry, "_declaration", lambda *args: {})
+    assert entry._run(parsed) == 0 and captured["metrics_approval_fd"] == 7
+    parsed.service = "weather"
+    assert entry._run(parsed) == 2
+    assert "transport core 전용" in capsys.readouterr().out
+
+
+def test_metrics_legacy_refused_before_docker(core_case):
+    import os
+
+    s = core_case
+    fd = approval_fd(b"x" * 32)
+    try:
+        s.receipt_path.write_text(json.dumps(s.runtime))
+        s.build_path.write_text(json.dumps(s.normal))
+        with pytest.raises(ServiceReleaseError, match="계측 승인"):
+            core.apply_transport_core_candidate(
+                "transport", root=s.root, config=s.config, source_sha=s.sha,
+                source_clone=s.source, receipt_path=s.receipt_path,
+                receipt_sha256=hashlib.sha256(s.receipt_path.read_bytes()).hexdigest(),
+                build_receipt_path=s.build_path,
+                build_receipt_sha256=hashlib.sha256(s.build_path.read_bytes()).hexdigest(),
+                metrics_approval_fd=fd, client_factory=s.factory, execute=True,
+            )
+        assert not s.steps
+    finally:
+        os.close(fd)
