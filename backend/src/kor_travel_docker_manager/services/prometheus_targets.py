@@ -152,3 +152,42 @@ def derived_scrape_configs(config: Mapping[str, Any], *, manager_port: int | Non
         # `metrics_job`이 다른 컨테이너 id·다른 `metrics_job`과 겹치면 Prometheus가 설정을 거부한다 — 파생에서 먼저 멈춘다.
         raise registry.TargetsConfigError(f"derived Prometheus job names must be unique (found {sorted(names)})")
     return jobs
+
+
+def scrape_fragments(config: Mapping[str, Any]) -> dict[str, Any]:
+    """파생 설정과 Prometheus 서비스 마운트 조각만 만든다. 자격 값은 읽지 않는다."""
+    jobs = derived_scrape_configs(config)
+    enabled = {
+        job["authorization"]["credentials_file"].removeprefix(SECRETS_DIR + "/")
+        for job in jobs if "authorization" in job
+    }
+    mounts: dict[str, list[dict[str, str]]] = {"secrets": [], "x-pending-metrics-secrets": []}
+    names = [
+        spec["metrics_bearer_secret"]
+        for spec in config["containers"].values()
+        if spec.get("metrics_bearer_secret")
+    ]
+    if len(set(names)) != len(names):
+        raise registry.TargetsConfigError("scrape identities must be distinct")
+    for spec in config["containers"].values():
+        name = spec.get("metrics_bearer_secret")
+        if not name:
+            continue
+        if (name in enabled) != spec.get("metrics_enabled", True):
+            raise registry.TargetsConfigError("scrape identity has no matching target")
+        key = "secrets" if name in enabled else "x-pending-metrics-secrets"
+        mounts[key].append({"source": name, "target": name})
+    return {"scrape_configs": jobs, "services": {"prometheus": mounts}}
+
+
+if __name__ == "__main__":
+    import yaml
+    from kor_travel_docker_manager.services._common.yaml_strict import (
+        load_yaml_rejecting_duplicate_keys,
+    )
+
+    # 소스 트리만 읽는 편집용 출력이다. 운영 경로·환경·Compose를 해석하지 않는다.
+    path = _SOURCE_ROOT / "config/docker-targets.yml"
+    document = load_yaml_rejecting_duplicate_keys(path.read_text(encoding="utf-8"))
+    registry._validate_targets_config(document, label=path.name)
+    print(yaml.safe_dump(scrape_fragments(document), sort_keys=False), end="")

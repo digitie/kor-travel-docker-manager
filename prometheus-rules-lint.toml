@@ -1,0 +1,3 @@
+version = 1
+alert_prefix = "KorTravelManager"
+jobs = ["kor-travel-docker-manager", "kor-travel-node-exporter"]

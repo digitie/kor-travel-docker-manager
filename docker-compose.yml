@@ -2996,7 +2996,7 @@ services:
     - --web.listen-address=127.0.0.1:${PROMETHEUS_PORT:-12102}
     ports:
     - 127.0.0.1:${PROMETHEUS_PORT:-12102}:${PROMETHEUS_PORT:-12102}
-    # weather API `/metrics`의 bearer 토큰(ADR-70). 파생 job의 `authorization.credentials_file`이
+    # 활성 대상의 전용 Bearer(ADR-70). 파생 job의 `authorization.credentials_file`이
     # `/run/secrets/<이 target>`를 읽는다(`metrics_bearer_secret`, 시험이 대조). 값은 root `.env`에만 있다.
     secrets:
     - source: kor-travel-weather-metrics-token
@@ -4047,7 +4047,7 @@ secrets:
   kor-travel-weather-metrics-token:
     environment: KOR_TRAVEL_WEATHER_METRICS_TOKEN
 
-# 수집 활성화 시 선언과 prometheus의 x-pending-metrics-secrets 마운트를 함께 secrets로 옮긴다.
+# prometheus_targets 모듈의 출력과 맞춰 활성 대상의 선언과 마운트를 함께 secrets로 옮긴다.
 # test_bearer_jobs_read_a_prometheus_compose_secret에서 미사용 선언과 마운트의 일치를 검사한다.
 x-pending-secrets:
   kor-travel-map-metrics-token:
