@@ -294,6 +294,9 @@ def test_canonical_pair_roots_include_support_bootstrap_and_shared_plane(monkeyp
     assert "kor-travel-shared-postgres" in scope
     assert "kor-travel-map-valkey" in scope
     assert all("weather" not in name for name in scope)
+    projected = module._project_compose_service_scope(candidate, scope, {})
+    assert "prometheus" not in scope
+    assert "kor-travel-map-metrics-token" not in projected.get("secrets", {})
 
 
 @pytest.mark.parametrize("host,hosted", [("n150", True), ("odroid", False)])
@@ -449,3 +452,33 @@ def test_host_install_preflight_rejects_dependency_before_external_read(
     )
     with pytest.raises(ComposeCandidateContractError, match="local owner"):
         module.ComposeService().validate_host_compose_preflight()
+
+
+@pytest.mark.parametrize("host", ["n150", "odroid"])
+def test_central_scrape_keys_follow_install_host(monkeypatch, host):
+    from kor_travel_docker_manager.services.c6c_deployment import (
+        _validate_candidate_external_resource_references,
+    )
+
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.setenv("KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT", str(root))
+    monkeypatch.setattr(module, "current_host", lambda config: host)
+    candidate = yaml.safe_load((root / "docker-compose.yml").read_text())
+    authority = module._candidate_release_scope_owners(root)
+    selected, owners = authority
+    roots = tuple(name for name, hosts in owners.items() if selected in hosts)
+    scope = module._compose_service_scope(candidate, roots, {}, authority=authority)
+    projected = module._project_compose_service_scope(candidate, scope, {}, authority=authority)
+    assert ("prometheus" in scope) == (host == "n150")
+    env = {
+        spec["environment"]: "synthetic"
+        for spec in projected.get("secrets", {}).values() if "environment" in spec
+    }
+    assert "TRANSPORT_METRICS_TOKEN" not in env
+    key = "KOR_TRAVEL_MAP_API_METRICS_TOKEN"
+    assert (key in env) == (host == "n150")
+    _validate_candidate_external_resource_references(projected, services=projected["services"], environment=env)
+    if host == "n150":
+        del env[key]
+        with pytest.raises(module.ComposeCandidateContractError, match="map-metrics-token environment is unresolved"):
+            _validate_candidate_external_resource_references(projected, services=projected["services"], environment=env)

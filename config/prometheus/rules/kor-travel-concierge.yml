@@ -1,0 +1,89 @@
+# source: kor-travel-concierge@a201c8ddf3155bf5375bdc91e8e07a2ef39e80ad deploy/prometheus/alerts.yml
+groups:
+  - name: kor-travel-concierge
+    rules:
+      - alert: KorTravelConciergeScrapeDown
+        expr: |
+          up{job="kor-travel-concierge-api"} == 0
+          unless on(host) up{job="kor-travel-node-exporter"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Concierge API metrics scrape target is down"
+          description: "{{ $labels.job }} on {{ $labels.host }} has not been scraped for 5 minutes (API down, network, or metrics access refused)."
+
+      # 5xx 비율. 세 조건: 비율 > 5%, 요청률 > 0.05/s, 10분 오류 5건 이상(PA-13). /health·/metrics 제외(PA-14).
+      - alert: KorTravelConciergeApi5xxRatio
+        expr: |
+          (
+            sum(rate(ktc_http_requests_total{job="kor-travel-concierge-api",path!~"/health|/readyz|/metrics",status=~"5.."}[5m]))
+            / sum(rate(ktc_http_requests_total{job="kor-travel-concierge-api",path!~"/health|/readyz|/metrics"}[5m]))
+          ) > 0.05
+          and on()
+          sum(rate(ktc_http_requests_total{job="kor-travel-concierge-api",path!~"/health|/readyz|/metrics"}[5m])) > 0.05
+          and on()
+          sum(increase(ktc_http_requests_total{job="kor-travel-concierge-api",path!~"/health|/readyz|/metrics",status=~"5.."}[10m])) >= 5
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Concierge API is returning many server errors"
+          description: "More than 5% of non-health requests ended 5xx over 5 minutes, with at least 5 errors in 10 minutes."
+
+      - alert: KorTravelConciergeApi5xxPresent
+        expr: |
+          sum(rate(ktc_http_requests_total{job="kor-travel-concierge-api",path!~"/health|/readyz|/metrics",status=~"5.."}[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Concierge API has been returning server errors"
+          description: "5xx responses have been observed for at least 10 minutes."
+
+      # 작업 DB 지표 갱신 정지(API→DB 연결 문제의 대리 신호). 첫 성공 전에는 시각 0의 나이 대신 수집 성공과 갱신 실패를 함께 본다(PA-19).
+      - alert: KorTravelConciergeRunMetricsStale
+        expr: |
+          (
+            time() - ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"} > 300
+            and ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"} > 0
+          ) or (
+            up{job="kor-travel-concierge-api"} == 1
+            and ktc_crawl_run_metrics_refresh_success{job="kor-travel-concierge-api"} == 0
+            and ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"} == 0
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Concierge crawl run metrics have not refreshed"
+          description: "No successful database refresh for at least 5 minutes. Crawl run and provider key status may be unavailable or stale. Check database access and the refresh loop."
+
+      # 대기열 정체: pending은 있는데 running이 30분째 없다. ktc_crawl_runs는 비어 있는 state series를 쓰지 않으므로
+      # `sum(...) == 0`은 빈 벡터라 영원히 울리지 않는다 — `or vector(0)`(PA-21). run 실패는 Telegram이 본다(PA-10).
+      - alert: KorTravelConciergeQueueStuck
+        expr: |
+          (sum(ktc_crawl_runs{job="kor-travel-concierge-api",state="pending"}) or vector(0)) > 0
+          and on()
+          (sum(ktc_crawl_runs{job="kor-travel-concierge-api",state="running"}) or vector(0)) == 0
+          # 마지막 정상 스냅샷이 고정되면 갱신 경보가 맡는다.
+          and on()
+          (ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"} > 0
+           and time() - ktc_crawl_run_metrics_refresh_last_success_timestamp_seconds{job="kor-travel-concierge-api"} <= 300)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Concierge has pending crawl runs but none running"
+          description: "Pending crawl runs exist and no run has been claimed for 30 minutes (claim path stopped). The gauge counts every pending row with no age filter, so an old stuck row also fires this."
+
+      - alert: KorTravelConciergeSecretUnreadable
+        expr: |
+          max by (code) (ktc_secret_unreadable{job="kor-travel-concierge-api"}) == 1
+        for: 5m
+        keep_firing_for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Concierge cannot read a stored provider secret"
+          description: "Stored secrets are unreadable with code {{ $labels.code }} (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Provider calls that need the key fail until the key is restored."

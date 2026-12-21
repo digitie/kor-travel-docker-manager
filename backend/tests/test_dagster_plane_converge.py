@@ -238,17 +238,22 @@ def test_odroid_converge_captures_the_whole_document_not_the_n150_pinned_scope(
     class Validated(Exception):
         pass
 
-    def validate(**kwargs: Any) -> None:
-        validations.append(kwargs)
+    def validate(candidate: dict[str, Any], **kwargs: Any) -> None:
+        validations.append(dict(kwargs, candidate=candidate))
         raise Validated
 
-    monkeypatch.setattr(harness.service, "_validate_current_compose_candidate_unlocked", validate)
+    monkeypatch.setattr(harness.service, "_validate_compose_candidate_document_unlocked", validate)
 
     with pytest.raises(Validated):
         harness.service.converge_shared_dagster_plane(dry_run=True)
 
     (validation,) = validations
-    assert "service_scope" not in validation
+    assert validation["service_scope"] is None
+    expected = yaml.safe_load(compose.read_text())
+    alias = "kor-travel-map-metrics-token"
+    del expected["secrets"][alias]
+    expected["services"]["prometheus"]["secrets"].remove({"source": alias, "target": alias})
+    assert validation["candidate"] == expected
     assert not harness.state.compose_calls
 
 
@@ -1059,3 +1064,66 @@ def test_inspect_reads_the_log_config(monkeypatch: pytest.MonkeyPatch) -> None:
     assert observed["log_config"] == ("json-file", {"max-size": "50m", "max-file": "5"})
     del document["HostConfig"]
     assert ComposeService._inspect_plane_container("c", label="c")["log_config"] is None
+
+
+def test_odroid_plane_excludes_only_the_central_map_reference(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kor_travel_docker_manager.services.c6c_deployment import (
+        ComposeCandidateContractError,
+        _validate_candidate_external_resource_references,
+    )
+
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.setenv("KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT", str(root))
+    monkeypatch.setattr(compose_service_module, "current_host", lambda config: "odroid")
+    document = yaml.safe_load((root / "docker-compose.yml").read_text())
+    alias = "kor-travel-map-metrics-token"
+    environment = {
+        spec["environment"]: "synthetic"
+        for name, spec in document["secrets"].items()
+        if "environment" in spec and name != alias
+    }
+    assert "TRANSPORT_METRICS_TOKEN" not in environment
+
+    def validate(candidate: dict[str, Any]) -> None:
+        _validate_candidate_external_resource_references(
+            candidate, services=candidate["services"], environment=environment,
+        )
+
+    projected = compose_service_module._odroid_plane_document(document)
+    validate(projected)
+    with pytest.raises(ComposeCandidateContractError, match="map-metrics-token environment is unresolved"):
+        validate(document)
+    del environment[document["secrets"]["kor-travel-weather-metrics-token"]["environment"]]
+    with pytest.raises(ComposeCandidateContractError, match="weather-metrics-token environment is unresolved"):
+        validate(projected)
+
+    document["services"]["other"] = {"secrets": [alias]}
+    with pytest.raises(ComposeCandidateContractError, match="consumer"):
+        compose_service_module._odroid_plane_document(document)
+    del document["services"]["other"]
+    document["secrets"][alias] = {"environment": "UNEXPECTED"}
+    with pytest.raises(ComposeCandidateContractError, match="declaration"):
+        compose_service_module._odroid_plane_document(document)
+    monkeypatch.setattr(compose_service_module, "current_host", lambda config: "n150")
+    with pytest.raises(ComposeCandidateContractError, match="host"):
+        compose_service_module._odroid_plane_document(document)
+
+
+def test_plane_scrape_exception_follows_registry_ownership(monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(__file__).resolve().parents[2]
+    config = yaml.safe_load((root / "config/docker-targets.yml").read_text())
+    document = yaml.safe_load((root / "docker-compose.yml").read_text())
+    renamed = {"odroid": "edge", "n150": "central"}
+    config["hosts"] = {renamed[name]: spec for name, spec in config["hosts"].items()}
+    for spec in config["targets"].values():
+        host = spec["host"]
+        spec["host"] = [renamed[h] for h in host] if isinstance(host, list) else renamed.get(host, host)
+    monkeypatch.setattr(compose_service_module, "load_targets_config", lambda: config)
+    monkeypatch.setattr(compose_service_module, "current_host", lambda _: "edge")
+    projected = compose_service_module._odroid_plane_document(document)
+    assert "kor-travel-map-metrics-token" not in projected["secrets"]
+    for name in ("weather", "map", "pinvi"):
+        with monkeypatch.context() as patcher:
+            patcher.setitem(config["targets"][name], "host", "all")
+            with pytest.raises(compose_service_module.ComposeCandidateContractError, match="host"):
+                compose_service_module._odroid_plane_document(document)

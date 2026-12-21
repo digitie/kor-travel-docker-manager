@@ -419,6 +419,49 @@ def _pinned_runtime_compose_scope(
     return _compose_service_scope(document, tuple(roots), environment)
 
 
+def _odroid_plane_document(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Odroid plane 전용. 전체 C6c 서비스는 유지하고 다른 호스트의 Map 수집 참조 한 쌍만 뺀다."""
+    from kor_travel_docker_manager.services.prometheus_targets import prometheus_host
+
+    config = load_targets_config()
+    selected = current_host(config)
+    central = prometheus_host(config)
+    # Weather가 이 호스트에 있고 Map·PinVi와 중앙 수집기가 다른 한 호스트에 있는 배치에 한정한다.
+    if (
+        selected == central
+        or target_hosts("weather", config) != {selected}
+        or target_hosts("map", config) != {central}
+        or target_hosts("pinvi", config) != {central}
+    ):
+        raise ComposeCandidateContractError("unexpected plane or Prometheus host")
+    alias = "kor-travel-map-metrics-token"
+    mount = {"source": alias, "target": alias}
+    candidate = deepcopy(dict(document))
+    if not isinstance(candidate.get("services"), dict) or not isinstance(candidate.get("secrets"), dict):
+        raise ComposeCandidateContractError("missing plane services or secrets")
+    if candidate["secrets"].get(alias) != {"environment": "KOR_TRAVEL_MAP_API_METRICS_TOKEN"}:
+        raise ComposeCandidateContractError("unexpected Map scrape secret declaration")
+    # 다른 소비자나 동적 source가 있으면 참조를 제거하지 않는다.
+    consumers = []
+    for name, service in candidate["services"].items():
+        if not isinstance(service, Mapping) or not isinstance(service.get("secrets", []), list):
+            raise ComposeCandidateContractError("invalid plane service secrets")
+        for item in service.get("secrets", []):
+            source = item.get("source") if isinstance(item, Mapping) else item
+            if not isinstance(source, str) or "$" in source:
+                raise ComposeCandidateContractError("ambiguous plane secret reference")
+            if source == alias:
+                consumers.append((name, item))
+    if consumers != [("prometheus", mount)]:
+        raise ComposeCandidateContractError("unexpected Map scrape secret consumer")
+    prometheus = candidate["services"]["prometheus"]
+    candidate["services"]["prometheus"] = {
+        **prometheus, "secrets": [item for item in prometheus["secrets"] if item != mount],
+    }
+    candidate["secrets"] = {k: v for k, v in candidate["secrets"].items() if k != alias}
+    return candidate
+
+
 def _pinned_runtime_hosted_here() -> bool:
     """Map·PinVi pinned runtime이 이 호스트에 있는가(registry `host:`) — 재구축 폐포가 뜻을 갖는 호스트(n150)."""
     config = load_targets_config()
@@ -2901,6 +2944,7 @@ class ComposeService:
         derive_manifest_path: bool = False,
         environment_snapshot: ComposeEnvironmentSnapshot | None = None,
         pinned_runtime_scope: bool = False,
+        odroid_plane: bool = False,
     ) -> tuple[ComposeTransactionSnapshot, ValidatedComposeCandidate]:
         """GM-20: docker_service.py가 자신이 이미 확보한 host lock 아래에서 직접
         호출하도록 공개 승격했다(이전에는 프라이빗 크로스 모듈 호출이었다).
@@ -2941,6 +2985,7 @@ class ComposeService:
             environment_override=environment_override,
             environment_snapshot=environment_snapshot,
             **({"service_scope": service_scope} if service_scope is not None else {}),
+            **({"odroid_plane": True} if odroid_plane else {}),
         )
         external_inputs = validation.external_input_snapshot
         if external_inputs is None:
@@ -3533,6 +3578,7 @@ class ComposeService:
         environment_snapshot: ComposeEnvironmentSnapshot | None = None,
         external_input_snapshot: ComposeExternalInputSnapshot | None = None,
         service_scope: tuple[str, ...] | None = None,
+        odroid_plane: bool = False,
     ) -> ValidatedComposeCandidate:
         if environment_snapshot is None:
             environment_snapshot = _capture_compose_environment_snapshot(
@@ -3550,7 +3596,7 @@ class ComposeService:
                 "compose candidate source is not a mapping"
             )
         return self._validate_compose_candidate_document_unlocked(
-            loaded,
+            _odroid_plane_document(loaded) if odroid_plane else loaded,
             environment_override=environment_override,
             environment_snapshot=environment_snapshot,
             external_input_snapshot=external_input_snapshot,
@@ -6065,11 +6111,12 @@ class ComposeService:
             # 시작 명령)만으로 raw UI command 검사에 걸려 plane converge가 늘 거부됐다(2026-11-23 n150 실측).
             # 이 폐포는 Map·PinVi pinned runtime이 사는 호스트(n150)에서만 뜻이 있다 — 그 뿌리(slot·one-shot·Concierge)가
             # 다른 호스트에는 소유자가 없어, odroid에서는 dry-run까지 늘 "scoped compose dependency has no local owner"로
-            # 거부됐다(2026-11-28 실측, #632 회귀). Map·PinVi가 없는 호스트는 #632 전처럼 전체 문서로 잡는다 — 가장 엄한
-            # 검증이고, plane `up`은 그대로 R3·호스트 소유 검사(`_assert_host_mutation_scope`)를 지난다.
+            # 거부됐다(#632). Odroid는 전체 서비스 검증 전에 중앙 전용 Map 수집 참조만 제외한다.
+            pinned = _pinned_runtime_hosted_here()
             transaction, _ = self.capture_transaction_unlocked(
                 environment_snapshot=environment_snapshot,
-                pinned_runtime_scope=_pinned_runtime_hosted_here(),
+                pinned_runtime_scope=pinned,
+                odroid_plane=not pinned,
             )
             plane, services, locations = self._frozen_shared_plane(transaction)
             self._require_plane_location_owners_fenced(locations, installed_location_owners())

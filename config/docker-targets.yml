@@ -149,7 +149,7 @@ containers:
     role: concierge-api
     display_name: Kor Travel Concierge API
     connection: http://{host}:12601
-    metrics_enabled: false  # T-509: 앱 배포 후 수집 전환
+    metrics_enabled: true
     metrics_path: /metrics
     prod_url_env: KTDM_PROD_URL_CONCIERGE_API
     prod_url_path: /docs
@@ -194,7 +194,7 @@ containers:
     role: map-api
     display_name: Kor Travel Map API
     connection: http://{host}:12701
-    metrics_enabled: false  # T-509: 앱 배포 후 수집 전환
+    metrics_enabled: true
     metrics_path: /metrics
     metrics_bearer_secret: kor-travel-map-metrics-token
     prod_url_env: KTDM_PROD_URL_MAP_API

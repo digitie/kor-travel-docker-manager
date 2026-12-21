@@ -1,0 +1,100 @@
+# source: kor-travel-map@4cbf0770fea21b97e71168590ce1fda810d7402e deploy/prometheus/alerts.yml
+groups:
+  - name: kor-travel-map
+    rules:
+      - alert: KorTravelMapApiScrapeDown
+        expr: |
+          up{job="kor-travel-map-api"} == 0
+          unless on(host) up{job="kor-travel-node-exporter"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Map API metrics scrape target is down"
+          description: "{{ $labels.job }} on {{ $labels.host }} has not been scraped for 5 minutes (API down, token mismatch 401, or network)."
+
+      # 5xx 비율(PA-13). `surface="system"`(health·version)을 뺀다. 공개 읽기의 503 POOL_BUSY(pool 대기 2초 초과 load shedding)도 5xx로 센다.
+      - alert: KorTravelMapApi5xxRatio
+        expr: |
+          (
+            sum(rate(kor_travel_map_http_requests_total{job="kor-travel-map-api",surface!="system",path!="/v1/ops/health-deep",status_code=~"5.."}[5m]))
+            / sum(rate(kor_travel_map_http_requests_total{job="kor-travel-map-api",surface!="system",path!="/v1/ops/health-deep"}[5m]))
+          ) > 0.05
+          and on()
+          sum(rate(kor_travel_map_http_requests_total{job="kor-travel-map-api",surface!="system",path!="/v1/ops/health-deep"}[5m])) > 0.05
+          and on()
+          sum(increase(kor_travel_map_http_requests_total{job="kor-travel-map-api",surface!="system",path!="/v1/ops/health-deep",status_code=~"5.."}[10m])) >= 5
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Map API is returning many server errors"
+          description: "More than 5% of non-system requests ended 5xx over 5 minutes, with at least 5 errors in 10 minutes. 503 POOL_BUSY (public read pool wait over 2 seconds) counts here, so database pool exhaustion shows up as this alert."
+
+      - alert: KorTravelMapApi5xxPresent
+        expr: |
+          sum(rate(kor_travel_map_http_requests_total{job="kor-travel-map-api",surface!="system",path!="/v1/ops/health-deep",status_code=~"5.."}[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Map API has been returning server errors"
+          description: "5xx responses have been observed for at least 10 minutes."
+
+      # pool 대기 1초 초과 비율. 공개 읽기는 2초에서 POOL_BUSY로 끊으므로 공개 포화는 이 규칙과 5xx 비율이 말한다.
+      - alert: KorTravelMapDbPoolWaitSlow
+        expr: |
+          (
+            (
+              sum(rate(kor_travel_map_db_pool_wait_seconds_count{job="kor-travel-map-api"}[5m]))
+              - sum(rate(kor_travel_map_db_pool_wait_seconds_bucket{job="kor-travel-map-api",le="1.0"}[5m]))
+            ) / clamp_min(sum(rate(kor_travel_map_db_pool_wait_seconds_count{job="kor-travel-map-api"}[5m])), 1e-9) > 0.01
+          )
+          and on()
+          (
+            sum(increase(kor_travel_map_db_pool_wait_seconds_count{job="kor-travel-map-api"}[10m]))
+            - sum(increase(kor_travel_map_db_pool_wait_seconds_bucket{job="kor-travel-map-api",le="1.0"}[10m]))
+          ) >= 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Map database pool checkouts are waiting over a second"
+          description: "More than 1% of connection checkouts waited over 1 second (at least 5 in 10 minutes). Check long-running queries and kor_travel_map_db_pool_checked_out."
+
+      # 10초 넘는 대기는 admin·ops·쓰기 경로에서만 생긴다(공개 읽기는 2초에서 끊는다). 공개 포화는 위 두 규칙이 맡는다.
+      - alert: KorTravelMapDbPoolNearTimeout
+        expr: |
+          sum(increase(kor_travel_map_db_pool_wait_seconds_count{job="kor-travel-map-api"}[10m]))
+          - sum(increase(kor_travel_map_db_pool_wait_seconds_bucket{job="kor-travel-map-api",le="10.0"}[10m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "A Map admin or write request waited over 10 seconds for a database connection"
+          description: "Admin, ops or write paths wait up to the 30 second pool timeout. Check what holds the pool (long transactions, bulk jobs)."
+
+      - alert: KorTravelMapDbPoolOverflow
+        expr: |
+          max(kor_travel_map_db_pool_overflow{job="kor-travel-map-api"}) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Map database pool has been running on overflow connections"
+          description: "The pool has used overflow connections for 15 minutes, so steady load exceeds pool_size."
+
+      - alert: KorTravelMapDbPoolMetricsMissing
+        expr: |
+          up{job="kor-travel-map-api"} == 1
+          unless on(job, instance, host) (
+            kor_travel_map_db_pool_overflow{job="kor-travel-map-api"}
+            and on(job, instance, host) kor_travel_map_db_pool_wait_seconds_count{job="kor-travel-map-api"}
+            and on(job, instance, host) kor_travel_map_db_pool_wait_seconds_bucket{job="kor-travel-map-api",le="1.0"}
+            and on(job, instance, host) kor_travel_map_db_pool_wait_seconds_bucket{job="kor-travel-map-api",le="10.0"}
+          )
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Map DB 풀 관측 지표 누락"
+          description: "API 수집은 성공하지만 풀 상태, 대기 횟수 또는 대기 버킷이 없어 풀 경보를 평가할 수 없다. 배포 버전과 계측 등록을 확인한다."

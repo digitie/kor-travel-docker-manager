@@ -157,9 +157,26 @@ def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
     for job in prometheus_targets.derived_scrape_configs(config):
         authorization = job.get("authorization")
         if authorization:
+            assert job["follow_redirects"] is False
             assert authorization["type"] == "Bearer"
             target = authorization["credentials_file"].removeprefix(prometheus_targets.SECRETS_DIR + "/")
             assert target in service_secrets
+        else:
+            assert "follow_redirects" not in job
+
+
+@pytest.mark.parametrize("replacement", ["", "    follow_redirects: true\n", '    follow_redirects: "false"\n'])
+def test_bearer_redirect_policy_cannot_drift(replacement: str) -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    files = {p: (_ROOT / p).read_text() for p in (stage.COMPOSE, stage.CONFIG, stage.REGISTRY)}
+    original = files[stage.CONFIG]
+    matches = list(re.finditer(r"^    follow_redirects: false\n", original, re.MULTILINE))
+    assert matches
+    for match in matches:
+        files[stage.CONFIG] = original[:match.start()] + replacement + original[match.end():]
+        with pytest.raises(ValueError, match="drift"):
+            stage.check_sources(files)
 
 
 def test_the_prometheus_port_is_the_registry_metrics_port() -> None:
@@ -321,6 +338,7 @@ def test_scrape_transitions_preserve_unrelated_jobs_and_credentials(states: tupl
     for name in names[:2]:
         secret = config["containers"][name]["metrics_bearer_secret"]
         assert secret in (active if name in added else inactive)
+    assert all(j["follow_redirects"] is False for j in jobs if "authorization" in j)
     assert all(set(j["authorization"]) == {"type", "credentials_file"} for j in jobs if "authorization" in j)
 
     # 사본을 먼저 싣지 않는다. 수집만 켠 각 후보의 최상위 선언도 실제 후보 검사기로 확인한다.
@@ -473,3 +491,24 @@ def test_rule_copy_restricts_weather_jobs_and_host_suppression() -> None:
             stage.rule_copy("weather", "a" * 40, changed, jobs)
     with pytest.raises(ValueError):
         stage.rule_copy("weather", "a" * 40, body, [job for job in jobs if job["job_name"] != "kor-travel-node-exporter"])
+
+
+def test_central_rule_bundle_matches_active_scrapes() -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    files = {p: (_ROOT / p).read_text() for p in (stage.COMPOSE, stage.CONFIG, stage.REGISTRY)}
+    jobs = stage.check_sources(files)
+    names = {job["job_name"] for job in jobs}
+    assert {"kor-travel-map-api", "kor-travel-concierge-api"} <= names
+    assert not any("transport" in name for name in names)
+    counts = {"manager": 6, "geo": 4, "weather": 15, "pinvi": 3, "map": 7, "concierge": 6}
+    assert set(_rule_files()) == {_ROOT / stage.rule_paths(app)[0] for app in counts}
+    for app, count in counts.items():
+        path = _ROOT / stage.rule_paths(app)[0]
+        assert len(_exprs(path)) == count
+        text = path.read_text()
+        header, body = text.split("\n", 1)
+        source = _SOURCE.fullmatch(header)
+        assert source and stage.rule_copy(app, source.group(2), body, jobs) == text
+        if app == "manager":
+            assert body == (_ROOT / stage.rule_paths(app)[1]).read_text()

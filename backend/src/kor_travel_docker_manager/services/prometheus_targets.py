@@ -144,6 +144,8 @@ def derived_scrape_configs(config: Mapping[str, Any], *, manager_port: int | Non
             secret = spec.get("metrics_bearer_secret")
             if secret:
                 # 토큰은 compose secret 파일로만 들어온다(`prometheus` 서비스의 `secrets:` — 시험이 대조한다).
+                # 같은 호스트의 다른 포트나 경로로도 인증 요청을 넘기지 않는다.
+                job["follow_redirects"] = False
                 job["authorization"] = {"type": "Bearer", "credentials_file": f"{SECRETS_DIR}/{secret}"}
             job["static_configs"] = static_configs
             jobs.append(job)
