@@ -286,14 +286,11 @@ HTTPX 런타임 지원 범위는 `>=0.28.1,<0.29.0`이며 CI의 `httpx==0.28.1`�
 trusted offline 설치의 해당 host/Python/아키텍처 wheelhouse에도 이 범위의 HTTPX와 전이 의존성이 필요하다.
 기존 venv의 시험 통과나 backend wheel 생성만으로 새 설치의 resolver 성공을 판단하지 않는다.
 
-**consumer origin(R2).** 내부 target이 형제 서비스를 부르는 URL은 compose env **기본값**이 정본이며 registry에서 계산한 값과 같아야
-한다. 대상은 규칙으로 정한다 — "형제 서비스 포트(`12501`/`14001`/`14101`)를 기본값에 가진 모든 compose env(비활성 `legacy-dagster`
-profile 포함)": 오늘 7곳 = geo `docker-compose.yml:1590`(map-api)·`:1735`(map code-server)·`:1827`·`:1934`(legacy webserver/daemon),
-transport `:1744`, PinVi ETL `:2142`, 그리고 pinvi-api 블록에 추가되는 같은 weather 변수(`docs/bindings.md` B-6). 파생 테스트는 렌더된
-compose를 스캔해 이 집합을 찾는다(줄 번호 열거 금지). root `.env`에 다른 값을 적으면 `targets validate`가 거부한다.
-**2026-10-14 잠정 시행으로 대체**: 소비자 포트는 geo `12501`·transport API gateway `12301`·weather `12201`(odroid `192.168.1.13`),
-집합은 8곳(geo 5 — Map 4·pinvi-api `PINVI_KOR_TRAVEL_GEO_BASE_URL` 1, transport 1, weather 2 — PinVi ETL·pinvi-api), 결박은
-`backend/tests/test_consumer_origin_defaults.py`의 렌더 스캔이다. **2026-10-16 T-MGR-01c**: 포트는 registry 형제 target의
+**consumer origin(R2).** 형제 서비스 주소는 registry에서 계산한 값과 Compose 기본값이 같아야 한다.
+Map은 Geo와 Transport를, Pinvi API는 Geo·Transport·Weather를 호출한다. Pinvi ETL의 Weather 주소는 유지한다.
+비활성 profile을 포함한 실제 소비자 집합은 `backend/tests/test_consumer_origin_defaults.py`에서
+Compose를 스캔해 검증한다(`docs/bindings.md` B-6).
+**2026-10-16 T-MGR-01c**: 포트는 registry 형제 target의
 `consumer_origin`(`http://{host}:<port>`, R1 렌더 — 소비자를 실행하는 target의 호스트 기준)에서 파생하고, `targets validate`가 root
 `.env`의 원천 변수 재정의가 그 기대값과 다르면 거부한다(설치기의 flip 전 검사도 같은 명령이라 함께 막는다).
 

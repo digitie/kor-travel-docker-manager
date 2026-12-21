@@ -70,12 +70,27 @@ compose가 이미지 CMD(`--port 14105`)를 같은 모양으로 덮어 이 변�
 `ports:`만 바꾸면 프로세스는 계속 `14105`를 듣는다. `14105`는 이제 비어 있다.
 `12200-12299`의 나머지 자리에 새 포트를 배정할 때는 `12205`를 피한다.
 
-**`cadv` 대역은 비어 있지 않다.** Manager에 등록되지 않은 외부 compose 프로젝트
-`kor-travel-transport-admin`(transport 저장소의 `docker-compose.transport-admin.yml`)이
-이 대역 안의 `12301`(API 게이트웨이)·`12305`(관리 웹)를
-`0.0.0.0`에서 listen한다(2026-09-28 n150 `ss -ltn` 실측). 옛 `12302`(transport 전용 Dagster 게이트웨이)는
-transport가 공용 Dagster plane에 합류하며 없어졌다(ADR-54 개정 2026-10-02, 그 저장소의 운영 UI 배포가 지운다). Manager는 이 프로젝트를 모르므로
-포트 충돌을 알려 주지 않는다 — `12300-12399`에 새 포트를 배정하지 않는다.
+**`cadv` 대역을 비어 있다고 가정하지 않는다.** cAdvisor 자체는 ADR-48에 따라 `12103`을 쓴다.
+Odroid의 Transport는 `12301` 게이트웨이, `12302` 백엔드, `12303` 프런트엔드, `12305` 관리 웹,
+`12306` 코드 서버, `12307–12308` Fuel, `12309–12310` EV를 사용하거나 예약한다.
+아래 전용 저장소를 포함한 외부 Compose의 충돌은 Manager만으로 판정할 수 없다.
+이 예약 외에 Manager 서비스를 위해 `12300-12399` 대역에 새 포트를 배정하지 않는다.
+
+### Odroid Transport 전용 Valkey
+
+- **TCP `127.0.0.1:12304` 예약.** 외부 Transport 저장소의 `deploy/transport-valkey/compose.yml`과
+  같은 디렉터리의 `README.md`가 정본이다. 프로젝트·컨테이너는 `kor-travel-transport-valkey`,
+  서비스는 `transport-valkey`다. 설치 직전에 IPv4·IPv6 수신 소켓, Docker 포트 매핑과 기존 프로젝트·컨테이너·볼륨
+  이름의 충돌을 확인한다. 충돌하면 중단한다. LAN·HAProxy·공개 게이트웨이에 포트를 열지 않는다.
+- Manager의 `config/docker-targets.yml`에서 `targets.transport.external_project`는 기존 교통 프로젝트를,
+  `service_releases.transport.groups`는 core와 admin의 Compose 조합을 가리킨다. Fuel도 별도 프로젝트다.
+  여기에 전용 Valkey를 합치지 않는다. Manager의 배포·중지·백업 대상으로 추가하지 않는다.
+- 서버의 전용 인증은 `TRANSPORT_VALKEY_PASSWORD`다. `TRANSPORT_VALKEY_URL`과 필요한 인증은 Transport API와
+  별도 예열이 필요한 작업에만 전달한다. Manager·공용 plane·공개 웹·게이트웨이·관리 UI에는 전달하지 않는다.
+  Weather의 로컬 Valkey 및 N150 Map과 자격·키·볼륨을 공유하지 않는다.
+- 초기 상한은 Valkey 256 MiB(`noeviction`), 컨테이너 384 MiB다. PostgreSQL이 원본이다. 빈 서비스 설치만으로
+  기존 조회는 바뀌지 않는다. Odroid에서 EV·Fuel 조회 결과와 갱신 중 메모리·쓰기 거부·장애 시 동작을 먼저
+  대조한다. 기존 Map 교통 적재·조회·데이터는 유지한다. 정합성 확인 후 별도 승인 전에는 제거하지 않는다.
 
 ### 외부 프로젝트 대역 (`14000-14099`)
 
@@ -258,6 +273,7 @@ HAProxy backend 전환표(geo/weather/transport/pr → `.13`)는 `prod-deploymen
 | exporter | `12103`, node_exporter(`12106`), `12203`(weather code-server metrics — odroid 통일 포트, 옛 `14103`), `12901` | n150 addr만 |
 | 관리 | `22`(키만), `12905`(§14-29 — (가) backend만이면 odroid에 리스너 없음, **추천**) | 22: LAN(키만은 sshd 설정); 12905: (나)일 때만 n150 addr + 운영자 PC addr(§14-5) — 그때는 `12901`도 같은 소스에 열어야 대시보드가 자기 API에 닿는다 |
 | 로컬 전용 | `11000`, `11002`, `12503`/`12206`/`12306`(code-server gRPC — odroid 실측, 옛 `14106`/`14005`), `12101`/`12105` | LAN 유입 drop(bind는 서비스별로 다름 — 바꾸지 않는다) |
+| 로컬 전용 | `12304` ([Transport 전용 Valkey](#odroid-transport-전용-valkey)) | Odroid `127.0.0.1` 전용. 외부 허용 규칙 없음 |
 | 로컬 전용 | `12204` (Weather Valkey, `kor-travel-weather-valkey`) | `127.0.0.1` 바인딩. Weather API와 Dagster 상세 상태 writer가 사용한다. [Weather ADR-107](https://github.com/digitie/kor-travel-weather/blob/46e67fcd24b5a24b3b1bbdb621cc399cf80031e9/docs/adr/107-detail-state-valkey.md) |
 | 보존 서비스(Plex·Samba·webvnc 등 TCP+UDP) | 열거하지 않음 | **정책 accept(변경 0)** — 기본 DROP + 허용 열거(나)는 누락이 곧 Plex 검색·NetBIOS 단절이라 소유자가 원할 때만(§14-28) |
 
