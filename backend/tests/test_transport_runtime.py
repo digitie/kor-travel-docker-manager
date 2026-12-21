@@ -230,6 +230,7 @@ def target(root, monkeypatch, request):
         },
     )
     rt = NS(
+        defaults={"Env": None},
         spec=resolved["services"][role],
         rows=[base, other]
         + (
@@ -249,7 +250,7 @@ def target(root, monkeypatch, request):
         fault="",
         files={tr.ALLOW: b"script", tr.TEMPLATE: b"old"},
     )
-    client = NS(images=NS(get=lambda _: NS(attrs=dict(Id=images[role]["id"], Config={}))))
+    client = NS(images=NS(get=lambda _: NS(attrs=dict(Id=images[role]["id"], Config=rt.defaults))))
     monkeypatch.setattr(tr.entry, "_compose_plan", lambda *a, **kw: (plan, {"transport": own}))
     monkeypatch.setattr(tr.candidate, "_inventory", lambda _: deepcopy(rt.rows))
     monkeypatch.setattr(
@@ -282,9 +283,13 @@ def target(root, monkeypatch, request):
             spec = data["services"][role]
             assert "--no-start" in cmd and "--no-deps" in cmd and "--no-build" in cmd
             assert "build" not in spec and "depends_on" not in spec
-            current["Config"]["Env"] = [
-                k + "=" + v.replace("$$", "$") for k, v in spec["environment"].items()
-            ]
+            env = dict(pair.split("=", 1) for pair in rt.defaults.get("Env") or [])
+            env.update({k: v.replace("$$", "$") for k, v in spec["environment"].items()})
+            current["Config"]["Env"] = [k + "=" + v for k, v in env.items()]
+            for field, key in (("User", "user"), ("WorkingDir", "working_dir")):
+                current["Config"][field] = spec.get(key) or rt.defaults.get(field) or ""
+            current["Config"]["Cmd"] = spec.get("command", rt.defaults.get("Cmd"))
+            current["Config"]["Entrypoint"] = rt.defaults.get("Entrypoint")
             current.update(
                 Id=("c" if current["Id"] == args.cid and args.cid == "b" * 64 else "f") * 64,
                 State=dict(Status="created", StartedAt="pending", Running=False),
@@ -293,6 +298,8 @@ def target(root, monkeypatch, request):
                 next(m for m in current["Mounts"] if m["Destination"] == mount["target"])[
                     "Source"
                 ] = mount["source"]
+            if rt.fault == "group":
+                current["HostConfig"]["GroupAdd"] = ["2000"]
             if rt.fault == "env":
                 current["Config"]["Env"].append("EXTRA=changed")
             if rt.fault == "other":
@@ -531,3 +538,104 @@ def test_recreate_local_daemon(monkeypatch, outcome):
         result = recreate()
         assert result["success"] is (outcome == "new") and PW not in str(result)
         assert len(calls) == 2
+
+
+@pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
+@pytest.mark.parametrize(
+    "defaults", [["DEFAULT_ONLY=1"], ["FIXTURE=a", "FIXTURE=b"], ["INVALID"], [tr.URL + "="]]
+)
+def test_image_environment_before_replacement(target, defaults):
+    target.defaults["Env"] = defaults
+    with pytest.raises(ServiceReleaseError):
+        target.apply()
+    assert target.calls == []
+
+
+@pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
+def test_inherited_defaults_and_explicit_values(target):
+    target.defaults.update(
+        Env=["EMPTY=original", "FIXTURE=old", "OVERRIDE=old"], Cmd=["run"], Entrypoint=["/entry"]
+    )
+    target.spec.pop("command")
+    target.spec.update(ports=[], extra_hosts=[], networks={}, group_add=[], ulimits={})
+    cfg = target.rows[0]["Config"]
+    cfg.update(User="", WorkingDir="", Entrypoint=["/entry"])
+    cfg["Env"].extend(["EMPTY=", "OVERRIDE=changed"])
+    target.args.confirm = target.apply()["approval"]
+    target.args.dry_run = False
+    assert target.apply()["success"]
+    env = tr._env(target.rows[0])
+    assert env["EMPTY"] == "" and env["FIXTURE"] == "$x$$y" and env["OVERRIDE"] == "changed"
+
+
+@pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("command", ""),
+        ("command", []),
+        ("entrypoint", []),
+        ("entrypoint", ""),
+        ("unknown_option", True),
+        ("working_dir", "/changed"),
+    ],
+)
+def test_unprojectable_options(target, key, value):
+    target.defaults["Cmd"] = ["run"]
+    target.spec[key] = value
+    with pytest.raises(ServiceReleaseError):
+        target.apply()
+    assert not target.calls
+
+
+@pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
+@pytest.mark.parametrize("origin", ["live", "render", "both"])
+@pytest.mark.parametrize(
+    "field,key,value",
+    [
+        ("GroupAdd", "group_add", ["2000"]),
+        ("Ulimits", "ulimits", {"nofile": 128}),
+        ("ExtraHosts", "extra_hosts", ["example.invalid:127.0.0.1"]),
+    ],
+)
+def test_unsupported_permissions_before_replacement(target, origin, field, key, value):
+    if origin != "render":
+        target.rows[0]["HostConfig"][field] = value
+    if origin != "live":
+        target.spec[key] = value
+    with pytest.raises(ServiceReleaseError):
+        target.apply()
+    assert not target.calls
+
+
+@pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
+def test_new_supplemental_group_stops_start(target):
+    target.args.confirm = target.apply()["approval"]
+    target.args.dry_run = False
+    target.fault = "group"
+    with pytest.raises(ServiceReleaseError):
+        target.apply()
+    assert len(target.calls) == 1
+
+
+@pytest.mark.parametrize("target", ["gateway"], indirect=True)
+def test_gateway_inherits_nginx_command(target):
+    argv = ["nginx", "-g", "daemon off;"]
+    target.defaults.update(Entrypoint=["/docker-entrypoint.sh"], Cmd=argv)
+    target.rows[0]["Config"].update(
+        User="", WorkingDir="", Entrypoint=["/docker-entrypoint.sh"], Cmd=argv
+    )
+    target.spec.pop("command")
+    target.args.confirm = target.apply()["approval"]
+    target.args.dry_run = False
+    assert target.apply()["success"]
+    assert target.rows[0]["Config"]["Cmd"] == argv
+
+
+@pytest.mark.parametrize("target", ["cache"], indirect=True)
+def test_image_user_cannot_reappear(target):
+    target.defaults["User"] = "10001:10001"
+    target.rows[0]["Config"]["User"] = ""
+    with pytest.raises(ServiceReleaseError):
+        target.apply()
+    assert not target.calls

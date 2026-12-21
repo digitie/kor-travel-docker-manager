@@ -223,63 +223,109 @@ def _check_gateway(root, row, files):
         _mounted(row, files)
 
 
+def _optional_text(value):
+    require(value is None or isinstance(value, str))
+    return "" if value is None else value
+
+
+# 등록된 두 서비스의 실행 인자만 전달한다. build·의존성은 실행하지 않고,
+# 환경과 이미지 참조는 실행 중인 CID를 기준으로 따로 고정한다.
+_PROJECTED = frozenset(
+    {
+        "network_mode",
+        "command",
+        "healthcheck",
+        "restart",
+        "mem_limit",
+        "memswap_limit",
+        "volumes",
+        "user",
+        "working_dir",
+    }
+)
+_REPLACED = {"build", "depends_on", "environment", "image"}
+_RESET = {
+    "networks",
+    "ports",
+    "extra_hosts",
+    "group_add",
+    "ulimits",
+    "env_file",
+    "labels",
+    "logging",
+}
+_UNSUPPORTED_HOST = (
+    "GroupAdd",
+    "Ulimits",
+    "ExtraHosts",
+    "Dns",
+    "DnsOptions",
+    "DnsSearch",
+    "Sysctls",
+    "VolumesFrom",
+    "Links",
+    "Tmpfs",
+    "PortBindings",
+    "DeviceRequests",
+    "DeviceCgroupRules",
+    "PidMode",
+    "UTSMode",
+    "UsernsMode",
+    "CpusetCpus",
+    "CpusetMems",
+    "CpuPeriod",
+    "OomScoreAdj",
+    "Privileged",
+    "CapAdd",
+    "CapDrop",
+    "SecurityOpt",
+    "ReadonlyRootfs",
+    "Devices",
+    "PidsLimit",
+    "NanoCpus",
+    "Init",
+    "CpuQuota",
+    "CpuShares",
+    "MemoryReservation",
+)
+
+
 def _runtime_contract(spec, old, image):
     """기존 CID를 내리기 전에 두 역할에서 허용하는 실행 옵션만 대조한다."""
     host = old["HostConfig"]
     cfg = old["Config"]
     defaults = image["Config"]
+    require(not any(host.get(k) for k in _UNSUPPORTED_HOST))
+    for key in spec.keys() - _PROJECTED - _REPLACED:
+        # 공유 Compose의 !reset과 빈 컨테이너 목록은 실효 설정이 없다.
+        require(
+            (key in _RESET and spec[key] in (None, [], {}))
+            or (key == "entrypoint" and spec[key] is None)
+        )
     for key, field in (("mem_limit", "Memory"), ("memswap_limit", "MemorySwap")):
         require(parse_memory_bytes(spec[key]) == host[field] > 0)
     require(spec["restart"] == host["RestartPolicy"]["Name"] == "unless-stopped")
     require(not host["RestartPolicy"].get("MaximumRetryCount"))
-    require(
-        not any(
-            host.get(k)
-            for k in (
-                "Privileged",
-                "CapAdd",
-                "CapDrop",
-                "SecurityOpt",
-                "ReadonlyRootfs",
-                "Devices",
-                "PidsLimit",
-                "NanoCpus",
-                "Init",
-                "CpuQuota",
-                "CpuShares",
-                "MemoryReservation",
-            )
+    # 문자열 미지정은 Docker가 이미지 값을 상속한다. 실행 인자의 명시적
+    # 빈 값은 이미지 명령을 지우므로 누락과 동일하게 취급하지 않는다.
+    for field, key in (("User", "user"), ("WorkingDir", "working_dir")):
+        value = spec.get(key)
+        require(value is None or isinstance(value, str))
+        effective = defaults.get(field) if value in (None, "") else value
+        require(_optional_text(effective) == _optional_text(cfg.get(field)))
+    require(defaults.get("Entrypoint") == cfg.get("Entrypoint"))
+    command = spec.get("command")
+    if command is not None:
+        require(
+            isinstance(command, list) and command and all(isinstance(arg, str) for arg in command)
         )
-    )
-    require(
-        not any(
-            spec.get(k)
-            for k in (
-                "security_opt",
-                "cap_drop",
-                "read_only",
-                "pids_limit",
-                "cpus",
-                "init",
-                "cpu_quota",
-                "cpu_shares",
-                "mem_reservation",
-                "deploy",
-                "logging",
-                "stop_grace_period",
-                "shm_size",
-            )
-        )
-    )
-    for field, key in (
-        ("User", "user"),
-        ("WorkingDir", "working_dir"),
-        ("Cmd", "command"),
-        ("Entrypoint", "entrypoint"),
-    ):
-        require(spec.get(key, defaults.get(field)) == cfg.get(field))
+    require((defaults.get("Cmd") if command is None else command) == cfg.get("Cmd"))
     probe = spec["healthcheck"]
     actual = cfg["Healthcheck"]
+    require(
+        probe.keys()
+        <= {"test", "disable", "retries", "timeout", "start_period", "start_interval", "interval"}
+    )
     require(not probe.get("disable") and probe["test"] == actual["Test"])
     require(probe["retries"] == actual["Retries"])
     for key, field in (
@@ -299,48 +345,10 @@ def _project(resolved, role, old, values, paths, image):
     spec = resolved["services"][role]
     require(spec["network_mode"] == "host" and old["HostConfig"]["NetworkMode"] == "host")
     _runtime_contract(spec, old, image)
-    require(
-        not any(
-            spec.get(k)
-            for k in (
-                "privileged",
-                "cap_add",
-                "devices",
-                "volumes_from",
-                "links",
-                "post_start",
-                "pre_stop",
-                "configs",
-                "secrets",
-                "env_file",
-                "entrypoint",
-                "ports",
-                "pid",
-                "ipc",
-                "userns_mode",
-            )
-        )
-    )
     if role == GATEWAY:
         _bind(spec, paths)
     # 승인한 단일 역할의 실제 환경과 고정 이미지로만 stdin 문서를 만든다.
-    spec = {
-        k: v
-        for k, v in spec.items()
-        if k
-        in {
-            "network_mode",
-            "command",
-            "healthcheck",
-            "restart",
-            "mem_limit",
-            "memswap_limit",
-            "volumes",
-            "logging",
-            "user",
-            "working_dir",
-        }
-    }
+    spec = {k: v for k, v in spec.items() if k in _PROJECTED or k == "logging"}
     spec.update(
         image=old["Image"], environment={k: v.replace("$", "$$") for k, v in values.items()}
     )
@@ -355,8 +363,13 @@ def _project(resolved, role, old, values, paths, image):
 
 def _same(old, new, expected, paths):
     require(old["Id"] != new["Id"] and new["Image"] == old["Image"] and _env(new) == expected)
+    require(not any(new["HostConfig"].get(k) for k in _UNSUPPORTED_HOST))
+    for field in ("User", "WorkingDir"):
+        require(
+            _optional_text(old["Config"].get(field)) == _optional_text(new["Config"].get(field))
+        )
     for section, keys in (
-        ("Config", ("Cmd", "Entrypoint", "User", "WorkingDir", "Healthcheck")),
+        ("Config", ("Cmd", "Entrypoint", "Healthcheck")),
         (
             "HostConfig",
             (
@@ -364,14 +377,6 @@ def _same(old, new, expected, paths):
                 "Memory",
                 "MemorySwap",
                 "RestartPolicy",
-                "Privileged",
-                "CapAdd",
-                "CapDrop",
-                "SecurityOpt",
-                "ReadonlyRootfs",
-                "Devices",
-                "PidsLimit",
-                "NanoCpus",
                 "LogConfig",
             ),
         ),
@@ -491,12 +496,13 @@ def _apply(client, root, source, args, config, fd, guard):
     definition = resolved["services"][role]
     image = client.images.get(definition["image"]).attrs
     require(image["Id"] == old["Image"])
+    # 생성 시 Docker가 빠진 이미지 기본키를 다시 넣는다. 기존에 제거된
+    # 키가 복원되거나 이미지가 캐시 인증을 제공하면 교체 전에 중단한다.
+    entries = image["Config"].get("Env")
+    defaults = component._environment_values([] if entries is None else entries)
+    require(defaults.keys() <= values.keys())
+    require(not any(k.upper().startswith("TRANSPORT_VALKEY_") for k in defaults))
     if not gateway:
-        require(
-            not any(
-                k.startswith((URL + "=", PASSWORD + "=")) for k in image["Config"].get("Env", [])
-            )
-        )
         core._mount_admission(definition, resolved, old, image, project)
     document = _project(resolved, role, old, values, paths, image)
     payload = json.dumps(document, sort_keys=True)
