@@ -187,7 +187,7 @@ _MAP_UI_PASSWORD_HASH_ENV = "KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH"
 _MAP_UI_SESSION_SECRET_ENV = "KOR_TRAVEL_MAP_UI_SESSION_SECRET"
 _MAP_ADMIN_PROXY_ENV = "KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET"
 _MAP_SERVICE_TOKEN_ENV = "KOR_TRAVEL_MAP_API_SERVICE_TOKEN"
-# PinVi ADR-076 / Map ADR-114 — PinVi API가 Map `/v1/service/transport/*`를 부를 때 쓰는 **같은** Map
+# PinVi API가 장소 등 Map 서비스를 부를 때 쓰는 **같은** Map
 # service token의 PinVi 쪽 이름. 별개 비밀이 아니라 Map API 값의 사본이므로 runtime 격리는 이 이름에서
 # 정확히 그 값만 허용한다.
 _PINVI_MAP_SERVICE_TOKEN_ENV = "PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN"

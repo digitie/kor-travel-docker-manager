@@ -110,10 +110,9 @@ def test_audit_lua_is_read_only_and_matches_the_key_layout():
     assert r"(%d%d%d%d%d%d%d%dT%d%d%d%d%d%dZ%-%x%x%x%x%x%x%x%x)" in lua  # 세대 id = YYYYMMDDTHHMMSSZ-<8 hex>
 
 
-def test_valkey_port_matches_the_compose_service():
+def test_legacy_probe_port_is_not_assigned_by_compose():
     compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    assert re.search(rf"--bind 127\.0\.0\.1 --port {pr.MAP_VALKEY_PORT} ", compose)
-    assert f"@127.0.0.1:{pr.MAP_VALKEY_PORT}/0" in compose  # x-map-valkey-url
+    assert str(pr.MAP_VALKEY_PORT) not in compose
 
 
 # ---------------------------------------------------------------------------
@@ -368,14 +367,9 @@ def _host_probes(config, monkeypatch, here: str) -> tuple[wd.HostProbes, list[tu
     return probes, calls
 
 
-def test_host_probe_reads_the_registry_container_on_its_host(config, monkeypatch):
-    probes, calls = _host_probes(config, monkeypatch, "n150")
-    assert probes.map_valkey_state() == _state()
-    assert calls == [("kor-travel-map-valkey", float(config.rule("map_valkey_state")["timeout_seconds"]))]
-
-
-def test_host_probe_is_not_applicable_elsewhere(config, monkeypatch):
-    probes, calls = _host_probes(config, monkeypatch, "odroid")
+@pytest.mark.parametrize("host", ["n150", "odroid"])
+def test_host_probe_is_not_applicable_after_retirement(config, monkeypatch, host):
+    probes, calls = _host_probes(config, monkeypatch, host)
     assert probes.map_valkey_state() is None and calls == []
 
 

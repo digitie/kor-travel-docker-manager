@@ -58,7 +58,7 @@ def test_existing_credentials_cannot_be_reused(credential, other):
 
 @pytest.mark.parametrize("other", [
     "KOR_TRAVEL_MAP_API_OPS_LOGS_TOKEN",
-    "KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN",
+    "PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN",
     "KT_OPS_LIVE_TICKET_SECRET_MAP",
     "RUSTFS_SECRET_KEY",
 ])

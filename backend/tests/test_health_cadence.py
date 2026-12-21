@@ -24,7 +24,6 @@ _ROOT = Path(__file__).resolve().parents[2]
         ("rustfs", "30s"),
         # 2026-12-03 호스트 fork 감축(n150 Manager 자신의 상주 probe).
         ("kor-travel-concierge-api", "30s"),
-        ("kor-travel-map-valkey", "30s"),
         ("cadvisor", "30s"),
         ("kor-travel-map-api", "30s"),
         ("kor-travel-map-ui", "30s"),

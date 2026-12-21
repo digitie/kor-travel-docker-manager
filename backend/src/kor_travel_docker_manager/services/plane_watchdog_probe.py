@@ -958,8 +958,7 @@ def read_dagster_fds(
 
 #: registry role. 이 role의 컨테이너를 registry가 이 호스트에 두지 않으면 규칙은 "해당 없음"이다.
 MAP_VALKEY_ROLE = "map-valkey"
-#: 컨테이너 안 loopback 포트. 정본은 `docker-compose.yml` `kor-travel-map-valkey`의 `--port`(와 `x-map-valkey-url`)다 —
-#: `test_plane_watchdog_map_valkey.py`가 둘이 같은지 본다.
+#: 이전 registry에서만 쓰는 Map 전용 loopback 포트. 새 registry에는 이 role이 없다.
 MAP_VALKEY_PORT = 12704
 
 #: `ktm:state:v{N}:{dataset}`마다 (prefix, 세대 키 수, orphan 키 수)를 평평한 목록으로 돌려주는 읽기 전용 Lua.

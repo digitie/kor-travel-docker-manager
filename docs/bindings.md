@@ -104,7 +104,7 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
 
 ### B-6. 내부 consumer가 부르는 형제 서비스의 origin(2026-10-14 잠정 시행 → 2026-10-16 T-MGR-01c 구현)
 
-- **사실**: Map(api·dagster code-server·legacy webserver/daemon)→geo·Map·pinvi-api→transport(API gateway)·PinVi ETL·pinvi-api→weather의 origin
+- **사실**: Map(api·dagster code-server·legacy webserver/daemon)→geo·pinvi-api→transport(API gateway)·PinVi ETL·pinvi-api→weather의 origin
 - **정본**: registry — 형제 target의 `consumer_origin`(`http://{host}:<port>`; 포트는 2026-10-14 소유자가 odroid에서 통일한 값,
   geo `12501`·transport `12301`·weather `12201`)을 R1으로 렌더한다(`registry.consumer_origin`): 소비자 서비스가 도는 호스트에서 보아
   형제와 같은 호스트면 `127.0.0.1`, 아니면 형제 호스트의 `addr`. 소비자 호스트는 그 서비스를 **실행**하는 target의 호스트, 없으면
@@ -253,12 +253,12 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
 
 ### U-2. (계획, ADR-58) 두 호스트 `.env`의 교차 비밀 2개
 
-- **사실**: Map→geo 공개 API 키(`KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_API_KEY`)와 Map→transport service token — 발급하는 쪽(geo·transport,
-  odroid `.env`)과 쓰는 쪽(Map, n150 `.env`)이 다른 호스트의 root `.env`에 같은 값을 가져야 한다
+- **사실**: Map→geo 공개 API 키(`KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_API_KEY`)와 Pinvi→transport service token — 발급하는 쪽(geo·transport,
+  odroid `.env`)과 쓰는 쪽(Map·Pinvi, n150 `.env`)이 다른 호스트의 root `.env`에 같은 값을 가져야 한다
 - **왜 결박할 수 없나**: 두 파일은 저장소 밖(root 0600)이고 호스트가 다르다 — Manager 간 SSH가 없으므로(ADR-58 결정 2·10) 어느
   Manager도 상대 파일을 읽어 대조할 수 없다. 동기화 기제를 만드는 것은 새 신뢰 경계다(ADR-50 "먼저 멈춘다")
 - **완화**: 효과로 드러난다 — 키 불일치는 geo 401/transport 404로 즉시 보이고, 플립 절차의 게이트("n150 쪽 컨테이너 stop 상태에서
-  Map geocode·export 1 run 성공, 키 경로 200")가 그것을 전환 **전에** 잡는다(`docs/prod-deployment.md` §9.5). geo는 VWorld 공용 키
+  Map geocode와 Pinvi의 Transport 직접 조회 성공, 키 경로 200")가 그것을 전환 **전에** 잡는다(`docs/prod-deployment.md` §9.5). geo는 VWorld 공용 키
   폴백 유지(§14-21 추천)면 Map 쪽 값이 VWorld 키 하나로 고정된다
 - ~~**weather metrics bearer는 해당 없음**: 관측 1단계(federate)에서 n150이 weather-api `/metrics`를 직접 긁지 않으므로 토큰이 한
   호스트에만 있다~~ 2026-12-03 ADR-70으로 n150 중앙 Prometheus가 weather API를 직접 수집한다 — `KOR_TRAVEL_WEATHER_METRICS_TOKEN`도

@@ -180,14 +180,6 @@ containers:
     prod_url_env: KTDM_PROD_URL_CONCIERGE
     expected_ports:
       - "12605:12605"
-  # Map ADR-114 · ADR-59 — Map API·code-server만 쓰는 loopback 전용 Valkey(포트를 열지 않는다).
-  kor-travel-map-valkey:
-    name: kor-travel-map-valkey
-    compose_service: kor-travel-map-valkey
-    role: map-valkey
-    display_name: Kor Travel Map Valkey (교통 상태)
-    connection: "내부 전용(127.0.0.1:12704, requirepass) — Map API·Map Dagster code-server만 접근"
-    expected_ports: []
   kor-travel-map-api:
     name: kor-travel-map-api-latest
     compose_service: kor-travel-map-api
@@ -284,7 +276,7 @@ containers:
     role: prometheus
     display_name: Prometheus 메트릭 저장소
     # loopback 전용(ADR-73 후속). HTTP connection을 두지 않는다 — 다른 호스트의 Manager가 원격 HTTP 관측으로 `unreachable`을
-    # 띄우지 않게(Map Valkey와 같은 꼴). 자기 수집·수집 경보의 포트는 `metrics_port`가 정본이다. 공개 host(옛
+    # 띄우지 않게. 자기 수집·수집 경보의 포트는 `metrics_port`가 정본이다. 공개 host(옛
     # `KTDM_PROD_URL_PROMETHEUS`)도 두지 않는다 — 사람은 Grafana(`12104`)나 SSH 터널로 본다.
     connection: "내부 전용(127.0.0.1:12102, lifecycle API 없음) — 앱 질의는 gateway :12107, 사람은 Grafana·SSH 터널"
     metrics_path: /metrics
@@ -732,7 +724,6 @@ targets:
     # bootstrap한다.
     services:
       - kor-travel-shared-postgres
-      - kor-travel-map-valkey
       - kor-travel-map-api
       - kor-travel-map-ui
       - kor-travel-map-dagster-code-server
@@ -740,7 +731,6 @@ targets:
     # 꺼진 profile도 뜨므로 `services`·`runtime_services`에서 뺐다. `containers`에는 남아 상태 화면이
     # 찾는다(되돌리기는 지원하지 않는다 — platform-topology.md §7 4단계).
     runtime_services:
-      - kor-travel-map-valkey
       - kor-travel-map-api
       - kor-travel-map-ui
       - kor-travel-map-dagster-code-server
@@ -753,7 +743,6 @@ targets:
       - kor-travel-concierge-mcp
       - kor-travel-concierge-dagster-code-server
       - kor-travel-concierge-ui
-      - kor-travel-map-valkey
       - kor-travel-map-api
       - kor-travel-map-ui
       - kor-travel-map-dagster
@@ -832,7 +821,6 @@ targets:
       - kor-travel-concierge-mcp
       - kor-travel-concierge-dagster-code-server
       - kor-travel-concierge-ui
-      - kor-travel-map-valkey
       - kor-travel-map-api
       - kor-travel-map-ui
       - kor-travel-map-dagster
@@ -896,7 +884,6 @@ targets:
       - kor-travel-concierge-mcp
       - kor-travel-concierge-dagster-code-server
       - kor-travel-concierge-ui
-      - kor-travel-map-valkey
       - kor-travel-map-api
       - kor-travel-map-ui
       - kor-travel-map-dagster

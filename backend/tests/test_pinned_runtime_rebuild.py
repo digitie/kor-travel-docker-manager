@@ -2052,9 +2052,8 @@ def test_the_same_committed_pair_only_converges(
         for operation in _mutating_operations(harness)
         if operation[0] == "up"
     ]
-    # ADR-59: target이 소유한 비-slot 서비스(Map Valkey)가 먼저, 그다음 slot·companion 전부를 한 번에.
+    # 별도 인프라가 없으면 빈 대상 up도 실행하면 안 된다.
     assert [set(operation[6:]) for operation in runtime_up] == [
-        set(_pinned_infrastructure()),
         {*RUNTIME_SERVICES, *_FORWARD_COMPANIONS},
     ]
     assert (*RUNTIME_SERVICES, *_FORWARD_COMPANIONS) in harness.readiness_requests
@@ -3911,6 +3910,7 @@ def _own_fingerprint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[st
     migrate one-shot·`map_dagster_head`·`map_dagster` DB role·두 metadata URL 행)을 지운 만큼만 다시 떴다 — 그
     변경은 의도한 것이고, 나머지 항목은 6f384ba 그대로다. 2026-10-23 ADR-59가 Map Valkey(`kor-travel-map-valkey`)를 더해
     `c6c_describe`·`mutation_parse_up`에 그 서비스가, 첫 배포·수렴 순서에 그것을 올리는 `up` 하나가 생겼다(의도한 변경).
+    #750에서 이 인프라를 제거해 첫 배포·수렴에서 별도 up이 다시 사라진다.
     2026-11-02 옛 Concierge APScheduler(`kor-travel-concierge-scheduler`, `legacy-scheduler` profile)를 compose에서 지워
     같은 두 항목에서 그 서비스 한 줄씩이 빠졌다(의도한 변경). 같은 날 1회성 legacy override 이관(stage/retire)을 지워
     그것이 알아보던 옛 Geo override 서비스 목록 항목(`geo_override_services`)도 지문에서 빠졌다(의도한 변경).
@@ -4519,10 +4519,11 @@ def test_invalid_health_wait_is_rejected_before_runtime_stop(
     harness.mocks.reset.assert_not_called()
 
 
-def _pinned_infrastructure() -> tuple[str, ...]:
-    return runtime_topology_module.installed_pinned_infrastructure(
-        excluded=(*RUNTIME_SERVICES, *_FORWARD_COMPANIONS)
-    )
+def _legacy_infrastructure(monkeypatch: pytest.MonkeyPatch) -> tuple[str, ...]:
+    """이전 registry에 비-slot 서비스가 있던 경로의 시작·실패 순서도 보존한다."""
+    names = ("kor-travel-map-valkey",)
+    monkeypatch.setattr(compose_service_module, "installed_pinned_infrastructure", lambda **_: names)
+    return names
 
 
 def test_target_owned_infrastructure_comes_up_before_anything_stops(
@@ -4531,7 +4532,7 @@ def test_target_owned_infrastructure_comes_up_before_anything_stops(
     """ADR-59 — slot은 `up --no-deps`라 Map API가 기다리는 Map Valkey를 끌어오지 않는다. 재구축이 그것을 먼저
     올리고, 정리의 `stop`에는 넣지 않는다."""
 
-    infrastructure = _pinned_infrastructure()
+    infrastructure = _legacy_infrastructure(monkeypatch)
     assert infrastructure, "파생이 비면 아래 단언이 아무것도 재지 않는다"
     harness = _forward_harness(monkeypatch, tmp_path)
 
@@ -4561,7 +4562,7 @@ def test_a_failing_infrastructure_up_stops_nothing_and_writes_no_deploy_record(
     """Valkey가 healthy가 되지 못해도(잘못된 비밀번호 exit 64·포트 충돌·pull 실패) 떠 있던 Map·PinVi는 그대로다 —
     infra `up`은 수렴·전체 경로 분기와 `in_progress` 기록 **앞**에 있다(적대 리뷰 2026-10-23 H1)."""
 
-    infrastructure = _pinned_infrastructure()
+    infrastructure = _legacy_infrastructure(monkeypatch)
     prior = _committed_status(_candidate_generation()) if previous else None
     harness = _forward_harness(monkeypatch, tmp_path, previous=prior)
     before = harness.status_path.read_bytes() if harness.status_path.exists() else None

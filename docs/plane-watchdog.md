@@ -151,7 +151,7 @@ Alertmanager 없이 Prometheus 경보 규칙(지금은 weather 규칙 — [weath
 
 ### 3.5 Map Valkey 메모리·orphan 상태 키(`map_valkey_state`)
 
-Map은 교통 상태를 전용 Valkey(registry role `map-valkey`, 오늘 n150 `kor-travel-map-valkey`, ADR-59)에 둔다.
+이전 구성에서만 Map은 교통 상태를 전용 Valkey(registry role `map-valkey`, 이전 n150 `kor-travel-map-valkey`, ADR-59)에 둔다.
 `maxmemory 1gb` + `noeviction`이라 차면 지우지 않고 **쓰기를 거절**한다 — Map 적재가 실패한다. 상태 키는
 `ktm:state:v{N}:{dataset}:{세대}:{meta|items|ids|geo|lookup|members}`와 `…:{dataset}:current|previous|recent_counts|lock`이고 세대 id는
 `YYYYMMDDTHHMMSSZ-<8 hex>`다. 불변식(Map `docs/architecture/weather-transport-valkey-state.md` D3 6·7): TTL이 없는(-1) 세대 키는 그
@@ -164,7 +164,7 @@ orphan 16키(약 7 MB)가 나왔다(원인 수정과 적재마다 orphan sweep�
 - **측정**: 평가마다 `docker exec <컨테이너> valkey-cli -e -h 127.0.0.1 -p 12704 --no-auth-warning …` 두 번 — `INFO memory`와
   `EVAL_RO <감사 Lua> 0`. 비밀번호는 컨테이너 env `VALKEYCLI_AUTH`를 valkey-cli가 스스로 읽는다(Manager는 읽지 않고 argv에도 없다). `-e`가
   없으면 valkey-cli는 오류 응답(NOAUTH·LOADING·스크립트 오류)에도 0으로 끝난다(2026-12-04 valkey 9.0 실측 — healthcheck 주석과 같다).
-  둘 다 읽기만 한다. 포트 12704는 compose `--port`·`x-map-valkey-url`과 같은지 시험이 본다.
+  둘 다 읽기만 한다. #750 registry에서는 두 호스트 모두 해당 없음이며 실행하지 않는다.
 - **감사 Lua**(`plane_watchdog_probe.VALKEY_STATE_AUDIT_LUA`): `SCAN MATCH ktm:state:v* COUNT 500`으로 keyspace를 돌며 세대 키를
   `ktm:state:v{N}:{dataset}`별로 세고, `current`·`previous`가 아니면서 `TTL = -1`인 것을 orphan으로 센다. 결과는 dataset마다 (prefix, 키 수,
   orphan 수)의 평평한 목록이다. 쓰는 명령은 `SCAN`·`GET`·`TTL`뿐이고 `EVAL_RO`가 쓰기를 거절한다. **Map의 읽기 전용 감사 스크립트

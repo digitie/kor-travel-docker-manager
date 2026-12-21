@@ -124,7 +124,6 @@ Pinvi 사용자별 요청 상한 환경 전달은 [설정 계약](pinvi-user-rat
 | `kor-travel-concierge-api` | `kor-travel-concierge-api-latest` | `kor-travel-concierge` API | `12601` |
 | `kor-travel-concierge-mcp` | `kor-travel-concierge-mcp-latest` | `kor-travel-concierge` MCP HTTP | `12602` |
 | `kor-travel-concierge-ui` | `kor-travel-concierge-ui-latest` | `kor-travel-concierge` Web UI | `12605` |
-| `kor-travel-map-valkey` | `kor-travel-map-valkey` | `kor-travel-map` 교통 상태 저장소(Valkey, Map ADR-114 · ADR-59) | `127.0.0.1:12704`(loopback 전용) |
 | `kor-travel-map-api` | `kor-travel-map-api-latest` | `kor-travel-map` admin API | `12701` |
 | `kor-travel-map-dagster` | `kor-travel-map-dagster-latest` | `kor-travel-map` Dagster Webserver | `12702` |
 | `kor-travel-map-dagster-daemon` | `kor-travel-map-dagster-daemon-latest` | `kor-travel-map` Dagster daemon | 내부 실행 |
@@ -287,7 +286,7 @@ trusted offline 설치의 해당 host/Python/아키텍처 wheelhouse에도 이 �
 기존 venv의 시험 통과나 backend wheel 생성만으로 새 설치의 resolver 성공을 판단하지 않는다.
 
 **consumer origin(R2).** 형제 서비스 주소는 registry에서 계산한 값과 Compose 기본값이 같아야 한다.
-Map은 Geo와 Transport를, Pinvi API는 Geo·Transport·Weather를 호출한다. Pinvi ETL의 Weather 주소는 유지한다.
+Map은 Geo를, Pinvi API는 Geo·Transport·Weather를 호출한다. Pinvi ETL의 Weather 주소는 유지한다.
 비활성 profile을 포함한 실제 소비자 집합은 `backend/tests/test_consumer_origin_defaults.py`에서
 Compose를 스캔해 검증한다(`docs/bindings.md` B-6).
 **2026-10-16 T-MGR-01c**: 포트는 registry 형제 target의
@@ -319,7 +318,7 @@ Compose를 스캔해 검증한다(`docs/bindings.md` B-6).
 
 **호스트 차이는 root `.env`뿐이다(R6).** compose 파일은 하나. odroid `.env`에만 있는 키(예정, 값은 T-MGR-02/03/05에서 추가):
 `KTDM_HOST`, `KTDM_DAGSTER_WORKSPACE_DIGEST`, `KTDM_POSTGRES_IMAGE`/`KTDM_POSTGRES_CLIENT_IMAGE`, `KTDM_PG_*` 튜닝, `KTDM_DATA_SOURCE_DEVICE`,
-호스트별 `KTDM_PROD_URL_*`·`KOR_TRAVEL_DAGSTER_UI_PASSWORD`. 교차 비밀 2개(Map→geo API key, Map→transport token)는 두 `.env`에 같은 값
+호스트별 `KTDM_PROD_URL_*`·`KOR_TRAVEL_DAGSTER_UI_PASSWORD`. 교차 비밀 2개(Map→geo API key, Pinvi→Transport token)는 두 `.env`에 같은 값
 — 결박 없이 효과(401/404)로 드러난다(`docs/bindings.md` U-2).
 
 ### Dagster worker 시작 RPC와 복구
@@ -671,62 +670,18 @@ prod 전환 순서는 다음과 같다.
   확인했다. UI 로그인 POST 200+`Set-Cookie`, BFF settings 200, 잘못된 비밀번호 401도 재확인했다.
 - 성공 뒤 key/cookie 임시 파일과 secret 포함 제한권한 백업을 모두 삭제했다.
 
-### 7.3 Map의 transport 내부 export token과 provider 키 주입
+### 7.3 Pinvi 직결과 Map provider 키 주입
 
-Map은 휴게소·주유소·유가를 더 이상 OpiNet·KREX에서 직접 받지 않는다. kor-travel-transport가
-그 원천을 수집하고, Map Dagster는 transport의 내부 export(`GET /v1/service/exports/*`)를 읽는다.
-그래서 옛 `KOR_TRAVEL_MAP_OPINET_*`(API key·scope 선택자·호출 상한 다섯)과
-`KOR_TRAVEL_MAP_KREX_EX_API_KEY`·`KOR_TRAVEL_MAP_KREX_GO_API_KEY`는 compose와 `.env.example`에서
-지웠다. 호스트 `.env`에 남은 값은 아무 컨테이너에도 가지 않으므로 운영자가 정리하면 된다.
-`KRTOUR_MAP_DATA_GO_KR_SERVICE_KEY` 등 다른 Map provider가 쓰는 키는 그대로다.
-
-transport export는 concierge read key(7.2)와 같은 모양으로 배선한다.
-
-- `KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN`: 루트 `.env`의 이 한 이름이 유일한 원천이다.
-  base compose가 run worker를 낳는 Map code-server(`kor-travel-map-dagster-code-server`)와, 주유소 가격 추이를
-  요청 시점에 transport T4에서 읽는 Map API(`kor-travel-map-api`, 7.3d)에 보간한다. 공용 plane의 webserver·daemon,
-  `legacy-dagster` profile의 옛 webserver·daemon, Map UI에는 넣지 않는다(transport를 부르지 않는 곳에 비밀을 두지
-  않는다). Map은 이 값을 header `X-Kor-Travel-Transport-Service-Token`으로 보낸다.
-  pinvi-api도 같은 원천을 `PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN`으로 받는다(주유소 상세의 가격 분포·등급·30일 추이를
-  Opinet uni_id로 transport export에서 직접 읽는다, 2026-12-02 소유자 결정 — 새 비밀 없음). 비면 PinVi는 그 기능을 끄고
-  등급 없이 상세를 그린다. pinvi-admin-bootstrap·web·PinVi Dagster code-server에는 넣지 않는다.
-- `KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL`: 기본 `http://192.168.1.13:12301`(odroid transport API gateway —
-  2026-10-14 잠정 시행으로 대체, 옛 기본 `http://127.0.0.1:14001`은 n150 backend loopback이었다). gateway가
-  `/v1/service/exports/*`를 n150 `192.168.1.14`에만 연다(그 저장소 소유). root `.env`에 값을 두지 않는다 — compose
-  기본값이 정본이다(ADR-58 R2). pinvi-api의 `PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL`도 같은 원천 변수·기본값이다
-  (`backend/tests/test_consumer_origin_defaults.py`가 대조).
-- 비어 있으면 `${X:-}`가 빈 문자열을 넘긴다. Map은 빈 값을 미설정으로 보고 그 수집만 실패시킨다
-  (조용히 빈 token을 보내지 않는다).
+- Pinvi API만 `PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL`(기본 Odroid 내부 gateway 12301)과
+  `PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN`을 같은 이름의 루트 설정에서 받는다. 후자는 Transport의
+  `TRANSPORT_SERVICE_EXPORT_TOKEN`과 일치해야 한다. Map 서비스 토큰과는 분리한다. Map·브라우저·Dagster에
+  전달하지 않는다. 빈 값은 렌더 호환용이며 전환 승인이 아니다. 전환 절차는 7.3b를 따른다.
+  Map의 다른 공급자가 쓰는 `KRTOUR_MAP_DATA_GO_KR_SERVICE_KEY` 등은 유지한다.
 - `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`은 Odroid Weather API의 같은 이름 값과 일치해야 하는 읽기 전용
   자격이다. 관리자 자격과 분리한다. N150에서는 pinvi-api만 `PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN`으로
   받는다. 기존 `PINVI_KOR_TRAVEL_WEATHER_BASE_URL`의 `/v1/service/weather/*`에 사용한다.
   구 구성과의 렌더 호환을 위해 빈 값은 허용하지만, 빈 상태로 직결 전환을 진행하지 않는다(7.3d).
 
-**transport 쪽 짝은 Manager가 띄우지 않는다.** transport는 외부 target이다
-(`config/docker-targets.yml`의 `transport`, 정본 compose는 transport 저장소의
-`docker-compose.shared.yml`, n150 배포 사본은 `/home/digitie/apps/kor-travel-transport/`의 `.env.server14`).
-그래서 한 비밀을 두 소비자가 쓰지만 Manager compose 안에서 하나로 보간할 수는 없다. 운영자가 다음을
-함께 맞춘다.
-
-1. 32자 이상 token 하나를 만든다.
-2. transport 배포 사본의 `.env.server14`에 `TRANSPORT_SERVICE_EXPORT_TOKEN=<token>`을, 같은 파일에
-   `REST_AREA_COLLECTION_ENABLED=true`(transport Dagster 실행 환경의 휴게소 수집기 활성화)를 두고
-   transport 자신의 배포 절차로 backend·Dagster를 재생성한다.
-3. Manager 루트 `.env`에 `KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN=<같은 token>`을 두고 Map
-   Dagster 서비스를 재생성한다(pinned 경로).
-4. 두 값이 같은지는 값을 출력하지 말고 한 프로세스 안에서 비교해 불리언만 남긴다(아래 문단과 같은 방식).
-
-token이 어긋나면 transport는 401이 아니라 **404**로 경로를 숨긴다(transport ADR-013) — Map run은
-`failure_kind=transport_hidden`으로 실패하고 아무것도 적재·삭제하지 않는다. 그래서 token을 돌릴 때
-transport를 먼저 바꾸면 그 사이 Map 수집이 404로 실패한다 — 짧은 창에서 두 쪽을 연달아 바꾼다.
-
-**배포 순서(G1).** 이 브랜치는 Map의 OpiNet·KREX 키를 compose에서 지운다. 지금 Map main(ADR-106 이전)은
-그 키로 OpiNet·KREX job을 돌리므로, 이 Manager 변경은 **Map ADR-106 핀과 같은 rotation**에서만 반영한다:
-(1) transport의 수집기·export·token이 먼저 살아 있고(`REST_AREA_COLLECTION_ENABLED=true`, export 200),
-(2) Map ADR-106 머지 커밋으로 pinned pair를 올리면서 이 compose를 함께 반영한다. Manager만 먼저 반영하면
-옛 Map job이 키 없이 `ProviderCredentialMissing`으로 실패하고, Map만 먼저 올리면 transport token이 없어
-`ProviderCredentialMissing`(token 미설정)으로 실패한다 — 어느 쪽도 데이터를 지우지는 않는다. transport가 Manager 배포로 옮겨 오면(M-T) 이 짝은 Manager compose 한 원천에서 둘 다
-보간하는 형태로 접는다.
 
 Map API에는 provider credential을 하나도 주입하지 않는다. provider 조회·수집은 Dagster 경계에서
 수행하며, 제거된 `KOR_TRAVEL_MAP_API_*_SERVICE_KEY`와 legacy
@@ -766,32 +721,29 @@ overlay라 재생성마다 사라지고 root 디스크를 압박했다. 옛 변�
 
 ### 7.3b Map Valkey (Map ADR-114 · ADR-59)
 
-Map은 교통 상태를 Valkey에 저장한다. Map Dagster run worker가
-쓰고 Map API가 읽는다. 서비스는 `kor-travel-map-valkey`(`map` target의 `services`·`runtime_services`)다.
+#750에서 Map 전용 서비스와 볼륨 **선언**을 제거한다. Weather와 Transport를 모두 전환한 뒤에만 적용한다.
+기존 컨테이너는 자동 정리되지 않는다. 볼륨·데이터 삭제, orphan 일괄 정리, 빈 대상 up은 금지한다.
 
-- **접근.** `127.0.0.1:12704` loopback 전용(`ports:` 없음) + `requirepass`. 접속 URL은 compose 최상위 앵커
-  `x-map-valkey-url` 한 자리에서 만들어 Map API와 Map Dagster code-server에만 `KOR_TRAVEL_MAP_VALKEY_URL`
-  (`redis://:<pw>@127.0.0.1:12704/0`)로 넣는다. Map UI·공용 plane webserver·daemon에는 넣지 않는다.
-- **비밀번호.** root `.env`의 `KOR_TRAVEL_MAP_VALKEY_PASSWORD` 하나가 원천이다(필수 `:?`). URI unreserved 문자
-  (`[A-Za-z0-9._~-]`)만 쓴다 — URL에 그대로 들어가므로. 다르면 Valkey가 `exit 64`로 기동을 거부한다(값은 출력하지
-  않는다). 서버에는 `VALKEYCLI_AUTH` env로 들어가 stdin 설정(`valkey-server -`)으로 넘어가므로 호스트 `ps`의 argv에
-  보이지 않는다. 생성은 `openssl rand -hex 32`처럼 hex로 한다.
-- **설정.** `maxmemory 1gb`, `maxmemory-policy noeviction`, RDB만(`save 900 1`, `appendonly no` — ADR-59 3 개정),
-  code-server만 `KOR_TRAVEL_MAP_VALKEY_SOCKET_TIMEOUT_SECONDS=10`, `mem_limit`·`memswap_limit` `1536m`, `init: true`, `stop_grace_period: 60s`. healthcheck는 exec
-  형식 `valkey-cli -e … ping`이다(`-e` 없이는 오류 응답에도 0으로 끝난다).
-- **데이터.** project 범위 internal named volume `kor-travel-map-valkey-data` → `/data`(MOIS 원천과 같은 규칙 — 아래
-  named volume 규칙). 운영자가 디렉터리를 만들 필요가 없다(C6c는 없는 bind source를 거부하므로 bind로 두지 않았다).
-  처음 붙을 때 이미지의 `/data`(valkey 소유)를 물려받고 entrypoint가 다시 chown한다. 기동 스크립트는 `exec` 전에
-  `VALKEYCLI_AUTH`를 지운다(서버 environ에 남기지 않는다).
-- **백업 대상이 아니다.** 교통 원천에서 다시 받는다. 날씨 직결이나 Transport 전용 Valkey 설치로 이 볼륨을
-  비우지 않는다. 기존 교통 적재와 조회는 별도 전환 전까지 유지한다.
-- **순서.** Map API·code-server는 `depends_on: service_healthy`로 기다린다(`ensure map`은 의존 폐포로 Valkey를 먼저
-  올린다). pinned 재구축·같은 pair 수렴은 slot을 `up --no-deps`로 띄우므로 의존성을 끌어오지 않는다 — 대신
-  Map·PinVi target의 `runtime_services` 가운데 slot·companion이 아닌 것(오늘은 Valkey 하나, targets에서 파생 —
-  `runtime_topology.derive_pinned_infrastructure`)을 같은 pair 수렴 직전, 그리고 전체 경로의 읽기 전용 거부 판정 뒤·
-  `in_progress` 기록 **앞**에서 `up -d --no-deps --wait`로 올린다 — 실패하면 아무것도 멈추지 않고 배포 기록도 쓰지 않은 채 끝난다. 설정이 같으면
-  compose가 다시 만들지 않고, 재구축의 정리 `stop`은 Valkey를 멈추지 않는다. 그래서 n150(일반 `ensure`가
-  거부되는 `rehearsal/rebuildable`)에서도 첫 기동은 다음 재구축(또는 같은 pair 수렴)이 한다.
+1. #747에서 날씨를 먼저 전환한다(7.3d, 중간 구성 #748). 교통을 쓰는 기존 Map과 해당 Valkey는 유지한다.
+   Odroid Transport의 독립 Valkey(12304), 수집·게시와 gateway를 검증한다. Pinvi 서버에서 승인한 peer와
+   전용 헤더로 기존 export와 교통 12개 경로를 대조한다. 인증 은닉 404와 항목 없음, 기존 ID·가격 이력·최신성,
+   미적재와 빈 결과를 구분한다. 빈 저장소나 단순 health 통과로 진행하지 않는다.
+2. N150에서 구 설정을 보호한 채 승인한 주소 재정의와 토큰을 7.3의 새 이름으로 준비한다. 자동 fallback은 없다.
+   기존 Pinvi API에도 직접 export 환경이 있다. 기존 환경을 보존하는 후보 교체로 직결 앱을 먼저 검증한다.
+   실제 실행 환경에서 새 앱이 읽는 자격과 주소가 일치하고 여행·지도·상세가 Map 교통 없이 동작해야 한다.
+   기존 `PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED`(기본 true)와
+   `PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY`(기본 16)는 직결 표시·한도 설정이다. 기존 값도 대조한다.
+3. 기존 Map 교통 일정과 센서의 상태를 기록하고 중지·drain한다. 다른 location과 유지 일정은 바꾸지 않는다.
+   두 경유 경로의 소비가 사라진 뒤에만 Map 제거본과 Pinvi 직결본을 #750 pair로 맞춘다. Manager만 먼저 바꾸거나
+   환경 보존형 후보 교체만으로 완료 처리하지 않는다. 새 Manager 기준으로 registry·compose·source pin과
+   격리된 pair 계획을 다시 검증한다. 이전 승인·지문·일정 목록을 재사용하지 않는다.
+4. C6c는 Map 서비스 토큰을 계속 요구한다(7.4). Pinvi 교통 인증의 대리 검사가 아니다. 적용 전 실제 bind 원본
+   (bootstrap 스크립트·공용 Dagster 설정 등)의 존재·권한·동일성, 기존 MOIS 볼륨과 배포별 추가 mount를 대조한다.
+   미존재 경로를 임시 생성하거나 검사를 풀지 않는다. 실행 후 Map API·code-server와 후속 worker에서 옛 교통·날씨·
+   Valkey 자격이 없고 Pinvi API만 Transport 자격을 받는지 값 출력 없이 확인한다. 남은 일정·장소·큐레이션·
+   Prometheus를 대조한다. 기존 Valkey는 사용 종료 확인 뒤 별도 승인으로 정확한 이전 컨테이너만 정지한다.
+5. 불일치 시 다음 단계를 중단한다. 원복은 보존한 이전 Manager 설정·원래 볼륨과 Valkey·Map 공급 경로를
+   먼저 복구·검증하고 구 Pinvi와 원래 활성 일정만 복원한다. Odroid 서비스와 데이터는 건드리지 않는다.
 
 ### 7.3c Weather 승인 export 파일 저장소
 
@@ -817,15 +769,9 @@ eMMC fallback이나 NVMe 부팅 조건을 추가하지 않는다. 컨테이너 �
 파일 보존·복구, 전체 provider 준비, snapshot pin/GC, ARM 비용과 실제 소비자 수용을 확인한 뒤
 별도 활성화한다. 자동 publisher의 기본 STOPPED와 shared daemon의 기존 실행 상태를 유지한다.
 
-### 7.3d Map 가격 추이 프록시와 Pinvi 날씨 직결
+### 7.3d Pinvi 날씨 직결
 
-Map의 가격 추이 프록시는 유지한다. 날씨는 Pinvi API가 Weather에서 직접 조회한다.
-
-- **주유소 가격 추이(결정 4, Map #1365).** Map API가 transport T4
-  `/v1/service/exports/fuel-stations/{station_key}/price-history`를 요청 시점에 읽는다. 그래서 Map API도 code-server와
-  **같은 원천·기본값**의 `KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL`·`..._SERVICE_TOKEN`을 받는다(7.3 — 새 비밀 없음).
-  스위치 `KOR_TRAVEL_MAP_TRANSPORT_PRICE_HISTORY_ENABLED`는 Map API에만 있고 기본 `false`다 — transport에 T4가 배포된
-  뒤 root `.env`에 `true`를 둔다. 꺼져 있으면 추이는 `unavailable`(`disabled`)이고 현재가만 나간다.
+아래는 #747에서 #748로 넘어가는 중간 단계다. 교통 경유 제거는 그 뒤 7.3b를 따른다.
 
 #### 날씨 직결 전환과 원복
 
@@ -867,10 +813,8 @@ Map API의 production fail-closed 설정은 ops pair만으로 완결되지 않�
 `.env`는 admin proxy secret, API-only service token, API-only cursor signing secret도 서로 다른
 값으로 보관한다. admin proxy secret은 Map API와 Map UI BFF에만 전달하고 cursor 값은 Map
 API 외 service에 전달하지 않는다. service token은 Map API와, 같은 값의 사본으로 PinVi API
-(`PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN` — PinVi ADR-076 지도 교통 레이어가 Map `/v1/service/transport/*`를
-부른다)에만 전달한다. 두 번째 비밀은 없다: compose가 `${KOR_TRAVEL_MAP_API_SERVICE_TOKEN:?...}`을 그대로
-넘기고, C6c runtime 격리는 pinvi-api의 그 이름에서 정확히 그 값만 허용한다. 기능 플래그
-`PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED`는 기본 `true`(root `.env`로 끈다).
+(`PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN`, 장소 등 Map 서비스용)에만 전달한다.
+Compose가 필수 원천을 복사하며 C6c runtime 격리는 pinvi-api의 그 이름에서 정확히 그 값만 허용한다.
 장소 상세 카드의 국립공원·보호지역 플래그 `PINVI_MAP_CONTAINING_AREAS_ENABLED`(Map `GET /v1/features/{id}/containing-areas`)는
 PinVi 앱 기본값이 `false`지만 compose 기본 `true`다(Map 국립공원 경계 운영 적재 뒤 소유자 결정, 2026-11-28; root `.env`의 `false`가 kill switch).
 이미지 라이선스 스위치 둘도 pinvi-api**에만** 간다(2026-11-29, 둘 다 compose 기본 `true` = PinVi 앱 기본값):
@@ -893,7 +837,6 @@ Map TourAPI 부가 서비스(Map ADR-130 — 관광사진 장소 이미지·고�
 `KOR_TRAVEL_MAP_TOURAPI_{PHOTO_GALLERY,GOCAMPING,DURUNUBI}_ENABLED`(compose 기본 `true` = Map 설정 기본값 — 빈 값은 bool 검증을
 깨므로 `:-true`)와 하루 호출 상한 `…_DAILY_BUDGET`(빈 기본 = Map 코드 기본 900)은 Map code-server(run worker)**에만** 간다.
 끄면 그 asset이 원천을 부르지 않고 실패로 멈춘다(저장값 그대로). 적용은 pinned 재구축으로 code-server 재생성(7.5c와 같다).
-Map 교통 조회의 동시 호출 상한 `PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY`는 기본 16이다.
 profile은 `production`, public API key gate는 `true`, debug route는
 `false`, feature 관리 REST는 `true`로 candidate에 고정한다. Map metrics는 인증된 Prometheus scrape 경로가 없는 동안 endpoint를
 `false`로 명시해 무인증 fallback과 startup drift를 함께 차단한다. host network admin proxy의
