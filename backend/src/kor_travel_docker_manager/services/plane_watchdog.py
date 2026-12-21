@@ -50,6 +50,7 @@ import httpx
 from kor_travel_docker_manager.services import plane_watchdog_probe as probe_module
 from kor_travel_docker_manager.services._common import dagster_tick_watch as tick_watch
 from kor_travel_docker_manager.services._common.cron_period import cron_period
+from kor_travel_docker_manager.services._common.dagster_diagnostics import has_tick_failure_streak
 from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
 )
@@ -256,6 +257,8 @@ def parse_config(document: Any) -> WatchdogConfig:
         raise ConfigError("rules.map_valkey_state.critical_for_evaluations: 1~for_evaluations이어야 합니다")
     if not 1 <= float(valkey_rule["timeout_seconds"]) <= 30:
         raise ConfigError("rules.map_valkey_state.timeout_seconds는 1~30이어야 합니다")
+    if rules["tick_failures"]["count"] < 1:
+        raise ConfigError("rules.tick_failures.count: 1 이상이어야 합니다")
     stall_rule = rules["location_tick_stall"]
     # tick 정지 판정(Common `dagster_tick_watch`)은 유한한 양수만 받는다 — 평가 중 예외 대신 설정 오류로 막는다.
     for key in ("min_silence_minutes", "cadence_multiplier", "activity_lookback_hours"):
@@ -552,8 +555,8 @@ def evaluate_tick_failures(
     count = int(rule["count"])
     failing: dict[str, list[Instigator]] = defaultdict(list)
     for item in active_instigators(instigators, now, lookback_hours):
-        ticks = item.recent_ticks[:count]
-        if item.location and len(ticks) >= count and all(status == "FAILURE" for _, status, _ in ticks):
+        statuses = (status for _, status, _ in item.recent_ticks)
+        if item.location and has_tick_failure_streak(statuses, count=count) is True:
             failing[item.location].append(item)
     findings: list[Finding] = []
     for location, items in sorted(failing.items()):
