@@ -104,8 +104,10 @@ def approval_digest(
 
 def authority(config, group, overlays, protected, approval, **scope):
     target = config["targets"]["transport"]
-    require(group["project"] == PROJECT and current_host(config) == target["host"] == "odroid")
-    addr = config["hosts"][target["host"]]["addr"]
+    host = target["host"]
+    require(group["project"] == PROJECT and isinstance(host, str) and host != "all")
+    require(current_host(config) == host)
+    addr = config["hosts"][host]["addr"]
     path = Path(group["env_file"])
     require(path == Path(group["working_dir"]) / ".env.prod")
     check_file(path)

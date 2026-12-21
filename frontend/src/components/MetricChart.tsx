@@ -1,6 +1,7 @@
 'use client';
 
 import { memo, useMemo } from 'react';
+import { ChartRowTimeSelector } from '@kor-travel/ui/chart-time-selector';
 import { EChartsLineChart, type ChartConfig } from '@kor-travel/ui/echarts-line-chart';
 
 import { buildMetricChartModel, type MetricKind } from '@/lib/chartData';
@@ -32,23 +33,38 @@ function MetricChart({
   const unit = model.unit;
   const formatTick = useMemo(() => (value: number) => `${value}${unit === '%' ? '%' : ` ${unit}`}`, [unit]);
   return (
-    <EChartsLineChart
-      animation={false}
-      className="h-full w-full"
-      config={config}
-      curveType="monotone"
-      data={model.rows}
-      xDataKey="time"
-    >
-      <EChartsLineChart.Grid />
-      <EChartsLineChart.XAxis />
-      <EChartsLineChart.YAxis tickFormatter={formatTick} />
-      <EChartsLineChart.Tooltip />
-      <EChartsLineChart.Legend />
-      {model.series.map(({ key }) => (
-        <EChartsLineChart.Line dataKey={key} key={key} strokeWidth={2} />
-      ))}
-    </EChartsLineChart>
+    <>
+      <div className="h-[300px] mt-6 w-full shrink-0 bg-subtle border border-line rounded-card p-4">
+        <EChartsLineChart
+          animation={false}
+          className="h-full w-full"
+          config={config}
+          curveType="monotone"
+          data={model.rows}
+          xDataKey="time"
+        >
+          <EChartsLineChart.Grid />
+          <EChartsLineChart.XAxis />
+          <EChartsLineChart.YAxis tickFormatter={formatTick} />
+          <EChartsLineChart.Tooltip />
+          <EChartsLineChart.Legend />
+          {model.series.map(({ key }) => (
+            <EChartsLineChart.Line dataKey={key} key={key} strokeWidth={2} />
+          ))}
+        </EChartsLineChart>
+      </div>
+      <ChartRowTimeSelector
+        label="성능"
+        rows={model.rows}
+        timeOf={(_, index) => points[index]?.timestamp ?? null}
+        stepButtons
+        toggleOnClick
+        renderValue={(time, rows) => [
+          formatTimestamp(time, { includeDate: true }) + ' KST',
+          ...rows.flatMap(row => model.series.map(({ key, label }) => label + '\u00a0' + (row[key] ?? '미제공'))),
+        ].join(' · ')}
+      />
+    </>
   );
 }
 

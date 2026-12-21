@@ -1382,6 +1382,15 @@ def test_metrics_plan_and_confirm(metrics_case):
     assert "PASSWORD=fixture$secret" in s.records["backend"]["Config"]["Env"]
 
 
+@pytest.mark.parametrize("target_host", ["elsewhere", "all", ["odroid"]])
+def test_metrics_rejects_nonexclusive_or_remote_host(metrics_case, target_host):
+    s = metrics_case
+    s.config["targets"]["transport"]["host"] = target_host
+    with pytest.raises(ServiceReleaseError):
+        s.run_metrics()
+    assert not s.calls
+
+
 @pytest.mark.parametrize("drift", ["file", "mode", "overlay", "attempt", "address", "cid", "render"])
 def test_metrics_confirm_rejects_drift(metrics_case, drift):
     s = metrics_case
