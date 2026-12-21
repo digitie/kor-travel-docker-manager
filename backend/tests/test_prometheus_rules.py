@@ -491,3 +491,24 @@ def test_rule_copy_restricts_weather_jobs_and_host_suppression() -> None:
             stage.rule_copy("weather", "a" * 40, changed, jobs)
     with pytest.raises(ValueError):
         stage.rule_copy("weather", "a" * 40, body, [job for job in jobs if job["job_name"] != "kor-travel-node-exporter"])
+
+
+def test_central_rule_bundle_matches_active_scrapes() -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    files = {p: (_ROOT / p).read_text() for p in (stage.COMPOSE, stage.CONFIG, stage.REGISTRY)}
+    jobs = stage.check_sources(files)
+    names = {job["job_name"] for job in jobs}
+    assert {"kor-travel-map-api", "kor-travel-concierge-api"} <= names
+    assert not any("transport" in name for name in names)
+    counts = {"manager": 6, "geo": 4, "weather": 15, "pinvi": 3, "map": 7, "concierge": 6}
+    assert set(_rule_files()) == {_ROOT / stage.rule_paths(app)[0] for app in counts}
+    for app, count in counts.items():
+        path = _ROOT / stage.rule_paths(app)[0]
+        assert len(_exprs(path)) == count
+        text = path.read_text()
+        header, body = text.split("\n", 1)
+        source = _SOURCE.fullmatch(header)
+        assert source and stage.rule_copy(app, source.group(2), body, jobs) == text
+        if app == "manager":
+            assert body == (_ROOT / stage.rule_paths(app)[1]).read_text()

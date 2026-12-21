@@ -1,0 +1,62 @@
+# source: pinvi@f9b04a96ce3b8317947f13b5424552af2581c5b2 infra/prometheus/alerts.yml
+# PinVi 경보 규칙 — 정본.
+#
+# 평가는 n150 중앙 Prometheus(Manager ADR-70)다. 이 저장소의 dev Prometheus(`infra/prometheus/prometheus.yml`)는 이 파일을
+# 읽지 않는다. Manager 저장소가 이 파일을 `config/prometheus/rules/pinvi.yml`로 통째로 옮기고 머리에
+# `# source: pinvi@<sha> infra/prometheus/alerts.yml`을 적는다 — sha는 n150에 배포된 PinVi commit이어야 한다(아직 배포되지
+# 않은 지표의 규칙은 아무것도 고르지 않는다). 사본은 손으로 고치지 않는다 — 고칠 것은 여기서 고친다. job 이름은 Manager
+# registry 파생 job(`pinvi-api`, Manager `config/prometheus/prometheus.yml`)이어야 한다. 발송은 Alertmanager가 아니라 Manager
+# 수집 경보(`prometheus_alerts`)다: `severity: critical`이면 Telegram 바로, 그 밖에는 매일 요약. 절차는
+# `docs/runbooks/observability.md` §7.
+#
+# 동작은 `tests/prometheus/alerts_test.yml`(CI `prometheus-rules` job, 운영과 같은 promtool v2.53.1)이 고정하고, 지표 이름은
+# `apps/api/tests/unit/test_prometheus_alert_rules.py`가 API 코드와 대조한다.
+groups:
+  - name: pinvi
+    rules:
+      # 관리자 web 셸 세션 역할 형식 오류(공용 `useAdminRoles`의 `onIssue`, AC-17 — kor-travel-geo `GeoUiAdminRolesIssue`와
+      # 같은 규칙). API `/auth/me`는 서버 enum 역할만 내려 주므로 정상 운영에서는 0이다. 하나라도 늘면 API와 web이 역할
+      # 목록을 다르게 읽는 계약 결함이라 `for:` 없이 바로 운다. 카운터는 다섯 issue child를 0으로 미리 내보내므로 첫 보고도
+      # increase()에 잡힌다. 경보는 마지막 보고 뒤 1시간 창이 지나면 풀린다. 넘친 보고
+      # (`pinvi_web_admin_roles_issue_reports_dropped_total`)는 이 카운터가 이미 늘었을 때만 생기므로 따로 경보하지 않는다.
+      - alert: PinviWebAdminRolesIssue
+        expr: |
+          sum by (issue) (increase(pinvi_web_admin_roles_issues_total{job="pinvi-api"}[1h])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "PinVi 관리자 web 세션 역할 형식 오류({{ $labels.issue }})"
+          description: >-
+            지난 1시간에 관리자 web 문서 약 {{ $value | printf "%.0f" }}개가 역할 형식 오류 `{{ $labels.issue }}`를 보았다.
+            API와 web이 역할 목록을 다르게 읽는 계약 결함이다(AC-17, 사용자는 최소 권한).
+            확인: (1) web 이미지의 `@kor-travel/ui` 버전·배포 직후 옛 탭,
+            (2) API `app/core/rbac.py` `Role`과 web `lib/admin-identity.ts` `PINVI_APP_ROLES`가 맞는지, `GET /auth/me`의 `roles` 형식,
+            (3) `pinvi_web_admin_roles_issue_reports_dropped_total`(버린 보고 수).
+            자세히는 docs/api/auth.md §3.6.
+
+      # 위 규칙은 수집이 끊기면 조용히 아무것도 고르지 않는다(카운터를 0으로 미리 내보내도 수집될 때만 보인다).
+      # weather `KorTravelWeatherScrapeDown`·geo `GeoUiScrapeDown`과 같은 짝.
+      - alert: PinviApiScrapeDown
+        expr: |
+          up{job="pinvi-api"} == 0
+          unless on(host) up{job="kor-travel-node-exporter"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PinVi API 지표 수집 실패"
+          description: >-
+            n150 중앙 Prometheus가 {{ $labels.instance }}의 `/metrics`를 5분째 긁지 못했다 — 그동안 PinVi 경보(PinviWebAdminRolesIssue)는 울릴 수 없다.
+            n150 PinVi API 컨테이너 상태와 `PINVI_PROMETHEUS_METRICS_ENABLED`·12801 포트를 확인한다.
+
+      - alert: PinviApi5xxRatio
+        expr: |
+          (sum(rate(pinvi_api_http_requests_total{job="pinvi-api",route!~"/metrics|/health|/health/db",status_code=~"5.."}[5m])) / sum(rate(pinvi_api_http_requests_total{job="pinvi-api",route!~"/metrics|/health|/health/db"}[5m]))) > 0.05
+          and on() sum(rate(pinvi_api_http_requests_total{job="pinvi-api",route!~"/metrics|/health|/health/db"}[5m])) > 0.05
+          and on() sum(increase(pinvi_api_http_requests_total{job="pinvi-api",route!~"/metrics|/health|/health/db",status_code=~"5.."}[10m])) >= 5
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PinVi API 서버 오류율 상승"
+          description: "점검과 지표 요청을 제외한 5분 오류율이 5%를 넘고 최근 10분간 오류가 5건 이상인 상태가 10분 지속됐다."

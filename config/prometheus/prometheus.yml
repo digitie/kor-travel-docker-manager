@@ -2,7 +2,7 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
-# 경보 규칙(ADR-70). 형제 서비스가 소유한 규칙의 사본을 이 디렉터리에 둔다 — 파일 이름은 `<repo>.yml`(오늘 weather·geo).
+# 경보 규칙(ADR-70). 형제 서비스가 소유한 규칙의 사본을 이 디렉터리에 둔다 — 파일 이름은 `<repo>.yml`.
 # 발화한 경보는 Alertmanager 없이 Manager 수집 경보(plane watchdog `prometheus_alerts`)가 `/api/v1/alerts`로 읽어 Telegram으로
 # 보낸다(`docs/weather-alerting.md`). 디렉터리 bind라 Manager release를 바꾼 뒤에는 `prometheus`를 다시 만든다.
 rule_files:
@@ -44,6 +44,26 @@ scrape_configs:
           - 192.168.1.13:12505
         labels:
           host: odroid
+
+  - job_name: kor-travel-concierge-api
+    metrics_path: /metrics
+    static_configs:
+    - targets:
+      - 127.0.0.1:12601
+      labels:
+        host: n150
+
+  - job_name: kor-travel-map-api
+    metrics_path: /metrics
+    follow_redirects: false
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/kor-travel-map-metrics-token
+    static_configs:
+    - targets:
+      - 127.0.0.1:12701
+      labels:
+        host: n150
 
   - job_name: pinvi-api
     metrics_path: /metrics
