@@ -424,7 +424,15 @@ def _odroid_plane_document(document: Mapping[str, Any]) -> dict[str, Any]:
     from kor_travel_docker_manager.services.prometheus_targets import prometheus_host
 
     config = load_targets_config()
-    if current_host(config) != "odroid" or prometheus_host(config) != "n150":
+    selected = current_host(config)
+    central = prometheus_host(config)
+    # Weather가 이 호스트에 있고 Map·PinVi와 중앙 수집기가 다른 한 호스트에 있는 배치에 한정한다.
+    if (
+        selected == central
+        or target_hosts("weather", config) != {selected}
+        or target_hosts("map", config) != {central}
+        or target_hosts("pinvi", config) != {central}
+    ):
         raise ComposeCandidateContractError("unexpected plane or Prometheus host")
     alias = "kor-travel-map-metrics-token"
     mount = {"source": alias, "target": alias}

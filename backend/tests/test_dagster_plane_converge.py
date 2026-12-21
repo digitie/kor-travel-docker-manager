@@ -1107,3 +1107,23 @@ def test_odroid_plane_excludes_only_the_central_map_reference(monkeypatch: pytes
     monkeypatch.setattr(compose_service_module, "current_host", lambda config: "n150")
     with pytest.raises(ComposeCandidateContractError, match="host"):
         compose_service_module._odroid_plane_document(document)
+
+
+def test_plane_scrape_exception_follows_registry_ownership(monkeypatch: pytest.MonkeyPatch) -> None:
+    root = Path(__file__).resolve().parents[2]
+    config = yaml.safe_load((root / "config/docker-targets.yml").read_text())
+    document = yaml.safe_load((root / "docker-compose.yml").read_text())
+    renamed = {"odroid": "edge", "n150": "central"}
+    config["hosts"] = {renamed[name]: spec for name, spec in config["hosts"].items()}
+    for spec in config["targets"].values():
+        host = spec["host"]
+        spec["host"] = [renamed[h] for h in host] if isinstance(host, list) else renamed.get(host, host)
+    monkeypatch.setattr(compose_service_module, "load_targets_config", lambda: config)
+    monkeypatch.setattr(compose_service_module, "current_host", lambda _: "edge")
+    projected = compose_service_module._odroid_plane_document(document)
+    assert "kor-travel-map-metrics-token" not in projected["secrets"]
+    for name in ("weather", "map", "pinvi"):
+        with monkeypatch.context() as patcher:
+            patcher.setitem(config["targets"][name], "host", "all")
+            with pytest.raises(compose_service_module.ComposeCandidateContractError, match="host"):
+                compose_service_module._odroid_plane_document(document)
