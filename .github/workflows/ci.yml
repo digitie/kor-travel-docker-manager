@@ -25,7 +25,7 @@ jobs:
   fragments:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@83dbe7af6904a31036fdcffad8e2b9b2ec825bf3
+    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@167e20f0fa6000f9e4b76c7b4467a52db9d4f89b
     with:
       name: 작업 기록 조각
       common-ref: 83dbe7af6904a31036fdcffad8e2b9b2ec825bf3
