@@ -26,15 +26,27 @@ def listener_inode(port):
     return "socket:[" + inode + "]"
 
 
+def local_prefix():
+    return ["/usr/bin/docker", "--host", "unix:///var/run/docker.sock"]
+
+
+def local_environment():
+    return {
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/nonexistent",
+        "DOCKER_CONFIG": "/nonexistent/.docker",
+    }
+
+
 def listener_command(cid, *args):
     if not re.fullmatch("[a-f0-9]{64}", cid):
         raise ValueError("identity")
     result = subprocess.run(
-        ["/usr/bin/docker", "--host", "unix:///var/run/docker.sock", args[0], cid, *args[1:]],
+        [*local_prefix(), args[0], cid, *args[1:]],
         capture_output=True,
         stdin=subprocess.DEVNULL,
         timeout=15,
-        env={"HOME": "/root", "PATH": "/usr/bin:/bin"},
+        env=local_environment(),
     )
     if result.returncode:
         raise ValueError("inspection")

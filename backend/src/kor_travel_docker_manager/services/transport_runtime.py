@@ -18,6 +18,8 @@ from kor_travel_docker_manager.services import service_release_component_candida
 from kor_travel_docker_manager.services import service_release_compose as frozen
 from kor_travel_docker_manager.services import service_release_core_candidate as core
 from kor_travel_docker_manager.services import transport_listener as guard_net
+from kor_travel_docker_manager.services.compose_service import _duration_seconds
+from kor_travel_docker_manager.services.memswap_policy import parse_memory_bytes
 
 API = "backend"
 GATEWAY = "transport-api-gateway"
@@ -32,6 +34,29 @@ FILES = {TEMPLATE: "api-gateway.conf.template", ALLOW: "19-export-allowlist.sh"}
 def require(ok):
     if not ok:
         raise release.ServiceReleaseError("Transport 설정 또는 실행 신원이 승인 범위와 다릅니다")
+
+
+def local_client():
+    client = docker.DockerClient(base_url=core.persistent.LOCAL_DOCKER_HOST, timeout=10)
+    client.api.trust_env = False
+    return client
+
+
+def local_runtime(client, project, runtime):
+    try:
+        api = client.api
+        require(
+            not api.trust_env
+            and api.get_adapter(api.base_url).socket_path == "/var/run/docker.sock"
+        )
+        records = candidate._inventory(client)
+        ids = {name: _selected(records, project, name)["Id"] for name in runtime}
+        require(all(re.fullmatch("[0-9a-f]{64}", cid) for cid in ids.values()))
+        return ids
+    except Exception:
+        raise release.ServiceReleaseError(
+            "로컬 Transport 데몬과 역할 신원을 확인할 수 없습니다"
+        ) from None
 
 
 def _env(row):
@@ -198,11 +223,82 @@ def _check_gateway(root, row, files):
         _mounted(row, files)
 
 
-def _project(resolved, role, old, values, paths):
-    spec = resolved["services"][role]
+def _runtime_contract(spec, old, image):
+    """기존 CID를 내리기 전에 두 역할에서 허용하는 실행 옵션만 대조한다."""
+    host = old["HostConfig"]
     cfg = old["Config"]
+    defaults = image["Config"]
+    for key, field in (("mem_limit", "Memory"), ("memswap_limit", "MemorySwap")):
+        require(parse_memory_bytes(spec[key]) == host[field] > 0)
+    require(spec["restart"] == host["RestartPolicy"]["Name"] == "unless-stopped")
+    require(not host["RestartPolicy"].get("MaximumRetryCount"))
+    require(
+        not any(
+            host.get(k)
+            for k in (
+                "Privileged",
+                "CapAdd",
+                "CapDrop",
+                "SecurityOpt",
+                "ReadonlyRootfs",
+                "Devices",
+                "PidsLimit",
+                "NanoCpus",
+                "Init",
+                "CpuQuota",
+                "CpuShares",
+                "MemoryReservation",
+            )
+        )
+    )
+    require(
+        not any(
+            spec.get(k)
+            for k in (
+                "security_opt",
+                "cap_drop",
+                "read_only",
+                "pids_limit",
+                "cpus",
+                "init",
+                "cpu_quota",
+                "cpu_shares",
+                "mem_reservation",
+                "deploy",
+                "logging",
+                "stop_grace_period",
+                "shm_size",
+            )
+        )
+    )
+    for field, key in (
+        ("User", "user"),
+        ("WorkingDir", "working_dir"),
+        ("Cmd", "command"),
+        ("Entrypoint", "entrypoint"),
+    ):
+        require(spec.get(key, defaults.get(field)) == cfg.get(field))
+    probe = spec["healthcheck"]
+    actual = cfg["Healthcheck"]
+    require(not probe.get("disable") and probe["test"] == actual["Test"])
+    require(probe["retries"] == actual["Retries"])
+    for key, field in (
+        ("interval", "Interval"),
+        ("timeout", "Timeout"),
+        ("start_period", "StartPeriod"),
+        ("start_interval", "StartInterval"),
+    ):
+        require(_duration_seconds(probe.get(key, 0), default=-1) * 10**9 == actual.get(field, 0))
+    # 데몬 기본 로그 드라이버가 바뀌어도 기존 로그 설정을 유지한다.
+    log = host["LogConfig"]
+    require(log["Type"] and isinstance(log["Config"], dict))
+    spec["logging"] = {"driver": log["Type"], "options": log["Config"]}
+
+
+def _project(resolved, role, old, values, paths, image):
+    spec = resolved["services"][role]
     require(spec["network_mode"] == "host" and old["HostConfig"]["NetworkMode"] == "host")
-    require(spec["healthcheck"]["test"] == cfg["Healthcheck"]["Test"])
+    _runtime_contract(spec, old, image)
     require(
         not any(
             spec.get(k)
@@ -225,7 +321,6 @@ def _project(resolved, role, old, values, paths):
             )
         )
     )
-    require(spec.get("command", cfg["Cmd"]) == cfg["Cmd"])
     if role == GATEWAY:
         _bind(spec, paths)
     # 승인한 단일 역할의 실제 환경과 고정 이미지로만 stdin 문서를 만든다.
@@ -242,16 +337,8 @@ def _project(resolved, role, old, values, paths):
             "memswap_limit",
             "volumes",
             "logging",
-            "stop_grace_period",
-            "init",
-            "shm_size",
-            "pids_limit",
-            "cpus",
             "user",
             "working_dir",
-            "read_only",
-            "security_opt",
-            "cap_drop",
         }
     }
     spec.update(
@@ -325,9 +412,7 @@ def configure(args, config):
                 core._lease_contract(source, args.source_sha, lease)
 
             guard()
-            with closing(
-                docker.DockerClient(base_url=core.persistent.LOCAL_DOCKER_HOST, timeout=10)
-            ) as client:
+            with closing(local_client()) as client:
                 return _apply(client, root, source, args, config, fd, guard)
     except Exception:
         raise release.ServiceReleaseError(
@@ -388,9 +473,9 @@ def _apply(client, root, source, args, config, fd, guard):
             values.pop(URL)
             values.pop(PASSWORD)
     protected = core._protected(inputs)
-    prefix = core._docker_args(core.persistent.LOCAL_DOCKER_HOST)
+    prefix = guard_net.local_prefix()
     cwd = selected["working_dir"]
-    env = {"PATH": "/usr/bin:/bin", "HOME": "/root"}
+    env = guard_net.local_environment()
     result = candidate._render(
         [*prefix, *plan["argv"][1:], "config", "--format", "json"],
         cwd=cwd,
@@ -413,7 +498,7 @@ def _apply(client, root, source, args, config, fd, guard):
             )
         )
         core._mount_admission(definition, resolved, old, image, project)
-    document = _project(resolved, role, old, values, paths)
+    document = _project(resolved, role, old, values, paths, image)
     payload = json.dumps(document, sort_keys=True)
     cmd = [
         *prefix,
@@ -530,12 +615,13 @@ def _apply(client, root, source, args, config, fd, guard):
         _mounted(final, after)
         guard_net.listener_gateway(final["Id"], after[TEMPLATE], values)
         require(check()["Id"] == final["Id"])
-    elif not recovery:
+    else:
         guard_net.listener_owned(final["Id"], 12302)
-        require(
-            core._probe(final["Id"], _PING, fd, docker_host=core.persistent.LOCAL_DOCKER_HOST)
-            is True
-        )
+        if not recovery:
+            require(
+                guard_net.listener_command(final["Id"], "exec", "python", "-I", "-c", _PING).strip()
+                == b"true"
+            )
         require(check()["Id"] == final["Id"])
     return dict(report, result="healthy", success=True, cid=final["Id"], current_unchanged=True)
 

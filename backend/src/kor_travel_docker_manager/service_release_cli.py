@@ -273,7 +273,11 @@ def _run(args: argparse.Namespace) -> int:
                 raise ServiceReleaseError('release 구성 확인·재생성은 root로 실행해야 합니다')
             with manager_mutation_lock():
                 plan, manifests = _compose_plan(args.service, args.group, root=root, config=config)
-                client = docker.from_env(timeout=10)
+                if args.service == 'transport':
+                    from kor_travel_docker_manager.services.transport_runtime import local_client
+                    client = local_client()
+                else:
+                    client = docker.from_env(timeout=10)
                 try:
                     payload = recreate_current(plan, manifests, client=client,
                                                execute=args.release_action == 'recreate',

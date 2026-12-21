@@ -170,7 +170,15 @@ def target(root, monkeypatch, request):
         TRANSPORT_PUBLIC_API_PORT="12301",
         TRANSPORT_EXPORT_CONSUMER_CIDR="192.0.2.1/32",
     )
-    base["Config"].update(Cmd=["run"], Healthcheck={"Test": ["CMD", "curl"]})
+    base["Config"].update(
+        Cmd=["run"],
+        Healthcheck={
+            "Test": ["CMD", "curl"],
+            "Interval": 30 * 10**9,
+            "Timeout": 5 * 10**9,
+            "Retries": 10,
+        },
+    )
     base.update(
         Id=args.cid,
         Image=images[role]["id"],
@@ -179,7 +187,13 @@ def target(root, monkeypatch, request):
             Status="running", Pid=11, StartedAt="now", Running=True, Health=dict(Status="healthy")
         ),
         Mounts=[],
-        HostConfig=dict(NetworkMode="host"),
+        HostConfig=dict(
+            NetworkMode="host",
+            Memory=512 * 1024**2,
+            MemorySwap=513 * 1024**2,
+            RestartPolicy=dict(Name="unless-stopped", MaximumRetryCount=0),
+            LogConfig=dict(Type="json-file", Config={}),
+        ),
     )
     volumes = []
     if gateway:
@@ -202,7 +216,13 @@ def target(root, monkeypatch, request):
                 image="image",
                 network_mode="host",
                 volumes=volumes,
-                healthcheck=dict(test=["CMD", "curl"]),
+                command=["run"],
+                mem_limit="512m",
+                memswap_limit=str(513 * 1024**2),
+                restart="unless-stopped",
+                healthcheck=dict(
+                    test=["CMD", "curl"], interval="30s", timeout=5 * 10**9, retries=10
+                ),
                 depends_on={"migrate": {}},
                 build="ignored",
             ),
@@ -210,6 +230,7 @@ def target(root, monkeypatch, request):
         },
     )
     rt = NS(
+        spec=resolved["services"][role],
         rows=[base, other]
         + (
             [
@@ -247,7 +268,7 @@ def target(root, monkeypatch, request):
         return "location ^~ /v1/service/transport/" if parts[-1].startswith(sha) else "old"
 
     monkeypatch.setattr(tr.core, "_git", git)
-    monkeypatch.setattr(tr.core, "_probe", lambda *a, **kw: True)
+    monkeypatch.setattr(tr.guard_net, "listener_command", lambda *_: b"true")
     monkeypatch.setattr(tr, "_mounted", lambda r, files: tr.require(rt.files == files))
 
     def mutate(cmd, **kw):
@@ -411,3 +432,102 @@ def test_gateway_rendered_rules(monkeypatch):
     ]:
         with pytest.raises(ValueError):
             guard.listener_gateway("cid", bad, values)
+
+
+@pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("mem_limit", "268435456"),
+        ("memswap_limit", "268435456"),
+        ("restart", "always"),
+        ("security_opt", ["no-new-privileges:true"]),
+        ("interval", "15s"),
+        ("user", "0"),
+    ],
+)
+def test_override_drift_before_recreate(target, field, value):
+    spec = target.spec["healthcheck"] if field == "interval" else target.spec
+    spec[field] = value
+    with pytest.raises(ServiceReleaseError):
+        target.apply()
+    assert not target.calls
+
+
+@pytest.mark.parametrize("target", ["cache"], indirect=True)
+def test_disable_requires_new_api_owner(target, monkeypatch):
+    args = target.args
+    args.confirm = target.apply()["approval"]
+    args.dry_run = False
+    target.apply()
+    args.mode = "disable-valkey"
+    args.cid = target.rows[0]["Id"]
+    args.valkey_file = None
+    args.dry_run = True
+    args.confirm = target.apply()["approval"]
+    args.dry_run = False
+
+    def wrong(cid, port):
+        assert port == 12302 and cid != args.cid
+        raise ValueError("foreign")
+
+    monkeypatch.setattr(tr.guard_net, "listener_owned", wrong)
+    monkeypatch.setattr(tr.guard_net, "listener_command", lambda *_: pytest.fail("인증 시도"))
+    with pytest.raises(ValueError, match="foreign"):
+        target.apply()
+
+
+@pytest.mark.parametrize("outcome", ["remote", "same", "new"])
+def test_recreate_local_daemon(monkeypatch, outcome):
+    for key in ("HOME", "DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_TLS_VERIFY"):
+        monkeypatch.setenv(key, "foreign")
+    role = tr.API
+    group = dict(runtime_services=[role], working_dir="/fixture", project="example")
+    plan = dict(service="transport", group="core", argv=["docker", "compose"], **group)
+    own = dict(groups=dict(core=group), images={role: dict(id="image")})
+    live = dict(row(role, **{tr.URL: tr.LOCAL, tr.PASSWORD: PW}), Id="a" * 64)
+    monkeypatch.setattr(tr.candidate, "_inventory", lambda _: [live])
+    monkeypatch.setattr(tr, "_cache_peer", lambda *_: None)
+    monkeypatch.setattr(tr.frozen, "_verify", lambda *_: {"transport": {"result": "healthy"}})
+    monkeypatch.setattr(tr.frozen, "_secrets", lambda *_: [])
+
+    def factory(**kw):
+        assert kw == dict(base_url="unix:///var/run/docker.sock", timeout=10)
+        api = NS(
+            base_url="local",
+            get_adapter=lambda _: NS(
+                socket_path="/wrong" if outcome == "remote" else "/var/run/docker.sock"
+            ),
+        )
+        return NS(api=api, images=NS(get=lambda _: NS(attrs=dict(Id="image"))))
+
+    monkeypatch.setattr(tr.docker, "DockerClient", factory)
+    calls = []
+
+    def run(cmd, **kw):
+        assert cmd[:4] == ["/usr/bin/docker", "--host", "unix:///var/run/docker.sock", "compose"]
+        assert kw["env"] == tr.guard_net.local_environment() and "foreign" not in str(kw["env"])
+        calls.append(cmd)
+        if "config" in cmd:
+            return NS(returncode=0, stdout=json.dumps(dict(services={role: dict(image="image")})))
+        assert "up" in cmd and PW in kw["input"] and PW not in str(cmd)
+        if outcome == "new":
+            live["Id"] = "b" * 64
+        return NS(returncode=0), []
+
+    monkeypatch.setattr(tr.frozen.subprocess, "run", run)
+    monkeypatch.setattr(tr.frozen, "_run_mutation", run)
+
+    def recreate():
+        return tr.frozen.recreate_current(
+            plan, {"transport": own}, client=tr.local_client(), execute=True
+        )
+
+    if outcome == "remote":
+        with pytest.raises(ServiceReleaseError):
+            recreate()
+        assert not calls
+    else:
+        result = recreate()
+        assert result["success"] is (outcome == "new") and PW not in str(result)
+        assert len(calls) == 2
