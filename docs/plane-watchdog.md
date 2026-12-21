@@ -151,7 +151,7 @@ Alertmanager 없이 Prometheus 경보 규칙(지금은 weather 규칙 — [weath
 
 ### 3.5 Map Valkey 메모리·orphan 상태 키(`map_valkey_state`)
 
-Map은 weather·transport 현재·예보 상태를 전용 Valkey(registry role `map-valkey`, 오늘 n150 `kor-travel-map-valkey`, ADR-59)에 둔다.
+Map은 교통 상태를 전용 Valkey(registry role `map-valkey`, 오늘 n150 `kor-travel-map-valkey`, ADR-59)에 둔다.
 `maxmemory 1gb` + `noeviction`이라 차면 지우지 않고 **쓰기를 거절**한다 — Map 적재가 실패한다. 상태 키는
 `ktm:state:v{N}:{dataset}:{세대}:{meta|items|ids|geo|lookup|members}`와 `…:{dataset}:current|previous|recent_counts|lock`이고 세대 id는
 `YYYYMMDDTHHMMSSZ-<8 hex>`다. 불변식(Map `docs/architecture/weather-transport-valkey-state.md` D3 6·7): TTL이 없는(-1) 세대 키는 그

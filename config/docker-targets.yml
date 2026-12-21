@@ -185,7 +185,7 @@ containers:
     name: kor-travel-map-valkey
     compose_service: kor-travel-map-valkey
     role: map-valkey
-    display_name: Kor Travel Map Valkey (weather·transport 현재·예보 상태)
+    display_name: Kor Travel Map Valkey (교통 상태)
     connection: "내부 전용(127.0.0.1:12704, requirepass) — Map API·Map Dagster code-server만 접근"
     expected_ports: []
   kor-travel-map-api:

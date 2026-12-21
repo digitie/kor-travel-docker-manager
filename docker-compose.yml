@@ -1700,7 +1700,7 @@ services:
       KTC_OPS_LIVE_URL: ${KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL:-}
     ports:
     - ${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}:${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}
-  # Map의 weather·transport 현재·예보 상태 저장소(Map ADR-114, Manager ADR-59). Map Dagster run worker(code-server의
+  # Map의 교통 상태 저장소(Map ADR-114, Manager ADR-59). Map Dagster run worker(code-server의
   # 자식)가 쓰고 Map API가 읽는다 — 그 둘만 `KOR_TRAVEL_MAP_VALKEY_URL`(위 `x-map-valkey-url`)을 받는다.
   #
   # - **포트는 loopback뿐이다.** host network라 `--bind 127.0.0.1`이 곧 호스트 loopback이다(공용 PostgreSQL과 같다).
@@ -1715,7 +1715,7 @@ services:
   # - `maxmemory 1gb` + `noeviction`: 넘치면 조용히 지우지 않고 쓰기를 실패시킨다. `mem_limit`은 그 위에
   #   RDB fork의 copy-on-write 여유를 둔 값이고 swap으로 새지 않게 `memswap_limit`는 상한 + 1m(ADR-58 결정 8 ⅳ).
   # - 지속성은 **RDB만**(`save 900 1`)이고 named volume `kor-travel-map-valkey-data`에 둔다. **백업 대상이 아니다** —
-  #   원천(weather·transport)에서 다시 받는다(Map ADR-114 "RDB만으로 충분"). 2026-11-04~07 n150에서 AOF `everysec`와
+  #   교통 원천에서 다시 받는다(Map ADR-114 "RDB만으로 충분"). 2026-11-04~07 n150에서 AOF `everysec`와
   #   `save 60 10000`(weather 세대 교체가 매번 1만 키를 넘겨 1분마다 스냅샷)이 사흘에 53 GB를 썼고, 같은 SATA SSD의
   #   flush 대기로 Map 적재의 Valkey 쓰기가 timeout났다. 정상 종료는 마지막 스냅샷을 쓰므로(`stop_grace_period`)
   #   15분 간격은 비정상 종료 때 잃는 최대 범위일 뿐이고(그동안은 직전 세대를 그대로 낸다), 다음 schedule run이 다시
@@ -1941,7 +1941,7 @@ services:
       KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256: ${KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256:?KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256 must be explicitly set}
       KOR_TRAVEL_MAP_API_ADMIN_MANUAL_FEATURE_CREATE_ENABLED: ${KOR_TRAVEL_MAP_API_ADMIN_MANUAL_FEATURE_CREATE_ENABLED:-false}
       KOR_TRAVEL_MAP_PG_DSN: ${KOR_TRAVEL_MAP_PG_DSN:?KOR_TRAVEL_MAP_PG_DSN must be explicitly set}
-      # Map ADR-114 — weather·transport 현재·예보 상태를 읽는 Valkey(`kor-travel-map-valkey`).
+      # Map ADR-114 — 교통 상태를 읽는 Valkey(`kor-travel-map-valkey`).
       KOR_TRAVEL_MAP_VALKEY_URL: *map-valkey-url
       # Map ADR-114 결정 4 — 주유소 가격 추이는 Map API가 transport T4
       # (`/v1/service/exports/fuel-stations/{station_key}/price-history`)에서 요청 시점에 읽어 전한다. 그래서 code-server와
@@ -2143,7 +2143,7 @@ services:
       # 재생성마다 사라졌다.
       KOR_TRAVEL_MAP_MOIS_SOURCE_DB_PATH: ${KOR_TRAVEL_MAP_DOCKER_MOIS_SOURCE_DIR:-/opt/dagster/state/mois}/mois_source.db
       KOR_TRAVEL_MAP_PG_DSN: ${KOR_TRAVEL_MAP_PG_DSN:?KOR_TRAVEL_MAP_PG_DSN must be explicitly set}
-      # Map ADR-114 — run worker(이 컨테이너의 자식)가 weather·transport 상태를 Valkey에 세대 단위로 쓴다.
+      # Map ADR-114 — run worker(이 컨테이너의 자식)가 교통 상태를 Valkey에 세대 단위로 쓴다.
       KOR_TRAVEL_MAP_VALKEY_URL: *map-valkey-url
       # 적재 쓰기는 디스크 flush 대기를 기다린다(Map 기본 2초는 n150 sda 포화 때 세대 쓰기를 timeout냈다,
       # 2026-11-07). 요청 경로인 Map API는 기본 2초 그대로 — Valkey가 멈추면 곧바로 503을 낸다.
@@ -2211,19 +2211,6 @@ services:
       # 커밋된 파생물이고 `backend/tests/test_consumer_origin_defaults.py`가 렌더를 스캔해 대조한다.
       KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}
       KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}
-      # Map ADR-114 2단계 — `weather_state_*` job(run worker, 이 컨테이너의 자식)이 weather export(W1~W5,
-      # `/v1/service/exports/*`)를 읽어 Valkey에 쓴다. Map API는 weather를 부르지 않으므로 여기에만 둔다. 주소는
-      # odroid weather API(12201) — PinVi와 같은 registry 파생 기본값이고 `test_consumer_origin_defaults.py`가 대조한다.
-      # token은 weather 자신의 `KOR_TRAVEL_WEATHER_ADMIN_TOKEN`을 참조로만 넘긴다(새 비밀을 만들지 않는다). Map은
-      # 그것을 기본 header `X-Admin-Token`으로 보낸다(`KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_AUTH_HEADER`는 두지 않는다).
-      # `:?`가 아니라 `:-`다 — Map만 렌더하는 경로(Map bootstrap·pinned fragment)가 weather 비밀 없이도 렌더돼야 한다.
-      # 비면 Map은 미설정으로 보고 `weather_state_*` job만 `weather_not_configured`로 실패한다(나머지 Map은 영향 없음).
-      KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_BASE_URL:-http://192.168.1.13:12201}
-      KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_SERVICE_TOKEN: ${KOR_TRAVEL_WEATHER_ADMIN_TOKEN:-}
-      # weather export 한 페이지의 read timeout(초, Map 설정 0.2~300). 포화된 odroid에서 외부 예보 한 페이지가
-      # 약 100초 걸려(2026-11-02 실측: 고정 약 18초 + 항목당 약 0.2초) Map 기본 60초로는 매번 ReadTimeout이었다.
-      # 기본값은 Map이 정한다 — 비면 Map 설정(`env_ignore_empty`)이 빈 값을 무시하고 자기 기본값을 쓴다.
-      KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_TIMEOUT_SECONDS: ${KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_TIMEOUT_SECONDS:-}
       KOR_TRAVEL_MAP_SEOUL_OPEN_DATA_API_KEY: ${KOR_TRAVEL_MAP_SEOUL_OPEN_DATA_API_KEY:-${SEOUL_OPEN_DATA_API_KEY:-}}
       KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_API_KEY: ${KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_API_KEY}
     # 이미지에 구운 `dagster_home/dagster.yaml`(옛 전용 metadata DB) 대신 공용 instance 정의를 붙인다.
@@ -2522,22 +2509,8 @@ services:
       # 기본 켜짐(소유자 결정 2026-10-23). 끄려면 root `.env`에 `PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED=false` —
       # 꺼지면 PinVi `/transport/status`가 enabled=false를 주고 web/mobile이 레이어 컨트롤을 숨긴다(Map 미호출).
       PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED: ${PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED:-true}
-      # 지도 날씨 레이어(PinVi #600, Map ADR-114 weather service REST). 기본 꺼짐 — Map weather 상태 적재(Map
-      # code-server의 weather export 배선, docs/docker-management.md 7.3d)가 채워진 뒤 root `.env`에서 true로 켠다.
-      # Map service token은 위 `PINVI_KOR_TRAVEL_MAP_SERVICE_TOKEN`을 그대로 쓴다(새 비밀 없음). PinVi는 이 플래그가
-      # true인데 그 token이 비면 기동을 거부한다(PinVi ADR-077) — 그래서 기본은 false로 둔다.
-      PINVI_KOR_TRAVEL_MAP_WEATHER_ENABLED: ${PINVI_KOR_TRAVEL_MAP_WEATHER_ENABLED:-false}
-      # Map weather 호출 한 번의 read·connect 상한과 카드·marker 요청 하나의 전체 예산(초). 기본값은 PinVi 앱 기본값과
-      # 같다(빈 문자열은 float로 읽히지 않으므로 `:-`로 늘 값을 준다). 바꿀 때만 root `.env`에 둔다.
-      PINVI_KOR_TRAVEL_MAP_WEATHER_TIMEOUT_SECONDS: ${PINVI_KOR_TRAVEL_MAP_WEATHER_TIMEOUT_SECONDS:-3}
-      PINVI_KOR_TRAVEL_MAP_WEATHER_CONNECT_TIMEOUT_SECONDS: ${PINVI_KOR_TRAVEL_MAP_WEATHER_CONNECT_TIMEOUT_SECONDS:-1}
-      PINVI_KOR_TRAVEL_MAP_WEATHER_REQUEST_BUDGET_SECONDS: ${PINVI_KOR_TRAVEL_MAP_WEATHER_REQUEST_BUDGET_SECONDS:-5}
-      # Map transport·weather 표면의 동시 호출 상한(PinVi #621 bulkhead, 범위 1~64). 앱 기본값 2는 한 요청의 팬아웃(교통
-      # 6×2 = 12, 날씨 해석 4 + 묶음 4 = 8)보다 작아 여행 지도 교통 레이어·날씨 카드가 `unavailable`이 됐다(Map 읽기 성능
-      # 계획 T-READ-PIN-01 ②(가)·T-READ-MGR-07). 두 표면은 Map에서 Valkey 읽기라 느린 표면이 자리를 차지하는 원래 위험이
-      # 작다 — 16으로 둔다. PinVi 앱 기본값이 바뀌어도 배포값이 결정적이도록 compose가 늘 값을 준다(`:-`).
+      # Map 교통 동시 호출 상한(PinVi #621, 1~64). 한 요청의 교통 조회 12개를 수용한다.
       PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY: ${PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY:-16}
-      PINVI_KOR_TRAVEL_MAP_WEATHER_MAX_CONCURRENCY: ${PINVI_KOR_TRAVEL_MAP_WEATHER_MAX_CONCURRENCY:-16}
       # 장소 상세 카드의 "이 장소가 속한 국립공원·보호지역"(PinVi detail-card → Map 공개 `GET /v1/features/{id}/containing-areas`).
       # PinVi 앱 기본값은 false다 — Map 국립공원 경계가 운영에 적재돼 소유자가 켜기로 했다(2026-11-28). 기본 켜짐; 끄려면
       # (kill switch) root `.env`에 `PINVI_MAP_CONTAINING_AREAS_ENABLED=false`. 위 Map service token을 그대로 쓰고 새 비밀은
@@ -2583,13 +2556,8 @@ services:
       # 기능 꺼짐으로 보고 등급 없이 상세를 그린다. pinvi-api만 받는다(admin-bootstrap·web·ETL은 transport를 부르지 않는다).
       PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}
       PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${KOR_TRAVEL_MAP_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}
-      # 장소 상세 날씨(예보 팝업·"+N" 펼침·지난 날의 아침/점심/저녁·관리 weather-values)는 pinvi-api가 weather의 token 보호
-      # 상세 표면(`/v1/service/weather/*`, weather ADR-107)을 직접 읽는다(Map ADR-135·PinVi ADR-086). 주소는 위
-      # `PINVI_KOR_TRAVEL_WEATHER_BASE_URL`을 그대로 쓰고, token은 odroid weather API의 `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`과
-      # **같은 값**을 root `.env`의 같은 이름에 둔다(관리자 token과 다른 읽기 전용 값 — admin token은 이 표면에서 401). 비면
-      # PinVi는 기능 꺼짐으로 보고 상세 날씨를 지금처럼 Map 경로로 읽는다. pinvi-api만 받는다(admin-bootstrap·web·ETL은 이
-      # 표면을 부르지 않는다). 되돌릴 때는 PinVi 쪽 token을 먼저 비운다 — weather 쪽 token을 먼저 지우면 production에서 그
-      # 표면이 404가 되어 상세 날씨가 깨진다(weather `docs/runbooks/detail-state-valkey.md` 6).
+      # Pinvi API만 Weather의 /v1/service/weather/*를 직접 읽는다. 관리자 자격과 분리한다.
+      # 기존 배포도 렌더할 수 있도록 빈 값을 허용하되, 전환 전 인증된 조회를 확인한다(docs/docker-management.md 7.3d).
       PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN: ${KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN:-}
       # 공용 운영 콘솔(ADR-73) — registry `ops_console`의 커밋된 파생물(`services/ops_console.py`, 손으로 고치지 않는다).
       # `KT_OPS_LIVE_ALLOWED_ORIGINS`는 WS `{ops}/live`의 `Origin` 허용 목록(관리자 화면 공개 origin), `KT_OPS_PROMETHEUS_URL`은
