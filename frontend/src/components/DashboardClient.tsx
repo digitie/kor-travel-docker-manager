@@ -1421,12 +1421,12 @@ function PerformanceChartDialog({ model }: { model: DashboardModel }) {
             aria-label="실시간 성능 차트"
 
 
-            className="ops-modal max-w-3xl p-6 flex flex-col relative"
+            className="ops-modal max-w-3xl p-4 sm:p-6 flex flex-col relative overflow-y-auto"
            onClose={() => { setIsChartModalOpen(false); setWsMetricsPoints([]); }}>
 
             {/* Modal Header */}
-            <div className="flex justify-between items-center pb-4 border-b border-line z-10 shrink-0">
-              <div className="flex items-center gap-3">
+            <div className="flex flex-wrap justify-between items-center gap-2 pb-4 border-b border-line z-10 shrink-0">
+              <div className="flex min-w-0 items-center gap-3">
                 <div className="p-2 bg-subtle border border-line rounded-card">
                   <Activity className="w-5 h-5 text-brand" />
                 </div>
@@ -1434,12 +1434,12 @@ function PerformanceChartDialog({ model }: { model: DashboardModel }) {
                   <h3 className="font-semibold text-strong text-base">
                     성능 이력 ({chartHours === 1 ? '최근 1시간' : `최근 ${chartHours}시간`})
                   </h3>
-                  <p className="text-xs text-secondary mt-0.5 font-light font-mono">대상 컨테이너: {chartContainerId}</p>
+                  <p className="text-xs text-secondary mt-0.5 font-light font-mono break-all">대상 컨테이너: {chartContainerId}</p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                <label className="text-xs text-secondary" htmlFor="chart-hours">
+                <label className="shrink-0 whitespace-nowrap text-xs text-secondary" htmlFor="chart-hours">
                   기간
                 </label>
                 <NativeSelect
@@ -1470,7 +1470,7 @@ function PerformanceChartDialog({ model }: { model: DashboardModel }) {
             </div>
 
             {/* Metric Tab Selector */}
-            <div className="flex border-b border-line mt-5 shrink-0 z-10">
+            <div className="flex flex-wrap border-b border-line mt-5 shrink-0 z-10">
               <Button variant="ghost"
                 type="button"
                 onClick={() => setChartMetricType('cpu')}
@@ -1507,20 +1507,27 @@ function PerformanceChartDialog({ model }: { model: DashboardModel }) {
             </div>
 
             {/* Chart Container */}
-            <div className="h-[300px] mt-6 w-full z-10 bg-subtle border border-line rounded-card p-4 flex items-center justify-center">
-              {isLoadingChart && combinedChartData.length === 0 ? (
-                <div className="flex items-center gap-2 text-ink text-xs">
-                  <RefreshCw className="w-4 h-4 animate-spin text-brand" />
-                  <span>차트 기록을 조회하고 있습니다...</span>
-                </div>
-              ) : combinedChartData.length === 0 ? (
-                <div className="text-secondary text-xs py-20 font-light">
-                  최근 수집된 메트릭 이력이 없습니다. (수집기는 10초 주기로 수집하며 한달 저장됩니다.)
-                </div>
-              ) : (
-                <MetricChart includeDate={chartHours > 1} kind={chartMetricType} points={combinedChartData} />
-              )}
-            </div>
+            {combinedChartData.length > 0 ? (
+              <MetricChart
+                key={JSON.stringify([chartContainerId, chartMetricType, chartHours])}
+                includeDate={chartHours > 1}
+                kind={chartMetricType}
+                points={combinedChartData}
+              />
+            ) : (
+              <div className="h-[300px] mt-6 w-full shrink-0 bg-subtle border border-line rounded-card p-4 flex items-center justify-center">
+                {isLoadingChart ? (
+                  <div className="flex items-center gap-2 text-ink text-xs">
+                    <RefreshCw className="w-4 h-4 animate-spin text-brand" />
+                    <span>차트 기록을 조회하고 있습니다...</span>
+                  </div>
+                ) : (
+                  <div className="text-secondary text-xs py-20 font-light">
+                    최근 수집된 메트릭 이력이 없습니다. (수집기는 10초 주기로 수집하며 한달 저장됩니다.)
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Note */}
             <p className="text-xs text-secondary mt-4 z-10 shrink-0 font-light">

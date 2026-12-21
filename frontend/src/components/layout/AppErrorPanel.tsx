@@ -3,6 +3,7 @@
 import { Button } from "@kor-travel/ui/button";
 import { createAppErrorPanel } from "@kor-travel/ui/app-error-panel";
 import { useErrorRecovery } from "@kor-travel/ui/error-recovery";
+import { redactText } from "@kor-travel/ui/ops";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 
 import { errorRecovery } from "@/lib/error-recovery";
@@ -11,7 +12,9 @@ import { errorRecovery } from "@/lib/error-recovery";
 export const AppErrorPanel = createAppErrorPanel({
   Button,
   useRecovery(error, reset) {
-    return useErrorRecovery(error, reset, errorRecovery);
+    const recovery = useErrorRecovery(error, reset, errorRecovery);
+    // 복구 판정은 원본을 쓰고 접힌 상세 영역에도 가린 내용만 렌더링한다.
+    return { ...recovery, details: redactText(recovery.details) };
   },
   render({ details, retry, goBack, title, message, standalone }) {
     return (

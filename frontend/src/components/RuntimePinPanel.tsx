@@ -1,6 +1,7 @@
 'use client';
 
 import { Button } from '@kor-travel/ui/button';
+import { RefreshButton } from '@kor-travel/ui/refresh-button';
 import { formatKst } from '@kor-travel/ui/ops';
 import { Input } from '@kor-travel/ui/input';
 import { NativeSelect, NativeSelectOption } from '@kor-travel/ui/native-select';
@@ -13,7 +14,7 @@ import { VirtualTable } from '@kor-travel/ui/virtual-table';
 
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, HelpCircle, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, HelpCircle, X } from 'lucide-react';
 import {
   RuntimePinRequestSummary,
   RuntimePinsResponse,
@@ -81,12 +82,12 @@ function PendingRequestCard({
     return (
       <section className="rounded-card border border-danger p-4">
         <h3 className="text-sm font-semibold text-strong">대기 중인 요청을 읽지 못했습니다</h3>
-        <p className="text-xs text-secondary mt-1">
+        <p className="text-xs text-muted-foreground mt-1">
           {request.detail ?? '요청 파일이 손상됐거나 권한이 맞지 않습니다.'}
         </p>
         {/* 읽지 못하면 id를 알 수 없어 화면에서는 취소할 수 없다. 그 상태에서는 새
             요청도 받지 못하므로, 파일을 지우는 명령을 그대로 준다. */}
-        <p className="text-xs text-secondary mt-2">
+        <p className="text-xs text-muted-foreground mt-2">
           이 상태에서는 새 요청도 받을 수 없습니다. SSH에서 아래 명령으로 손상된 파일을
           지운 뒤 다시 요청하세요.
         </p>
@@ -101,12 +102,12 @@ function PendingRequestCard({
       <h3 className="text-sm font-semibold text-strong">
         {stale ? '무효가 된 변경 요청' : '적용 대기 중인 변경 요청'}
       </h3>
-      <p className="text-xs text-secondary mt-1">
+      <p className="text-xs text-muted-foreground mt-1">
         {stale
           ? '이 요청이 기록된 뒤 고정 값이 바뀌어, 이대로는 적용되지 않습니다. 취소하고 다시 요청하세요.'
           : '아직 아무것도 바뀌지 않았습니다. 아래 명령을 SSH에서 실행해야 실제로 적용됩니다.'}
       </p>
-      <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-1 text-xs text-secondary mt-3">
+      <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-1 text-xs text-muted-foreground mt-3">
         <dt>대상</dt>
         <dd className="text-strong">{ROLE_LABELS[request.role ?? ''] ?? request.role}</dd>
         <dt>요청한 커밋</dt>
@@ -257,38 +258,35 @@ export default function RuntimePinPanel(props: Parameters<typeof useRuntimePinPa
      onClose={onClose}>
       <div className="ops-modal__header">
         <div>
-          <p className="text-xs text-secondary font-semibold">
+          <p className="text-xs text-muted-foreground font-semibold">
             배포 버전
           </p>
           <h2 className="text-lg font-semibold text-strong mt-1" id="runtime-pin-title">
             고정된 배포 버전
           </h2>
-          <p className="text-xs text-secondary mt-1">
+          <p className="text-xs text-muted-foreground mt-1">
             지도와 PinVi를 어느 시점 코드로 재구축할지 고정해 둔 값입니다. 여기서는 변경
             요청만 기록되고, 실제 적용은 SSH에서 `ktdctl pin apply-pending --expect-revision`을 실행한
             뒤에 이뤄집니다.
           </p>
         </div>
-        <Button variant="ghost" className="ops-icon-button" onClick={onClose} type="button">
+        <Button variant="ghost" aria-label="고정 버전 닫기" className="ops-icon-button text-foreground" onClick={onClose} type="button">
           <X className="w-5 h-5" />
         </Button>
       </div>
 
       <div className="overflow-y-auto p-6 space-y-6">
         <div className="flex justify-end">
-          <Button variant="outline"
+          <RefreshButton
             className="ops-button"
-            disabled={isFetching}
+            size="default"
+            busy={isFetching}
             onClick={() => void refetch()}
-            type="button"
-          >
-            <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} />
-            새로고침
-          </Button>
+          />
         </div>
 
         {isLoading ? (
-          <p className="text-sm text-secondary">고정 정보를 불러오는 중입니다.</p>
+          <p className="text-sm text-muted-foreground">고정 정보를 불러오는 중입니다.</p>
         ) : error ? (
           <p className="text-sm text-danger">
             고정 정보를 불러오지 못했습니다.{' '}
@@ -316,7 +314,7 @@ function PinWarnings({ model }: { model: RuntimePinPanelModel }) {
             >
               <div className="flex items-start gap-3">
                 {unknown || unverified ? (
-                  <HelpCircle className="w-5 h-5 text-secondary shrink-0 mt-0.5" />
+                  <HelpCircle className="w-5 h-5 text-muted-foreground shrink-0 mt-0.5" />
                 ) : summary?.state === 'action_required' ? (
                   <AlertTriangle className="w-5 h-5 text-danger shrink-0 mt-0.5" />
                 ) : (
@@ -329,7 +327,7 @@ function PinWarnings({ model }: { model: RuntimePinPanelModel }) {
                       : (summary?.text ?? '고정 정보가 등록돼 있습니다.')}
                   </p>
                   {unknown || unverified ? (
-                    <p className="text-xs text-secondary mt-1">
+                    <p className="text-xs text-muted-foreground mt-1">
                       {unknown
                         ? '이 호스트에 pin registry가 아직 준비되지 않았거나 관리도구가 읽을 수 없습니다. SSH에서 아래 명령으로 초기화하세요.'
                         : '아래 값은 참고용입니다. 권위 있는 값인지 SSH에서 확인하세요.'}
@@ -356,7 +354,7 @@ function CurrentPinVersions({ model }: { model: RuntimePinPanelModel }) {
                       <a className="underline break-all" href={`${source.url.replace(/\.git$/, '')}/commit/${source.revision}`}
                         rel="noreferrer noopener" target="_blank">{short(source.revision)}</a> },
                   ]} />
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-secondary mt-3">
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground mt-3">
                   <dt>세트 식별자</dt>
                   <dd className="break-all">{short(pins.pinset_sha256)}</dd>
                   <dt>마지막 변경</dt>
@@ -372,7 +370,7 @@ function CurrentPinVersions({ model }: { model: RuntimePinPanelModel }) {
 function UnavailablePinRequest({ model }: { model: RuntimePinPanelModel }) {
   return (<section className="rounded-card border border-line p-4">
                 <h3 className="text-sm font-semibold text-strong">버전 변경 요청</h3>
-                <p className="text-xs text-secondary mt-1">
+                <p className="text-xs text-muted-foreground mt-1">
                   지금은 변경 요청을 받을 수 없습니다. 현재 고정 값이 권위 있는 값으로
                   확인되지 않으면 어떤 값을 기준으로 바꾸는지 알 수 없기 때문입니다. 아래
                   명령으로 공개 사본을 갱신한 뒤 다시 시도하세요.
@@ -395,7 +393,7 @@ function PinChangeForm({ model }: { model: RuntimePinPanelModel }) {
   } = model;
   return (<section className="rounded-card border border-line p-4">
                 <h3 className="text-sm font-semibold text-strong">버전 변경 요청</h3>
-                <p className="text-xs text-secondary mt-1">
+                <p className="text-xs text-muted-foreground mt-1">
                   요청을 기록해도 아직 아무것도 바뀌지 않습니다. 적용은 운영자가 SSH에서
                   아래 명령을 실행할 때 이뤄지며, 그때 커밋 주소와 세트 식별자는 관리도구가
                   다시 계산합니다.
@@ -412,7 +410,7 @@ function PinChangeForm({ model }: { model: RuntimePinPanelModel }) {
                   }}
                 >
                   <Field className="gap-0">
-                    <FieldLabel className="text-xs text-secondary" htmlFor="runtime-pin-role">대상</FieldLabel>
+                    <FieldLabel className="text-xs text-muted-foreground" htmlFor="runtime-pin-role">대상</FieldLabel>
                     <NativeSelect
                       className="mt-1 w-full [&>select]:min-h-9 [&>select]:rounded-card [&>select]:border-line [&>select]:bg-card [&>select]:text-strong"
                       id="runtime-pin-role"
@@ -428,7 +426,7 @@ function PinChangeForm({ model }: { model: RuntimePinPanelModel }) {
                   </Field>
 
                   <Field className="gap-0">
-                    <FieldLabel className="text-xs text-secondary" htmlFor="runtime-pin-revision">고정할 커밋 SHA</FieldLabel>
+                    <FieldLabel className="text-xs text-muted-foreground" htmlFor="runtime-pin-revision">고정할 커밋 SHA</FieldLabel>
                     <Input
                       id="runtime-pin-revision"
                       className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong mt-1 w-full font-mono"
@@ -444,7 +442,7 @@ function PinChangeForm({ model }: { model: RuntimePinPanelModel }) {
                   ) : null}
 
                   <Field className="gap-0">
-                    <FieldLabel className="text-xs text-secondary" htmlFor="runtime-pin-reason">변경 사유</FieldLabel>
+                    <FieldLabel className="text-xs text-muted-foreground" htmlFor="runtime-pin-reason">변경 사유</FieldLabel>
                     <Textarea
                       id="runtime-pin-reason"
                       className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong mt-1 w-full field-sizing-fixed"
@@ -454,7 +452,7 @@ function PinChangeForm({ model }: { model: RuntimePinPanelModel }) {
                       value={reason}
                     />
                   </Field>
-                  <p className="text-xs text-secondary">
+                  <p className="text-xs text-muted-foreground">
                     {reason.length}/{MAX_REASON_LENGTH}자 · 사유는 공개 사본과 API 응답에 그대로
                     기록되므로 비밀번호나 토큰을 적지 마세요.
                   </p>
@@ -480,7 +478,7 @@ function PendingPinStatus({ model }: { model: RuntimePinPanelModel }) {
                 <h3 className="text-sm font-semibold text-strong mb-1">
                   재시도가 금지된 버전 세트
                 </h3>
-                <p className="text-xs text-secondary mb-2">
+                <p className="text-xs text-muted-foreground mb-2">
                   과거에 재구축이 실패로 종료된 조합입니다. 관리도구는 이 조합으로 바꾸거나
                   되돌리는 것을 거부하지만, 이미 고정된 조합의 재구축은 막지 않고 경고로
                   남깁니다.
@@ -492,7 +490,7 @@ function PendingPinStatus({ model }: { model: RuntimePinPanelModel }) {
                         {short(entry.pinset_sha256)}
                         {entry.pinset_sha256 === pins?.pinset_sha256 ? ' · 현재 고정된 세트' : ''}
                       </p>
-                      <p className="text-xs text-secondary mt-1">{entry.reason}</p>
+                      <p className="text-xs text-muted-foreground mt-1">{entry.reason}</p>
                     </li>
                   ))}
                 </ul>
@@ -506,7 +504,7 @@ function PinHistory({ model }: { model: RuntimePinPanelModel }) {
   if (!lifecycle) return null;
   return (<section>
                 <h3 className="text-sm font-semibold text-strong mb-2">변경 이력</h3>
-                <ul className="space-y-1 text-xs text-secondary">
+                <ul className="space-y-1 text-xs text-muted-foreground">
                   {[...lifecycle.history].reverse().map((entry) => (
                     <li className="break-all" key={`${entry.pinset_sha256}-${entry.rotated_at}`}>
                       {formatTimestamp(entry.rotated_at)} · {entry.rotated_by} ·{' '}
@@ -577,12 +575,12 @@ function PinWarningActions({ model }: { model: RuntimePinPanelModel }) {
                     <CopyableCommand command="sudo -n backend/.venv/bin/ktdctl pin verify" />
                   ) : summary?.next_action ? (
                     <>
-                      <p className="text-xs text-secondary mt-1">
+                      <p className="text-xs text-muted-foreground mt-1">
                         SSH에서 아래 명령으로 확인하세요. 이 기록은 재구축을 막지 않고 경고로만
                         남깁니다.
                       </p>
                       <CopyableCommand command={summary.next_action} />
-                      <p className="text-xs text-secondary mt-1">
+                      <p className="text-xs text-muted-foreground mt-1">
                         이 세트에서 옮기려면(M05 게이트가 이 기록을 요구할 때 등){' '}
                         <strong>Map과 PinVi를 한 번에</strong> 회전해야 합니다 — 한쪽만
                         바꾸는 명령은 거부됩니다.

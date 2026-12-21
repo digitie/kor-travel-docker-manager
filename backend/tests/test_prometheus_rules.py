@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import re
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -83,8 +84,10 @@ def test_every_rule_copy_names_its_source_commit() -> None:
         text = path.read_text(encoding="utf-8")
         sources = _SOURCE.findall(text)
         assert len(sources) == 1, (path.name, "머리에 `# source: <repo>@<40자 sha> <정본 경로>` 한 줄이 없다")
-        repo, _sha, _path = sources[0]
+        repo, sha, source_path = sources[0]
         assert repo == path.stem, (path.name, repo)
+        assert sha != "0" * 40
+        assert source_path == ("infra/prometheus/alerts.yml" if repo == "pinvi" else "deploy/prometheus/alerts.yml")
         assert text.index("# source: ") < text.index("groups:"), path.name
 
 
@@ -98,24 +101,36 @@ def test_rule_directory_is_mounted_and_loaded() -> None:
 
 
 def test_inactive_scrape_tokens_are_not_required_for_deployment() -> None:
-    compose = _compose_prometheus()
+    _check_scrape_credentials(_compose_prometheus())
+
+
+def _check_scrape_credentials(compose: dict[str, Any]) -> None:
     env = {
         secret["environment"]: "test-only"
         for secret in compose["secrets"].values()
         if "environment" in secret
     }
-    env.pop("KOR_TRAVEL_MAP_API_METRICS_TOKEN", None)
-    env.pop("TRANSPORT_METRICS_TOKEN", None)
     validate = c6c_deployment._validate_candidate_external_resource_references
+    pending = compose.get("x-pending-secrets", {})
+    for entry in pending.values():
+        assert entry["environment"] not in env
     validate(compose, services=compose["services"], environment=env)
-    del env["KOR_TRAVEL_WEATHER_METRICS_TOKEN"]
-    with pytest.raises(c6c_deployment.ComposeCandidateContractError, match="weather-metrics-token.*unresolved"):
-        validate(compose, services=compose["services"], environment=env)
+    for mount in compose["services"]["prometheus"]["secrets"]:
+        alias = mount["source"]
+        key = compose["secrets"][alias]["environment"]
+        without = env.copy()
+        del without[key]
+        with pytest.raises(c6c_deployment.ComposeCandidateContractError, match=rf"{re.escape(alias)} environment is unresolved"):
+            validate(compose, services=compose["services"], environment=without)
 
 
 def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
     config = _registry()
     compose = _compose_prometheus()
+    fragments = prometheus_targets.scrape_fragments(config)
+    for field, mounts in fragments["services"]["prometheus"].items():
+        actual = compose["services"]["prometheus"].get(field, [])
+        assert sorted(actual, key=lambda m: m["target"]) == sorted(mounts, key=lambda m: m["target"])
     service_secrets = {item["target"]: item["source"] for item in compose["services"]["prometheus"].get("secrets", [])}
     with_secret = {
         name: spec["metrics_bearer_secret"] for name, spec in config["containers"].items()
@@ -137,8 +152,8 @@ def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
         assert mounts.get(secret) == secret
         declarations = compose["secrets"] if mounts is service_secrets else compose["x-pending-secrets"]
         assert secret in declarations
-    assert not compose["secrets"].keys() & compose["x-pending-secrets"].keys()
-    assert pending.keys() == compose["x-pending-secrets"].keys()
+    assert not compose["secrets"].keys() & compose.get("x-pending-secrets", {}).keys()
+    assert pending.keys() == compose.get("x-pending-secrets", {}).keys()
     for job in prometheus_targets.derived_scrape_configs(config):
         authorization = job.get("authorization")
         if authorization:
@@ -255,7 +270,7 @@ def test_staged_scrape(name: str, host: str, port: int, path: str, source: str |
     config = _registry()
     spec = config["containers"][name]
     # 전환한 앱도 보류·활성 양쪽을 계속 검사한다. 실제 상태는 커밋한 파생 설정과 대조한다.
-    enabled = spec["metrics_enabled"]
+    enabled = spec.get("metrics_enabled", True)
     spec["metrics_enabled"] = False
     assert name not in {job["job_name"] for job in prometheus_targets.derived_scrape_configs(config)}
     spec["metrics_enabled"] = True
@@ -266,6 +281,8 @@ def test_staged_scrape(name: str, host: str, port: int, path: str, source: str |
     assert job["metrics_path"] == path
     assert job["static_configs"] == [{"targets": [f"{addr}:{port}"], "labels": {"host": host}}]
     assert host in {row["labels"]["host"] for row in jobs["kor-travel-node-exporter"]["static_configs"]}
+    if name == "kor-travel-transport-backend":
+        assert job["scrape_interval"] == "30s"
     if source:
         secret = spec["metrics_bearer_secret"]
         declarations = _compose_prometheus()["secrets" if enabled else "x-pending-secrets"]
@@ -281,3 +298,178 @@ def test_metrics_enabled_requires_boolean(value: Any) -> None:
     config["containers"]["kor-travel-map-api"]["metrics_enabled"] = value
     with pytest.raises(registry.TargetsConfigError, match="metrics_enabled"):
         registry._validate_targets_config(config, label="test")
+
+
+@pytest.mark.parametrize("states", product((False, True), repeat=3))
+def test_scrape_transitions_preserve_unrelated_jobs_and_credentials(states: tuple[bool, ...]) -> None:
+    names = ("kor-travel-map-api", "kor-travel-transport-backend", "kor-travel-concierge-api")
+    config = _registry()
+    baseline = [j for j in prometheus_targets.derived_scrape_configs(config) if j["job_name"] not in names]
+    for name, enabled in zip(names, states, strict=True):
+        config["containers"][name]["metrics_enabled"] = enabled
+    registry._validate_targets_config(config, label="test")
+    fragments = prometheus_targets.scrape_fragments(config)
+    jobs = fragments["scrape_configs"]
+    assert [j for j in jobs if j["job_name"] not in names] == baseline
+    added = {j["job_name"] for j in jobs if j["job_name"] in names}
+    assert added == {name for name, value in zip(names, states, strict=True) if value}
+    mounts = fragments["services"]["prometheus"]
+    active = {m["target"] for m in mounts["secrets"]}
+    inactive = {m["target"] for m in mounts["x-pending-metrics-secrets"]}
+    assert not active & inactive
+    assert "kor-travel-weather-metrics-token" in active
+    for name in names[:2]:
+        secret = config["containers"][name]["metrics_bearer_secret"]
+        assert secret in (active if name in added else inactive)
+    assert all(set(j["authorization"]) == {"type", "credentials_file"} for j in jobs if "authorization" in j)
+
+    # 사본을 먼저 싣지 않는다. 수집만 켠 각 후보의 최상위 선언도 실제 후보 검사기로 확인한다.
+    compose = _compose_prometheus()
+    service = compose["services"]["prometheus"]
+    service.update(mounts)
+    pending = compose.setdefault("x-pending-secrets", {})
+    declarations = compose["secrets"]
+    for alias in sorted(active | inactive):
+        source = declarations.pop(alias) if alias in declarations else pending.pop(alias)
+        (declarations if alias in active else pending)[alias] = source
+    _check_scrape_credentials(compose)
+
+
+def test_shared_scrape_secret_is_rejected_even_when_pending() -> None:
+    config = _registry()
+    config["containers"]["kor-travel-map-api"]["metrics_bearer_secret"] = "kor-travel-weather-metrics-token"
+    with pytest.raises(registry.TargetsConfigError, match="distinct"):
+        prometheus_targets.scrape_fragments(config)
+
+
+def test_ci_provides_only_dummy_scrape_credentials() -> None:
+    workflow = load_yaml_rejecting_duplicate_keys((_ROOT / ".github/workflows/ci.yml").read_text())
+    step = workflow["jobs"]["prometheus"]["steps"][-1]["run"]
+    aliases = {spec["metrics_bearer_secret"] for spec in _registry()["containers"].values()
+               if spec.get("metrics_bearer_secret")}
+    assert set(re.findall(r"kor-travel-[a-z]+-metrics-token", step)) == aliases
+    assert "ci-placeholder" in step and "secrets." not in step
+
+
+def test_single_target_promotions_are_order_independent() -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    files = {p: (_ROOT / p).read_text() for p in (stage.COMPOSE, stage.CONFIG, stage.REGISTRY)}
+    pending = [app for app, job in stage.TARGETS.items()
+               if _registry()["containers"][job].get("metrics_enabled") is False]
+    final = []
+    for order in (pending, reversed(pending)):
+        current = files
+        for app in order:
+            updated = stage.enable_scrape(current, app)
+            _check_scrape_credentials(yaml.safe_load(updated[stage.COMPOSE]))
+            assert (updated[stage.COMPOSE] == current[stage.COMPOSE]) == (app == "concierge")
+            current = updated
+        final.append(current)
+    assert final[0] == final[1]
+    for app in stage.TARGETS:
+        with pytest.raises(ValueError, match="pending"):
+            stage.enable_scrape(final[0], app)
+
+
+def test_prometheus_stage_rejects_drift_and_premature_import() -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    files = {p: (_ROOT / p).read_text() for p in (stage.COMPOSE, stage.CONFIG, stage.REGISTRY)}
+    jobs = stage.check_sources(files)
+    body = (_ROOT / "deploy/prometheus/alerts.yml").read_text()
+    sha = "a" * 40
+    copy = stage.rule_copy("manager", sha, body, jobs)
+    assert copy == f"# source: kor-travel-docker-manager@{sha} deploy/prometheus/alerts.yml\n{body}"
+    with pytest.raises(ValueError, match="registration"):
+        stage.rule_copy("manager", sha, body, [])
+    with pytest.raises(ValueError, match="unknown job"):
+        stage.rule_copy("manager", sha, body.replace('job="kor-travel-node-exporter"', 'job="bad"'), jobs)
+    with pytest.raises(ValueError, match="header"):
+        stage.rule_copy("manager", sha, copy, jobs)
+    with pytest.raises(ValueError, match="commit"):
+        stage.rule_copy("manager", "HEAD", body, jobs)
+    files[stage.CONFIG] = files[stage.CONFIG].replace("127.0.0.1:12901", "127.0.0.1:1")
+    with pytest.raises(ValueError, match="drift"):
+        stage.check_sources(files)
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "up",
+        'up{job!="kor-travel-docker-manager"}',
+        'up{job!~"kor-travel-geo-.*"}',
+        'up{job=~".*"}',
+        'up{job=~"kor-travel-docker-manager|future-app"}',
+        'up{job="kor-travel-geo-api"}',
+        'up{job="kor-travel-node-exporter"}',
+        'up{job="kor-travel-docker-manager",job!="bad"}',
+        'up{exported_job="kor-travel-docker-manager"}',
+        'up{job="kor-travel-docker-manager"} or up',
+    ],
+)
+def test_rule_copy_requires_scoped_scrape_selector(selector: str) -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    jobs = prometheus_targets.derived_scrape_configs(_registry())
+    body = (_ROOT / "deploy/prometheus/alerts.yml").read_text()
+    changed = body.replace('up{job="kor-travel-docker-manager"} == 0', selector + " == 0", 1)
+    assert changed != body
+    with pytest.raises(ValueError):
+        stage.rule_copy("manager", "a" * 40, changed, jobs)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "or up == 0",
+        "or sum(rate(other_total[5m])) > 0",
+        'or up{job="kor-travel-geo-api"} == 0',
+        'or up{job="kor-travel-node-exporter"} == 0',
+        'or up{job!="other"} == 0',
+        'or up == 0 # job="kor-travel-docker-manager"',
+        'or up{note=\'job="kor-travel-docker-manager"\'} == 0',
+        'or sum == 0',
+        'or {job="kor-travel-docker-manager"} == 0',
+        'or up{job="kor-travel-docker-manager"} @ end()',
+    ],
+)
+def test_rule_copy_checks_each_operand_even_with_valid_sibling(extra: str) -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    jobs = prometheus_targets.derived_scrape_configs(_registry())
+    body = (_ROOT / "deploy/prometheus/alerts.yml").read_text()
+    original = 'ktdm_docker_daemon_up{job="kor-travel-docker-manager"} == 0'
+    assert body.count(original) == 1
+    with pytest.raises(ValueError):
+        stage.rule_copy("manager", "a" * 40, body.replace(original, f"{original} {extra}"), jobs)
+
+
+def test_rule_copy_restricts_weather_jobs_and_host_suppression() -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    jobs = prometheus_targets.derived_scrape_configs(_registry())
+    body = """groups:
+  - name: kor-travel-weather
+    rules:
+      - alert: WeatherDown
+        expr: |
+          up{job=~"kor-travel-weather-(api|dagster)"} == 0
+          unless on(host) up{job="kor-travel-node-exporter"} == 0
+      - alert: Errors
+        expr: |
+          # 주석은 선택자가 아니다.
+          sum(rate(ktw_http_requests_total{job="kor-travel-weather-api",status_class="5xx"}[5m])) > 0
+"""
+    assert stage.rule_copy("weather", "a" * 40, body, jobs).endswith(body)
+    for changed in (
+        body.replace("unless on(host)", "or on(host)"),
+        body.replace("unless on(host)", "unless on(instance)"),
+        body.replace('job="kor-travel-weather-api",', ""),
+        body.replace("api|dagster", "api|dagster|other"),
+    ):
+        with pytest.raises(ValueError):
+            stage.rule_copy("weather", "a" * 40, changed, jobs)
+    with pytest.raises(ValueError):
+        stage.rule_copy("weather", "a" * 40, body, [job for job in jobs if job["job_name"] != "kor-travel-node-exporter"])

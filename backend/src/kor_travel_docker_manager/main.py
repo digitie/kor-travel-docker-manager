@@ -8,6 +8,7 @@ from typing import Annotated
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 
@@ -29,6 +30,7 @@ from kor_travel_docker_manager.services._common.request_id import (
     current_request_id,
 )
 from kor_travel_docker_manager.services._common.secure_state_file import env_flag
+from kor_travel_docker_manager.services._common.validation import safe_validation_errors
 from kor_travel_docker_manager.services.auth_service import allowed_frontend_origins
 from kor_travel_docker_manager.services.compose_service import get_env_path
 from kor_travel_docker_manager.services.errors import (
@@ -251,6 +253,16 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    # FastAPI의 422 detail 목록은 유지하고 사용자 입력·예외 문맥은 응답에서 제외한다.
+    return JSONResponse(
+        status_code=422,
+        content={"detail": safe_validation_errors(exc.errors(), request=request)},
+    )
+
 
 # Enable CORS for Next.js frontend
 app.add_middleware(

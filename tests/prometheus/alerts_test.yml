@@ -1,0 +1,249 @@
+rule_files:
+  - /etc/prometheus/alerts.yml
+evaluation_interval: 1m
+tests:
+
+  # 동일 호스트에서 Geo만 실패해도 Manager 장애로 발화하면 안 된다.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '1x6'
+      - series: 'up{job="kor-travel-node-exporter",host="odroid"}'
+        values: '1x6'
+      - series: 'up{job="kor-travel-geo-api",host="odroid"}'
+        values: '0x6'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: KorTravelManagerScrapeDown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-node-exporter",host="odroid"}'
+        values: '0x6 1x3'
+      - series: 'up{job="kor-travel-node-exporter",host="n150"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelManagerNodeScrapeDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelManagerNodeScrapeDown
+        exp_alerts:
+          - exp_labels: {severity: "critical", job: "kor-travel-node-exporter", host: "odroid"}
+            exp_annotations:
+              summary: "호스트 지표 수집 중단"
+              description: "호스트 단절 또는 node-exporter 장애로 개별 앱 수집 경보가 억제된다. 전원·망·수집기를 확인한다."
+      - eval_time: 8m
+        alertname: KorTravelManagerNodeScrapeDown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '0x12'
+      - series: 'up{job="kor-travel-node-exporter",host="odroid"}'
+        values: '1x6 0x6'
+      - series: 'up{job="kor-travel-node-exporter",host="n150"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelManagerScrapeDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelManagerScrapeDown
+        exp_alerts:
+          - exp_labels: {severity: "critical", job: "kor-travel-docker-manager", host: "odroid"}
+            exp_annotations:
+              summary: "Manager 지표 수집 실패"
+              description: "Manager의 상태와 관측 루프를 평가할 수 없다. 백엔드·접근 정책과 호스트 연결을 확인한다."
+      - eval_time: 8m
+        alertname: KorTravelManagerScrapeDown
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '1x12'
+      - series: 'up{job="kor-travel-node-exporter",host="odroid"}'
+        values: '_ _ _ _ _ _ _ 0x4'
+      - series: 'up{job="kor-travel-node-exporter",host="n150"}'
+        values: '1x12'
+      - series: 'up{job="kor-travel-docker-manager",host="n150"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelManagerTargetMissing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelManagerTargetMissing
+        exp_alerts:
+          - exp_labels: {severity: "critical", job: "kor-travel-docker-manager", host: "odroid"}
+            exp_annotations:
+              summary: "호스트별 관측 대상 누락"
+              description: "같은 호스트의 Manager와 node-exporter 중 한 대상만 보인다. 표시된 job의 짝과 파생 구성을 확인한다."
+      - eval_time: 9m
+        alertname: KorTravelManagerTargetMissing
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-node-exporter",host="odroid"}'
+        values: '1x12'
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '_ _ _ _ _ _ _ 0x4'
+      - series: 'up{job="kor-travel-docker-manager",host="n150"}'
+        values: '1x12'
+      - series: 'up{job="kor-travel-node-exporter",host="n150"}'
+        values: '1x12'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelManagerTargetMissing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelManagerTargetMissing
+        exp_alerts:
+          - exp_labels: {severity: "critical", job: "kor-travel-node-exporter", host: "odroid"}
+            exp_annotations:
+              summary: "호스트별 관측 대상 누락"
+              description: "같은 호스트의 Manager와 node-exporter 중 한 대상만 보인다. 표시된 job의 짝과 파생 구성을 확인한다."
+      - eval_time: 9m
+        alertname: KorTravelManagerTargetMissing
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '1x6 0x5'
+      - series: 'ktdm_docker_daemon_up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelManagerDockerUnavailable
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelManagerDockerUnavailable
+        exp_alerts:
+          - exp_labels: {severity: "warning", job: "kor-travel-docker-manager", host: "odroid"}
+            exp_annotations:
+              summary: "Docker 관측 실패"
+              description: "Manager 수집 요청은 성공하지만 Docker 데몬을 읽을 수 없다. 데몬과 접근 권한을 확인한다."
+      - eval_time: 9m
+        alertname: KorTravelManagerDockerUnavailable
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '1x30'
+      - series: 'ktdm_metrics_collection_last_timestamp_seconds{job="kor-travel-docker-manager",host="odroid"}'
+        values: '60x20 1260+60x8'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: KorTravelManagerCollectionStale
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: KorTravelManagerCollectionStale
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: KorTravelManagerCollectionStale
+        exp_alerts:
+          - exp_labels: {severity: "warning", job: "kor-travel-docker-manager", host: "odroid"}
+            exp_annotations:
+              summary: "컨테이너 관측 갱신 정지"
+              description: "마지막 수집 시도 시각이 없거나 5분 넘게 지났다. 데몬 상태와 수집 루프 지연을 확인한다."
+      - eval_time: 22m
+        alertname: KorTravelManagerCollectionStale
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '1x6 0x5'
+      - series: 'ktdm_metrics_collection_last_timestamp_seconds{job="kor-travel-docker-manager",host="odroid"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelManagerCollectionStale
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelManagerCollectionStale
+        exp_alerts:
+          - exp_labels: {severity: "warning", job: "kor-travel-docker-manager", host: "odroid"}
+            exp_annotations:
+              summary: "컨테이너 관측 갱신 정지"
+              description: "마지막 수집 시도 시각이 없거나 5분 넘게 지났다. 데몬 상태와 수집 루프 지연을 확인한다."
+      - eval_time: 8m
+        alertname: KorTravelManagerCollectionStale
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: KorTravelManagerCollectionStale
+        exp_alerts:
+          - exp_labels: {severity: "warning", job: "kor-travel-docker-manager", host: "odroid"}
+            exp_annotations:
+              summary: "컨테이너 관측 갱신 정지"
+              description: "마지막 수집 시도 시각이 없거나 5분 넘게 지났다. 데몬 상태와 수집 루프 지연을 확인한다."
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '1x30'
+      - series: 'ktdm_plane_watchdog_last_evaluation_timestamp_seconds{job="kor-travel-docker-manager",host="odroid"}'
+        values: '60x20 1260+60x8'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: KorTravelManagerWatchdogStale
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: KorTravelManagerWatchdogStale
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: KorTravelManagerWatchdogStale
+        exp_alerts:
+          - exp_labels: {severity: "warning", job: "kor-travel-docker-manager", host: "odroid"}
+            exp_annotations:
+              summary: "운영 감시 평가 정지"
+              description: "마지막 평가 시각이 없거나 10분 넘게 지났다. 중앙 발송기도 같은 루프를 사용하므로 별도 감시가 필요하다."
+      - eval_time: 22m
+        alertname: KorTravelManagerWatchdogStale
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '1x6 0x5'
+      - series: 'ktdm_plane_watchdog_last_evaluation_timestamp_seconds{job="kor-travel-docker-manager",host="odroid"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: KorTravelManagerWatchdogStale
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: KorTravelManagerWatchdogStale
+        exp_alerts:
+          - exp_labels: {severity: "warning", job: "kor-travel-docker-manager", host: "odroid"}
+            exp_annotations:
+              summary: "운영 감시 평가 정지"
+              description: "마지막 평가 시각이 없거나 10분 넘게 지났다. 중앙 발송기도 같은 루프를 사용하므로 별도 감시가 필요하다."
+      - eval_time: 8m
+        alertname: KorTravelManagerWatchdogStale
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="odroid"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: KorTravelManagerWatchdogStale
+        exp_alerts:
+          - exp_labels: {severity: "warning", job: "kor-travel-docker-manager", host: "odroid"}
+            exp_annotations:
+              summary: "운영 감시 평가 정지"
+              description: "마지막 평가 시각이 없거나 10분 넘게 지났다. 중앙 발송기도 같은 루프를 사용하므로 별도 감시가 필요하다."

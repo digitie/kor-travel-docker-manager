@@ -1,0 +1,10 @@
+version = 1
+
+[ids]
+task = 'T-[A-Z0-9][A-Z0-9-]*'
+
+[ledger]
+active = "docs/tasks.md"
+done = "docs/tasks-done.md"
+# 기존 활성 원장의 완료 ID도 삭제 감시 대상이다.
+active_markers = [" ", "x", "/"]

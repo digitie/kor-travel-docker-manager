@@ -943,7 +943,7 @@ services:
   # (ADR-67) — 개발 장비(WSL)에서 `scripts/dagster_host_image.py build`로 만들어 `... load --ssh <host>`로 옮긴다. plane 수렴은
   # 받은 이미지(내용 label·arch)만 쓴다. `build:`는 개발 환경의 `ensure dagster --build`용이다. env override는 두지 않는다(정본이 둘이 된다).
   kor-travel-dagster-storage-migrate:
-    image: kor-travel-dagster-host:68f9ee184b77039d
+    image: kor-travel-dagster-host:34068f25e989c144
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_STORAGE_MIGRATE_CONTAINER:-kor-travel-dagster-storage-migrate}
@@ -982,7 +982,7 @@ services:
   # 둘 다 code-server에 `depends_on`하지 않는다 — 어느 code-server가 합류했는지는 workspace가
   # 말하고, 합류한 location이 떴는지는 두 probe가 본다(아래).
   kor-travel-dagster-daemon:
-    image: kor-travel-dagster-host:68f9ee184b77039d
+    image: kor-travel-dagster-host:34068f25e989c144
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_DAEMON_CONTAINER:-kor-travel-dagster-daemon}
@@ -1086,7 +1086,7 @@ services:
   # - gRPC를 부르지 않는다 — `locationOrLoadError`·`dagsterLibraryVersions`는 webserver가 이미 들고 있는
   #   location 상태를 읽을 뿐 code-server에 닿지 않는다. 느린 code-server가 probe를 붙잡지 못한다.
   kor-travel-dagster-webserver:
-    image: kor-travel-dagster-host:68f9ee184b77039d
+    image: kor-travel-dagster-host:34068f25e989c144
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_WEBSERVER_CONTAINER:-kor-travel-dagster-webserver}
@@ -2996,7 +2996,7 @@ services:
     - --web.listen-address=127.0.0.1:${PROMETHEUS_PORT:-12102}
     ports:
     - 127.0.0.1:${PROMETHEUS_PORT:-12102}:${PROMETHEUS_PORT:-12102}
-    # weather API `/metrics`의 bearer 토큰(ADR-70). 파생 job의 `authorization.credentials_file`이
+    # 활성 대상의 전용 Bearer(ADR-70). 파생 job의 `authorization.credentials_file`이
     # `/run/secrets/<이 target>`를 읽는다(`metrics_bearer_secret`, 시험이 대조). 값은 root `.env`에만 있다.
     secrets:
     - source: kor-travel-weather-metrics-token
@@ -4047,7 +4047,7 @@ secrets:
   kor-travel-weather-metrics-token:
     environment: KOR_TRAVEL_WEATHER_METRICS_TOKEN
 
-# 수집 활성화 시 선언과 prometheus의 x-pending-metrics-secrets 마운트를 함께 secrets로 옮긴다.
+# prometheus_targets 모듈의 출력과 맞춰 활성 대상의 선언과 마운트를 함께 secrets로 옮긴다.
 # test_bearer_jobs_read_a_prometheus_compose_secret에서 미사용 선언과 마운트의 일치를 검사한다.
 x-pending-secrets:
   kor-travel-map-metrics-token:

@@ -9,7 +9,7 @@ rule_files:
   - /etc/prometheus/rules/*.yml
 
 # 커밋된 파생물(ADR-58 결정 11·R1, `docs/bindings.md` B-8, T-MGR-04). 아래 registry job은 손으로 고치지 않는다 —
-# `config/docker-targets.yml`에서 `metrics_path`가 있는 컨테이너마다 job 하나, 그 컨테이너가 있는 호스트마다
+# `config/docker-targets.yml`에서 `metrics_path`가 있고 `metrics_enabled: false`가 아닌 컨테이너마다 job 하나, 그 컨테이너가 있는 호스트마다
 # static_config 하나(`labels: {host: …}`)를 `services/prometheus_targets.py`가 계산하고
 # `backend/tests/test_prometheus_targets_are_derived.py`가 이 파일과 대조한다. 주소는 R1: 이 Prometheus가 도는
 # 호스트(registry에서 파생)면 127.0.0.1, 아니면 그 호스트의 `hosts.<이름>.addr`. host 네트워크 모드라 포트는 호스트 정규

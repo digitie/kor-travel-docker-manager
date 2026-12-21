@@ -15,6 +15,13 @@ def test_prometheus_endpoint_exposes_managed_container_series_without_authentica
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/plain; version=0.0.4")
     assert response.headers["cache-control"] == "no-store"
+    # 중앙 자체 경보에 필요한 루프 지표는 첫 관측 전에도 존재해야 한다.
+    for metric in (
+        "ktdm_docker_daemon_up",
+        "ktdm_metrics_collection_last_timestamp_seconds",
+        "ktdm_plane_watchdog_last_evaluation_timestamp_seconds",
+    ):
+        assert any(line.startswith(metric + " ") for line in response.text.splitlines())
     assert "# HELP ktdm_container_state" in response.text
     assert "# TYPE ktdm_container_state gauge" in response.text
     assert "# HELP ktdm_container_memory_usage_bytes" in response.text

@@ -1,0 +1,74 @@
+groups:
+  - name: kor-travel-docker-manager
+    rules:
+
+      - alert: KorTravelManagerNodeScrapeDown
+        expr: |
+          up{job="kor-travel-node-exporter"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "호스트 지표 수집 중단"
+          description: "호스트 단절 또는 node-exporter 장애로 개별 앱 수집 경보가 억제된다. 전원·망·수집기를 확인한다."
+
+      - alert: KorTravelManagerScrapeDown
+        expr: |
+          up{job="kor-travel-docker-manager"} == 0
+          unless on(host) up{job="kor-travel-node-exporter"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Manager 지표 수집 실패"
+          description: "Manager의 상태와 관측 루프를 평가할 수 없다. 백엔드·접근 정책과 호스트 연결을 확인한다."
+
+      - alert: KorTravelManagerTargetMissing
+        expr: |
+          (up{job="kor-travel-node-exporter"} == 1 unless on(host) up{job="kor-travel-docker-manager"})
+          or (up{job="kor-travel-docker-manager"} == 1 unless on(host) up{job="kor-travel-node-exporter"})
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "호스트별 관측 대상 누락"
+          description: "같은 호스트의 Manager와 node-exporter 중 한 대상만 보인다. 표시된 job의 짝과 파생 구성을 확인한다."
+
+      - alert: KorTravelManagerDockerUnavailable
+        expr: |
+          ktdm_docker_daemon_up{job="kor-travel-docker-manager"} == 0
+          and on(job, instance, host) up{job="kor-travel-docker-manager"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Docker 관측 실패"
+          description: "Manager 수집 요청은 성공하지만 Docker 데몬을 읽을 수 없다. 데몬과 접근 권한을 확인한다."
+
+      - alert: KorTravelManagerCollectionStale
+        expr: |
+          up{job="kor-travel-docker-manager"} == 1
+          unless on(job, instance, host) (
+            ktdm_metrics_collection_last_timestamp_seconds{job="kor-travel-docker-manager"} > 0
+            and time() - ktdm_metrics_collection_last_timestamp_seconds{job="kor-travel-docker-manager"} <= 300
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "컨테이너 관측 갱신 정지"
+          description: "마지막 수집 시도 시각이 없거나 5분 넘게 지났다. 데몬 상태와 수집 루프 지연을 확인한다."
+
+      - alert: KorTravelManagerWatchdogStale
+        expr: |
+          up{job="kor-travel-docker-manager"} == 1
+          unless on(job, instance, host) (
+            ktdm_plane_watchdog_last_evaluation_timestamp_seconds{job="kor-travel-docker-manager"} > 0
+            and time() - ktdm_plane_watchdog_last_evaluation_timestamp_seconds{job="kor-travel-docker-manager"} <= 600
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "운영 감시 평가 정지"
+          description: "마지막 평가 시각이 없거나 10분 넘게 지났다. 중앙 발송기도 같은 루프를 사용하므로 별도 감시가 필요하다."

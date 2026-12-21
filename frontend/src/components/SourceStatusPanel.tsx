@@ -1,12 +1,13 @@
 'use client';
 
 import { Button } from '@kor-travel/ui/button';
+import { RefreshButton } from '@kor-travel/ui/refresh-button';
 
 import OpsDialog from './OpsDialog';
 
 import { useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, HelpCircle, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, HelpCircle, X } from 'lucide-react';
 import {
   DeploymentReadinessResponse,
   HumanVerdict,
@@ -28,7 +29,7 @@ function VerdictIcon({ level }: { level: HumanVerdict['level'] }) {
     return <AlertTriangle className="w-4 h-4 text-danger shrink-0 mt-0.5" />;
   }
   if (level === 'unverified') {
-    return <HelpCircle className="w-4 h-4 text-secondary shrink-0 mt-0.5" />;
+    return <HelpCircle className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />;
   }
   return <CheckCircle2 className="w-4 h-4 text-ok shrink-0 mt-0.5" />;
 }
@@ -66,10 +67,10 @@ function Row({
         <VerdictIcon level={row.human.level} />
         <div className="min-w-0 flex-1">
           <p className="text-sm text-strong font-semibold">{label}</p>
-          <p className="text-xs text-secondary mt-0.5">{row.human.text}</p>
+          <p className="text-xs text-muted-foreground mt-0.5">{row.human.text}</p>
           {extra}
           {row.human.next_action ? (
-            <p className="text-xs text-secondary mt-1.5 font-mono break-all">
+            <p className="text-xs text-muted-foreground mt-1.5 font-mono break-all">
               다음: {row.human.next_action}
             </p>
           ) : null}
@@ -198,38 +199,33 @@ export default function SourceStatusPanel(props: Parameters<typeof useSourceStat
      onClose={onClose}>
       <div className="ops-modal__header">
         <div>
-          <p className="text-xs text-secondary font-semibold">
+          <p className="text-xs text-muted-foreground font-semibold">
             배포 상태
           </p>
           <h2 className="text-lg font-semibold text-strong mt-1" id="source-status-title">
             지금 뭐가 돌고 있나 (읽기 전용)
           </h2>
-          <p className="text-xs text-secondary mt-1">
+          <p className="text-xs text-muted-foreground mt-1">
             재구축 사전 점검, 설치 기록, 작업 사본, 실행 중 이미지, 계약 일치 여부를
             관측만 합니다. 아무것도 바꾸지 않습니다.
           </p>
         </div>
-        <Button variant="ghost" className="ops-icon-button" onClick={onClose} type="button">
+        <Button variant="ghost" aria-label="배포 상태 닫기" className="ops-icon-button text-foreground" onClick={onClose} type="button">
           <X className="w-5 h-5" />
         </Button>
       </div>
 
       <div className="overflow-y-auto p-6 space-y-5">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-secondary">
+          <p className="text-xs text-muted-foreground">
             {data?.cached ? '캐시된 결과입니다.' : '방금 관측한 결과입니다.'}
           </p>
-          <Button variant="outline"
+          <RefreshButton
             className="ops-button"
-            disabled={isFetching || readinessFetching}
+            size="default"
+            busy={isFetching || readinessFetching}
             onClick={refreshAll}
-            type="button"
-          >
-            <RefreshCw
-              className={`w-4 h-4 ${isFetching || readinessFetching ? 'animate-spin' : ''}`}
-            />
-            새로고침
-          </Button>
+          />
         </div>
 
         <DeploymentReadiness model={model} />
@@ -237,7 +233,7 @@ export default function SourceStatusPanel(props: Parameters<typeof useSourceStat
         <RebuildPreflight model={model} />
 
         {isLoading ? (
-          <p className="text-sm text-secondary">배포 상태를 확인하는 중입니다.</p>
+          <p className="text-sm text-muted-foreground">배포 상태를 확인하는 중입니다.</p>
         ) : error ? (
           <InlineError error={humanizeError(error, '배포 상태 조회')} />
         ) : data ? (
@@ -269,7 +265,7 @@ function DeploymentReadiness({ model }: { model: SourceStatusPanelModel }) {
   } = model;
   return (<section>
           <h3 className="text-sm font-semibold text-strong mb-1">재구축 사전 점검</h3>
-          <p className="text-xs text-secondary mb-2">
+          <p className="text-xs text-muted-foreground mb-2">
             지금 재구축을 실행하면 실패할 만한 결손이 있는지만 봅니다. 통과해도 성공을
             보장하지는 않습니다.
             {readiness?.cached
@@ -281,7 +277,7 @@ function DeploymentReadiness({ model }: { model: SourceStatusPanelModel }) {
           </p>
           {readiness && readiness.summary.warn_count > 0 ? (
             // 초록 요약 아래에 warn을 묻어 두면 스크롤하지 않는 사람은 영영 못 본다.
-            <p className="text-xs text-secondary mb-2">
+            <p className="text-xs text-muted-foreground mb-2">
               확인이 필요한 항목 {readiness.summary.warn_count}건이 아래에 있습니다.
             </p>
           ) : null}
@@ -290,7 +286,7 @@ function DeploymentReadiness({ model }: { model: SourceStatusPanelModel }) {
           ) : readiness ? (
             <ReadinessResults model={model} />
           ) : (
-            <p className="text-sm text-secondary">사전 점검을 수행하는 중입니다.</p>
+            <p className="text-sm text-muted-foreground">사전 점검을 수행하는 중입니다.</p>
           )}
         </section>);
 }
@@ -306,14 +302,14 @@ function RebuildPreflight({ model }: { model: SourceStatusPanelModel }) {
             // 섹션이 통째로 사라지면 "보고할 것이 없다"로 읽힌다 — 정직성 규약 위반이다.
             <InlineError error={humanizeError(rebuildError, '재구축 실행 가능 여부 조회')} />
           ) : !rebuild ? (
-            <p className="text-sm text-secondary">재구축 실행 조건을 확인하는 중입니다.</p>
+            <p className="text-sm text-muted-foreground">재구축 실행 조건을 확인하는 중입니다.</p>
           ) : (
           <>
             {/* 버튼을 두지 않는 것은 누락이 아니라 설계다. 재구축은 root를 요구하고
                 고정 pair 전체를 다시 배포하므로(`--restart`면 세 개 DB까지 지운다), HTTP
                 요청 하나가 그것을 시작할 수 있게 만들면 경계가 사라진다. 화면은 판정하고,
                 실행은 사람이 SSH에서 한다. */}
-            <p className="text-xs text-secondary mb-2">
+            <p className="text-xs text-muted-foreground mb-2">
               재구축은 고정된 버전 세트 전체를 다시 배포합니다(데이터베이스는 보존하며,
               `--restart`를 붙일 때만 세 개의 데이터베이스를 새로 만듭니다). 이 화면은
               지금 실행해도 되는지만 판정하고, 실행은 SSH에서 직접 합니다.
@@ -362,7 +358,7 @@ function CurrentSourceRevision({ model }: { model: SourceStatusPanelModel }) {
                   row={data.manager}
                   extra={
                     data.manager.revision ? (
-                      <p className="text-xs text-secondary mt-1 font-mono break-all">
+                      <p className="text-xs text-muted-foreground mt-1 font-mono break-all">
                         {shortRevision(data.manager.revision)}
                       </p>
                     ) : null
@@ -396,7 +392,7 @@ function SourceComparison({ model }: { model: SourceStatusPanelModel }) {
                         row={row}
                         extra={
                           row.revision ? (
-                            <p className="text-xs text-secondary mt-1 break-all">
+                            <p className="text-xs text-muted-foreground mt-1 break-all">
                               <span className="font-mono">{shortRevision(row.revision)}</span>
                               {compare ? (
                                 <>
@@ -448,7 +444,7 @@ function PinGeneration({ model }: { model: SourceStatusPanelModel }) {
                       row={row}
                       extra={
                         row.revision ? (
-                          <p className="text-xs text-secondary mt-1 font-mono break-all">
+                          <p className="text-xs text-muted-foreground mt-1 font-mono break-all">
                             {shortRevision(row.revision)}
                           </p>
                         ) : null
@@ -474,7 +470,7 @@ function SourceRecovery({ model }: { model: SourceStatusPanelModel }) {
                     row={row}
                     extra={
                       row.scope === 'sibling_checkout' ? (
-                        <p className="text-xs text-secondary mt-1">
+                        <p className="text-xs text-muted-foreground mt-1">
                           작업 사본 기준입니다 — 고정된 소스 자체를 검증한 것이 아닙니다.
                         </p>
                       ) : null
@@ -492,7 +488,7 @@ function SourceRecovery({ model }: { model: SourceStatusPanelModel }) {
                         </p>
                       ) : null}
                       {data.environment.injected_at_rebuild.length > 0 ? (
-                        <p className="text-xs text-secondary mt-1">
+                        <p className="text-xs text-muted-foreground mt-1">
                           재구축이 주입하는 값 {data.environment.injected_at_rebuild.length}개는
                           정상적으로 비어 있습니다.
                         </p>
@@ -542,7 +538,7 @@ function ReadinessResults({ model }: { model: SourceStatusPanelModel }) {
                         next_action: '',
                       },
                     }}
-                    extra={<p className="text-xs text-secondary mt-1">{check.detail}</p>}
+                    extra={<p className="text-xs text-muted-foreground mt-1">{check.detail}</p>}
                   />
                 ))}
               </ul>
@@ -551,14 +547,14 @@ function ReadinessResults({ model }: { model: SourceStatusPanelModel }) {
                   {readiness.unavailable_checks.map((entry) => (
                     <li className="rounded-card border border-line p-3" key={entry.id}>
                       <div className="flex items-start gap-2">
-                        <HelpCircle className="w-4 h-4 text-secondary shrink-0 mt-0.5" />
+                        <HelpCircle className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
                         <div className="min-w-0 flex-1">
                           <p className="text-sm text-strong font-semibold">
                             {entry.label_ko}
                           </p>
                           {/* 검사하지 않기로 결정한 항목을 숨기면 "전부 확인됨"으로
                               읽힌다. 이유까지 그대로 보여 준다. */}
-                          <p className="text-xs text-secondary mt-0.5">
+                          <p className="text-xs text-muted-foreground mt-0.5">
                             검사하지 않습니다 — {entry.reason}
                           </p>
                         </div>
@@ -593,7 +589,7 @@ function RebuildVerdict({ model }: { model: SourceStatusPanelModel }) {
                 <div className="min-w-0 flex-1">
                   <p className="text-sm text-strong">{rebuild.summary.text}</p>
                   {rebuild.pinset_sha256 ? (
-                    <p className="text-xs text-secondary mt-1 font-mono break-all">
+                    <p className="text-xs text-muted-foreground mt-1 font-mono break-all">
                       대상 세트 {rebuild.pinset_sha256.slice(0, 12)}…
                     </p>
                   ) : null}
@@ -606,7 +602,7 @@ function RebuildVerdict({ model }: { model: SourceStatusPanelModel }) {
                     <li className="text-xs text-danger break-all" key={finding.code}>
                       · {finding.text}
                       {finding.next_action ? (
-                        <span className="text-secondary font-mono">
+                        <span className="text-muted-foreground font-mono">
                           {' '}
                           ({finding.next_action})
                         </span>
@@ -618,9 +614,9 @@ function RebuildVerdict({ model }: { model: SourceStatusPanelModel }) {
 
               {rebuild.unverified.length > 0 ? (
                 <ul className="mt-3 space-y-1">
-                  <li className="text-xs font-semibold text-secondary">확인하지 못한 것</li>
+                  <li className="text-xs font-semibold text-muted-foreground">확인하지 못한 것</li>
                   {rebuild.unverified.map((finding: RebuildFinding) => (
-                    <li className="text-xs text-secondary break-all" key={finding.code}>
+                    <li className="text-xs text-muted-foreground break-all" key={finding.code}>
                       · {finding.text}
                       {finding.next_action ? (
                         <span className="font-mono"> ({finding.next_action})</span>
@@ -640,7 +636,7 @@ function RebuildVerdict({ model }: { model: SourceStatusPanelModel }) {
                     : '⛔ 위 항목을 해소하기 전에는 실행하지 마세요. 지금 실행하면 실패하거나 거부됩니다.'
                 }
               />
-              <p className="text-xs text-secondary mt-2">
+              <p className="text-xs text-muted-foreground mt-2">
                 판정 시각 {new Date(rebuild.collected_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} · 새로고침하면
                 다시 확인합니다.
               </p>

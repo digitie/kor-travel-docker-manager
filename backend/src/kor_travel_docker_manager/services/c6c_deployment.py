@@ -38,6 +38,7 @@ from dotenv import dotenv_values
 # 코드 안 얼린 dict로 갈아끼운 고장난 구현에서 전체 스위트 초록을 재현했다.
 # 모듈 속성으로 부르면 그 연결 자체를 테스트가 결박할 수 있다.
 from kor_travel_docker_manager.services import registry as registry_module
+from kor_travel_docker_manager.services._common.backoff import retry_after_integer
 from kor_travel_docker_manager.services.capabilities import (
     _MANAGED_COMPOSE_MUTATION_CAPABILITY,
     _PINNED_RUNTIME_REBUILD_MUTATION_CAPABILITY,
@@ -2602,7 +2603,6 @@ _IMAGE_ID_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _SOURCE_REVISION_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 _CONTRACT_GENERATION_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
 _COMPOSE_PROJECT_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{2,62}$")
-_ASCII_RETRY_AFTER = re.compile(r"^[0-9]+$")
 _PINVI_LOGIN_PAGE_CHUNK_PATTERN = re.compile(
     r'<script\b[^>]*\bsrc=["\']'
     r"/_next/static/chunks/app/\(admin\)/admin/login/page-[0-9a-f]+\.js"
@@ -6765,10 +6765,7 @@ def _has_response_header(headers: Any | None, name: str) -> bool:
 
 
 def _retry_after_header(raw: str | None) -> int | None:
-    if raw is None or _ASCII_RETRY_AFTER.fullmatch(raw) is None:
-        return None
-    value = int(raw)
-    return value if 1 <= value <= 300 else None
+    return retry_after_integer(raw, minimum=1, maximum=300)
 
 
 @dataclass

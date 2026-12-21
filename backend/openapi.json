@@ -1,0 +1,2020 @@
+{
+  "components": {
+    "schemas": {
+      "ActionRequest": {
+        "properties": {
+          "action": {
+            "description": "Action to perform: 'start', 'stop', or 'restart'",
+            "title": "Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ActionRequest",
+        "type": "object"
+      },
+      "AdminCheckResult": {
+        "properties": {
+          "elapsed_ms": {
+            "title": "Elapsed Ms",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "failed",
+              "timeout",
+              "unconfigured"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "elapsed_ms"
+        ],
+        "title": "AdminCheckResult",
+        "type": "object"
+      },
+      "AdminPasswordChangeRequest": {
+        "properties": {
+          "current_password": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Current Password",
+            "type": "string"
+          },
+          "new_password": {
+            "maxLength": 200,
+            "minLength": 12,
+            "title": "New Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "AdminPasswordChangeRequest",
+        "type": "object"
+      },
+      "BackupCreateRequest": {
+        "properties": {
+          "timeout_seconds": {
+            "default": 14400,
+            "maximum": 86400.0,
+            "minimum": 60.0,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "BackupCreateRequest",
+        "type": "object"
+      },
+      "ContainerConfigUpdate": {
+        "properties": {
+          "env": {
+            "additionalProperties": true,
+            "description": "Compose environment variables dict",
+            "title": "Env",
+            "type": "object"
+          },
+          "networks": {
+            "description": "Compose networks list, e.g. ['default']",
+            "items": {
+              "type": "string"
+            },
+            "title": "Networks",
+            "type": "array"
+          },
+          "ports": {
+            "description": "Compose ports list, e.g. ['5432:5432']",
+            "items": {},
+            "title": "Ports",
+            "type": "array"
+          },
+          "volumes": {
+            "description": "Immutable Compose volumes list; callers must echo the current exact value",
+            "items": {},
+            "title": "Volumes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ports",
+          "env",
+          "volumes",
+          "networks"
+        ],
+        "title": "ContainerConfigUpdate",
+        "type": "object"
+      },
+      "EnsureTargetRequest": {
+        "properties": {
+          "build": {
+            "default": false,
+            "description": "Run docker compose up with --build",
+            "title": "Build",
+            "type": "boolean"
+          },
+          "recreate": {
+            "default": false,
+            "description": "Run docker compose up with --force-recreate",
+            "title": "Recreate",
+            "type": "boolean"
+          }
+        },
+        "title": "EnsureTargetRequest",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "LoginRequest": {
+        "properties": {
+          "next": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "/",
+            "title": "Next"
+          },
+          "password": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "LoginRequest",
+        "type": "object"
+      },
+      "PublicApiKeyCreateRequest": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "title": "PublicApiKeyCreateRequest",
+        "type": "object"
+      },
+      "RestoreExecuteBody": {
+        "description": "`@kor-travel/ui/backup-restore-model`의 `RestoreExecuteRequest`.",
+        "properties": {
+          "backup_id": {
+            "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$",
+            "title": "Backup Id",
+            "type": "string"
+          },
+          "confirm": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Confirm",
+            "type": "string"
+          },
+          "plan_digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Plan Digest",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "run_id": {
+            "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "backup_id",
+          "run_id",
+          "plan_digest",
+          "confirm",
+          "reason"
+        ],
+        "title": "RestoreExecuteBody",
+        "type": "object"
+      },
+      "RuntimePinRotationRequestBody": {
+        "description": "UI가 남기는 회전 **요청** 본문. 이 값이 pin이 되지는 않는다.",
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "revision": {
+            "maxLength": 40,
+            "minLength": 40,
+            "pattern": "^[0-9a-f]{40}$",
+            "title": "Revision",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "map",
+              "pinvi"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "revision",
+          "reason"
+        ],
+        "title": "RuntimePinRotationRequestBody",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Docker Manager UI의 인프라 컨테이너 모니터링·관리 API와 WebSocket입니다.",
+    "title": "Docker Manager UI API",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/admin/api-checks/{check_id}": {
+      "post": {
+        "operationId": "run_admin_check_api_v1_admin_api_checks__check_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "title": "Check Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCheckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Admin Check",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/login-audit-events": {
+      "get": {
+        "operationId": "get_login_audit_events_api_v1_admin_login_audit_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "event_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 20,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 20,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Login Audit Events",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/password": {
+      "post": {
+        "description": "관리자 비밀번호를 `.env` 단일 키로 회전한다.\n\n현재 비밀번호 재검증이 typed confirmation 역할을 하지만, 세션을 쥔 상대가 현재\n비밀번호를 무제한 시도하는 것은 막아야 한다. 로그인과 같은 durable 카운터를 쓰려면\n실패 행의 `event_type`이 `login`이어야 하므로 그 경우에만 그렇게 기록한다.",
+        "operationId": "post_admin_password_api_v1_admin_password_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminPasswordChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Admin Password",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/public-api-keys": {
+      "get": {
+        "operationId": "get_public_api_keys_api_v1_admin_public_api_keys_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Public Api Keys",
+        "tags": [
+          "admin"
+        ]
+      },
+      "post": {
+        "operationId": "post_public_api_key_api_v1_admin_public_api_keys_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicApiKeyCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Public Api Key",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/admin/public-api-keys/{public_api_key_id}": {
+      "delete": {
+        "operationId": "delete_public_api_key_api_v1_admin_public_api_keys__public_api_key_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "public_api_key_id",
+            "required": true,
+            "schema": {
+              "title": "Public Api Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Public Api Key",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login_api_v1_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Login",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "logout_api_v1_auth_logout_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Logout",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "operationId": "me_api_v1_auth_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Me",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/backup-engine/backups": {
+      "get": {
+        "description": "엔진 artifact 목록(v2). 옛 3종 세트 목록은 `GET /backups`.",
+        "operationId": "get_engine_backups_api_v1_backup_engine_backups_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Engine Backups Api V1 Backup Engine Backups Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine Backups",
+        "tags": [
+          "backup-engine"
+        ]
+      }
+    },
+    "/api/v1/backup-engine/{role}/backups/{backup_id}/drill": {
+      "post": {
+        "description": "scratch DB 복원 검증(항상 지운다). 옛 `rehearse-restore`를 대신한다.",
+        "operationId": "post_drill_api_v1_backup_engine__role__backups__backup_id__drill_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "backup_id",
+            "required": true,
+            "schema": {
+              "title": "Backup Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Drill Api V1 Backup Engine  Role  Backups  Backup Id  Drill Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Drill",
+        "tags": [
+          "backup-engine"
+        ]
+      }
+    },
+    "/api/v1/backup-engine/{role}/backups/{backup_id}/plan": {
+      "get": {
+        "description": "쓰기 없는 계획. 덤프 전체를 해시하므로 thread에서 돈다.",
+        "operationId": "get_restore_plan_api_v1_backup_engine__role__backups__backup_id__plan_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "backup_id",
+            "required": true,
+            "schema": {
+              "title": "Backup Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Restore Plan Api V1 Backup Engine  Role  Backups  Backup Id  Plan Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Restore Plan",
+        "tags": [
+          "backup-engine"
+        ]
+      }
+    },
+    "/api/v1/backup-engine/{role}/drills/{job_id}": {
+      "get": {
+        "operationId": "get_drill_api_v1_backup_engine__role__drills__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Drill Api V1 Backup Engine  Role  Drills  Job Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Drill",
+        "tags": [
+          "backup-engine"
+        ]
+      }
+    },
+    "/api/v1/backup-engine/{role}/legacy-candidates": {
+      "get": {
+        "description": "엔진에 아직 등록하지 않은 옛 백업. 등록은 CLI `ktdctl db-restore adopt-legacy`(root).",
+        "operationId": "get_legacy_candidates_api_v1_backup_engine__role__legacy_candidates_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "title": "Role",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Legacy Candidates Api V1 Backup Engine  Role  Legacy Candidates Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Legacy Candidates",
+        "tags": [
+          "backup-engine"
+        ]
+      }
+    },
+    "/api/v1/backup-engine/{role}/restore": {
+      "post": {
+        "description": "복원 교체 시작. 응답은 즉시 `run_id`이고 진행은 `GET /{role}/runs/{run_id}`.",
+        "operationId": "post_restore_api_v1_backup_engine__role__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "title": "Role",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreExecuteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Restore Api V1 Backup Engine  Role  Restore Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Restore",
+        "tags": [
+          "backup-engine"
+        ]
+      }
+    },
+    "/api/v1/backup-engine/{role}/runs": {
+      "get": {
+        "operationId": "get_runs_api_v1_backup_engine__role__runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "title": "Role",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Runs Api V1 Backup Engine  Role  Runs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Runs",
+        "tags": [
+          "backup-engine"
+        ]
+      }
+    },
+    "/api/v1/backup-engine/{role}/runs/{run_id}": {
+      "get": {
+        "operationId": "get_run_api_v1_backup_engine__role__runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Run Api V1 Backup Engine  Role  Runs  Run Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run",
+        "tags": [
+          "backup-engine"
+        ]
+      }
+    },
+    "/api/v1/backups": {
+      "get": {
+        "description": "The durable record of what backups actually exist on disk.\n\nCreation now has its own route (`POST /backups/{role}`); `gc` and restore stay\nCLI-only. `ktdctl db-backup restore-plan` *judges* whether a backup could be\nrestored, and `ktdctl db-backup rehearse-restore` actually restores it into a\nthrowaway scratch database on the same instance to prove it — but restoring\nover the real application database itself is still unimplemented by design\n(deferred pending a writer stop/start procedure). This listing is the\nauthority: job records are process-local and vanish on restart, manifests do\nnot.\n\nGM-13: a single corrupt/malformed/wrong-role manifest no longer erases this\nwhole listing with a 409 — it degrades to one `{\"state\": \"unreadable\", ...}`\nrow and every other manifest still renders. Only a role's backup directory\nitself being unreadable (e.g. a permission problem) is fail-close (503) —\nthat is a storage-layer problem, not a single bad file.",
+        "operationId": "get_backups_api_v1_backups_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Backups",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/backups/offbox-sync-status": {
+      "get": {
+        "description": "Last `ktdctl offbox-sync run` result, if any (GM-08). Read-only, CLI-only trigger.\n\n`status: None` with `configured: False` means nobody has set `KTDM_OFFBOX_HOST`\n— an intentionally-unused feature, not a problem. `status: None` with\n`configured: True` means the env is set but `offbox-sync run` has never\nactually executed (no cron/systemd timer wires this — that step is still\nmanual) — the dashboard should tell these two apart instead of showing the\nsame neutral message for both. A half-set env (host without user/remote_root)\nis a misconfiguration, not a 500 — `offbox_sync_is_configured` can raise for\nexactly that, so this route treats \"misconfigured\" the same as \"not configured\"\nrather than crashing a read-only status check the operator didn't cause.",
+        "operationId": "get_offbox_sync_status_api_v1_backups_offbox_sync_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Offbox Sync Status Api V1 Backups Offbox Sync Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Offbox Sync Status",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/backups/{role}": {
+      "post": {
+        "description": "Start a standalone dump asynchronously and return 202 + a job id.\n\nA `def` handler runs in the threadpool where there is no running loop, so this one\nmust be `async def` — `asyncio.create_task` inside the runner would raise otherwise.\nThat means any *synchronous* call made directly in this body runs on the event\nloop itself, not a worker thread — the audit write below is pushed to a thread\n(`asyncio.to_thread`) so a slow/contended SQLite write here cannot stall every\nother request and WebSocket the loop is serving (GM-14).\n\nOnly the *start* is audited. The job finishes in a worker thread with no `Request`\nobject, and the audit helper needs one. Completion is observable through\n`GET /backups/{role}/jobs/{job_id}`, the runner's log line, and — the durable record\n— the manifest that `GET /backups` lists.\n\nThe audit write happens *after* the job is already submitted and running — if it\nfails, the backup itself is unaffected, so this does not fail the request (GM-14):\na 500 here would make the caller think the backup never started when it already\nhas.\n\nWithout `KTDM_BACKUP_SHARED_GROUP`, a backup this process writes is private to its\nuid. When another account (the cron user) owns the role directory — or its parent,\nbefore the first backup — that write breaks the account's periodic backup, so the\nrequest is refused with 409 before any job starts (`ui_backup_owner_conflict`).",
+        "operationId": "post_backup_api_v1_backups__role__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "title": "Role",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Backup Api V1 Backups  Role  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Backup",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/backups/{role}/jobs": {
+      "get": {
+        "description": "Page reloads lose the job id; this lets the panel re-attach to a running job.",
+        "operationId": "get_latest_backup_job_api_v1_backups__role__jobs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "title": "Role",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Latest Backup Job Api V1 Backups  Role  Jobs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Latest Backup Job",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/backups/{role}/jobs/{job_id}": {
+      "get": {
+        "operationId": "get_backup_job_api_v1_backups__role__jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Backup Job Api V1 Backups  Role  Jobs  Job Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Backup Job",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/containers": {
+      "get": {
+        "description": "Retrieve state and ports for managed PostgreSQL and RustFS services.",
+        "operationId": "list_containers_api_v1_containers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Containers",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/containers/{container_id}/action": {
+      "post": {
+        "description": "Start, stop, or restart a specific infrastructure service.",
+        "operationId": "control_container_api_v1_containers__container_id__action_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "container_id",
+            "required": true,
+            "schema": {
+              "title": "Container Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Control Container",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/containers/{container_id}/config": {
+      "post": {
+        "description": "Update container configurations (docker-compose) and recreate the container using Docker SDK.",
+        "operationId": "update_container_config_api_v1_containers__container_id__config_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "container_id",
+            "required": true,
+            "schema": {
+              "title": "Container Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContainerConfigUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Container Config",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/containers/{container_id}/inspect": {
+      "get": {
+        "description": "Retrieve a sanitized Docker inspect summary for a managed container.",
+        "operationId": "inspect_container_api_v1_containers__container_id__inspect_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "container_id",
+            "required": true,
+            "schema": {
+              "title": "Container Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inspect Container",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/containers/{container_id}/logs": {
+      "get": {
+        "description": "Retrieve recent console output logs from a container.",
+        "operationId": "get_container_logs_api_v1_containers__container_id__logs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "container_id",
+            "required": true,
+            "schema": {
+              "title": "Container Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tail",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "title": "Tail",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Container Logs",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/containers/{container_id}/metrics": {
+      "get": {
+        "description": "Retrieve historical metrics (CPU, Memory, IO) for a container over the last N hours.",
+        "operationId": "get_container_metrics_history_api_v1_containers__container_id__metrics_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "container_id",
+            "required": true,
+            "schema": {
+              "title": "Container Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "title": "Hours",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Container Metrics History",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/containers/{container_id}/reset": {
+      "post": {
+        "description": "Reset container configurations to default and recreate the container using Docker SDK.",
+        "operationId": "reset_container_config_api_v1_containers__container_id__reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "container_id",
+            "required": true,
+            "schema": {
+              "title": "Container Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Container Config",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/deployment-readiness": {
+      "get": {
+        "description": "Read-only preflight readiness rows (KUM-M7 / design P10-4).\n\nAnswers \"would a rebuild fail right now?\" without touching anything. There is no\nmutation, so there is no audit row. The service never raises — an unreadable host\ndegrades to `unknown` rows rather than a 500 that hides the whole panel.\n\nThe payload carries absolute host paths and sibling revisions, so it must stay on\nthis router, whose `require_viewer` (session + role) dependency gates every route.",
+        "operationId": "get_deployment_readiness_api_v1_deployment_readiness_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Deployment Readiness",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/pinned-rebuild/preflight": {
+      "get": {
+        "description": "Read-only \"can a pinned rebuild start right now?\" verdict (KUM-M14 / design Q5).\n\nDeliberately **not** a rebuild trigger. `rebuild-pinned` requires root and redeploys\nthe whole pinned pair (with `--restart` it also recreates three databases); letting\none HTTP request start that removes a boundary rather than adding convenience. This\nroute judges, and the operator executes over SSH with the command the payload carries.\n\nObservation only — no mutation, so no audit row.",
+        "operationId": "get_pinned_rebuild_preflight_api_v1_pinned_rebuild_preflight_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Pinned Rebuild Preflight",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/plane-alerts": {
+      "get": {
+        "description": "공용 Dagster plane 수집 감시의 현재 경보와 점검 상태(읽기 전용).\n\nManager 백그라운드 루프가 마지막으로 평가한 결과를 그대로 돌려준다 — 요청이 storage를\n질의하지 않는다. 진단 파일 경로 같은 호스트 내부 경로가 들어 있으므로 관리자 세션 뒤에만 둔다.",
+        "operationId": "get_plane_alerts_api_v1_plane_alerts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Plane Alerts",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/runtime-pins": {
+      "get": {
+        "description": "Read-only view of the Map/PinVi runtime pin registry.\n\nRotation stays root-only via `ktdctl pin rotate` — the API process cannot write\nthe registry, and that boundary is the cheapest safety we have. When the\npublished copy is missing or malformed the payload says `unknown` instead of\nguessing a value.",
+        "operationId": "get_runtime_pins_api_v1_runtime_pins_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Runtime Pins",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/runtime-pins/requests": {
+      "post": {
+        "description": "Record a pin rotation **request**; applying it stays root-only.\n\nThe registry is root-owned `0600`, so this process cannot write it even if this\nhandler were wrong. What lands here is a proposal: `ktdctl pin apply-pending\n--confirm` re-derives the canonical URLs, recomputes the digest and re-checks the\nblock list from the root registry before anything changes.",
+        "operationId": "post_runtime_pin_request_api_v1_runtime_pins_requests_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuntimePinRotationRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Runtime Pin Request Api V1 Runtime Pins Requests Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Runtime Pin Request",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/runtime-pins/requests/{request_id}": {
+      "delete": {
+        "description": "Discard the pending rotation request identified by `request_id`.\n\nThe id must match what is on disk, so a stale browser tab cannot delete a newer\nrequest someone else just filed.",
+        "operationId": "delete_runtime_pin_request_api_v1_runtime_pins_requests__request_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Runtime Pin Request Api V1 Runtime Pins Requests  Request Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Runtime Pin Request",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/source-status": {
+      "get": {
+        "description": "Read-only deployment provenance card (design P3/P4).\n\nObservation only — git and docker are invoked read-only and nothing is written.\nA collection failure degrades that one row to `확인할 수 없습니다`, so this\nhandler has no try/except: the service is total by contract.\n\n`refresh=true` bypasses the TTL cache. That still spawns no mutation, so there\nis no audit row; the durable-audit pattern belongs to mutations.",
+        "operationId": "get_source_status_api_v1_source_status_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Source Status",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/system/disk-usage": {
+      "get": {
+        "description": "Read-only Docker disk usage (design P8b).\n\n\"디스크 참\"이 비전문 관리자가 이 시스템을 죽이는 가장 그럴듯한 경로인데, 지금까지\n어느 화면도 그것을 보여 주지 않았다. 관측만 한다 — `prune`은 파괴적이라 CLI 전용이고\n이 카드는 실행할 명령만 알려 준다.",
+        "operationId": "get_disk_usage_api_v1_system_disk_usage_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Disk Usage",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/targets": {
+      "get": {
+        "description": "Retrieve application-oriented infrastructure targets for UI and CLI parity.",
+        "operationId": "get_targets_api_v1_targets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Targets",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/v1/targets/{target}/ensure": {
+      "post": {
+        "description": "Ensure a dependency target is running through docker compose.",
+        "operationId": "ensure_target_api_v1_targets__target__ensure_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "title": "Target",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnsureTargetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ensure Target",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health_check_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health Check"
+      }
+    }
+  }
+}

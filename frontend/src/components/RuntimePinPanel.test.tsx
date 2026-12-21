@@ -63,6 +63,9 @@ describe('RuntimePinPanel — 재시도 금지 기록이 있는 현재 세트', 
     await user.selectOptions(role, 'pinvi');
     expect(screen.getByLabelText('대상')).toBe(role);
     expect(role).toHaveValue('pinvi');
+    await user.click(screen.getByRole('button', { name: '새로고침' }));
+    expect(mockedApiJson).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText('대상')).toHaveValue('pinvi');
 
     const revision = screen.getByLabelText('고정할 커밋 SHA');
     await user.type(revision, 'a'.repeat(40));
