@@ -183,7 +183,10 @@ def _run(args: argparse.Namespace) -> int:
         config = load_targets_config()
         declaration = _declaration(args.service, config)
         root = Path(args.root)
-        if args.release_action == 'apply-core-candidate':
+        if args.release_action == 'configure-transport':
+            from kor_travel_docker_manager.services.transport_runtime import configure
+            payload = configure(args, config)
+        elif args.release_action == 'apply-core-candidate':
             metrics_fd = getattr(args, 'enable_transport_metrics', None)
             if metrics_fd is not None and args.service != 'transport':
                 raise ServiceReleaseError('--enable-transport-metrics는 transport core 전용입니다')
@@ -322,7 +325,7 @@ class _MetricsApproval(argparse.Action):
 def add_service_release_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser('service-release', help='현재 서비스 이미지의 등록·조회·차이를 확인합니다.')
     actions = parser.add_subparsers(dest='release_action', required=True)
-    for action in ('show', 'verify', 'adopt', 'compose-args', 'resolve', 'recreate', 'apply-candidate', 'apply-component-ui', 'apply-core-candidate'):
+    for action in ('show', 'verify', 'adopt', 'compose-args', 'resolve', 'recreate', 'apply-candidate', 'apply-component-ui', 'apply-core-candidate', 'configure-transport'):
         child = actions.add_parser(action)
         child.add_argument('service')
         child.add_argument('--root', default=str(DEFAULT_RELEASE_ROOT))
@@ -333,6 +336,18 @@ def add_service_release_parser(subparsers: Any) -> None:
             child.add_argument('--oneshot-image', action='append', default=[], metavar='SERVICE=sha256:ID')
         if action in {'compose-args', 'resolve', 'recreate'}:
             child.add_argument('--group', default='main')
+        if action == 'configure-transport':
+            child.allow_abbrev = False
+            child.add_argument('--mode', required=True, choices=(
+                'enable-valkey', 'disable-valkey', 'gateway', 'rollback-gateway'))
+            child.add_argument('--source-sha', required=True)
+            child.add_argument('--source-clone', required=True)
+            child.add_argument('--cid', required=True)
+            child.add_argument('--previous-sha')
+            child.add_argument('--valkey-file')
+            choice = child.add_mutually_exclusive_group(required=True)
+            choice.add_argument('--dry-run', action='store_true')
+            choice.add_argument('--confirm', metavar='SHA256')
         if action == 'apply-core-candidate':
             child.allow_abbrev = False
             child.add_argument('--enable-transport-metrics', action=_MetricsApproval, metavar='FD',

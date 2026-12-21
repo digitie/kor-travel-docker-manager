@@ -1,13 +1,21 @@
 """Transport CURRENT의 단일 역할 설정. 이미지·포인터·스케줄을 변경하지 않는다."""
 
 import hashlib
+import json
 import os
 import re
+import time
+from contextlib import closing
 from pathlib import Path
 
+import docker
+
+from kor_travel_docker_manager import service_release_cli as entry
 from kor_travel_docker_manager.services import service_release as release
 from kor_travel_docker_manager.services import service_release_candidate as candidate
 from kor_travel_docker_manager.services import service_release_component_candidate as component
+from kor_travel_docker_manager.services import service_release_compose as frozen
+from kor_travel_docker_manager.services import service_release_core_candidate as core
 
 API = "backend"
 GATEWAY = "transport-api-gateway"
@@ -142,3 +150,330 @@ def preserve_current(client, manifest, group, resolved):
                 services[GATEWAY].pop("env_file", None)
     except Exception:
         raise release.ServiceReleaseError("Transport 설정 보존 검사에 실패했습니다") from None
+
+
+def _gateway_files(source, current, previous, restore):
+    require(re.fullmatch("[0-9a-f]{40}", previous or ""))
+    require(core._git(source, "merge-base", current, previous).strip() == previous)
+    old, new = [
+        {
+            dest: core._git(source, "show", sha + ":deploy/transport-admin/" + name).encode()
+            for dest, name in FILES.items()
+        }
+        for sha in (previous, current)
+    ]
+    require(old[ALLOW] == new[ALLOW] and old[TEMPLATE] != new[TEMPLATE])
+    require(b"location ^~ /v1/service/transport/" in new[TEMPLATE])
+    return (new, old) if restore else (old, new)
+
+
+def _mounted(row, files):
+    # 교체된 원본 경로가 아니라 현재 nginx가 보고 있는 읽기 전용 bind를 확인한다.
+    _bindings(row)
+    pid = row["State"]["Pid"]
+    require(type(pid) is int and pid > 1)
+    for dest, raw in files.items():
+        with (Path("/proc") / str(pid) / "root" / dest.lstrip("/")).open("rb") as f:
+            require(f.read(len(raw) + 1) == raw)
+
+
+def _project(resolved, role, old, values, paths):
+    spec = resolved["services"][role]
+    cfg = old["Config"]
+    require(spec["network_mode"] == "host" and old["HostConfig"]["NetworkMode"] == "host")
+    require(spec["healthcheck"]["test"] == cfg["Healthcheck"]["Test"])
+    require(
+        not any(
+            spec.get(k)
+            for k in (
+                "privileged",
+                "cap_add",
+                "devices",
+                "volumes_from",
+                "links",
+                "post_start",
+                "pre_stop",
+                "configs",
+                "secrets",
+                "env_file",
+                "entrypoint",
+                "ports",
+                "pid",
+                "ipc",
+                "userns_mode",
+            )
+        )
+    )
+    require(spec.get("command", cfg["Cmd"]) == cfg["Cmd"])
+    if role == GATEWAY:
+        _bind(spec, paths)
+    # 승인한 단일 역할의 실제 환경과 고정 이미지로만 stdin 문서를 만든다.
+    spec = {
+        k: v
+        for k, v in spec.items()
+        if k
+        in {
+            "network_mode",
+            "command",
+            "healthcheck",
+            "restart",
+            "mem_limit",
+            "memswap_limit",
+            "volumes",
+            "logging",
+            "stop_grace_period",
+            "init",
+            "shm_size",
+            "pids_limit",
+            "cpus",
+            "user",
+            "working_dir",
+            "read_only",
+            "security_opt",
+            "cap_drop",
+        }
+    }
+    spec.update(
+        image=old["Image"], environment={k: v.replace("$", "$$") for k, v in values.items()}
+    )
+    projected = {"name": resolved["name"], "services": {role: spec}}
+    used = {v["source"] for v in spec.get("volumes", []) if v["type"] == "volume"}
+    if used:
+        projected["volumes"] = {
+            k: dict(external=True, name=resolved["volumes"][k]["name"]) for k in used
+        }
+    return projected
+
+
+def _same(old, new, expected, paths):
+    require(old["Id"] != new["Id"] and new["Image"] == old["Image"] and _env(new) == expected)
+    for section, keys in (
+        ("Config", ("Cmd", "Entrypoint", "User", "WorkingDir", "Healthcheck")),
+        (
+            "HostConfig",
+            (
+                "NetworkMode",
+                "Memory",
+                "MemorySwap",
+                "RestartPolicy",
+                "Privileged",
+                "CapAdd",
+                "CapDrop",
+                "SecurityOpt",
+                "ReadonlyRootfs",
+                "Devices",
+                "PidsLimit",
+                "NanoCpus",
+                "LogConfig",
+            ),
+        ),
+    ):
+        require(all(old[section].get(k) == new[section].get(k) for k in keys))
+    if paths:
+        require(_bindings(new) == paths)
+    else:
+        require(core._mounts(old) == core._mounts(new))
+
+
+def configure(args, config):
+    """root CLI 전용. 실패 시 stdout/stderr·원문 환경·예외 세부를 숨긴다."""
+    try:
+        require(
+            args.service == "transport"
+            and os.geteuid() == 0
+            and entry.current_host(config) == "odroid"
+        )
+        require(
+            re.fullmatch("[0-9a-f]{40}", args.source_sha) and re.fullmatch("[0-9a-f]{64}", args.cid)
+        )
+        require((args.mode == "enable-valkey") == bool(args.valkey_file))
+        require((args.mode in ("gateway", "rollback-gateway")) == bool(args.previous_sha))
+        require(args.dry_run or re.fullmatch("[0-9a-f]{64}", args.confirm))
+        root = release._root(Path(args.root))
+        source = Path(args.source_clone)
+        _, lease = core.transport_core_candidate_for_target("transport", config)
+        with core.manager_mutation_lock(), core.state.project_lease(lease) as fd:
+
+            def guard():
+                core.state.check_lease(fd, lease)
+                core._source(
+                    source,
+                    args.source_sha,
+                    config["targets"]["transport"]["ui_candidate"]["source_url"],
+                )
+                core._lease_contract(source, args.source_sha, lease)
+
+            guard()
+            with closing(
+                docker.DockerClient(base_url=core.persistent.LOCAL_DOCKER_HOST, timeout=10)
+            ) as client:
+                return _apply(client, root, source, args, config, fd, guard)
+    except Exception:
+        raise release.ServiceReleaseError(
+            "Transport 설정 전환 중단. 실제 CID·설정·상태를 재확인하세요."
+        ) from None
+
+
+def _apply(client, root, source, args, config, fd, guard):
+    gateway = args.mode in ("gateway", "rollback-gateway")
+    role, group = (GATEWAY, "admin") if gateway else (API, "core")
+    plan, manifests = entry._compose_plan("transport", group, root=root, config=config)
+    own = manifests["transport"]
+    project = plan["project"]
+    selected = own["groups"][group]
+    require(role in selected["runtime_services"])
+    require(all(own["images"][k]["source_sha"] == args.source_sha for k in core.RUNTIME))
+    require(all(x["result"] == "healthy" for x in frozen._verify(manifests, client).values()))
+    records = candidate._inventory(client)
+    old = _selected(records, project, role)
+    require(old["Id"] == args.cid and old["Image"] == own["images"][role]["id"])
+    others = candidate._nonselected(records, project, role)
+    pins = core._paired_pin_baseline(config, records)
+    inputs = {Path(p) for p in [selected["env_file"], *selected["config_files"], *plan["overlays"]]}
+    values = _env(old)
+    paths = {}
+    if gateway:
+        before, after = _gateway_files(
+            source, args.source_sha, args.previous_sha, args.mode == "rollback-gateway"
+        )
+        _mounted(old, before)
+        require(not _cache(values) and values["TRANSPORT_EXPORT_CONSUMER_CIDR"])
+        paths = _material(root, after)
+    else:
+        require(values["RUN_DB_MIGRATIONS"] == "false" and values["RELEASE_SHA"] == args.source_sha)
+        require(bool(_cache(values)) == (args.mode == "disable-valkey"))
+        if args.mode == "enable-valkey":
+            inputs.add(Path(args.valkey_file))
+            values.update({URL: LOCAL, PASSWORD: _credential(Path(args.valkey_file), records)})
+            require(_cache(values))
+        else:
+            values.pop(URL)
+            values.pop(PASSWORD)
+    protected = core._protected(inputs)
+    prefix = core._docker_args(core.persistent.LOCAL_DOCKER_HOST)
+    cwd = selected["working_dir"]
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/root"}
+    result = candidate._render(
+        [*prefix, *plan["argv"][1:], "config", "--format", "json"],
+        cwd=cwd,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    require(result.returncode == 0)
+    resolved = json.loads(result.stdout)
+    require(resolved["name"] == project)
+    definition = resolved["services"][role]
+    image = client.images.get(definition["image"]).attrs
+    require(image["Id"] == old["Image"])
+    if not gateway:
+        core._mount_admission(definition, resolved, old, image, project)
+    document = _project(resolved, role, old, values, paths)
+    payload = json.dumps(document, sort_keys=True)
+    cmd = [
+        *prefix,
+        "compose",
+        "--project-name",
+        project,
+        "--project-directory",
+        cwd,
+        "--env-file",
+        "/dev/null",
+        "-f",
+        "-",
+    ]
+    frozen.preflight_capabilities(cmd, payload, [role], env=env)
+    approval = hashlib.sha256(
+        json.dumps(
+            [
+                args.mode,
+                args.cid,
+                args.source_sha,
+                args.previous_sha,
+                own["release_directory"],
+                protected,
+                payload,
+            ],
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+
+    def check():
+        guard()
+        candidate._unchanged_pointers(manifests, root)
+        latest = candidate._inventory(client)
+        require(
+            core._protected(inputs) == protected
+            and core._paired_pin_baseline(config, latest) == pins
+        )
+        require(candidate._nonselected(latest, project, role) == others)
+        if args.valkey_file:
+            require(_credential(Path(args.valkey_file), latest) == values[PASSWORD])
+        return _selected(latest, project, role)
+
+    def original():
+        current = check()
+        require(current["Id"] == args.cid and current["Image"] == old["Image"])
+        require(current["Config"] == old["Config"] and current["HostConfig"] == old["HostConfig"])
+        require(core._mounts(current) == core._mounts(old))
+        require(current["State"]["StartedAt"] == old["State"]["StartedAt"])
+        require(current["State"]["Health"]["Status"] == "healthy")
+        if gateway:
+            _mounted(current, before)
+
+    original()
+    report = dict(service="transport", role=role, mode=args.mode, approval=approval)
+    if args.dry_run:
+        return dict(report, result="planned", success=True)
+    require(args.confirm == approval)
+    if gateway:
+        _store(root, before)
+        _store(root, after)
+    original()
+
+    def mutate(argv, data=None):
+        proc, signals = frozen._run_mutation(
+            argv,
+            additional_fds=(fd,),
+            cwd=cwd,
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+            input=data,
+        )
+        require(not proc.returncode and not signals)
+
+    mutate(
+        [
+            *cmd,
+            "up",
+            "--no-start",
+            "--no-deps",
+            "--no-build",
+            "--pull",
+            "never",
+            "--force-recreate",
+            role,
+        ],
+        payload,
+    )
+    created = check()
+    _same(old, created, values, paths)
+    require(created["State"]["Status"] == "created" and not created["State"]["Running"])
+    if gateway:
+        _existing(root, paths)
+    mutate([*prefix, "start", created["Id"]])
+    deadline = time.monotonic() + 180
+    while not all(x["result"] == "healthy" for x in frozen._verify(manifests, client).values()):
+        require(time.monotonic() < deadline)
+        time.sleep(1)
+    final = check()
+    require(final["Id"] == created["Id"] and not final["RestartCount"])
+    require(final["State"]["Running"] and final["State"]["Health"]["Status"] == "healthy")
+    _same(old, final, values, paths)
+    if gateway:
+        _mounted(final, after)
+    return dict(report, result="healthy", success=True, cid=final["Id"], current_unchanged=True)
