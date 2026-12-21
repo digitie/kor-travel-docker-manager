@@ -14,6 +14,9 @@ from kor_travel_docker_manager.services.service_release import ServiceReleaseErr
 PW = "ab" * 32
 
 
+IMAGE = "valkey/valkey:9.0-alpine@sha256:187679e3bd4036959631e3f03983ab2ba503ab21e6fd0454d508e909db2ee989"
+
+
 def row(name, project="example", **env):
     return dict(
         Config=dict(
@@ -30,12 +33,16 @@ def row(name, project="example", **env):
 def root(tmp_path, monkeypatch):
     monkeypatch.setattr(tr.release, "_OWNER_UID", os.getuid())
     monkeypatch.setattr(tr.release, "_trusted_ancestors", tr.release._directory)
+    monkeypatch.setattr(tr.guard_net, "listener_owned", lambda *_: None)
+    monkeypatch.setattr(tr.guard_net, "listener_gateway", lambda *_: None)
     return tmp_path
 
 
 def test_credential(root):
     vk = row("transport-valkey", "kor-travel-transport-valkey", VALKEYCLI_AUTH=PW)
+    vk["Config"]["Image"] = IMAGE
     vk.update(
+        Id="d" * 64,
         Name="/kor-travel-transport-valkey",
         HostConfig=dict(NetworkMode="host"),
         State=dict(Running=True, Health=dict(Status="healthy")),
@@ -65,6 +72,7 @@ def test_recreate_only_api(monkeypatch, active):
         k: dict(environment={}) for k in (tr.API, "dagster-code-server", "frontend", "migrate")
     }
     monkeypatch.setattr(tr.candidate, "_inventory", lambda _: [live])
+    monkeypatch.setattr(tr, "_cache_peer", lambda *_: None)
     tr.preserve_current(None, manifest, "core", dict(services=services))
     assert services[tr.API]["environment"] == change
     assert all(not v["environment"] for k, v in services.items() if k != tr.API)
@@ -146,7 +154,8 @@ def target(root, monkeypatch, request):
     config = root / "config"
     config.write_text("fixture")
     images = {
-        n: dict(id="sha256:" + "a" * 64, source_sha=sha) for n in (*tr.core.RUNTIME, tr.GATEWAY)
+        n: dict(id="sha256:" + "a" * 64, source_sha=sha)
+        for n in (*tr.core.RUNTIME, tr.GATEWAY, "transport-admin-web")
     }
     selected = dict(
         runtime_services=[role], config_files=[config], env_file=config, working_dir=str(root)
@@ -158,6 +167,7 @@ def target(root, monkeypatch, request):
         RELEASE_SHA=sha,
         RUN_DB_MIGRATIONS="false",
         FIXTURE="$x$$y",
+        TRANSPORT_PUBLIC_API_PORT="12301",
         TRANSPORT_EXPORT_CONSUMER_CIDR="192.0.2.1/32",
     )
     base["Config"].update(Cmd=["run"], Healthcheck={"Test": ["CMD", "curl"]})
@@ -165,7 +175,9 @@ def target(root, monkeypatch, request):
         Id=args.cid,
         Image=images[role]["id"],
         RestartCount=0,
-        State=dict(Pid=11, StartedAt="now", Running=True, Health=dict(Status="healthy")),
+        State=dict(
+            Status="running", Pid=11, StartedAt="now", Running=True, Health=dict(Status="healthy")
+        ),
         Mounts=[],
         HostConfig=dict(NetworkMode="host"),
     )
@@ -175,6 +187,7 @@ def target(root, monkeypatch, request):
             base["Mounts"].append(dict(Type="bind", Source="/deleted", Destination=dest, RW=False))
             volumes.append(dict(type="bind", source="/old", target=dest, read_only=True))
     other = row("transport-valkey", "kor-travel-transport-valkey", VALKEYCLI_AUTH=PW)
+    other["Config"]["Image"] = IMAGE
     other.update(
         Id="e" * 64,
         Image="v",
@@ -197,7 +210,19 @@ def target(root, monkeypatch, request):
         },
     )
     rt = NS(
-        rows=[base, other],
+        rows=[base, other]
+        + (
+            [
+                dict(
+                    row(tr.API),
+                    Id="9" * 64,
+                    Image=images[tr.API]["id"],
+                    State=deepcopy(base["State"]),
+                )
+            ]
+            if gateway
+            else []
+        ),
         calls=[],
         args=args,
         fault="",
@@ -222,6 +247,7 @@ def target(root, monkeypatch, request):
         return "location ^~ /v1/service/transport/" if parts[-1].startswith(sha) else "old"
 
     monkeypatch.setattr(tr.core, "_git", git)
+    monkeypatch.setattr(tr.core, "_probe", lambda *a, **kw: True)
     monkeypatch.setattr(tr, "_mounted", lambda r, files: tr.require(rt.files == files))
 
     def mutate(cmd, **kw):
@@ -240,7 +266,7 @@ def target(root, monkeypatch, request):
             ]
             current.update(
                 Id=("c" if current["Id"] == args.cid and args.cid == "b" * 64 else "f") * 64,
-                State=dict(Status="created", Running=False),
+                State=dict(Status="created", StartedAt="pending", Running=False),
             )
             for mount in spec["volumes"]:
                 next(m for m in current["Mounts"] if m["Destination"] == mount["target"])[
@@ -255,7 +281,11 @@ def target(root, monkeypatch, request):
             if rt.fault == "start":
                 return NS(returncode=1), []
             current["State"] = dict(
-                Pid=12, StartedAt="later", Running=True, Health=dict(Status="healthy")
+                Status="running",
+                Pid=12,
+                StartedAt="later",
+                Running=True,
+                Health=dict(Status="healthy"),
             )
             if gateway:
                 rt.files = {k: p.read_bytes() for k, p in tr._bindings(current).items()}
@@ -304,3 +334,80 @@ def test_change_stops_on_drift(target, fault, calls):
     with pytest.raises(ServiceReleaseError):
         target.apply()
     assert len(target.calls) == calls
+
+
+@pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
+def test_reverse_after_start_failure(target):
+    args = target.args
+    args.confirm = target.apply()["approval"]
+    args.dry_run = False
+    target.fault = "start"
+    with pytest.raises(ServiceReleaseError):
+        target.apply()
+    assert not target.rows[0]["State"]["Running"]
+    target.fault = ""
+    args.cid = target.rows[0]["Id"]
+    args.mode = "disable-valkey" if args.valkey_file else "rollback-gateway"
+    args.valkey_file = None
+    args.dry_run = True
+    args.confirm = target.apply()["approval"]
+    args.dry_run = False
+    assert target.apply()["result"] == "healthy"
+    assert not tr._cache(tr._env(target.rows[0])) and target.files[tr.TEMPLATE] == b"old"
+
+
+@pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
+def test_foreign_listener_prevents_mutation(target, monkeypatch):
+    target.args.confirm = target.apply()["approval"]
+    target.args.dry_run = False
+
+    def foreign(cid, port):
+        assert port == (12302 if target.args.mode == "gateway" else 12304)
+        raise ValueError
+
+    monkeypatch.setattr(tr.guard_net, "listener_owned", foreign)
+    with pytest.raises(ValueError):
+        target.apply()
+    assert not target.calls
+
+
+def test_listener_boundary(monkeypatch):
+    guard = tr.guard_net
+    row = "0: 0100007F:3010 x 0A x x x x x 123\n"
+
+    def check(data, fd):
+        monkeypatch.setattr(
+            guard.Path, "read_text", lambda p: "header\n" + (data if p.name == "tcp" else "")
+        )
+        monkeypatch.setattr(guard.Path, "iterdir", lambda p: ["fd"])
+        monkeypatch.setattr(guard.os, "readlink", lambda p: fd)
+        monkeypatch.setattr(guard, "listener_command", lambda *_: b"PID\n1234\n")
+        guard.listener_owned("a" * 64, 12304)
+
+    sock = "socket:[123]"
+    check(row, sock)
+    for data, fd in [
+        (row, "socket:[124]"),
+        (row + row, sock),
+        (row.replace("0100007F", "00000000"), sock),
+        ("", sock),
+    ]:
+        with pytest.raises(ValueError):
+            check(data, fd)
+
+
+def test_gateway_rendered_rules(monkeypatch):
+    guard = tr.guard_net
+    env = dict(TRANSPORT_PUBLIC_API_PORT="12301", TRANSPORT_EXPORT_CONSUMER_CIDR="192.0.2.1/32")
+    tpl = b"listen $" + b"{TRANSPORT_PUBLIC_API_PORT};"
+    dump = b"# configuration file /etc/nginx/conf.d/default.conf:\nlisten 12301;\n# configuration file /etc/nginx/transport-export-allow.conf:\nallow 192.0.2.1/32;\ndeny all;\n# configuration file /etc/nginx/transport-mcp-allow.conf:\ndeny all;\n"
+    monkeypatch.setattr(guard, "listener_owned", lambda *_: None)
+    monkeypatch.setattr(guard, "listener_command", lambda *_: dump)
+    guard.listener_gateway("cid", tpl, env)
+    for bad, values in [
+        (b"old", env),
+        (tpl, dict(env, TRANSPORT_MCP_CONSUMER_CIDR="192.0.2.2")),
+        (tpl, dict(env, TRANSPORT_EXPORT_CONSUMER_CIDR="192.0.2.2")),
+    ]:
+        with pytest.raises(ValueError):
+            guard.listener_gateway("cid", bad, values)

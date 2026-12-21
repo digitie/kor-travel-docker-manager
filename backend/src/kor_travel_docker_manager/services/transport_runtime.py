@@ -6,6 +6,7 @@ import os
 import re
 import time
 from contextlib import closing
+from copy import deepcopy
 from pathlib import Path
 
 import docker
@@ -16,6 +17,7 @@ from kor_travel_docker_manager.services import service_release_candidate as cand
 from kor_travel_docker_manager.services import service_release_component_candidate as component
 from kor_travel_docker_manager.services import service_release_compose as frozen
 from kor_travel_docker_manager.services import service_release_core_candidate as core
+from kor_travel_docker_manager.services import transport_listener as guard_net
 
 API = "backend"
 GATEWAY = "transport-api-gateway"
@@ -62,12 +64,21 @@ def _credential(path, records):
     require(not path.lstat().st_mode & 0o077)
     require(re.fullmatch(rb"TRANSPORT_VALKEY_PASSWORD=[a-f0-9]{64}\n?", raw))
     password = raw.strip().split(b"=")[1].decode()
+    _cache_peer(records, password)
+    return password
+
+
+def _cache_peer(records, password):
     vk = _selected(records, "kor-travel-transport-valkey", "transport-valkey")
     require(vk["Name"] == "/kor-travel-transport-valkey")
     require(vk["HostConfig"]["NetworkMode"] == "host" and vk["State"]["Running"])
     require(vk["State"]["Health"]["Status"] == "healthy")
     require(_env(vk)["VALKEYCLI_AUTH"] == password)
-    return password
+    require(
+        vk["Config"]["Image"]
+        == "valkey/valkey:9.0-alpine@sha256:187679e3bd4036959631e3f03983ab2ba503ab21e6fd0454d508e909db2ee989"
+    )
+    guard_net.listener_owned(vk["Id"], 12304)
 
 
 def _bindings(row):
@@ -136,6 +147,7 @@ def preserve_current(client, manifest, group, resolved):
                     if key.upper().startswith("TRANSPORT_VALKEY_"):
                         require(not value or (name == API and value == active.get(key)))
             if active:
+                _cache_peer(records, active[PASSWORD])
                 services[API].setdefault("environment", {}).update(active)
         elif group == "admin":
             row = _selected(records, project, GATEWAY)
@@ -175,6 +187,15 @@ def _mounted(row, files):
     for dest, raw in files.items():
         with (Path("/proc") / str(pid) / "root" / dest.lstrip("/")).open("rb") as f:
             require(f.read(len(raw) + 1) == raw)
+
+
+def _check_gateway(root, row, files):
+    paths = _bindings(row)
+    if not row["State"]["Running"]:
+        require(paths == _material(root, files))
+        _existing(root, paths)
+    else:
+        _mounted(row, files)
 
 
 def _project(resolved, role, old, values, paths):
@@ -281,7 +302,7 @@ def configure(args, config):
         require(
             args.service == "transport"
             and os.geteuid() == 0
-            and entry.current_host(config) == "odroid"
+            and entry.target_hosts(args.service, config) == {entry.current_host(config)}
         )
         require(
             re.fullmatch("[0-9a-f]{40}", args.source_sha) and re.fullmatch("[0-9a-f]{64}", args.cid)
@@ -322,27 +343,44 @@ def _apply(client, root, source, args, config, fd, guard):
     project = plan["project"]
     selected = own["groups"][group]
     require(role in selected["runtime_services"])
+    require(own["images"]["transport-admin-web"]["source_sha"] == args.source_sha)
     require(all(own["images"][k]["source_sha"] == args.source_sha for k in core.RUNTIME))
-    require(all(x["result"] == "healthy" for x in frozen._verify(manifests, client).values()))
     records = candidate._inventory(client)
     old = _selected(records, project, role)
     require(old["Id"] == args.cid and old["Image"] == own["images"][role]["id"])
+    recovery = args.mode in ("disable-valkey", "rollback-gateway")
+    if recovery:
+        # 역전환은 직전 대상 하나만 불건강할 수 있다. 동일 이미지와 정확한 CID는 위에서 대조한다.
+        require(old["State"].get("Status") in ("created", "running", "exited"))
+        remaining = deepcopy(manifests)
+        remaining["transport"]["images"].pop(role)
+        remaining["transport"]["groups"][group]["runtime_services"].remove(role)
+    else:
+        remaining = manifests
+    require(all(x["result"] == "healthy" for x in frozen._verify(remaining, client).values()))
     others = candidate._nonselected(records, project, role)
     pins = core._paired_pin_baseline(config, records)
     inputs = {Path(p) for p in [selected["env_file"], *selected["config_files"], *plan["overlays"]]}
     values = _env(old)
     paths = {}
     if gateway:
+        guard_net.listener_access(values)
         before, after = _gateway_files(
             source, args.source_sha, args.previous_sha, args.mode == "rollback-gateway"
         )
-        _mounted(old, before)
+        _check_gateway(root, old, before)
         require(not _cache(values) and values["TRANSPORT_EXPORT_CONSUMER_CIDR"])
         paths = _material(root, after)
     else:
         require(values["RUN_DB_MIGRATIONS"] == "false" and values["RELEASE_SHA"] == args.source_sha)
         require(bool(_cache(values)) == (args.mode == "disable-valkey"))
         if args.mode == "enable-valkey":
+            core._git(
+                source,
+                "cat-file",
+                "-e",
+                args.source_sha + ":backend/app/services/transport_valkey.py",
+            )
             inputs.add(Path(args.valkey_file))
             values.update({URL: LOCAL, PASSWORD: _credential(Path(args.valkey_file), records)})
             require(_cache(values))
@@ -369,6 +407,11 @@ def _apply(client, root, source, args, config, fd, guard):
     image = client.images.get(definition["image"]).attrs
     require(image["Id"] == old["Image"])
     if not gateway:
+        require(
+            not any(
+                k.startswith((URL + "=", PASSWORD + "=")) for k in image["Config"].get("Env", [])
+            )
+        )
         core._mount_admission(definition, resolved, old, image, project)
     document = _project(resolved, role, old, values, paths)
     payload = json.dumps(document, sort_keys=True)
@@ -390,6 +433,8 @@ def _apply(client, root, source, args, config, fd, guard):
             [
                 args.mode,
                 args.cid,
+                old["State"]["StartedAt"],
+                old["RestartCount"],
                 args.source_sha,
                 args.previous_sha,
                 own["release_directory"],
@@ -409,6 +454,10 @@ def _apply(client, root, source, args, config, fd, guard):
             and core._paired_pin_baseline(config, latest) == pins
         )
         require(candidate._nonselected(latest, project, role) == others)
+        if gateway:
+            backend = _selected(latest, project, API)
+            require(backend["Image"] == own["images"][API]["id"])
+            guard_net.listener_owned(backend["Id"], 12302)
         if args.valkey_file:
             require(_credential(Path(args.valkey_file), latest) == values[PASSWORD])
         return _selected(latest, project, role)
@@ -419,9 +468,12 @@ def _apply(client, root, source, args, config, fd, guard):
         require(current["Config"] == old["Config"] and current["HostConfig"] == old["HostConfig"])
         require(core._mounts(current) == core._mounts(old))
         require(current["State"]["StartedAt"] == old["State"]["StartedAt"])
-        require(current["State"]["Health"]["Status"] == "healthy")
+        require(current["State"].get("Status") == old["State"].get("Status"))
+        if not recovery:
+            require(current["State"]["Health"]["Status"] == "healthy")
+        require(current["RestartCount"] == old["RestartCount"])
         if gateway:
-            _mounted(current, before)
+            _check_gateway(root, current, before)
 
     original()
     report = dict(service="transport", role=role, mode=args.mode, approval=approval)
@@ -476,4 +528,30 @@ def _apply(client, root, source, args, config, fd, guard):
     _same(old, final, values, paths)
     if gateway:
         _mounted(final, after)
+        guard_net.listener_gateway(final["Id"], after[TEMPLATE], values)
+        require(check()["Id"] == final["Id"])
+    elif not recovery:
+        guard_net.listener_owned(final["Id"], 12302)
+        require(
+            core._probe(final["Id"], _PING, fd, docker_host=core.persistent.LOCAL_DOCKER_HOST)
+            is True
+        )
+        require(check()["Id"] == final["Id"])
     return dict(report, result="healthy", success=True, cid=final["Id"], current_unchanged=True)
+
+
+# Transport의 기존 redis 의존성만 쓴다. 값은 프로세스 내부에서만 읽는다.
+_PING = """
+import os, redis
+opts=dict(socket_connect_timeout=2,socket_timeout=2,protocol=2)
+url=os.environ["TRANSPORT_VALKEY_URL"]
+with redis.Redis.from_url(url,**opts) as anon:
+    try:
+        anon.ping()
+    except redis.exceptions.AuthenticationError:
+        pass
+    else:
+        raise ValueError()
+with redis.Redis.from_url(url,password=os.environ["TRANSPORT_VALKEY_PASSWORD"],**opts) as auth:
+    print("true" if auth.ping() else "false")
+"""
