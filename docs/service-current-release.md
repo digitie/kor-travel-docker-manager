@@ -633,3 +633,22 @@ metadata에 남는다. 역할별 source가 다르면 공통 `source_sha`는 기�
 이 source 변경은 기존 동결 SDK622 작업을 바꾸지 않는다. 새 merged pure wheel을 정상
 trusted installer로 설치하고 표준 pip check·source/module 읽기를 확인한 뒤 사용한다.
 진행 중 Weather/Geo622 outer 작업을 덮는 root 갱신이나 일부 모듈 overlay는 사용하지 않는다.
+
+## Transport 선택 설정 전환
+
+기존 코어·관리자 이미지를 게시하고 CURRENT와 공개 서비스 검증을 마친 다음에만 사용한다. 기본 배포는 Valkey를 켜지 않는다. 목표 호스트에서 다른 배포를 중지하고 복구 자료를 확인한 뒤 root로 아래 형식의 계획을 확인한다. 변수는 검증한 로컬 소스 경로, 게시 SHA, 대상의 전체 CID와 파일 **경로**다. 인증값은 명령행·출력·승인 기록에 넣지 않는다.
+
+```bash
+ktdctl service-release configure-transport transport --source-clone "$SOURCE" --source-sha "$SHA" --cid "$API_CID" --mode enable-valkey --valkey-file "$CREDENTIAL_FILE" --dry-run --json
+ktdctl service-release configure-transport transport --source-clone "$SOURCE" --source-sha "$SHA" --cid "$GATEWAY_CID" --mode gateway --previous-sha "$PREVIOUS" --dry-run --json
+```
+
+Transport의 일반 `resolve`·`recreate`도 로컬 소켓과 전용 CLI 환경을 사용한다. 기존 Docker 컨텍스트는 상속하지 않는다. 재생성 성공에는 선택한 모든 역할의 새 CID가 필요하다. 별도 설정 전환은 이미지 기본값, 메모리·스왑 한도, 재시작 정책, 상태 검사와 보안 옵션이 등록 상태와 맞지 않으면 기존 역할을 내리기 전에 중단한다. 두 API 모드 모두 새 CID가 12302를 소유해야 한다.
+
+기존 역할에서 빠진 이미지 기본 환경 키, 명시적으로 비운 실행 명령, 보조 그룹·파일 한도·호스트 매핑 등 지원하지 않는 실행 설정은 재생성 전에 거부한다. 설정을 임의로 삭제하지 말고 기존 CID와 등록 구성을 대조한다. 이미지 기본값을 덮어쓴 빈 문자열과 달러 문자는 유지한다.
+
+한 번에 한 역할만 진행한다. 외부 운영자 승인 후 같은 명령의 `--dry-run`을 `--confirm "$APPROVAL"`로 바꾼다. 승인값은 해당 계획의 `approval` 필드다. 각 전환 후 새 CID·상태와 CURRENT를 다시 대조한다. 공개 EV와 Fuel, 관리자 및 실제 허용된 소비자의 정상·거부 요청을 확인한다. 로컬 nginx 설정 검사는 외부 접근성이나 서비스 데이터의 정확성을 증명하지 않는다.
+
+- API 전용 인증 파일은 root 소유 비공개 일반 파일이다. `TRANSPORT_VALKEY_PASSWORD` 할당 한 줄만 허용한다. 전용 인스턴스의 이미지·인증값과 루프백 12304 소유자를 확인한다. URL은 고정이고 CS와 다른 역할에는 전달하지 않는다. 활성화 후 익명 거부와 인증 PING을 확인한다.
+- 게이트웨이는 기존 환경과 이미지로 재생성한다. 두 SHA의 승인 파일과 현재 읽기 전용 마운트를 대조하고 이전·신규 파일을 릴리스 루트의 `transport-edge`에 내용별로 보존한다. 12302의 API와 12301의 게이트웨이 소유자, 렌더링된 설정과 export·MCP 허용 목록을 대조한다.
+- 실패하거나 연결이 끊기면 재실행하지 않는다. 실제 CID와 이미지·환경·마운트 및 다른 역할을 대조한 뒤 역전환을 별도로 계획하고 승인한다. API는 `disable-valkey`에 인증 파일 인자를 빼고, 게이트웨이는 `rollback-gateway`에 같은 이전 SHA를 준다. 대상 하나가 생성 또는 종료 상태여도 신원이 확실해야 한다. 누락·중복·불일치 시 수동 복구가 필요하다. 자동 롤백이나 CURRENT 변경은 없다.

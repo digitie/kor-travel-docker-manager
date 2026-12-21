@@ -169,6 +169,16 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
                 expected[name] = image["id"]
     except (KeyError, TypeError) as exc:
         raise ServiceReleaseError("고정한 Compose 계획 또는 manifest가 올바르지 않습니다") from exc
+    transport = plan["service"] == "transport"
+    prefix = ["docker"]
+    environment = _environment()
+    if transport:
+        from kor_travel_docker_manager.services import transport_listener as net
+        from kor_travel_docker_manager.services import transport_runtime as tr
+        initial = tr.local_runtime(client, project, runtime)
+        prefix = net.local_prefix()
+        environment = net.local_environment()
+        argv = [*prefix, *argv[1:]]
     before = _verify(manifests, client)
     if any(value.get("result") != "healthy" for value in before.values()):
         issues = '; '.join(name + ': ' + '; '.join(value.get('issues', []))
@@ -178,7 +188,6 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
         secrets = _secrets(manifests)
     except (OSError, UnicodeError):
         secrets = None
-    environment = _environment()
     result: dict[str, Any] = {"service": plan["service"], "group": plan["group"],
                               "project": project, "success": False, "result": "failed"}
     try:
@@ -206,6 +215,10 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
         raise
     except Exception as exc:
         raise ServiceReleaseError("resolved Compose의 소유 이미지 ID를 확인할 수 없습니다") from exc
+    if transport:
+        tr.preserve_current(client, manifests["transport"], plan["group"], resolved)
+        if secrets is not None:
+            secrets.extend(_resolved_secrets(resolved))
     result["images"] = expected
     if not execute:
         result.update(success=True, result="resolved")
@@ -214,10 +227,12 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
     materialized = deepcopy(resolved)
     for name, image_id in expected.items():
         materialized["services"][name]["image"] = image_id
-    command = ["docker", "compose", "--project-name", project,
+    command = [*prefix, "compose", "--project-name", project,
                "--project-directory", working_dir, "--env-file", "/dev/null", "-f", "-",
                "up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate",
                "--wait", "--wait-timeout", str(wait_timeout), *runtime]
+    if transport and tr.local_runtime(client, project, runtime) != initial:
+        raise ServiceReleaseError("재생성 전 Transport 대상이 변경되었습니다")
     try:
         completed, interrupted = _run_mutation(
             command, cwd=working_dir, env=environment, text=True, capture_output=True, check=False,
@@ -235,6 +250,9 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
     result["post_verification"] = after
     if result.get("returncode") == 0:
         healthy = all(value.get("result") == "healthy" for value in after.values())
+        if transport:
+            current = tr.local_runtime(client, project, runtime)
+            healthy = healthy and set(current.values()).isdisjoint(initial.values())
         result.update(success=healthy, result="healthy" if healthy else "drift")
     if result.get('interrupted_signals'):
         result.update(success=False, result='interrupted')
