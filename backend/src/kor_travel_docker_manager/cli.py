@@ -1297,12 +1297,27 @@ def _cmd_pin_rotate(args: argparse.Namespace) -> int:
     return 0
 
 
+class _Once(argparse.Action):
+    """회전 승인과 M05 사전 검사 대상의 중복 지정을 거부한다."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            raise argparse.ArgumentError(self, "duplicate rotation argument")
+        setattr(namespace, self.dest, values)
+
+
 def _cmd_pin_rotate_pair(args: argparse.Namespace) -> int:
     if not args.confirm:
         print("pin rotate-pair requires --confirm (no file was written)", file=sys.stderr)
         return 2
     try:
         with _runtime_pin_mutation_lock(allow_pending_pair_recovery=True):
+            if args.expect_current is not None:
+                from kor_travel_docker_manager.services.rotation_precondition import (
+                    check_rotation_precondition,
+                )
+
+                check_rotation_precondition(args.expect_current, trusted_manager_source_revision())
             # v6 private 파일이 partial write에서 사라졌더라도 durable intent가 있으면
             # 이를 legacy host로 오인하면 안 된다. recovery helper만 exact target을
             # 허용하므로 intent를 먼저 판별해 같은 pair 재개/다른 pair 거부를 보장한다.
@@ -2264,14 +2279,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     pin_rotate_pair = pin_subparsers.add_parser(
         "rotate-pair",
+        allow_abbrev=False,
         help="Map·PinVi revision을 intermediate pinset 없이 원자적으로 회전합니다.",
     )
-    pin_rotate_pair.add_argument("--map-revision", required=True, help="Map 40-hex commit SHA입니다.")
     pin_rotate_pair.add_argument(
-        "--pinvi-revision", required=True, help="PinVi 40-hex commit SHA입니다."
+        "--expect-current", action=_Once,
+        metavar="EXECUTION:DEPLOYMENT",
+        help="잠금 안에서 현재 실행과 승인된 deploy-status.json의 SHA-256을 대조합니다.",
+    )
+    pin_rotate_pair.add_argument("--map-revision", action=_Once, required=True, help="Map 40-hex commit SHA입니다.")
+    pin_rotate_pair.add_argument(
+        "--pinvi-revision", action=_Once, required=True, help="PinVi 40-hex commit SHA입니다."
     )
     pin_rotate_pair.add_argument(
-        "--reason",
+        "--reason", action=_Once,
         required=True,
         help="회전 사유(감사 기록 필수). world-readable 공개 사본에 그대로 기록되므로 비밀을 적지 않습니다.",
     )

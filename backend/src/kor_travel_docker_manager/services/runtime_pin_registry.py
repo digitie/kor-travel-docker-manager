@@ -1220,6 +1220,15 @@ def rollback_runtime_pin(
     return updated
 
 
+def require_published_pin_parity(pins: RuntimePinRegistry) -> None:
+    """조건부 회전에서 공개 사본의 차단 기록과 이력까지 대조한다."""
+    document = _read_registry_document(runtime_pin_registry_public_path())
+    document.pop("published_at", None)
+    public = RuntimePinRegistry.from_payload(document)
+    if public.to_payload() != pins.to_payload():
+        raise RuntimePinRegistryError("published runtime pins differ from approved registry")
+
+
 def verify_runtime_pin_registry(*, path: Path | None = None) -> dict[str, Any]:
     """digest 재계산·canonical URL·공개 사본 정합을 점검한다. 읽기 전용."""
 
