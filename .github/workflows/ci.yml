@@ -84,7 +84,10 @@ jobs:
         run: |
           secrets="$RUNNER_TEMP/prom-secrets"
           mkdir -p "$secrets"
-          printf ci-placeholder-token > "$secrets/kor-travel-weather-metrics-token"
+          for alias in kor-travel-weather-metrics-token kor-travel-map-metrics-token kor-travel-transport-metrics-token; do
+            printf 'ci-placeholder-%s' "$alias" > "$secrets/$alias"
+            chmod 0444 "$secrets/$alias"
+          done
           docker run --rm --entrypoint promtool \
             -v "$PWD/config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
             -v "$PWD/config/prometheus/rules:/etc/prometheus/rules:ro" \

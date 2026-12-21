@@ -340,3 +340,55 @@ def test_shared_scrape_secret_is_rejected_even_when_pending() -> None:
     config["containers"]["kor-travel-map-api"]["metrics_bearer_secret"] = "kor-travel-weather-metrics-token"
     with pytest.raises(registry.TargetsConfigError, match="distinct"):
         prometheus_targets.scrape_fragments(config)
+
+
+def test_ci_provides_only_dummy_scrape_credentials() -> None:
+    workflow = load_yaml_rejecting_duplicate_keys((_ROOT / ".github/workflows/ci.yml").read_text())
+    step = workflow["jobs"]["prometheus"]["steps"][-1]["run"]
+    aliases = {spec["metrics_bearer_secret"] for spec in _registry()["containers"].values()
+               if spec.get("metrics_bearer_secret")}
+    assert set(re.findall(r"kor-travel-[a-z]+-metrics-token", step)) == aliases
+    assert "ci-placeholder" in step and "secrets." not in step
+
+
+def test_single_target_promotions_are_order_independent() -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    files = {p: (_ROOT / p).read_text() for p in (stage.COMPOSE, stage.CONFIG, stage.REGISTRY)}
+    pending = [app for app, job in stage.TARGETS.items()
+               if _registry()["containers"][job].get("metrics_enabled") is False]
+    final = []
+    for order in (pending, reversed(pending)):
+        current = files
+        for app in order:
+            updated = stage.enable_scrape(current, app)
+            _check_scrape_credentials(yaml.safe_load(updated[stage.COMPOSE]))
+            assert (updated[stage.COMPOSE] == current[stage.COMPOSE]) == (app == "concierge")
+            current = updated
+        final.append(current)
+    assert final[0] == final[1]
+    for app in stage.TARGETS:
+        with pytest.raises(ValueError, match="pending"):
+            stage.enable_scrape(final[0], app)
+
+
+def test_prometheus_stage_rejects_drift_and_premature_import() -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    files = {p: (_ROOT / p).read_text() for p in (stage.COMPOSE, stage.CONFIG, stage.REGISTRY)}
+    jobs = stage.check_sources(files)
+    body = (_ROOT / "deploy/prometheus/alerts.yml").read_text()
+    sha = "a" * 40
+    copy = stage.rule_copy("manager", sha, body, jobs)
+    assert copy == f"# source: kor-travel-docker-manager@{sha} deploy/prometheus/alerts.yml\n{body}"
+    with pytest.raises(ValueError, match="registration"):
+        stage.rule_copy("manager", sha, body, [])
+    with pytest.raises(ValueError, match="unknown job"):
+        stage.rule_copy("manager", sha, body.replace('job="kor-travel-node-exporter"', 'job="bad"'), jobs)
+    with pytest.raises(ValueError, match="header"):
+        stage.rule_copy("manager", sha, copy, jobs)
+    with pytest.raises(ValueError, match="commit"):
+        stage.rule_copy("manager", "HEAD", body, jobs)
+    files[stage.CONFIG] = files[stage.CONFIG].replace("127.0.0.1:12901", "127.0.0.1:1")
+    with pytest.raises(ValueError, match="drift"):
+        stage.check_sources(files)
