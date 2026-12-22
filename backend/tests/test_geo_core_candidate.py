@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import subprocess
+import urllib.error
 
 import pytest
 import test_service_release_candidate as paired
@@ -22,6 +23,12 @@ from kor_travel_docker_manager.services.registry import (
     load_targets_config,
 )
 from kor_travel_docker_manager.services.service_release import ServiceReleaseError
+
+
+def _workers(s):
+    if isinstance(s.workers, Exception):
+        raise s.workers
+    return list(s.workers)
 
 
 @pytest.fixture
@@ -97,7 +104,7 @@ def geo_case(core_case, monkeypatch):
 
     def probe(cid, script, fd):
         state.check_lease(fd, s.lease)
-        return list(s.schema) if script == geo._SCHEMA_PROBE else list(s.workers)
+        return list(s.schema) if script == geo._SCHEMA_PROBE else _workers(s)
     monkeypatch.setattr(core, "_probe", probe)
     s.before = copy.deepcopy(s.records)
     s.mutations = []
@@ -115,7 +122,9 @@ def geo_case(core_case, monkeypatch):
             record = s.records[n]
             record["Id"] = f"{2000 + len(s.mutations) + len(n):064x}"
             record["Image"] = document["services"][n]["image"]
-            record["State"].update(Running=True, Status="running", StartedAt="new", Health={"Status": "healthy"})
+            record["State"].update(Running=True, Status="running", Restarting=False, StartedAt="new",
+                                   Health={"Status": "healthy"})
+            record["RestartCount"] = 0
             record["Config"]["Env"] = [k + "=" + v.replace("$$", "$")
                                        for k, v in document["services"][n]["environment"].items()]
         if hook := s.hooks.get("after_mutation"):
@@ -293,6 +302,22 @@ def test_post_health_failure_restores_old_pair(geo_case):
     assert all(s.records[n]["Image"] == s.before[n]["Image"] for n in geo.RUNTIME)
 
 
+def test_restart_between_health_and_registration_restores_old_pair(geo_case, monkeypatch):
+    s = geo_case
+    adopt, calls = release.adopt_release, []
+
+    def restarted(*args, **kwargs):
+        if not calls:
+            s.records[geo.ROLES["api"]]["RestartCount"] = 1
+        calls.append(True)
+        return adopt(*args, **kwargs)
+
+    monkeypatch.setattr(release, "adopt_release", restarted)
+    result = apply_geo(s, execute=True)
+    assert not result["success"] and result["rollbackImagesRestored"] and len(calls) == 2
+    assert all(s.records[n]["Image"] == s.before[n]["Image"] for n in geo.RUNTIME)
+
+
 def test_native_image_label_tamper_never_mutates(geo_case):
     s = geo_case
     s.metadata[s.normal["images"]["api"]]["Config"]["Labels"]["org.opencontainers.image.revision"] = "0" * 40
@@ -347,6 +372,159 @@ def test_new_cs_worker_defers_cs_rollback_without_termination(geo_case):
     assert s.runs
 
 
+_REPLACED = [
+    "restarting", "restarting-with-stale-run", "between-crashes", "died-while-asked", "broken-definitions",
+]
+_KEPT = {
+    "with-active-run": "work", "with-worker": "work",
+    "broken-definitions-with-run": "work", "broken-definitions-with-worker": "work",
+    "never-restarted": "unverified", "unclear-run": "unverified", "records-unreadable": "unverified",
+    "probe-timeout": "unverified", "schedule-running": "unverified",
+}
+
+
+@pytest.mark.parametrize("seen", [*_REPLACED, *_KEPT])
+def test_new_cs_that_is_broken_is_rolled_back_unless_it_has_work(geo_case, monkeypatch, seen):
+    """답하지 못하거나 정의를 읽지 못하는 것만으로 고장 난 이미지에 남기지 않는다."""
+    s = geo_case
+
+    def broken():
+        if len(s.mutations) != 2:
+            return
+        record = s.records[geo.ROLES["code-server"]]
+        # 정의를 읽지 못하는 코드 서버는 죽지 않고 상태 점검에도 답한다.
+        alive = seen.startswith("broken-definitions") or seen in {"never-restarted", "died-while-asked", "schedule-running"}
+        record["RestartCount"] = 0 if alive else 3
+        record["State"]["Health"] = {"Status": "unhealthy"}
+        if seen.startswith("restarting"):
+            record["State"].update(Status="restarting", Restarting=True)
+        if seen.startswith("broken-definitions"):
+            s.live_instigators = [row for row in s.live_instigators if row["location"] != geo.LOCATION]
+        s.workers = {
+            "with-worker": [123], "broken-definitions-with-worker": [123], "broken-definitions": [],
+            "schedule-running": [], "probe-timeout": subprocess.TimeoutExpired("docker exec", 60),
+        }.get(seen, ServiceReleaseError("컨테이너가 답하지 못한다"))
+        if seen in {"restarting-with-stale-run", "with-active-run", "broken-definitions-with-run"}:
+            s.runs = [{"runId": "active", "repositoryOrigin": {"repositoryLocationName": geo.LOCATION}, "tags": []}]
+        elif seen == "unclear-run":
+            s.runs = [{"runId": "active", "repositoryOrigin": None, "tags": []}]
+        elif seen == "schedule-running":
+            s.live_instigators[0]["status"] = "RUNNING"
+        elif seen == "records-unreadable":
+            def unreachable(*args):
+                raise urllib.error.URLError("refused")
+            monkeypatch.setattr(core, "_graphql", unreachable)
+        elif seen == "died-while-asked":
+            def dies(cid, script, fd, _probe=core._probe):
+                if script == core._WORKER_PROBE and cid == record["Id"]:
+                    record["RestartCount"] = 1
+                return _probe(cid, script, fd)
+            monkeypatch.setattr(core, "_probe", dies)
+
+    s.hooks["after_mutation"] = broken
+    result = apply_geo(s, execute=True)
+    api, cs = geo.ROLES["api"], geo.ROLES["code-server"]
+    assert not result["success"] and s.records[api]["Image"] == s.before[api]["Image"]
+    assert result["message"]
+    if seen in _KEPT:
+        assert s.mutations == [[api], [cs], [api]] and s.records[cs]["Image"] == s.normal["images"]["code-server"]
+        assert result["rollbackDeferredForQuiet"] and result["rollbackDeferredReason"]
+        assert result["rollbackDeferredCause"] == _KEPT[seen]
+        assert ("자연 종료" in result["rollbackMessage"]) is (_KEPT[seen] == "work")
+        assert result["rollbackImagesRestored"] is False
+    else:
+        assert set(s.mutations[-1]) == geo.RUNTIME and s.records[cs]["Image"] == s.before[cs]["Image"]
+        assert "rollbackDeferredForQuiet" not in result and result["rollbackImagesRestored"] is True
+
+
+@pytest.mark.parametrize("back", ["running-with-work", "running-idle", "still-restarting", "gone"])
+def test_restarting_cs_is_looked_at_again_before_it_is_replaced(monkeypatch, back):
+    """목록을 읽는 사이에 다시 떠서 대기 중이던 실행을 시작했을 수 있다."""
+    seen = {"Id": "cs", "RestartCount": 3, "State": {"Running": True, "Restarting": True}}
+    now = {"Id": "cs", "RestartCount": 3, "State": {"Running": True, "Restarting": back == "still-restarting"}}
+    asked = []
+
+    def active(records, config, location):
+        asked.append(records)
+        if back == "running-with-work":
+            raise core._ActiveWork("active run")
+
+    monkeypatch.setattr(core, "_no_running_instigator", lambda *args: None)
+    monkeypatch.setattr(core, "_no_active_run", active)
+    monkeypatch.setattr(core, "_probe", lambda *args: [])
+    fresh = [] if back == "gone" else [now]
+    hold = core.code_server_hold(seen, [seen], lambda: fresh, {}, 42, location=geo.LOCATION)
+    assert hold == (("work", "active run") if back == "running-with-work" else None)
+    assert asked == ([fresh] if back.startswith("running") else [])
+
+
+@pytest.mark.parametrize("now", ["same", "restarted", "restarting", "gone"])
+def test_cs_that_did_not_answer_is_inspected_again(monkeypatch, now):
+    """묻는 사이에 처음 죽은 컨테이너는 앞서 읽은 재시작 수로는 알 수 없다."""
+    seen = {"Id": "cs", "RestartCount": 0, "State": {"Running": True}}
+    fresh = {"Id": "cs", "RestartCount": int(now == "restarted"),
+             "State": {"Running": True, "Restarting": now == "restarting"}}
+
+    def silent(*args):
+        raise ServiceReleaseError("답이 없다")
+
+    monkeypatch.setattr(core, "_no_running_instigator", lambda *args: None)
+    monkeypatch.setattr(core, "_no_active_run", lambda *args: None)
+    monkeypatch.setattr(core, "_probe", silent)
+    hold = core.code_server_hold(seen, [seen], lambda: [] if now == "gone" else [fresh], {}, 42, location=geo.LOCATION)
+    assert hold == (("unverified", "답이 없다") if now == "same" else None)
+
+
+@pytest.mark.parametrize(("returncode", "interrupted", "kept"), [(1, [], False), (0, [15], True), (1, [15], True)])
+def test_only_a_code_server_that_cannot_answer_is_replaced(monkeypatch, returncode, interrupted, kept):
+    """Manager가 신호를 받아 답을 읽지 못한 것은 코드 서버가 답하지 못한 것이 아니다."""
+    record = {"Id": "cs", "RestartCount": 3, "State": {"Running": True}}
+    monkeypatch.setattr(core, "_no_running_instigator", lambda *args: None)
+    monkeypatch.setattr(core, "_no_active_run", lambda *args: None)
+    monkeypatch.setattr(core.frozen, "_run_mutation", lambda argv, **kwargs: (
+        subprocess.CompletedProcess(argv, returncode, "[123]", ""), interrupted))
+    hold = core.code_server_hold(record, [record], list, {}, 42, location=geo.LOCATION)
+    assert (hold is not None) is kept
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_failure_details_hide_secrets_and_never_block_the_rollback(geo_case, monkeypatch, unreadable):
+    """설명 세 곳 모두 비밀값을 가린다. 가릴 값이 UTF-8이 아니어서 설명을 만들지 못해도 되돌리기는 끝낸다."""
+    s = geo_case
+    value = "sup3r-secret-value"
+    secrets = [("GEO_API_KEY", value), *([("GEO_TOKEN", "bad\udcff-secret-value")] if unreadable else [])]
+    monkeypatch.setattr(geo.frozen, "_secrets", lambda manifests: list(secrets))
+    api, cs = geo.ROLES["api"], geo.ROLES["code-server"]
+
+    def leak():
+        if len(s.mutations) == 2:
+            # 작업이 있는지 답하지 못하고, 그 오류에도 비밀값이 있다.
+            s.workers = ServiceReleaseError(f"확인 실패: {value}")
+            raise ServiceReleaseError(f"배포 실패: {value}")
+        if len(s.mutations) == 3:
+            raise ServiceReleaseError(f"복구 실패: {value}")
+
+    s.hooks["after_mutation"] = leak
+    result = apply_geo(s, execute=True)
+    assert s.mutations == [[api], [cs], [api]] and s.records[api]["Image"] == s.before[api]["Image"]
+    assert value not in json.dumps(result, ensure_ascii=False)
+    for key, text in (("message", "배포 실패"), ("rollbackMessage", "복구 실패"), ("rollbackDeferredReason", "확인 실패")):
+        assert ("UnicodeEncodeError" if unreadable else text) in result[key]
+
+
+def test_original_cs_waiting_for_a_restart_is_recreated(geo_case):
+    s = geo_case
+    s.fail_at = 1
+
+    def crash():
+        if len(s.mutations) == 1:
+            s.records[geo.ROLES["code-server"]]["State"].update(Status="restarting", Restarting=True)
+
+    s.hooks["after_mutation"] = crash
+    result = apply_geo(s, execute=True)
+    assert set(s.mutations[-1]) == geo.RUNTIME and result["rollbackImagesRestored"] is True
+
+
 def test_cancel_after_partial_api_switch_restores_and_propagates(geo_case):
     s = geo_case
     def cancel():
@@ -377,3 +555,10 @@ def test_geo_h1_capability_gap_refused_before_any_recreate(geo_case, monkeypatch
     assert seen and seen[0][1] == sorted(geo.RUNTIME)
     assert not s.mutations
     assert release.read_current_release("geo", root=s.root) == s.current
+
+
+def test_failure_message_hides_secrets_and_unexpected_details():
+    secrets = [("GEO_API_KEY", "sup3r-secret-value")]
+    shown = core.failure_message(ServiceReleaseError("compose 실패: sup3r-secret-value"), secrets)
+    assert "compose 실패" in shown and "sup3r-secret-value" not in shown
+    assert core.failure_message(ValueError("sup3r-secret-value"), secrets) == "예상하지 못한 오류로 멈췄습니다(ValueError)"

@@ -212,8 +212,7 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
             if spec["env_file"]:
                 protected.add(Path(spec["env_file"]))
     for record in selected.values():
-        protected.update(Path(m["Source"]) for m in record["Mounts"]
-                         if m["Type"] == "bind" and Path(m["Source"]).is_file())
+        protected.update(core._bind_files(record))
     files = core._protected(protected)
     wait = _compose_wait_timeout_seconds({n: materialized["services"][n] for n in RUNTIME})
     argv = ["docker", "compose", "--project-name", project, "--project-directory", group["working_dir"],
@@ -275,11 +274,12 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
         quiet(live[ROLES["code-server"]]["Id"])
         expected = deepcopy(own)
         expected["images"].update(metadata)
+        watch = release.RestartWatch()
         if any(v.get("result") != "healthy" for v in
-               frozen._verify({**manifests, "geo": expected}, client).values()):
+               frozen._verify({**manifests, "geo": expected}, client, watch=watch).values()):
             raise ServiceReleaseError("Geo 후보의 health/image 검증이 실패했습니다")
         release.adopt_release({"service": "geo", "groups": own["groups"]}, root=root,
-                              client=client, replace_current=True)
+                              client=client, replace_current=True, watch=watch)
         common()
         if release.read_current_release("geo", root=root)["images"] != expected["images"]:
             raise ServiceReleaseError("Geo 관측 image와 발행 CURRENT가 다릅니다")
@@ -292,34 +292,39 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
             for name in sorted(RUNTIME):
                 matches = [r for r in rows if candidate._selected(r, project, name)]
                 if (len(matches) != 1 or matches[0]["Image"] != selected[name]["Image"]
-                        or matches[0]["State"].get("Running") is not True
+                        or matches[0]["State"].get("Running") is not True or release.restarting(matches[0]["State"])
                         or component._environment_values(matches[0]["Config"]["Env"])
                         != component._environment_values(selected[name]["Config"]["Env"])):
                     rollback_names.append(name)
             live_cs = [r for r in rows if candidate._selected(r, project, ROLES["code-server"])]
-            if (ROLES["code-server"] in rollback_names and len(live_cs) == 1
-                    and live_cs[0]["State"].get("Running") is True):
-                try:
-                    core._quiet(runtime, live_cs[0]["Id"], rows, config, fd, location=LOCATION)
-                except ServiceReleaseError:
+            if ROLES["code-server"] in rollback_names and len(live_cs) == 1:
+                hold = core.code_server_hold(live_cs[0], rows, lambda: candidate._inventory(client),
+                                             config, fd, location=LOCATION)
+                if hold is not None:
                     # 새 worker가 이미 생겼다면 죽이지 않는다. API만 복구하고 외부 drain으로 인계한다.
                     rollback_names.remove(ROLES["code-server"])
-                    result["rollbackDeferredForQuiet"] = True
+                    result.update(rollbackDeferredForQuiet=True, rollbackDeferredCause=hold[0],
+                                  rollbackDeferredReason=core.redacted(hold[1], secrets))
             if rollback_names:
                 compose(baseline, rollback_names)
             common()
             if result.get("rollbackDeferredForQuiet"):
-                raise ServiceReleaseError("Geo CS 복구는 새 실행의 자연 종료가 필요합니다")
+                raise ServiceReleaseError(
+                    "Geo CS 복구는 새 실행의 자연 종료가 필요합니다" if result["rollbackDeferredCause"] == "work"
+                    else "Geo CS에 작업이 있는지 확인하지 못해 새 이미지로 남겼습니다. 확인한 뒤 되돌리세요")
             restored = core._selected(candidate._inventory(client), project, RUNTIME)
             if core._probe(restored[ROLES["code-server"]]["Id"], _SCHEMA_PROBE, fd) != heads:
                 raise ServiceReleaseError("Geo 복구 뒤 schema가 승인 head와 다릅니다")
-            if any(v.get("result") != "healthy" for v in frozen._verify(manifests, client).values()):
+            watch = release.RestartWatch()
+            if any(v.get("result") != "healthy" for v in frozen._verify(manifests, client, watch=watch).values()):
                 raise ServiceReleaseError("Geo 원래 이미지 복구를 확인할 수 없습니다")
             release.adopt_release({"service": "geo", "groups": own["groups"]}, root=root,
-                                  client=client, replace_current=True)
+                                  client=client, replace_current=True, watch=watch)
             result["rollbackImagesRestored"] = True
         except BaseException as rollback:
-            result["rollbackErrorType"] = type(rollback).__name__
+            result.update(rollbackErrorType=type(rollback).__name__,
+                          rollbackMessage=core.failure_message(rollback, secrets))
+        result.update(message=core.failure_message(exc, secrets))
         if not isinstance(exc, Exception):
             raise
     return result

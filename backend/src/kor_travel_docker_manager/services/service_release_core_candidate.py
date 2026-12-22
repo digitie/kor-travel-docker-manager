@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,7 @@ from kor_travel_docker_manager.services.compose_service import (
     _revalidate_compose_environment_snapshot,
     get_env_path,
 )
+from kor_travel_docker_manager.services.path_presence import path_is_file, path_may_exist
 from kor_travel_docker_manager.services.pinned_runtime_sources import _root_git_environment
 from kor_travel_docker_manager.services.registry import (
     current_host,
@@ -123,7 +125,7 @@ def _paired_pin_baseline(config: dict, records: list[dict]) -> dict:
     try:
         payload = candidate.current_pinned_runtime_release().to_payload()
     except pin_registry.RuntimePinRegistryError as exc:
-        if any(os.path.lexists(p) for p in paths) or any(os.environ.get(k, "").strip() for k in (
+        if any(path_may_exist(p) for p in paths) or any(os.environ.get(k, "").strip() for k in (
                 pin_registry.RUNTIME_PINS_FILE_ENV, pin_registry.RUNTIME_PINS_PUBLIC_FILE_ENV)):
             raise
         host = current_host(config)
@@ -454,6 +456,14 @@ def _docker_args(docker_host: str | None) -> list[str]:
     return ["docker", "--host", docker_host] if docker_host is not None else ["docker"]
 
 
+class _ProbeInconclusive(ServiceReleaseError):
+    """컨테이너가 답하지 못한 것이 아니라 Manager가 답을 끝까지 읽지 못했다."""
+
+
+class _ActiveWork(ServiceReleaseError):
+    """대상 위치에서 돌고 있는 작업을 실제로 보았다."""
+
+
 def _probe(
     cid: str, script: str, lease_fd: int, *, timeout: int = 60, docker_host: str | None = None
 ) -> Any:
@@ -466,20 +476,15 @@ def _probe(
         timeout=timeout,
         env=frozen._environment(),
     )
-    if completed.returncode or interrupted or len(completed.stdout) > 32 * 1024 * 1024:
+    if interrupted or len(completed.stdout) > 32 * 1024 * 1024:
+        raise _ProbeInconclusive("컨테이너 읽기 전용 probe를 끝내지 못했습니다")
+    if completed.returncode:
         raise ServiceReleaseError("컨테이너 읽기 전용 probe가 실패했습니다")
     return json.loads(completed.stdout)
 
 
-def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd: int, *,
-           location: str = LOCATION, docker_host: str | None = None,
-           transport_post: bool = False) -> frozenset[str]:
-    """모든 정지 검사를 통과한 뒤 교체로 추가된 Transport 일정 이름을 반환한다."""
-    try:
-        from ._common.dagster_deploy_runs import IncompleteActiveRuns, assess_active_runs
-    except (ImportError, OSError):
-        raise ServiceReleaseError("Common 활성 실행 판정 파일 검증이 실패했습니다") from None
-
+def _catalog(records: list[dict], config: dict) -> tuple[list[dict], list[dict]]:
+    """공용 webserver가 지금 읽는 저장소 목록과 일정·센서의 상태."""
     repos = _graphql(
         "{repositoriesOrError{__typename ... on RepositoryConnection{nodes{name location{name} schedules{name scheduleState{status}} sensors{name sensorState{status}}}}}}",
         records,
@@ -487,8 +492,6 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
     )["repositoriesOrError"]
     if repos["__typename"] != "RepositoryConnection":
         raise ServiceReleaseError("instigator catalog 조회가 실패했습니다")
-    if len([r for r in repos["nodes"] if r["location"]["name"] == location]) != 1:
-        raise ServiceReleaseError(f"{location} repository가 없거나 모호합니다")
     rows = []
     for repo in repos["nodes"]:
         for kind in ("schedule", "sensor"):
@@ -502,6 +505,16 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
                 }
                 for item in repo[kind + "s"]
             )
+    return repos["nodes"], rows
+
+
+def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd: int, *,
+           location: str = LOCATION, docker_host: str | None = None,
+           transport_post: bool = False) -> frozenset[str]:
+    """모든 정지 검사를 통과한 뒤 교체로 추가된 Transport 일정 이름을 반환한다."""
+    repositories, rows = _catalog(records, config)
+    if len([r for r in repositories if r["location"]["name"] == location]) != 1:
+        raise ServiceReleaseError(f"{location} repository가 없거나 모호합니다")
     expected = {
         k: "STOPPED" if k[0] == location else v
         for k, v in _instigators(runtime["instigators"], location=location).items()
@@ -518,6 +531,23 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
                 added |= names
     if observed != expected:
         raise ServiceReleaseError(f"{location}이 pause되지 않았거나 다른 instigator가 변경되었습니다")
+    _no_active_run(records, config, location)
+    probe_options = {} if docker_host is None else {"docker_host": docker_host}
+    _no_worker(cid, lease_fd, location, **probe_options)
+    return added
+
+
+def _no_worker(cid: str, lease_fd: int, location: str, **probe_options: Any) -> None:
+    if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
+        raise _ActiveWork(f"{location} worker가 실행 중입니다")
+
+
+def _no_active_run(records: list[dict], config: dict, location: str) -> None:
+    try:
+        from ._common.dagster_deploy_runs import IncompleteActiveRuns, assess_active_runs
+    except (ImportError, OSError):
+        raise ServiceReleaseError("Common 활성 실행 판정 파일 검증이 실패했습니다") from None
+
     runs = _graphql(
         "{runsOrError(filter:{statuses:["
         + ",".join(_ACTIVE)
@@ -529,12 +559,74 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
         verdicts = assess_active_runs(runs, location=location, limit=1000)
     except IncompleteActiveRuns:
         raise ServiceReleaseError("active run 관측이 불완전합니다") from None
+    if "target" in verdicts:
+        raise _ActiveWork("대상 위치의 active run이 있습니다")
     if any(verdict != "other" for verdict in verdicts):
-        raise ServiceReleaseError("대상 위치의 active run 또는 불명확한 run이 있습니다")
-    probe_options = {} if docker_host is None else {"docker_host": docker_host}
-    if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
-        raise ServiceReleaseError(f"{location} worker가 실행 중입니다")
-    return added
+        raise ServiceReleaseError("어느 위치의 것인지 불명확한 active run이 있습니다")
+
+
+def _no_running_instigator(records: list[dict], config: dict, location: str) -> None:
+    """켜진 일정이 없는지만 본다. 정의를 읽지 못해 목록이 빈 것은 켜진 것이 아니다."""
+    if any(row["location"] == location and row["status"] != "STOPPED" for row in _catalog(records, config)[1]):
+        raise ServiceReleaseError(f"{location}의 일정이나 센서가 켜져 있어 곧 작업을 시작할 수 있습니다")
+
+
+def code_server_hold(record: dict, records: list[dict], observe: Callable[[], list[dict]],
+                     config: dict, lease_fd: int, *, location: str) -> tuple[str, str] | None:
+    """되돌릴 때 새 코드 서버를 바꾸면 안 되는 까닭과 설명. 바꿔도 되면 None이다.
+
+    까닭은 ``work``(작업을 보았다)나 ``unverified``(작업이 없다고 볼 수 없다)다. 일정 목록이 전과 같은지는 보지 않는다.
+    고장 난 이미지는 정의를 읽지 못해 목록이 비는 일이 흔하다. 켜진 일정이 보이면 바꾸는 사이에 작업을 시작할 수 있어 남긴다.
+    """
+    def latest(found: list[dict]) -> dict | None:
+        return next((row for row in found if row["Id"] == record["Id"]), None)
+
+    def dead(row: dict | None) -> bool:
+        # 컨테이너와 함께 작업도 죽었다. 대기 중인 실행은 시작 전이므로 되돌린 이미지에서 이어진다.
+        return row is None or row["State"].get("Running") is not True or release.restarting(row["State"])
+
+    try:
+        if release.restarting(record["State"]):
+            # 전체 목록을 읽는 사이에 다시 떴을 수 있다. 바꾸기 직전에 한 번 더 본다.
+            records = observe()
+            if dead(latest(records)):
+                return None
+        elif dead(record):
+            return None
+        _no_running_instigator(records, config, location)
+        _no_active_run(records, config, location)
+        try:
+            _no_worker(record["Id"], lease_fd, location)
+        except (_ActiveWork, _ProbeInconclusive):
+            raise
+        except ServiceReleaseError:
+            # 죽기를 되풀이하는 컨테이너는 답하지 못한다. 묻는 사이에 죽었을 수도 있어 다시 조회한다.
+            row = latest(observe())
+            if not dead(row) and not row.get("RestartCount"):
+                raise
+        return None
+    except _ActiveWork as exc:
+        return "work", str(exc)
+    except ServiceReleaseError as exc:
+        return "unverified", str(exc)
+    except Exception as exc:
+        # Dagster나 Docker가 답하지 않으면 작업이 없다고 볼 수 없다. API는 되돌릴 수 있게 예외로 끝내지 않는다.
+        return "unverified", f"작업이 있는지 확인하지 못했습니다({type(exc).__name__})"
+
+
+def redacted(text: str, secrets: list[tuple[str, str | None]]) -> str:
+    """결과에 남길 설명에서 비밀값을 가린다. 설명을 만들지 못해도 되돌리기를 막지 않는다."""
+    try:
+        return frozen._detail(text, secrets)
+    except Exception as exc:
+        return f"설명을 만들지 못했습니다({type(exc).__name__})"
+
+
+def failure_message(exc: BaseException, secrets: list[tuple[str, str | None]]) -> str:
+    """배포 결과에 남길 실패 설명. 직접 쓴 문구만 비밀값을 가려 남긴다."""
+    if isinstance(exc, ServiceReleaseError):
+        return redacted(str(exc), secrets)
+    return f"예상하지 못한 오류로 멈췄습니다({type(exc).__name__})"
 
 
 def _fingerprint(cid: str, lease_fd: int, *, docker_host: str | None = None) -> dict:
@@ -622,6 +714,15 @@ def _mount_admission(
             or dest.startswith(state_path + "/"))
         ):
             raise ServiceReleaseError("고정 state 경로는 writable layer여야 합니다")
+
+
+def _bind_files(record: dict) -> set[Path]:
+    """컨테이너가 bind로 받는 파일. 확인할 수 없는 경로를 보호 목록에서 조용히 빼지 않는다."""
+    try:
+        return {Path(m["Source"]) for m in record["Mounts"]
+                if m["Type"] == "bind" and path_is_file(m["Source"])}
+    except OSError as exc:
+        raise ServiceReleaseError("보호할 bind 파일을 확인할 수 없습니다") from exc
 
 
 def _protected(paths: set[Path]) -> dict:
@@ -996,11 +1097,7 @@ def _apply(
             if spec["env_file"]:
                 protected.add(Path(spec["env_file"]))
     for record in selected.values():
-        protected.update(
-            Path(m["Source"])
-            for m in record["Mounts"]
-            if m["Type"] == "bind" and Path(m["Source"]).is_file()
-        )
+        protected.update(_bind_files(record))
     files = _protected(protected)
     if metrics_approval is None:
         env_snapshot = capture()
@@ -1219,10 +1316,13 @@ def _apply(
         # start는 이미 만든 컨테이너만 시작한다. up 재호출로 state를 다시 지우지 않는다.
         compose(["start", *sorted(selection)])
         deadline = time.monotonic() + wait
-        while any(v.get("result") != "healthy" for v in frozen._verify({**manifests, service: candidate_manifest}, client).values()):
+        watch = release.RestartWatch()
+        while issues := frozen._unhealthy(frozen._verify({**manifests, service: candidate_manifest}, client, watch=watch)):
+            if watch.changed:
+                raise ServiceReleaseError("; ".join(watch.changed))
             common()
             if time.monotonic() >= deadline:
-                raise ServiceReleaseError("선택 core 시작 뒤 health 대기 시간이 초과되었습니다")
+                raise ServiceReleaseError("선택 core 시작 뒤 health 대기 시간이 초과되었습니다: " + issues)
             time.sleep(1)
 
         schedules_added = None
@@ -1236,7 +1336,7 @@ def _apply(
                 for k in selection
             ):
                 raise ServiceReleaseError("시작 뒤 선택 CID 또는 mount가 변경되었습니다")
-            verified = frozen._verify({**manifests, service: candidate_manifest}, client)
+            verified = frozen._verify({**manifests, service: candidate_manifest}, client, watch=watch)
             if any(v.get("result") != "healthy" for v in verified.values()):
                 raise ServiceReleaseError("선택 core가 healthy current 후보가 아닙니다")
             if (

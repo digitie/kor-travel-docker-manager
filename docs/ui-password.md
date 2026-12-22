@@ -301,9 +301,10 @@ docker ps -a --filter label=com.docker.compose.project=<프로젝트> --filter l
 | 하나가 멈춰 있음(`Exited`, `Created`) | `enable`이 끝나지 않았으면 다시 한다. 그 다음 3절의 재생성 명령 |
 | 하나가 떠 있지만 unhealthy | `docker stop` 뒤 3절의 재생성 명령 |
 | 둘이 있음 | compose가 바꾸다 끊긴 것이다. 이름 앞에 영문과 숫자 12자리가 붙은 쪽이 떠 있지 않은 것을 확인하고 `docker rm`으로 지운다. 남은 것에 맞는 줄을 따른다 |
+| 하나가 있지만 이미지가 표식과 다름(새 이미지 배포가 실패함) | `docker stop` 뒤 아래 명령 |
 | 없음 | 아래 명령. Concierge는 `activate-concierge`가 새로 만든다 |
 
-컨테이너가 없으면 `recreate`는 표식과 견줄 대상이 없어 거부한다. 표식의 이미지로 고정된 compose 인자를 받아 관문을 통과한 뒤 그 서비스만 만든다. 저장소도
+컨테이너가 없거나 이미지가 표식과 다르면 `recreate`는 거부한다. 표식의 이미지로 고정된 compose 인자를 받아 관문을 통과한 뒤 그 서비스만 만든다. 저장소도
 복원해야 하면 `restore`나 `reset`을 `--image <표식의 이미지 ID>`로 먼저 한다.
 
 ```bash

@@ -258,7 +258,7 @@ def target(root, monkeypatch, request):
     )
     monkeypatch.setattr(tr.candidate, "_unchanged_pointers", lambda *a: None)
     monkeypatch.setattr(tr.core, "_paired_pin_baseline", lambda *a: {})
-    monkeypatch.setattr(tr.frozen, "_verify", lambda *a: {"transport": dict(result="healthy")})
+    monkeypatch.setattr(tr.frozen, "_verify", lambda *a, watch=None: {"transport": dict(result="healthy")})
     monkeypatch.setattr(tr.frozen, "preflight_capabilities", lambda *a, **kw: None)
 
     def git(source, action, *parts):
@@ -322,6 +322,41 @@ def target(root, monkeypatch, request):
     monkeypatch.setattr(tr.frozen, "_run_mutation", mutate)
     rt.apply = lambda: tr._apply(client, root, root, args, {}, 9, lambda: None)
     return rt
+
+
+@pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
+def test_a_restart_while_waiting_for_health_stops_at_once(target, monkeypatch):
+    target.args.confirm = target.apply()["approval"]
+    target.args.dry_run = False
+
+    def verify(*_, watch=None):
+        if watch is None:
+            return {"transport": {"result": "healthy"}}
+        watch.changed.append("다시 시작했다")
+        return {"transport": {"result": "drift"}}
+
+    monkeypatch.setattr(tr.frozen, "_verify", verify)
+    monkeypatch.setattr(tr, "time", NS(monotonic=lambda: 0, sleep=lambda _: pytest.fail("다시 시작한 뒤에도 기다렸다")))
+    with pytest.raises(ValueError):
+        target.apply()
+
+
+@pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
+def test_a_restart_after_health_is_not_a_success(target, monkeypatch):
+    target.args.confirm = target.apply()["approval"]
+    target.args.dry_run = False
+
+    def restart(*_):
+        # 시작한 뒤의 마지막 확인이 도는 동안 다시 시작한다.
+        if any("start" in call for call in target.calls):
+            target.rows[0]["RestartCount"] = 1
+        return b"true"
+
+    monkeypatch.setattr(
+        tr.guard_net, "listener_gateway" if target.args.mode == "gateway" else "listener_command", restart)
+    with pytest.raises(ValueError):
+        target.apply()
+    assert target.rows[0]["RestartCount"] == 1
 
 
 @pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
@@ -495,7 +530,7 @@ def test_recreate_local_daemon(monkeypatch, outcome):
     live = dict(row(role, **{tr.URL: tr.LOCAL, tr.PASSWORD: PW}), Id="a" * 64)
     monkeypatch.setattr(tr.candidate, "_inventory", lambda _: [live])
     monkeypatch.setattr(tr, "_cache_peer", lambda *_: None)
-    monkeypatch.setattr(tr.frozen, "_verify", lambda *_, stopped=None: {"transport": {"result": "healthy"}})
+    monkeypatch.setattr(tr.frozen, "_verify", lambda *_, stopped=None, watch=None: {"transport": {"result": "healthy"}})
     monkeypatch.setattr(tr.frozen, "_secrets", lambda *_: [])
 
     def factory(**kw):

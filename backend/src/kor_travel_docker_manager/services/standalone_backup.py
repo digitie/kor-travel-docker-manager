@@ -610,12 +610,25 @@ def list_standalone_backups(
 
     _role_config(role)
     root = _resolve_backup_root(role, backup_root)
-    if not root.is_dir():
-        return []
     manifests = [
-        _read_manifest(path, expected_role=role) for path in sorted(root.glob("*.manifest"))
+        _read_manifest(path, expected_role=role) for path in _manifest_paths(role, root) or ()
     ]
     return sorted(manifests, key=lambda item: item.created_at_unix)
+
+
+def _manifest_paths(role: BackupRole, root: Path) -> list[Path] | None:
+    """manifest 경로 목록. 디렉터리가 없으면 None, 읽지 못하면 예외다.
+
+    `Path.glob()`은 권한 오류를 삼키고, Python 3.14부터 `is_dir()`도 그렇다. 둘을 쓰면
+    읽지 못한 백업 디렉터리가 "백업 없음"으로 보인다."""
+
+    try:
+        names = os.listdir(root)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        raise StandaloneBackupError(f"{role} backup directory is unreadable: {exc}") from exc
+    return sorted(root / name for name in names if name.endswith(".manifest"))
 
 
 def list_standalone_backups_for_display(
@@ -631,12 +644,7 @@ def list_standalone_backups_for_display(
 
     _role_config(role)
     root = _resolve_backup_root(role, backup_root)
-    if not root.is_dir():
-        return []
-    try:
-        manifest_paths = sorted(root.glob("*.manifest"))
-    except OSError as exc:
-        raise StandaloneBackupError(f"{role} backup directory is unreadable: {exc}") from exc
+    manifest_paths = _manifest_paths(role, root) or []
 
     readable: list[tuple[int, dict[str, object]]] = []
     unreadable: list[dict[str, object]] = []
@@ -674,7 +682,7 @@ def gc_standalone_backups(
         raise StandaloneBackupError("keep must be at least 1")
     require_local_backup_role(role)
     root = _resolve_backup_root(role, backup_root)
-    if not root.is_dir():
+    if _manifest_paths(role, root) is None:
         return GcOutcome(deleted=(), orphans_removed=())
     source = _role_config(role)
     with _role_lock(root):

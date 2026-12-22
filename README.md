@@ -11,7 +11,7 @@ PinVi 구동에 필요한 공용 기반 서비스(PostgreSQL / PostGIS, RustFS �
 
 ## 기술 스택
 
-- **Backend**: Python 3.11+, FastAPI, Docker SDK for Python, Poetry, pytest, Ruff
+- **Backend**: Python 3.14, FastAPI, Docker SDK for Python, Poetry, pytest, Ruff
 - **Frontend**: Next.js 14+ (App Router), TypeScript, TanStack Query (v5), Zod, React Hook Form, Tailwind CSS, Shadcn UI
 - **Infrastructure**: Docker / Docker Compose (PostgreSQL / PostGIS, RustFS)
 

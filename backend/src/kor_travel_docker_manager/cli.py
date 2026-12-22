@@ -31,6 +31,7 @@ from kor_travel_docker_manager.services.offbox_backup_sync import (
     read_offbox_sync_status,
     sync_backups_offbox,
 )
+from kor_travel_docker_manager.services.path_presence import path_may_exist
 from kor_travel_docker_manager.services.pinned_runtime_release import (
     RUNTIME_SOURCE_ROLES,
 )
@@ -1236,9 +1237,9 @@ def _uses_execution_registry() -> bool:
     try:
         load_runtime_execution_registry()
     except DeploymentContractError:
-        # lexists: `.exists()`는 symlink를 따라가므로 dangling symlink에서 False가 되어
+        # `.exists()`는 symlink를 따라가므로 dangling symlink에서 False가 되고, 권한이 없어도 False라서
         # v6 host를 legacy로 오인(fail-open)한다. 링크 자체의 존재를 본다.
-        if os.path.lexists(runtime_execution_registry_path()):
+        if path_may_exist(runtime_execution_registry_path()):
             raise
         return False
     return True

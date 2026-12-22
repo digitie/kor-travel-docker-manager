@@ -40,6 +40,7 @@ from kor_travel_docker_manager.services.compose_service import (
     get_env_path,
 )
 from kor_travel_docker_manager.services.errors import ManagerMutationActiveError
+from kor_travel_docker_manager.services.path_presence import path_may_exist
 from kor_travel_docker_manager.services.registry import (
     load_targets_config,
     weather_core_candidate_for_target,
@@ -408,10 +409,10 @@ def _apply(plan, manifests, normal, runtime, sha, tree, source, lineage,
             if spec["env_file"]:
                 protected.add(Path(spec["env_file"]))
     for path in [Path(group["working_dir"]) / ".env", Path(group["working_dir"]) / "docker-compose.override.yml"]:
-        if path.exists():
+        if path_may_exist(path):  # 확인할 수 없으면 `_protected`가 거부한다.
             protected.add(path)
     for record in selected.values():
-        protected.update(Path(m["Source"]) for m in record["Mounts"] if m["Type"] == "bind" and Path(m["Source"]).is_file())
+        protected.update(core._bind_files(record))
     files = core._protected(protected)
     new_manifest = deepcopy(own)
     new_manifest["images"].update(metadata)
@@ -530,10 +531,13 @@ def _apply(plan, manifests, normal, runtime, sha, tree, source, lineage,
         result["phase"] = "start"
         compose(["start", *sorted(RUNTIME)])
         deadline = time.monotonic() + wait
-        while any(v.get("result") != "healthy" for v in frozen._verify({**manifests, "weather": new_manifest}, client).values()):
+        watch = release.RestartWatch()
+        while issues := frozen._unhealthy(frozen._verify({**manifests, "weather": new_manifest}, client, watch=watch)):
+            if watch.changed:
+                raise ServiceReleaseError("; ".join(watch.changed))
             common()
             if time.monotonic() >= deadline:
-                raise ServiceReleaseError("Weather 시작 뒤 health 대기 시간이 초과되었습니다")
+                raise ServiceReleaseError("Weather 시작 뒤 health 대기 시간이 초과되었습니다: " + issues)
             time.sleep(1)
 
         def healthy():
@@ -541,7 +545,7 @@ def _apply(plan, manifests, normal, runtime, sha, tree, source, lineage,
             actual = core._selected(candidate._inventory(client), project, RUNTIME)
             if any(actual[n]["Id"] != created[n]["Id"] or core._mounts(actual[n]) != core._mounts(selected[n]) for n in RUNTIME):
                 raise ServiceReleaseError("Weather 사후 CID/mount가 다릅니다")
-            if any(v.get("result") != "healthy" for v in frozen._verify({**manifests, "weather": new_manifest}, client).values()):
+            if any(v.get("result") != "healthy" for v in frozen._verify({**manifests, "weather": new_manifest}, client, watch=watch).values()):
                 raise ServiceReleaseError("Weather 후보가 healthy하지 않습니다")
             if _schema(fd) != runtime["schema_target"] or state.semantic(core._fingerprint(new_cs, fd)) != state.semantic(runtime["state"]["fingerprint"]):
                 raise ServiceReleaseError("Weather 사후 schema/state가 다릅니다")

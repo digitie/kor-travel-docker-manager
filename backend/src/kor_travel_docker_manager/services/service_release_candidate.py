@@ -35,6 +35,7 @@ from kor_travel_docker_manager.services.compose_service import (
     _capture_compose_environment_snapshot,
     _escape_materialized_compose_environment_values,
 )
+from kor_travel_docker_manager.services.path_presence import path_may_exist
 from kor_travel_docker_manager.services.pinned_runtime_generation import pinned_runtime_state_root
 from kor_travel_docker_manager.services.pinned_runtime_rebuild import generation_companion_services
 from kor_travel_docker_manager.services.pinned_runtime_release import (
@@ -69,9 +70,9 @@ def _merged_source(source: Path, sha: str, service: str, *, canonical_url: str |
             if (info.st_uid != release._OWNER_UID or info.st_mode & 0o022
                     or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))):
                 raise ServiceReleaseError("승인 Git clone 내부 소유권·권한이 안전하지 않습니다")
-    if (source / ".git/commondir").exists():
+    if path_may_exist(source / ".git/commondir"):
         raise ServiceReleaseError("승인 Git clone은 외부 common directory를 참조할 수 없습니다")
-    if (source / ".git/objects/info/alternates").exists():
+    if path_may_exist(source / ".git/objects/info/alternates"):
         raise ServiceReleaseError("승인 Git clone은 외부 object 저장소를 참조할 수 없습니다")
     def git(*args: str) -> str:
         try:
@@ -556,9 +557,11 @@ def _apply_current(plan: dict[str, Any], manifests: dict[str, Any], image_id: st
     command = ["docker", "compose", "--project-name", project, "--project-directory", working_dir,
                "--env-file", "/dev/null", "-f", "-", "up", "-d", "--no-deps", "--no-build",
                "--pull", "never", "--force-recreate", "--wait", "--wait-timeout", str(wait), runtime]
+    watch = release.RestartWatch()
+
     def observe_after():
         try:
-            result["post_verification"] = frozen._verify({**manifests, service: candidate}, client)
+            result["post_verification"] = frozen._verify({**manifests, service: candidate}, client, watch=watch)
         except Exception as exc:
             result["post_verification"] = {"observed": False, "error_type": type(exc).__name__}
         for key, check in conditions:
@@ -592,7 +595,7 @@ def _apply_current(plan: dict[str, Any], manifests: dict[str, Any], image_id: st
     def healthy():
         admission()
         expected = {**manifests, service: candidate}
-        verified = frozen._verify(expected, client)
+        verified = frozen._verify(expected, client, watch=watch)
         result["post_verification"] = verified
         if any(value.get("result") != "healthy" for value in verified.values()):
             raise ServiceReleaseError("UI 후보가 healthy 또는 immutable ID 조건을 만족하지 않습니다")

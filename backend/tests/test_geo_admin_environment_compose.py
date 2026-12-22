@@ -36,6 +36,17 @@ def test_env_example_keeps_the_production_default():
     assert "KOR_TRAVEL_GEO_ENVIRONMENT=production" in lines
 
 
+@pytest.mark.parametrize(
+    ("env", "limit"),
+    [({}, "5000"), ({"KOR_TRAVEL_GEO_VWORLD_AUTO_DAILY_LIMIT": "0"}, "0")],
+)
+def test_geo_former_sido_lookup_can_be_turned_off_alone(env, limit):
+    """geo #726: 0이 기본값으로 바뀌지 않고 그대로 전달되어야 이 조회만 끌 수 있다."""
+    environment = geo_api_environment()
+    assert _resolve(environment["KTG_VWORLD_AUTO_DAILY_LIMIT"], env) == limit
+    assert _resolve(environment["KTG_VWORLD_AUTO_TIMEOUT_SECONDS"], env) == "2"
+
+
 def test_geo_password_store_is_private_persistent_and_absent_from_default_environment():
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
     services = compose["services"]

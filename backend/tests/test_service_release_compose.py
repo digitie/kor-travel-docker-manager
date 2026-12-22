@@ -309,6 +309,14 @@ def test_a_service_that_stays_stopped_is_not_a_success(scenario, monkeypatch):
     assert recreate(scenario, only="web", execute=True)["result"] == "drift"
 
 
+def test_a_recreated_service_that_restarts_after_it_looked_healthy_is_not_a_success(scenario, monkeypatch, restart_watch):
+    rows = _observed(scenario, monkeypatch, web=[(A, _HEALTHY)])
+    restart_watch.during = lambda: rows.update(web=[(A, {**_HEALTHY, "StartedAt": "2026-12-22T00:00:08Z"})])
+    result = recreate(scenario, only="web", execute=True)
+    assert result["result"] == "drift" and restart_watch.waits == [15.0]
+    assert result["post_verification"]["weather"]["issues"] == ["web: 컨테이너가 확인 중 다시 시작되었거나 바뀌었습니다"]
+
+
 @pytest.mark.parametrize(("only", "api", "web"), [
     (None, [(A, _HEALTHY)], [(A, _EXITED)]),
     ("web", [(A, _EXITED)], [(A, _EXITED)]),

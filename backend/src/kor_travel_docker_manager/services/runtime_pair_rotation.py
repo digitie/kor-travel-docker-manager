@@ -20,6 +20,7 @@ from typing import Any, Final
 from kor_travel_docker_manager.services._common.secure_state_file import atomic_write_json
 from kor_travel_docker_manager.services.c6c_deployment import DeploymentContractError
 from kor_travel_docker_manager.services.env_flags import insecure_mode_allowed
+from kor_travel_docker_manager.services.path_presence import path_exists
 from kor_travel_docker_manager.services.registry import require_local_targets
 from kor_travel_docker_manager.services.runtime_execution_registry import (
     RuntimeExecutionRegistry,
@@ -168,7 +169,11 @@ class RuntimePairRotation:
 
 def load_pending_runtime_pair_rotation() -> RuntimePairRotation | None:
     path = runtime_pair_rotation_path()
-    if not path.exists():
+    try:
+        pending = path_exists(path, follow_symlinks=False)
+    except OSError as exc:
+        raise RuntimePairRotationError("runtime pair rotation intent cannot be read") from exc
+    if not pending:
         return None
     _require_private_parent(path)
     _require_root_private_file(path)

@@ -68,10 +68,12 @@ def test_the_image_decides_how_the_web_starts(tmp_path: Path, service: str, stan
 
 def test_the_odroid_weather_patch_carries_the_same_command() -> None:
     patch = (_ROOT / "deploy/web-start/odroid-host-compose.weather.patch").read_text(encoding="utf-8")
-    added = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++"))
+    after = [line[1:] for line in patch.splitlines() if line.startswith(("+", " ")) and not line.startswith("+++")]
+    applied = yaml.safe_load("\n".join(after[after.index("    init: true"):after.index("    environment:")]))
     removed = "\n".join(line[1:] for line in patch.splitlines() if line.startswith("-") and not line.startswith("---"))
     compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    assert yaml.safe_load(added) == compose["services"]["kor-travel-weather-web"]["command"]
+    service = compose["services"]["kor-travel-weather-web"]
+    assert applied == {key: service[key] for key in ("init", "healthcheck", "command")}
     assert " ".join(yaml.safe_load(removed)) == (
         "npm run start -- --hostname 0.0.0.0 --port ${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}")
 

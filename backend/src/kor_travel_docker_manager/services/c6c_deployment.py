@@ -27,7 +27,7 @@ from io import StringIO
 from itertools import combinations
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Any, Final, Literal, TypeVar, cast
+from typing import Any, Final, Literal, cast
 from urllib.parse import SplitResult, unquote, urlsplit
 
 from dotenv import dotenv_values
@@ -56,6 +56,7 @@ from kor_travel_docker_manager.services.errors import (
     DeploymentContractError,
     ManagerMutationActiveError,
 )
+from kor_travel_docker_manager.services.iso_datetime import parse_iso_datetime
 from kor_travel_docker_manager.services.loopback_readiness import (
     LOOPBACK_HTTP_READINESS_ATTEMPTS,
     LOOPBACK_HTTP_READINESS_RETRY_SECONDS,
@@ -63,6 +64,7 @@ from kor_travel_docker_manager.services.loopback_readiness import (
 from kor_travel_docker_manager.services.map_service_contract import (
     C6C_CANCEL_PROBE_CAPABILITY_GENERATION,
 )
+from kor_travel_docker_manager.services.path_presence import path_exists
 from kor_travel_docker_manager.services.postgres_image import declared_postgres_services
 from kor_travel_docker_manager.services.registry import (
     get_targets_config_path,
@@ -376,7 +378,6 @@ _MAP_FIXTURE_BUDGET_SECONDS: Final = 180.0
 #: PinVi가 upstream(Map) 미준비를 알리는 envelope — `map_ops_errors`의 `KorTravelMapUnavailable` 분기(502/503).
 _PINVI_UPSTREAM_UNAVAILABLE_STATUSES: Final = frozenset({502, 503})
 _PINVI_UPSTREAM_UNAVAILABLE_CODE: Final = "FEATURE_SERVICE_UNAVAILABLE"
-_T = TypeVar("_T")
 # 읽기 전용 docker/git 조회 주입점. Docker 없는 단위 검증이 argv를 그대로 관측한다.
 C6cCommandRunner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 _MAP_UI_AUTH_ENV_NAMES = frozenset(
@@ -4989,7 +4990,7 @@ def validate_compose_candidate_protected_values(
                 )
             try:
                 if external_file_contents is None:
-                    if not resolved_path.exists():
+                    if not path_exists(resolved_path):
                         continue
                     _assert_candidate_regular_file(resolved_path)
                     env_values = dotenv_values(resolved_path, interpolate=False)
@@ -6556,7 +6557,7 @@ def _parse_iso8601_datetime(value: Any) -> datetime | None:
     if not isinstance(value, str) or not _ISO8601_DATETIME_WITH_OFFSET.fullmatch(value):
         return None
     try:
-        parsed = datetime.fromisoformat(
+        parsed = parse_iso_datetime(
             value.replace("Z", "+00:00").replace("z", "+00:00")
         )
     except ValueError:
@@ -6717,12 +6718,12 @@ def _retry_safe_smoke_get(
     raise AssertionError("unreachable safe GET retry state")
 
 
-def _retry_smoke_connection(
-    operation: Callable[[], _T],
+def _retry_smoke_connection[T](
+    operation: Callable[[], T],
     *,
     unavailable_message: str,
     attempt_count: int | None = None,
-) -> _T:
+) -> T:
     """컨테이너 health 직후의 loopback 연결 race만 제한적으로 재시도한다."""
 
     attempt_count = (
