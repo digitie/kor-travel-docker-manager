@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,9 @@ from kor_travel_docker_manager.services import (
     pinvi_token_secrets,
     ui_password_store,
 )
+
+# `uvicorn.main`은 같은 이름의 명령이 가리므로 모듈을 직접 부른다.
+uvicorn_main = importlib.import_module("uvicorn.main")
 
 _ROOT = Path(__file__).resolve().parents[2]
 _API = "pinvi-api"
@@ -37,8 +41,13 @@ _BAD = [
     f"{_DEFAULT},192.0.2.300",
     f"{_DEFAULT},",
     "",
-    _FRONT,
-    f"127.0.0.1,{_FRONT}",
+    # 접속 주소로 나올 수 없는 표기. uvicorn은 알리지 않고 무시한다.
+    f"::ffff:{_FRONT}",
+    "0.0.0.0",
+    "::",
+    "224.0.0.1",
+    "ff02::1",
+    "fe80::1%eth0",
 ]
 
 
@@ -78,7 +87,16 @@ def test_only_the_api_receives_the_list_and_the_default_is_the_uvicorn_default(m
     assert [line for line in lines if line.startswith(f"{_ROOT_ENV}=")] == [f"{_ROOT_ENV}={_DEFAULT}"]
 
 
-@pytest.mark.parametrize("value", [None, _DEFAULT, _WITH_FRONT, f"::1, 127.0.0.1 , {_FRONT}", f"{_DEFAULT},2001:db8::1"])
+@pytest.mark.parametrize("value", [
+    None,
+    _DEFAULT,
+    _WITH_FRONT,
+    f"::1, 127.0.0.1 , {_FRONT}",
+    f"{_DEFAULT},2001:db8::1",
+    # 앞단이 다른 기기면 그 주소만 둘 수 있다.
+    _FRONT,
+    "2001:db8::1",
+])
 def test_single_addresses_are_accepted(value: str | None) -> None:
     assert pinvi_front_address.problems(_document(value), [_API]) == []
 
@@ -89,6 +107,43 @@ def test_wildcards_ranges_and_typos_are_refused_by_name_only(value: str) -> None
     assert problem.startswith(_ROOT_ENV)
     assert _FRONT not in problem
     assert pinvi_front_address.problems(_document(value), ["other-app"]) == []
+    listed = _document(None)
+    listed["services"][_API]["environment"] = ["OTHER=1", f"{_ENV}={value}"]
+    assert pinvi_front_address.problems(listed, [_API]) == [problem]
+
+
+def test_the_list_form_of_environment_is_accepted() -> None:
+    document = _document(None)
+    document["services"][_API]["environment"] = ["OTHER=1", f"{_ENV}={_WITH_FRONT}"]
+    assert pinvi_front_address.problems(document, [_API]) == []
+
+
+@pytest.mark.parametrize("change", [
+    {"environment": {_ENV: _DEFAULT, "UVICORN_FORWARDED_ALLOW_IPS": _FRONT}},
+    {"environment": [f"{_ENV}={_DEFAULT}", f"UVICORN_FORWARDED_ALLOW_IPS={_FRONT}"]},
+    {"command": ["uvicorn", "app.main:app", "--forwarded-allow-ips", _FRONT]},
+    {"command": ["uvicorn", "app.main:app", f"--forwarded-allow-ips={_FRONT}"]},
+    {"command": f"uvicorn app.main:app --forwarded-allow-ips {_FRONT}"},
+    {"entrypoint": ["sh", "-c", f"exec uvicorn app.main:app --forwarded-allow-ips={_FRONT}"]},
+])
+def test_other_names_that_win_over_the_list_are_refused(change: dict[str, Any]) -> None:
+    document = _document(_DEFAULT)
+    document["services"][_API].update(change)
+    (problem,) = pinvi_front_address.problems(document, [_API])
+    assert _ROOT_ENV in problem
+    assert _FRONT not in problem
+
+
+def test_uvicorn_prefers_its_own_name_over_the_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """위 거절의 근거. uvicorn이 이 순서를 바꾸면 여기서 드러난다."""
+
+    seen: list[Any] = []
+    monkeypatch.setattr(uvicorn_main, "run", lambda *_a, **options: seen.append(options["forwarded_allow_ips"]))
+    monkeypatch.setenv(_ENV, _DEFAULT)
+    monkeypatch.setenv("UVICORN_FORWARDED_ALLOW_IPS", _FRONT)
+    uvicorn_main.main(["app:app"], standalone_mode=False)
+    assert seen == [_FRONT]
+    assert Config("app:app", forwarded_allow_ips=seen[0]).forwarded_allow_ips == _FRONT
 
 
 @pytest.mark.real_h1_preflight
@@ -111,6 +166,9 @@ def test_only_commands_that_create_the_api_are_refused(monkeypatch: pytest.Monke
     # 앞단이 헤더를 보내지 않으면 지금과 같다.
     (_WITH_FRONT, _FRONT, [], _FRONT),
     (_WITH_FRONT, _FRONT, [_VISITOR], _VISITOR),
+    # 앞단 주소만 두면 같은 서버의 다른 프로그램이 보낸 헤더는 믿지 않는다.
+    (_FRONT, _FRONT, [_VISITOR], _VISITOR),
+    (_FRONT, "127.0.0.1", [_VISITOR], "127.0.0.1"),
     # 방문자가 꾸민 값은 앞단이 덧붙인 주소보다 왼쪽(또는 앞 헤더)에 있어 쓰이지 않는다.
     (_WITH_FRONT, _FRONT, [f"198.51.100.1, {_VISITOR}"], _VISITOR),
     (_WITH_FRONT, _FRONT, [f"{_FRONT}, 127.0.0.1, {_VISITOR}"], _VISITOR),
