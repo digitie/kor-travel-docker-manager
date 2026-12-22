@@ -1,0 +1,23 @@
+--- a/compose.yml
++++ b/compose.yml
+@@ -451,6 +451,12 @@
+       KTG_ADMIN_PROXY_SECRET: ${KOR_TRAVEL_GEO_ADMIN_PROXY_SECRET:-}
+       KTG_UI_ADMIN_USERNAME: ${KOR_TRAVEL_GEO_UI_ADMIN_USERNAME:-admin}
+       KTG_UI_SESSION_SECRET: ${KOR_TRAVEL_GEO_UI_SESSION_SECRET:-}
++    volumes:
++    - type: volume
++      source: kor-travel-geo-ui-auth
++      target: /var/lib/ktg-ui-auth
++      volume:
++        nocopy: true
+     healthcheck:
+       test:
+       - CMD
+@@ -1055,6 +1061,7 @@
+       start_interval: 5000000000ns
+       retries: 5
+ volumes:
++  kor-travel-geo-ui-auth: {}
+   kor-travel-weather-valkey-data: {}
+   kor-travel-weather-export-artifacts: {}
+ secrets:

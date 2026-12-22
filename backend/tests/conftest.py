@@ -103,6 +103,14 @@ def _ensure_preflight_is_not_run_by_default(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.fixture(autouse=True)
+def _no_enabled_ui_password_apps(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """운영 호스트에서 시험을 돌려도 실제로 켠 비밀번호 저장소 기록(docs/ui-password.md)을 읽지 않는다."""
+    from kor_travel_docker_manager.services import ui_password_rotation
+
+    monkeypatch.setattr(ui_password_rotation, "RECORD_ROOT", tmp_path_factory.getbasetemp() / "no-ui-password-records")
+
+
+@pytest.fixture(autouse=True)
 def _h1_preflight_stand_in(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> list[tuple[list[str], object]]:

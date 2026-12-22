@@ -528,6 +528,7 @@
   "<unrecognized service key sha256:90787eb3>",
   "<unrecognized service key sha256:cf5bc05b>",
   "kor-travel-shared-db-init-dagster",
+  "<unrecognized service key sha256:91de6711>",
   "<unrecognized service key sha256:767e4018>",
   "<unrecognized service key sha256:70104e8e>",
   "kor-travel-shared-db-init-pinvi",
@@ -1062,6 +1063,9 @@
   ],
   "kor-travel-shared-db-init-dagster": [
    "kor-travel-shared-db-init-dagster"
+  ],
+  "kor-travel-shared-db-init-forest": [
+   "kor-travel-shared-db-init-forest"
   ],
   "kor-travel-shared-db-init-geo": [
    "kor-travel-shared-db-init-geo"

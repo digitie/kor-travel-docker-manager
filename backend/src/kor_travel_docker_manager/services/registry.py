@@ -3,6 +3,7 @@ import posixpath
 import re
 import stat
 from collections.abc import Callable, ItemsView, Iterator, Mapping, ValuesView
+from copy import deepcopy
 from dataclasses import dataclass
 from functools import lru_cache
 from ipaddress import IPv4Address
@@ -15,6 +16,9 @@ import yaml
 
 from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
+)
+from kor_travel_docker_manager.services.core_candidate_profile import (
+    PROFILES as CORE_CANDIDATE_PROFILES,
 )
 from kor_travel_docker_manager.services.errors import DeploymentContractError
 
@@ -951,6 +955,47 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
     _validate_compose_binds(config, label=label)
 
 
+#: 준비했지만 꺼 둔 등록(`config/docker-targets.yml`의 이 절 주석). 로더는 이 절을 합치지도 검증하지도 않는다 — 꺼 둔
+#: 앱의 오타 하나가 운영 중인 다른 앱의 모든 명령을 멈추면 안 된다. 검증은 CI(`test_disabled_registrations.py`)가 한다.
+DISABLED_REGISTRATIONS: Final = "disabled_registrations"
+_REGISTRATION_MAPPINGS: Final = (
+    "observed_public_url_envs", "containers", "targets", "service_releases", "dagster_compute_log_retention",
+)
+_REGISTRATION_LISTS: Final = ("dependency_order",)
+#: targets 문서가 아니라 `config/dagster-shared/dagster.yaml`로 가는 키.
+REGISTRATION_DAGSTER_LIMITS: Final = "dagster_tag_concurrency_limits"
+
+
+def with_registrations(config: Mapping[str, Any], *names: str) -> dict[str, Any]:
+    """꺼 둔 등록을 켠 문서를 만들어 검증한다(원본은 바꾸지 않는다). 켜기 전에 결과를 미리 보는 용도다.
+
+    반환 문서의 `disabled_registrations`에는 고르지 않은 등록만 남는다.
+    """
+    merged = deepcopy(dict(config))
+    disabled = merged.get(DISABLED_REGISTRATIONS) or {}
+    for name in names:
+        block = disabled.pop(name, None)
+        if not isinstance(block, dict):
+            raise TargetsConfigError(f"{DISABLED_REGISTRATIONS}.{name}: no such disabled registration")
+        unknown = sorted(set(block) - {*_REGISTRATION_MAPPINGS, *_REGISTRATION_LISTS, REGISTRATION_DAGSTER_LIMITS})
+        if unknown:
+            raise TargetsConfigError(f"{DISABLED_REGISTRATIONS}.{name}: unknown keys {unknown}")
+        _dagster_host_overrides(block)
+        for key in _REGISTRATION_MAPPINGS:
+            entries = block.get(key, {})
+            section = merged.setdefault(key, {})
+            if not isinstance(entries, dict) or set(entries) & set(section):
+                raise TargetsConfigError(f"{DISABLED_REGISTRATIONS}.{name}.{key}: must be a mapping of new names")
+            section.update(entries)
+        for key in _REGISTRATION_LISTS:
+            entries = block.get(key, [])
+            if not isinstance(entries, list) or set(entries) & set(merged[key]):
+                raise TargetsConfigError(f"{DISABLED_REGISTRATIONS}.{name}.{key}: must be a list of new names")
+            merged[key].extend(entries)
+    _validate_targets_config(merged, label=" + ".join(("targets", *names)))
+    return merged
+
+
 def _targets() -> dict[str, dict[str, Any]]:
     return load_targets_config()["targets"]
 
@@ -1179,17 +1224,17 @@ _ALLOWED_CONTAINER_FIELDS: Final = frozenset(
 
 
 def transport_core_candidate_for_target(target: str, config: Mapping[str, Any]) -> tuple[str, Path]:
-    """Transport의 기존 core와 기존 project flock만 허용한다."""
+    """Transport 골격 앱(transport·forest)의 기존 core와 기존 project flock만 허용한다."""
     spec = config.get("targets", {}).get(target, {})
     choice = spec.get("core_candidate")
-    if (target != "transport" or not isinstance(choice, Mapping)
+    if (target not in CORE_CANDIDATE_PROFILES or not isinstance(choice, Mapping)
             or set(choice) != {"group", "project_lease", "release_env"} or choice["group"] != "core"
             or choice["release_env"] != "RELEASE_SHA"):
-        raise TargetsConfigError("Transport의 명시한 core 후보만 지원합니다")
+        raise TargetsConfigError("Transport 골격 앱의 명시한 core 후보만 지원합니다")
     path = choice["project_lease"]
     if (not isinstance(path, str) or not path.startswith("/")
             or posixpath.normpath(path) != path or path.endswith("/")):
-        raise TargetsConfigError("기존 Transport project lease 절대 경로가 필요합니다")
+        raise TargetsConfigError("기존 project lease 절대 경로가 필요합니다")
     return choice["group"], Path(path)
 
 
@@ -1244,19 +1289,23 @@ def pinvi_core_candidate_for_target(target: str, config: Mapping[str, Any]) -> t
     return "core", Path(choice["project_lease"])
 
 
-def _component_ui_choice(target: str, config: Mapping[str, Any],
-                         component: str | None = None) -> dict[str, str | None]:
-    """기본 UI는 target 역할에서, 추가 UI는 기존 release 소유 runtime에서 유도한다."""
+def _component_ui_selections(target: str, config: Mapping[str, Any]) -> dict[str, dict[str, str | None]]:
+    """기본 UI는 target 역할에서, 추가 UI는 기존 release 소유 runtime에서 유도한다.
+
+    `role`이 없으면(forest — core 묶음에 웹이 없다) 기본 UI가 없고 `components`가 필수다. 이때 component를
+    고르지 않은 선택은 거부한다.
+    """
     spec = config.get("targets", {}).get(target, {})
     choice = spec.get("ui_candidate")
     where = f"targets.{target}.ui_candidate"
-    required = {"role", "source_url"}
-    if (not isinstance(choice, Mapping) or not required <= set(choice)
-            or set(choice) - required - {"components"}):
+    if (not isinstance(choice, Mapping) or "source_url" not in choice
+            or not {"role", "components"} & set(choice)
+            or set(choice) - {"role", "source_url", "components"}):
         raise TargetsConfigError(f"{where}: role/source_url 선언이 필요합니다")
-    role, source_url = choice["role"], choice["source_url"]
+    has_default = "role" in choice
+    role, source_url = choice.get("role"), choice["source_url"]
     ui_name = r"(?:^|-)(?:ui|web|frontend)$"
-    if not isinstance(role, str) or not re.search(ui_name, role):
+    if has_default and (not isinstance(role, str) or not re.search(ui_name, role)):
         raise TargetsConfigError(f"{where}: UI 역할만 선택할 수 있습니다")
     if not isinstance(source_url, str):
         raise TargetsConfigError(f"{where}: canonical source URL이 필요합니다")
@@ -1267,14 +1316,16 @@ def _component_ui_choice(target: str, config: Mapping[str, Any],
     if (parsed.scheme != "https" or parsed.netloc != "github.com" or parsed.query or parsed.fragment
             or not re.fullmatch(r"/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+[.]git", parsed.path)):
         raise TargetsConfigError(f"{where}: canonical source URL이 올바르지 않습니다")
-    registered = spec.get("containers", [])
-    if not isinstance(registered, list):
-        raise TargetsConfigError(f"{where}: target 컨테이너 등록이 올바르지 않습니다")
-    matches = [config.get("containers", {}).get(name, {}) for name in registered]
-    matches = [item.get("compose_service") for item in matches if item.get("role") == role]
-    if len(matches) != 1 or not isinstance(matches[0], str) or not matches[0]:
-        raise TargetsConfigError(f"{where}: 소유 target의 단일 UI Compose 서비스가 필요합니다")
-    selections = {"": {"runtime": matches[0], "source_url": source_url, "release_env": None}}
+    selections: dict[str, dict[str, str | None]] = {}
+    if has_default:
+        registered = spec.get("containers", [])
+        if not isinstance(registered, list):
+            raise TargetsConfigError(f"{where}: target 컨테이너 등록이 올바르지 않습니다")
+        matches = [config.get("containers", {}).get(name, {}) for name in registered]
+        matches = [item.get("compose_service") for item in matches if item.get("role") == role]
+        if len(matches) != 1 or not isinstance(matches[0], str) or not matches[0]:
+            raise TargetsConfigError(f"{where}: 소유 target의 단일 UI Compose 서비스가 필요합니다")
+        selections[""] = {"runtime": matches[0], "source_url": source_url, "release_env": None}
     if "components" in choice:
         extras = choice["components"]
         groups = config.get("service_releases", {}).get(target, {}).get("groups", {})
@@ -1284,7 +1335,7 @@ def _component_ui_choice(target: str, config: Mapping[str, Any],
                or not isinstance(group.get("runtime_services"), list)
                or not isinstance(group.get("oneshot_services"), list) for group in groups.values()):
             raise TargetsConfigError(f"{where}: release runtime/one-shot 선언이 올바르지 않습니다")
-        selected = {matches[0]}
+        selected = {item["runtime"] for item in selections.values()}
         for name, extra in extras.items():
             if (not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", name)
                     or not isinstance(extra, Mapping) or "runtime" not in extra
@@ -1309,6 +1360,15 @@ def _component_ui_choice(target: str, config: Mapping[str, Any],
             selections[name] = {"runtime": runtime, "source_url": source_url,
                                 "release_env": release_env}
             selected.add(runtime)
+    return selections
+
+
+def _component_ui_choice(target: str, config: Mapping[str, Any],
+                         component: str | None = None) -> dict[str, str | None]:
+    selections = _component_ui_selections(target, config)
+    where = f"targets.{target}.ui_candidate"
+    if component is None and "" not in selections:
+        raise TargetsConfigError(f"{where}: 기본 UI가 없습니다. component를 고르세요: {sorted(selections)}")
     if component is not None and (not isinstance(component, str) or component not in selections
                                   or not component):
         raise TargetsConfigError(f"{where}: 등록되지 않은 UI component입니다")
@@ -1414,7 +1474,7 @@ def _validate_external_wiring(config: dict[str, Any], *, label: str) -> None:
             else:
                 transport_core_candidate_for_target(target_id, config)
         if "ui_candidate" in spec:
-            component_ui_candidate_for_target(target_id, config)
+            _component_ui_selections(target_id, config)
         excluded = spec.get("excluded_from_all")
         if excluded is not None and not isinstance(excluded, bool):
             # `"no"`처럼 **의미가 정반대인** YAML 값이 진리값으로는 참이다. 이 탈출구의

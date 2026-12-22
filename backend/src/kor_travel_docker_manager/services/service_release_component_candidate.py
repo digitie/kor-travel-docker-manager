@@ -20,6 +20,7 @@ from kor_travel_docker_manager.services.registry import (
     load_targets_config,
 )
 from kor_travel_docker_manager.services.service_release import ServiceReleaseError
+from kor_travel_docker_manager.services.ui_password_rotation import UNSET_NAMES
 
 
 def _selection(service: str, config: dict[str, Any],
@@ -43,12 +44,18 @@ def _environment_values(entries: Any) -> dict[str, str]:
     if not isinstance(entries, list):
         raise ServiceReleaseError("선택 UI 환경을 완전하게 읽을 수 없습니다")
     values: dict[str, str] = {}
+    unset: set[str] = set()
     for item in entries:
         if not isinstance(item, str) or "\x00" in item:
             raise ServiceReleaseError("선택 UI 환경 항목이 올바르지 않습니다")
         key, separator, value = item.partition("=")
-        if not separator or not key or key in values:
+        if not key or key in values or key in unset:
             raise ServiceReleaseError("선택 UI 환경 항목이 누락되거나 중복되었습니다")
+        if not separator:
+            if key not in UNSET_NAMES:
+                raise ServiceReleaseError("선택 UI 환경 항목이 누락되거나 중복되었습니다")
+            unset.add(key)
+            continue
         values[key] = value
     return values
 

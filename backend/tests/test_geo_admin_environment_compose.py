@@ -10,6 +10,8 @@ import pytest
 import yaml
 from test_dagster_shared_workspace_is_derived import _resolve
 
+from kor_travel_docker_manager.services import ui_password_rotation
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -47,8 +49,9 @@ def test_geo_password_store_is_private_persistent_and_absent_from_default_enviro
     assert mount["type"] == "volume" and mount["volume"]["nocopy"]
     assert mount["source"] in compose["volumes"]
     assert mount["target"] == "/var/lib/ktg-ui-auth"
-    line = f"KTG_UI_PASSWORD_DB={mount['target']}/private/password.sqlite"
-    assert line in (ROOT / "docs/prod-deployment.md").read_text().splitlines()
+    # `ui-password enable geo`가 raw env 파일에 넣는 경로가 이 mount 안에 있다.
+    geo = ui_password_rotation.BY_APP["geo"]
+    assert (geo.store_env, geo.store) == ("KTG_UI_PASSWORD_DB", f"{mount['target']}/private/password.sqlite")
     for service in services.values():
         if service is not ui:
             assert mount["source"] not in str(service.get("volumes", []))

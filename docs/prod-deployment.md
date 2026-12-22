@@ -120,109 +120,19 @@ installer를 쓴다. 다른 점은 셋이다: (1) wheelhouse는 n150 사본을 �
    설정에서 빠졌거나 실행 중임을 확인할 수 없는 대상이 있으면 잠금을 유지한다.
    이 명령은 기록을 보고 컨테이너를 기동하지 않는다.
 
-### Geo UI 비밀번호 교체(선택)
+### UI 비밀번호 교체
 
-기본은 기존 해시 인증이다. `KOR_TRAVEL_GEO_UI_ENV_FILE`이 가리키는 raw 파일에
-`KTG_UI_PASSWORD_DB`를 **쓰지 않는다**. 빈 문자열도 설정으로 간주한다. 이 상태에서는
-교체 API가 503을 돌려준다. 전용 로컬 볼륨은 Geo UI만 연결한다. 다른 UI와 공유하지 않는다.
+켜기, 배포 전 관문, 백업, 되돌리기는 [ui-password.md](ui-password.md)가 정본이다. 배포할 때 알아 둘 것은 셋이다.
 
-최초 도입은 점검 시간에 Geo UI를 중지하고 수행한다. 같은 호스트·Compose 프로젝트에서
-볼륨이 이미 생성됐는지 확인한다. 기존 설치라면 먼저 DB 경로 미설정 상태로 볼륨을 붙인다.
-아래 VOLUME은 해당 컨테이너의 마운트에서 확인한 실제 이름, IMAGE는 배포할 검증된
-Node 26 Geo UI 이미지, ACTOR는 Geo UI가 사용하는 공백 제거 후 사용자명(기본 admin)이다.
-로컬 이미지에 Common 모듈이 있어야 한다. 새 볼륨에서 한 번만 실행한다.
+- **배포해도 되는지는 관문이 정한다.** Manager의 배포 명령은 스스로 부르고, 밖의 compose는 `ktdctl ui-password gate <앱>`으로 본다. `status`는 지금 도는
+  컨테이너의 상태다. 1이나 2로 끝나면 표시된 조치를 따른다. 조치가 재생성이면 관문을 통과한 배포로 고친다.
+- 켠 앱은 저장소, 볼륨, 경로가 없거나 이미지가 기능을 지원하지 않으면 **컨테이너를 멈추기 전에** 배포가 거부된다.
+- 이 기능이 있는 Manager를 두 호스트에 먼저 설치하고, 그 다음 Transport의 새 compose를 배포한다. 거꾸로 하면 다음 관리 웹 후보 배포가 막힌다.
 
-```bash
-set -eu
-: "${VOLUME:?}" "${IMAGE:?}" "${ACTOR:?}"
-docker volume inspect "$VOLUME" >/dev/null
-mount="type=volume,src=$VOLUME,dst=/var/lib/ktg-ui-auth,volume-nocopy"
-docker run --rm --network none --pull never --mount "$mount" --user root --entrypoint sh "$IMAGE" -ec '
-  mkdir -m 0700 /var/lib/ktg-ui-auth/private
-  chown node:node /var/lib/ktg-ui-auth/private'
-docker run --rm --network none --pull never --mount "$mount" --user node --workdir /app \
-  --env ACTOR="$ACTOR" --entrypoint node "$IMAGE" --input-type=module -e '
-  import { initializePasswordStore } from "@kor-travel/ui/admin-password-rotation";
-  await initializePasswordStore("/var/lib/ktg-ui-auth/private/password.sqlite", process.env.ACTOR);'
-```
+### 남은 Map Valkey 컨테이너
 
-성공한 뒤에만 위 raw 파일에 다음 한 줄을 넣고 Geo UI만 기존 배포 절차로 다시 만든다.
-
-```dotenv
-KTG_UI_PASSWORD_DB=/var/lib/ktg-ui-auth/private/password.sqlite
-```
-
-버전 0에서는 기존 해시가 필요하다. 로그인·인증된 버전 조회·교체·재생성 뒤 새 암호 성공과
-옛 암호 거부를 확인한다. 프로젝트·호스트·사용자명·볼륨을 유지하고 `down -v`를 금한다.
-DB가 없거나 손상되면 로그인을 차단한다. 재초기화하거나 설정을 빼서 옛 암호를 살리지 않는다.
-교체 후 복구도 같은 DB를 읽는 버전과 일관된 최신 저장소로만 진행한다.
-
-### Map·Weather·Concierge·Transport UI 비밀번호 교체(앱별 선택)
-
-기본 Compose에는 아래 override를 넣지 않는다. 경로 변수가 없으면 기존 로그인을 유지하고
-교체는 비활성이다. 빈 경로도 설정으로 취급하므로 빈 값으로 끄지 않는다. 자동 초기화는 없다.
-각 앱의 `docs/admin-password-rotation.md`와 일치하는 어댑터와 Common 모듈이 있는 릴리스에서만
-도입한다. 사용자명은 표의 UI 환경값에서 앞뒤 공백을 제거한 **현재 계정**이며 변경하지 않는다.
-
-| APP | SERVICE | UI 계정 | 버전 0에 필요한 UI 해시 | 경로 변수 |
-| --- | --- | --- | --- | --- |
-| map | kor-travel-map-ui | KOR_TRAVEL_MAP_UI_ADMIN_USERNAME | KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH | KOR_TRAVEL_MAP_UI_PASSWORD_DB |
-| weather | kor-travel-weather-web | WEATHER_UI_USER | WEATHER_UI_PASSWORD_HASH | WEATHER_UI_PASSWORD_DB |
-| concierge | kor-travel-concierge-ui | KTC_ADMIN_USERNAME | KTC_ADMIN_PASSWORD_HASH | KTC_UI_PASSWORD_DB |
-| transport | transport-admin-web | TRANSPORT_UI_USER | TRANSPORT_UI_PASSWORD | TRANSPORT_UI_PASSWORD_DB |
-
-1. 독립적인 강한 세션 비밀, admin 역할, 프록시의 전달 헤더 덮어쓰기와 Origin 검증을 확인한다.
-   기존 비밀번호의 PBKDF2-SHA256 해시로 **교체 전** 로그인을 확인한다. Weather와 Transport는
-   평문만으로 시작하지 않는다. Weather override는 웹 컨테이너에서 평문을 비운다.
-   Concierge의 Manager 원본 키는 `KOR_TRAVEL_CONCIERGE_UI_ADMIN_PASSWORD_HASH`다.
-2. 점검 시간에 해당 UI만 중지한다. 동일 호스트의 로컬 볼륨만 쓴다. APP과 SERVICE는 표에서 한 쌍을 고른다.
-   MANAGER는 이 저장소 절대 경로, PROJECT는 기존 Compose 프로젝트명이다. BASE는 Manager의
-   `docker-compose.yml`이며 **Transport만** Transport 저장소의 `docker-compose.transport-admin.yml`이다.
-   기존 프로젝트 디렉터리와 환경 파일 선택을 유지한다. IMAGE는 해당 릴리스의 전체 의존성이
-   설치된 로컬 Node 26 이미지다. Map은 standalone 대신 builder를 쓰고 런타임과 node UID/GID를 맞춘다.
-   ACTOR는 위 계정이다. 아래는 운영자가 새 저장소에 한 번만 수행할 준비 작업이다.
-   기존 설치의 볼륨이 누락됐다면 중단하고 백업에서 복구한다.
-
-```bash
-set -eu
-: "${APP:?}" "${SERVICE:?}" "${PROJECT:?}" "${BASE:?}" "${MANAGER:?}" "${IMAGE:?}" "${ACTOR:?}"
-override="$MANAGER/deploy/ui-password/$APP.yml"
-dc=(docker compose -p "$PROJECT" -f "$BASE" -f "$override")
-"${dc[@]}" config --quiet
-# UI 서버를 시작하지 않고 Compose 프로젝트 소유의 빈 볼륨만 준비한다.
-"${dc[@]}" run --rm --no-deps --pull never -T --entrypoint /bin/true "$SERVICE"
-volume="${PROJECT}_kor-travel-${APP}-ui-auth"
-docker volume inspect "$volume" >/dev/null
-root="/var/lib/kor-travel/$APP-ui"
-mount="type=volume,src=$volume,dst=$root,volume-nocopy"
-docker run --rm --network none --pull never --mount "$mount" --user root \
-  --env ROOT="$root" --entrypoint sh "$IMAGE" -ec '
-  test -z "$(ls -A "$ROOT")"
-  mkdir -m 0700 "$ROOT/auth"
-  chown node:node "$ROOT/auth"'
-docker run --rm --network none --pull never --mount "$mount" --user node --workdir /app \
-  --env ACTOR="$ACTOR" --env ROOT="$root" --entrypoint node "$IMAGE" --input-type=module -e '
-  import { initializePasswordStore } from "@kor-travel/ui/admin-password-rotation";
-  process.umask(0o077);
-  await initializePasswordStore(process.env.ROOT + "/auth/password.sqlite", process.env.ACTOR);'
-```
-
-3. 디렉터리 0700·파일 0600과 node 소유권을 확인한다. 해당 override는 위 경로 변수에
-   `/var/lib/kor-travel/<APP>-ui/auth/password.sqlite`를 지정하고 저널까지 같은 볼륨에 보존한다.
-   이후 재생성·업데이트·복구에도 반드시 같은 프로젝트와 override를 사용한다. 단일 파일만 읽는
-   배포 절차가 이를 보존하지 못하면 활성화하지 않는다. 전체 환경을 로그에 출력하지 않는다.
-4. 승인된 절차로 해당 UI만 다시 만들고 기존 로그인과 인증된 `GET /api/auth/password` 버전 0을
-   확인한다. 앱 절차로 최초 교체 뒤 버전 1, 새 로그인 성공과 이전 비밀번호 거부를 재생성 후에도 확인한다.
-   최초 해시는 폐기한다. Map·Concierge의 필수 해시 검증 및 Transport의 필수 보간은 유지되므로
-   해당 입력에는 비밀 관리 도구가 앱별로 만든 고엔트로피 일회용 난수의 유효한 PBKDF2 해시만 남기고
-   난수는 폐기한다. Weather 웹의 초기 해시는 제거한다. 기본 파일에서 Dagster도 쓰는
-   `WEATHER_UI_PASSWORD`는 이 작업으로 바꾸지 않는다. 세션 비밀은 유지한다.
-
-**복구** 첫 교체 전 버전 0이 확실할 때만 해당 override를 빼고 검증한 기존 설정으로 돌아간다.
-교체가 시작됐거나 버전을 확인할 수 없다면 UI를 중지하고 볼륨 전체를 보호한다. 같은 계정·경로와
-DB를 지원하는 릴리스로만 되돌린다. 중지 상태에서 보관한 최신 일관 백업을 같은 소유권과 모드로
-복원한다. 과거 백업은 폐기한 암호를 살릴 수 있다. 재초기화, 경로 해제, 프로젝트 변경,
-`down -v`는 금지한다. 복구 후 버전과 신규·이전 로그인을 다시 검증한다.
+n150에 옛 `kor-travel-map-valkey`가 남아 있으면 그대로 둔다. 계속 쓸지는 소유자가 정한다. **소유자가 내리기로 정한 뒤에**, 새 Manager를 설치하고
+[docker-management.md](docker-management.md) §7.3b대로 멈추고 지운다. 볼륨은 그때 지우지 않는다.
 
 ### 2.1 runtime pin registry는 배포 트리 밖에 둔다 (설치 전 필수 준비)
 

@@ -96,6 +96,8 @@ def test_sync_backups_offbox_happy_path(
     backup_root = tmp_path / "backups"
     _seed_backup_dir(backup_root, "geo")
     _seed_pin_registry_dir(tmp_path, monkeypatch)
+    (backup_root / "ui_password").mkdir()
+    (backup_root / "ui_password" / "weather-1.sqlite").write_bytes(b"x")
 
     def fake_run(argv, *, timeout, input=None, capture_output=True, check=False):  # noqa: A002
         if argv[0] == "rsync":
@@ -111,7 +113,7 @@ def test_sync_backups_offbox_happy_path(
     assert outcome.destination_host == "backup-vault.internal"
     assert outcome.all_verified is True
     labels = {t.label for t in outcome.targets}
-    assert labels == {"geo", "pin_registry", "pin_registry_public"}
+    assert labels == {"geo", "ui_password", "pin_registry", "pin_registry_public"}
     for target in outcome.targets:
         assert target.synced is True
         assert target.verified is True

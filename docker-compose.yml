@@ -797,6 +797,51 @@ services:
       psql -d "$$PGDATABASE" -c "REVOKE CONNECT ON DATABASE \"$$KOR_TRAVEL_TRANSPORT_SHARED_APP_DB\" FROM PUBLIC"
       psql -d "$$PGDATABASE" -c "GRANT CONNECT ON DATABASE \"$$KOR_TRAVEL_TRANSPORT_SHARED_APP_DB\" TO \"$$KOR_TRAVEL_TRANSPORT_SHARED_APP_USER\""
 
+  # forest DB와 소유 역할(kor-travel-forest 등록, docs/forest-onboarding.md). 등록을 켜기 전에는 아무도 돌리지 않는다:
+  # target 밖(registry `unowned_services`)이고 profile 뒤에 있으며, 비밀번호는 secret 선언 없이 stdin으로만 받는다 — root
+  # `.env`에 값이 없어도 다른 compose 명령에 영향이 없다(위 runtime 역할 one-shot과 같은 이유). 이름은 literal이다: 앱
+  # 배포 스크립트가 이 DB 이름만 받는다. Dagster metadata DB는 만들지 않는다(공용 `dagster_shared`를 쓴다).
+  #   sed -n 's/^KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD=//p' .env | tail -n 1 | docker compose run --rm --no-deps -T kor-travel-shared-db-init-forest
+  kor-travel-shared-db-init-forest:
+    profiles: [forest-init]
+    image: ${KTDM_POSTGRES_CLIENT_IMAGE:-postgis/postgis:18-3.6}
+    network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
+    restart: "no"
+    environment:
+      PGHOST: 127.0.0.1
+      PGPORT: ${KOR_TRAVEL_SHARED_DB_PORT:-11000}
+      PGUSER: ${KOR_TRAVEL_SHARED_POSTGRES_USER:-shared_admin}
+      PGDATABASE: ${KOR_TRAVEL_SHARED_POSTGRES_BOOTSTRAP_DB:-postgres}
+      APP_DB: kor_travel_forest
+      OWNER_ROLE: kor_travel_forest_app
+    secrets:
+    - source: kor-travel-shared-postgres-password
+      target: /run/secrets/kor-travel-shared-postgres-password
+    command:
+    - sh
+    - -ec
+    - |
+      IFS= read -r APP_PASSWORD || true
+      case "$$APP_PASSWORD" in
+        ''|*[!A-Za-z0-9._~-]*) echo "KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD must be non-empty URI-unreserved characters on stdin" >&2; exit 2 ;;
+      esac
+      PGPASSWORD="$$(cat /run/secrets/kor-travel-shared-postgres-password)"
+      export PGPASSWORD
+      sql() { psql -X -v ON_ERROR_STOP=1 -d "$$PGDATABASE" "$$@"; }
+      verb=CREATE
+      if [ "$$(sql -tAc "SELECT count(*) FROM pg_roles WHERE rolname = '$$OWNER_ROLE'")" = 1 ]; then verb=ALTER; fi
+      # 비밀번호는 argv가 아니라 stdin SQL로 보낸다(`ps`에 남지 않는다). 위에서 문자 집합을 좁혔으므로 따옴표가 없다.
+      printf "%s ROLE \"%s\" WITH LOGIN PASSWORD '%s' NOSUPERUSER NOCREATEDB NOCREATEROLE;\n" "$$verb" "$$OWNER_ROLE" "$$APP_PASSWORD" | sql -q
+      if [ "$$(sql -tAc "SELECT count(*) FROM pg_database WHERE datname = '$$APP_DB'")" = 0 ]; then
+        createdb -O "$$OWNER_ROLE" "$$APP_DB"
+      fi
+      # 이미 있던 DB의 소유자가 다르면 다른 앱의 자리일 수 있다 — ACL을 바꾸기 전에 멈춘다.
+      owner="$$(sql -tAc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '$$APP_DB'")"
+      [ "$$owner" = "$$OWNER_ROLE" ] || { echo "database $$APP_DB is owned by $$owner, not $$OWNER_ROLE" >&2; exit 1; }
+      sql -qc "REVOKE CONNECT ON DATABASE \"$$APP_DB\" FROM PUBLIC"
+      sql -qc "GRANT CONNECT ON DATABASE \"$$APP_DB\" TO \"$$OWNER_ROLE\""
+      echo "database $$APP_DB and role $$OWNER_ROLE are ready"
+
   # 공용 Dagster instance의 metadata DB(`dagster_shared`)와 그 소유 role 하나만 만든다
   # (platform-topology.md §7 2단계, dagster-shared-plan §4). 어느 프로젝트의 것도 아니므로
   # 프로젝트 db-init에 얹지 않고 자기 one-shot을 갖는다(onboarding §5.1 규칙 3).
@@ -1682,6 +1727,8 @@ services:
       KTC_VWORLD_BROWSER_KEY: ${KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY:?KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY must be explicitly set}
       KTC_ADMIN_USERNAME: ${KOR_TRAVEL_CONCIERGE_UI_ADMIN_USERNAME:?KOR_TRAVEL_CONCIERGE_UI_ADMIN_USERNAME must be explicitly set}
       KTC_ADMIN_PASSWORD_HASH: ${KOR_TRAVEL_CONCIERGE_UI_ADMIN_PASSWORD_HASH:?KOR_TRAVEL_CONCIERGE_UI_ADMIN_PASSWORD_HASH must be explicitly set}
+      # 비밀번호 변경 저장소(docs/ui-password.md). 값 없는 선언이라 root `.env`에 줄이 없으면 변수도 없다(꺼짐). 빈 값을 넣지 않는다.
+      KTC_UI_PASSWORD_DB:
       KTC_UI_SESSION_SECRET: ${KOR_TRAVEL_CONCIERGE_UI_SESSION_SECRET:?KOR_TRAVEL_CONCIERGE_UI_SESSION_SECRET must be explicitly set}
       KTC_ADMIN_PROXY_SECRET: ${KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET:?KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET must be explicitly set}
       KTC_UI_TRUST_FORWARDED_IPS: ${KOR_TRAVEL_CONCIERGE_UI_TRUST_FORWARDED_IPS:-false}
@@ -1692,6 +1739,12 @@ services:
       KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_CONCIERGE:-}
       KT_OPS_LIVE_ALLOWED_ORIGINS: ${KTDM_PROD_URL_CONCIERGE:-}
       KTC_OPS_LIVE_URL: ${KOR_TRAVEL_CONCIERGE_UI_OPS_LIVE_URL:-}
+    volumes:
+    - type: volume
+      source: kor-travel-concierge-ui-auth
+      target: /var/lib/kor-travel/concierge-ui
+      volume:
+        nocopy: true
     ports:
     - ${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}:${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}
   # Map 정본 스크립트를 source staging path에서 read-only로 실행한다. profile 밖의
@@ -1936,7 +1989,11 @@ services:
       HOSTNAME: 0.0.0.0
       KOR_TRAVEL_MAP_UI_ADMIN_USERNAME: ${KOR_TRAVEL_MAP_UI_ADMIN_USERNAME:?KOR_TRAVEL_MAP_UI_ADMIN_USERNAME must be explicitly set}
       KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH: ${KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH:?KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH must be explicitly set}
+      # 비밀번호 변경 저장소(docs/ui-password.md). 값 없는 선언이라 root `.env`에 줄이 없으면 변수도 없다(꺼짐). 빈 값을 넣지 않는다.
+      KOR_TRAVEL_MAP_UI_PASSWORD_DB:
       KOR_TRAVEL_MAP_UI_SESSION_SECRET: ${KOR_TRAVEL_MAP_UI_SESSION_SECRET:?KOR_TRAVEL_MAP_UI_SESSION_SECRET must be explicitly set}
+      # 앞단 리버스 프록시의 단 수. 없으면 0이다(docs/docker-management.md "Map UI 신뢰 프록시").
+      KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS: ${KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS:-0}
       # 실시간 채널 ticket 서명 비밀(common ADR-022) — registry `ops_console.ticket_issuers`·`ticket_verifiers` 파생, 앱마다 하나인 root `.env` 키.
       KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_MAP:-}
       KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET: ${KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET:?KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET must be explicitly set}
@@ -1952,6 +2009,12 @@ services:
       # Map UI `/api/geo` BFF는 Geo가 Map consumer에 발급한 server-only key만 쓴다.
       # VWorld/public build alias로 대체하거나 브라우저 query에서 덮어쓸 수 없다.
       KOR_TRAVEL_GEO_API_KEY: ${KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_API_KEY:?KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_API_KEY must be explicitly set}
+    volumes:
+    - type: volume
+      source: kor-travel-map-ui-auth
+      target: /var/lib/kor-travel/map-ui
+      volume:
+        nocopy: true
     ports:
     - ${KOR_TRAVEL_MAP_UI_PORT:-12705}:${KOR_TRAVEL_MAP_UI_CONTAINER_PORT:-12705}
     healthcheck:
@@ -3843,8 +3906,11 @@ services:
       NEXT_PUBLIC_VWORLD_API_KEY: ${NEXT_PUBLIC_VWORLD_API_KEY:-}
       WEATHER_ADMIN_TOKEN: ${KOR_TRAVEL_WEATHER_ADMIN_TOKEN:?set KOR_TRAVEL_WEATHER_ADMIN_TOKEN in .env}
       WEATHER_UI_USER: ${WEATHER_UI_USER:-admin}
-      WEATHER_UI_PASSWORD: ${WEATHER_UI_PASSWORD:?set WEATHER_UI_PASSWORD in .env}
+      # 해시로 바꾸면 root `.env`의 빈 `WEATHER_WEB_UI_PASSWORD=`가 웹에서만 평문을 비운다. Dagster는 원래 키를 계속 쓴다.
+      WEATHER_UI_PASSWORD: ${WEATHER_WEB_UI_PASSWORD-${WEATHER_UI_PASSWORD:?set WEATHER_UI_PASSWORD in .env}}
       WEATHER_UI_PASSWORD_HASH: ${WEATHER_UI_PASSWORD_HASH:-}
+      # 비밀번호 변경 저장소(docs/ui-password.md). 값 없는 선언이라 root `.env`에 줄이 없으면 변수도 없다(꺼짐). 빈 값을 넣지 않는다.
+      WEATHER_UI_PASSWORD_DB:
       WEATHER_UI_SESSION_SECRET: ${WEATHER_UI_SESSION_SECRET:?set WEATHER_UI_SESSION_SECRET in .env}
       # 실시간 채널 ticket 서명 비밀(common ADR-022) — registry `ops_console.ticket_issuers`·`ticket_verifiers` 파생, 앱마다 하나인 root `.env` 키.
       KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_WEATHER:-}
@@ -3860,6 +3926,12 @@ services:
       # 주석이 이 위험을 이미 명시한다).
       WEATHER_UI_TRUST_PROXY: ${WEATHER_UI_TRUST_PROXY:-}
       WEATHER_UI_PUBLIC_ORIGIN: ${WEATHER_UI_PUBLIC_ORIGIN:-}
+    volumes:
+    - type: volume
+      source: kor-travel-weather-ui-auth
+      target: /var/lib/kor-travel/weather-ui
+      volume:
+        nocopy: true
     ports:
     - ${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}:${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}
 
@@ -3867,6 +3939,9 @@ services:
 # 격리 스택(M05 등)은 자기 volume을 따로 갖는다. `name:`/`external`은 두지 않는다(docs/docker-management.md).
 volumes:
   kor-travel-geo-ui-auth: {}
+  kor-travel-map-ui-auth: {}
+  kor-travel-concierge-ui-auth: {}
+  kor-travel-weather-ui-auth: {}
   # Weather 승인 artifact: API·worker 교체 후에도 같은 파일을 읽는다. 운영 Docker data-root는 NVMe여야 한다.
   kor-travel-weather-export-artifacts: {}
   kor-travel-map-mois-source: {}

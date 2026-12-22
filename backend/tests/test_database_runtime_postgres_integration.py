@@ -50,10 +50,11 @@ _LOGIN = "it_map_login"
 #: 심어 두고 그것이 그대로인지 본다.
 _METADATA = "kor_travel_map_dagster"
 _RETIRED_METADATA_DATABASE = "kor_travel_map_dagster"
-#: non-superuser 슬롯 = 10 − 3 − 0 = 7 → 상한 floor(0.4 × 7) = 2. T-CAP이 그 상한을 채울 수 있게
+#: non-superuser 슬롯 = 10 − 3 − 0 = 7 → 상한 floor(0.57 × 7) = 3. T-CAP이 그 상한을 채울 수 있게
 #: 순수 helper의 **입력**을 instance 설정으로 정한다(helper를 바꿔치지 않는다).
 _MAX_CONNECTIONS = 10
 _SUPERUSER_RESERVED = 3
+_CONNECTION_CAP = database_runtime.map_application_connection_cap(_MAX_CONNECTIONS - _SUPERUSER_RESERVED)
 _TEST_DATABASES = ("kor_travel_map", "kor_travel_map_dagster", "pinvi", "foreign_dagster")
 _OLD_LOGIN = "it_old_login"
 _TEST_ROLES = (_METADATA, "pinvi_app", _LOGIN, _OLD_LOGIN, "it_scram")
@@ -166,7 +167,7 @@ def cluster() -> Iterator[str]:
         name,
         # 익명 volume을 남기지 않고 디스크 대기가 큰 호스트에서 I/O를 피한다.
         "--tmpfs",
-        "/var/lib/postgresql/data",
+        "/var/lib/postgresql",
         "--env",
         f"POSTGRES_USER={_ADMIN}",
         # 값은 argv가 아니라 이 프로세스 env에서 docker가 읽는다.
@@ -396,7 +397,7 @@ def test_isolation_is_idempotent(cluster: str) -> None:
     ensure_map_databases_isolated(app, login=_LOGIN)
 
     assert (_datacl(cluster, "kor_travel_map"), _retired_state(cluster)) == first
-    assert first[0].endswith(" 2")
+    assert first[0].endswith(f" {_CONNECTION_CAP}")
 
 
 def test_isolation_readback_catches_connect_through_membership(cluster: str) -> None:
@@ -490,7 +491,7 @@ def test_a_refused_readback_rolls_back_every_change(cluster: str) -> None:
             DeploymentContractError,
             match=re.escape(
                 "map_application database is not isolated after the grant (acl=t, "
-                f"public_connect=t, connect_logins={{{_LOGIN}}}, connection_limit=2)"
+                f"public_connect=t, connect_logins={{{_LOGIN}}}, connection_limit={_CONNECTION_CAP})"
             ),
         ):
             ensure_map_databases_isolated(app, login=_LOGIN)

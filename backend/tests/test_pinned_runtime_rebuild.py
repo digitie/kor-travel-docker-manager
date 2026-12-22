@@ -3917,6 +3917,8 @@ def _own_fingerprint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[st
     2026-12-03 T-MGR-06p가 weather 자체 Prometheus(`kor-travel-weather-prometheus`, ADR-70이 중앙 Prometheus로 대신)를 지워
     `c6c_describe`·`mutation_parse_up`에서 그 서비스 한 줄씩이 빠졌다(의도한 변경). 2026-12-12 ADR-74가 runtime 역할 one-shot 둘
     (`kor-travel-shared-db-init-{geo,concierge}-runtime`, profile 뒤·target 밖)을 더해 같은 두 항목에 한 줄씩 생겼다(의도한 변경).
+    2026-12-22 꺼 둔 forest 등록이 DB one-shot(`kor-travel-shared-db-init-forest`, profile 뒤·target 밖)을 더해 같은 두 항목에
+    한 줄씩 생겼다(의도한 변경).
     의도한 변경 셋은 빠져 있다 — M05 이미지 역할 키(`pinvi-app-dagster`), 보존 namespace가 알아보는
     이름(family 전부, 적대 리뷰 MED-3), 그리고 seed에 묶인 generation sha256.
     """

@@ -68,7 +68,7 @@ Pinvi 최초 ui-only 등록은 기본 root가 정확히 absent이고 parent가 t
 
 adopt는 runtime의 CID/image/start/health를 두 번 읽고 같을 때만 표식을 발행한다. 같은 상태의 반복 등록은 기존 표식을 반환한다. 현재 표식과 runtime이 다르면 기본 거절한다. 운영 담당자가 검증한 새 runtime을 metadata로 승계할 때만 --replace-current를 명시한다. 이 옵션도 role/Compose 좌표 변경을 조용히 허용하지 않으며 Docker를 변경하지 않는다.
 
-show는 Docker나 G 없이 표식을 읽는다. verify는 관측만 하며 healthy=exit0, drift=exit1, 잘못된 표식/입력=exit2다. 파일·overlay가 깨졌으면 정상으로 간주하지 않는다.
+show는 Docker나 G 없이 표식을 읽는다. verify는 관측만 하며 healthy=exit0, drift=exit1, 잘못된 표식/입력=exit2다. 비밀번호 저장소를 켠 Transport·Forest는 `--ui-password-gated`가 없으면 exit2다([ui-password.md](ui-password.md) §1). 파일·overlay가 깨졌으면 정상으로 간주하지 않는다.
 
 compose-args는 Docker를 실행하지 않는다. argv 배열과 해당 그룹 runtime_services를 JSON으로 반환한다. 같은 project의 현재 overlay를 서비스명 순서대로 모두 포함한다. 뒤에 붙일 실행 명령·migration·drain·health와 다음 current의 발행은 해당 앱 배포기가 소유한다. 모든 배포기 이관 전에 기존 명령을 자동 대체했다고 보고하지 않는다.
 
@@ -354,6 +354,14 @@ CS writable layer다. 따라서 기존 mount 보존만으로 local artifact/comp
 5. `start --wait`로 이미 만든 세 runtime만 시작한다. cold-start 대기는 기존
    frozen health 선언에서 파생한다. health/current 후보 이미지·ENV·mount·schema·state·
    instigator/worker·비선택 보존을 확인한 뒤 기존 publisher로 current를 한 번 교체한다.
+
+**새 일정이 생기는 Transport release.** 교체 뒤 검사는 코드에 이름을 적어 둔 일정(`_ADDED_SCHEDULES`)만, 그것도 `STOPPED`일 때만 받는다.
+`start`부터 이 검사까지 한 명령으로 이어지므로 그 사이에 운영자가 새 일정을 멈출 수 없다. 그래서 새 일정은 앱 코드의
+`default_status`가 `STOPPED`여야 한다. `RUNNING`이면 컨테이너는 바뀌었는데 current는 발행되지 않은 채 실패한다. 발행에 성공한 뒤
+기존 일정을 복원하고 새 일정을 하나씩 시작한다.
+
+그 뒤에는 새 일정이 없는 이전 release로 되돌리는 데 `apply-core-candidate`를 쓰지 않는다. 교체 뒤 검사가 사라진 일정을 거절해, 컨테이너만 옛 이미지로
+바뀐 채 실패한다. 일정 이름과 migration을 남긴 채 고친 release를 앞으로 배포한다.
 
 G 다음에 잡는 project lease는 `targets.transport.core_candidate.project_lease`에
 선언하며 승인 M의 기존 deploy-prod-remote.sh literal과 같아야 한다. 새 lock 경로나

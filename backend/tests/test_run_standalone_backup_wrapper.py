@@ -60,6 +60,14 @@ def test_wrapper_backs_up_exactly_the_periodic_roles(role: str, tmp_path: Path) 
         assert calls == []
 
 
+def test_wrapper_backs_up_the_ui_password_stores(tmp_path: Path) -> None:
+    """관리 화면 비밀번호 저장소는 PostgreSQL role이 아니라 호스트에서 켠 앱 전부를 뜬다(docs/ui-password.md)."""
+
+    completed, calls = _run_wrapper("ui_password", tmp_path)
+    assert completed.returncode == 0, completed.stderr
+    assert calls == ["ui-password backup --keep 3"]
+
+
 def test_every_periodic_role_is_a_backup_role() -> None:
     """허용 목록에만 있고 정본에 없는 role은 CLI가 `invalid choice`로 거부한다."""
 

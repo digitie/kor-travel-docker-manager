@@ -175,6 +175,69 @@ def _wait_seconds(value: str) -> int:
     return seconds
 
 
+def _recreate(service: str, group: str, *, only: str | None, root: Path, config: dict[str, Any], execute: bool,
+              wait_timeout: int = 120) -> dict[str, Any]:
+    from kor_travel_docker_manager.services.service_release_compose import recreate_current
+
+    if os.geteuid() != 0:
+        raise ServiceReleaseError('release 구성 확인·재생성은 root로 실행해야 합니다')
+    with manager_mutation_lock():
+        plan, manifests = _compose_plan(service, group, root=root, config=config)
+        if service == 'transport':
+            from kor_travel_docker_manager.services.transport_runtime import local_client
+            client = local_client()
+        else:
+            client = docker.from_env(timeout=10)
+        try:
+            return recreate_current(plan, manifests, client=client, execute=execute, wait_timeout=wait_timeout, only=only)
+        finally:
+            client.close()
+
+
+def assert_recreatable(service: str, runtime_service: str, *, root: Path = DEFAULT_RELEASE_ROOT) -> None:
+    """`resolve`와 같은 검사. release로 관리하지 않는 서비스(Concierge)는 재생성 명령이 스스로 확인하므로 지나간다."""
+
+    config = load_targets_config()
+    groups = (config.get('service_releases') or {}).get(service, {}).get('groups', {})
+    group = next((name for name, item in groups.items() if runtime_service in item['runtime_services']), None)
+    if group is None:
+        return
+    try:
+        payload = _recreate(service, group, only=runtime_service, root=root, config=config, execute=False)
+        reason = '' if payload.get('success') else payload.get('stderr') or payload.get('error_type') or '구성을 해석하지 못했습니다'
+    except (ServiceReleaseError, DeploymentContractError) as exc:
+        reason = str(exc)
+    except docker.errors.DockerException as exc:
+        reason = f'Docker 조회에 실패했습니다({type(exc).__name__})'
+    if reason:
+        raise ServiceReleaseError(f'지금은 {runtime_service}를 다시 만들 수 없어 아무것도 바꾸지 않았습니다. 먼저 '
+                                  f'service-release resolve {service} --group {group}이 통과해야 합니다: {reason}')
+
+
+def _require_ui_password_gated(service: str, config: dict[str, Any], *, gated: bool) -> None:
+    """비밀번호 저장소를 켠 앱은 관문을 부르는 배포만 통과시킨다.
+
+    앱 저장소의 배포 스크립트는 파일을 바꾸기 전에 `verify`를 부른다. 관문이 생기기 전 커밋의 스크립트도 그렇다. 그 커밋의 compose에는
+    저장소 경로가 없어, 배포되면 처음 비밀번호가 다시 통한다. Manager가 직접 만드는 앱은 재생성 경로가 스스로 관문을 지난다.
+    켠 기록이 사라졌어도 배포 env 파일에 경로가 있으면 켠 것으로 본다.
+    """
+    from kor_travel_docker_manager.services import ui_password_rotation as rotation
+    from kor_travel_docker_manager.services import ui_password_store
+
+    app = rotation.BY_APP.get(service)
+    groups = config['service_releases'][service]['groups'].values()
+    if gated or app is None or not any(group.get('external_project') for group in groups):
+        return
+    try:
+        enabled = rotation.enabled_record(app) is not None or ui_password_store.path_declared(app, config)
+    except (OSError, ValueError) as exc:
+        raise ServiceReleaseError(f'비밀번호 저장소를 켠 기록이나 배포 env 파일을 읽지 못했습니다({type(exc).__name__})') from exc
+    if enabled:
+        raise ServiceReleaseError(
+            f'{app.title}은 비밀번호 저장소를 켰습니다. ui-password gate를 부르지 않는 이전 배포 스크립트는 쓸 수 없습니다. '
+            '관문이 있는 커밋으로 배포하십시오. 손으로 확인할 때는 --ui-password-gated를 붙입니다(docs/ui-password.md §1)')
+
+
 def _run(args: argparse.Namespace) -> int:
     if args.release_action in {'adopt', 'recreate'} and not args.confirm:
         print(json.dumps({'success': False, 'message': '변경하려면 --confirm이 필요합니다'}, ensure_ascii=False))
@@ -190,8 +253,9 @@ def _run(args: argparse.Namespace) -> int:
             metrics_fd = getattr(args, 'enable_transport_metrics', None)
             if metrics_fd is not None and args.service != 'transport':
                 raise ServiceReleaseError('--enable-transport-metrics는 transport core 전용입니다')
-            if args.skip_post_deploy_warm and args.service != 'transport':
-                raise ServiceReleaseError('--skip-post-deploy-warm은 transport에만 쓸 수 있습니다')
+            from kor_travel_docker_manager.services.core_candidate_profile import PROFILES
+            if args.skip_post_deploy_warm and args.service not in PROFILES:
+                raise ServiceReleaseError('--skip-post-deploy-warm은 transport·forest에만 쓸 수 있습니다')
             from kor_travel_docker_manager.services.service_release_core_candidate import (
                 apply_transport_core_candidate,
             )
@@ -219,12 +283,12 @@ def _run(args: argparse.Namespace) -> int:
                 build_receipt_sha256=args.build_sha256, execute=args.confirm,
                 **({'metrics_approval_fd': metrics_fd} if metrics_fd is not None else {}),
             )
-            if args.service == 'transport' and args.confirm and payload.get('success') is True:
+            if args.service in PROFILES and args.confirm and payload.get('success') is True:
                 # G·project lease를 푼 뒤의 best-effort warm이다. 결과는 기록만 하고 exit code·current를 바꾸지 않는다.
                 if args.skip_post_deploy_warm:
                     payload['post_deploy_warm'] = {'status': 'skipped', 'reason': 'operator'}
                 else:
-                    print('post-deploy-warm: Transport core published; running best-effort warm '
+                    print(f'post-deploy-warm: {PROFILES[args.service].title} core published; running best-effort warm '
                           '(<=600s; it never changes the deploy result, Ctrl-C stops only the warm)',
                           file=sys.stderr, flush=True)
                     try:
@@ -233,7 +297,7 @@ def _run(args: argparse.Namespace) -> int:
                         )
                         warm = post_deploy_warm(
                             source_clone=Path(args.source_clone), source_sha=args.source_sha,
-                            root=root, config=config,
+                            root=root, config=config, service=args.service,
                         )
                     except BaseException as exc:  # noqa: BLE001 - 발행된 배포 결과를 잃지 않는다.
                         warm = {'status': 'error', 'error_type': type(exc).__name__, 'clean': False}
@@ -267,23 +331,8 @@ def _run(args: argparse.Namespace) -> int:
         elif args.release_action == 'compose-args':
             payload = compose_arguments(args.service, args.group, root=root, config=config)
         elif args.release_action in {'resolve', 'recreate'}:
-            from kor_travel_docker_manager.services.service_release_compose import recreate_current
-
-            if os.geteuid() != 0:
-                raise ServiceReleaseError('release 구성 확인·재생성은 root로 실행해야 합니다')
-            with manager_mutation_lock():
-                plan, manifests = _compose_plan(args.service, args.group, root=root, config=config)
-                if args.service == 'transport':
-                    from kor_travel_docker_manager.services.transport_runtime import local_client
-                    client = local_client()
-                else:
-                    client = docker.from_env(timeout=10)
-                try:
-                    payload = recreate_current(plan, manifests, client=client,
-                                               execute=args.release_action == 'recreate',
-                                               wait_timeout=getattr(args, 'wait_timeout', 120))
-                finally:
-                    client.close()
+            payload = _recreate(args.service, args.group, only=args.only, root=root, config=config,
+                                execute=args.release_action == 'recreate', wait_timeout=getattr(args, 'wait_timeout', 120))
         elif args.release_action == 'adopt':
             if os.geteuid() != 0:
                 raise ServiceReleaseError('release 등록은 root로 실행해야 합니다')
@@ -297,6 +346,8 @@ def _run(args: argparse.Namespace) -> int:
                 finally:
                     client.close()
         else:
+            if args.release_action == 'verify':
+                _require_ui_password_gated(args.service, config, gated=args.ui_password_gated)
             manifest = read_current_release(args.service, root=root)
             _check_roles(manifest, declaration)
             if args.release_action == 'show':
@@ -334,12 +385,17 @@ def add_service_release_parser(subparsers: Any) -> None:
         child.add_argument('service')
         child.add_argument('--root', default=str(DEFAULT_RELEASE_ROOT))
         child.add_argument('--json', action='store_true', help='JSON 출력(기본값)')
+        if action == 'verify':
+            child.add_argument('--ui-password-gated', action='store_true',
+                               help='컨테이너를 바꾸기 전에 ui-password gate를 부르는 배포임을 밝힙니다. 저장소를 켠 앱에 필요합니다.')
         if action == 'adopt':
             child.add_argument('--confirm', action='store_true')
             child.add_argument('--replace-current', action='store_true', help='현재 실행 이미지를 명시 재등록합니다.')
             child.add_argument('--oneshot-image', action='append', default=[], metavar='SERVICE=sha256:ID')
         if action in {'compose-args', 'resolve', 'recreate'}:
             child.add_argument('--group', default='main')
+        if action in {'resolve', 'recreate'}:
+            child.add_argument('--only', metavar='SERVICE', help='묶음의 서비스 하나만 다시 만듭니다. 그 서비스는 멈춰 있어도 되고 나머지는 그대로 둡니다.')
         if action == 'configure-transport':
             child.allow_abbrev = False
             child.add_argument('--mode', required=True, choices=(
@@ -363,7 +419,7 @@ def add_service_release_parser(subparsers: Any) -> None:
             child.add_argument('--receipt', required=True)
             child.add_argument('--sha256', required=True)
             child.add_argument('--skip-post-deploy-warm', action='store_true',
-                               help='Transport 성공 적용 뒤 자동 warm(scripts/post-deploy-warm.sh)을 건너뜁니다.')
+                               help='transport·forest 성공 적용 뒤 자동 warm(scripts/post-deploy-warm.sh)을 건너뜁니다.')
             approval = child.add_mutually_exclusive_group(required=True)
             approval.add_argument('--confirm', action='store_true')
             approval.add_argument('--dry-run', action='store_true')

@@ -41,6 +41,9 @@ _VOLUME_POLICIES = {
     ("transport", "dagster-code-server"): (
         "kor-travel-transport-dagster-state", archive.STATE_PATH
     ),
+    ("forest", "dagster-code-server"): (
+        "kor-travel-forest-dagster-state", archive.STATE_PATH
+    ),
 }
 
 

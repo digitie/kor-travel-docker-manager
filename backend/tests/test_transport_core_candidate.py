@@ -37,6 +37,7 @@ import fcntl
 import hashlib
 import io
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -49,6 +50,7 @@ import docker
 import pytest
 import test_service_release_candidate as paired
 
+from kor_travel_docker_manager.services import core_candidate_profile as profiles
 from kor_travel_docker_manager.services import persistent_dagster_state as persistent
 from kor_travel_docker_manager.services import service_release as release
 from kor_travel_docker_manager.services import service_release_candidate as candidate
@@ -58,6 +60,7 @@ from kor_travel_docker_manager.services.registry import (
     TargetsConfigError,
     load_targets_config,
     transport_core_candidate_for_target,
+    with_registrations,
 )
 from kor_travel_docker_manager.services.service_release import ServiceReleaseError
 
@@ -75,22 +78,27 @@ def archive_bytes(path):
     return stream.getvalue()
 
 
-@pytest.fixture
-def core_case(scenario, monkeypatch):
+def _core_case(scenario, monkeypatch, service):
+    """`service`의 배포 프로필과 registry 선언으로 만든 운영 모양. transport와 forest가 같은 코드를 지난다."""
     s = scenario
+    s.profile = deploy = profiles.PROFILES[service]
+    s.policy = persistent.policy_for(service, "dagster-code-server")
+    url = s.url = f"https://github.com/digitie/kor-travel-{service}.git"
     cfg = load_targets_config()
-    target = copy.deepcopy(cfg["targets"]["transport"])
+    if service not in cfg["targets"]:
+        cfg = with_registrations(cfg, service)  # 꺼 둔 등록을 켠 모양
+    target = copy.deepcopy(cfg["targets"][service])
     target["external_project"]["working_dir"] = str(s.source.parent)
     lease = s.source.parent / "project.lock"
     lease.write_text("")
     lease.chmod(0o600)
     target["core_candidate"]["project_lease"] = str(lease)
     s.config = {
-        "targets": {"transport": target},
+        "targets": {service: target},
         "containers": cfg["containers"],
-        "service_releases": {"transport": copy.deepcopy(cfg["service_releases"]["transport"])},
+        "service_releases": {service: copy.deepcopy(cfg["service_releases"][service])},
     }
-    for group in s.config["service_releases"]["transport"]["groups"].values():
+    for group in s.config["service_releases"][service]["groups"].values():
         group["env_file"] = str(s.source.parent / ".env.prod")
     (s.source.parent / ".env.prod").write_text("PASSWORD=fixture$secret\n")
     rootenv = s.source.parent / "manager.env"
@@ -99,24 +107,26 @@ def core_case(scenario, monkeypatch):
     for name in [
         "docker-compose.yml",
         "docker-compose.shared.yml",
-        "docker-compose.transport-admin.yml",
+        f"docker-compose.{service}-admin.yml",
     ]:
         (s.source.parent / name).write_text("services: {}\n")
-    override = s.source.parent / "transport.override.yml"
+    override = s.source.parent / f"{service}.override.yml"
     override.write_text("services: {}\n")
-    s.config["service_releases"]["transport"]["groups"]["core"]["config_files"][-1] = str(override)
+    s.config["service_releases"][service]["groups"]["core"]["config_files"][-1] = str(override)
     for old, new in [
         (paired.UI, "frontend"),
         ("api", "backend"),
         ("dagster", "dagster-code-server"),
     ]:
         s.records[new] = s.records.pop(old)
-    for name in ["transport-admin-web", "transport-api-gateway", "migrate"]:
+    if deploy.public_web is None:
+        del s.records["frontend"]
+    for name in [f"{service}-admin-web", f"{service}-api-gateway", "migrate"]:
         s.records[name] = copy.deepcopy(s.records["backend"])
     for i, (name, record) in enumerate(s.records.items(), 1):
         record["Id"] = f"{i:064x}"
         record["Config"]["Labels"] = {
-            "com.docker.compose.project": "kor-travel-transport",
+            "com.docker.compose.project": deploy.project,
             "com.docker.compose.service": name,
         }
         record["Config"]["Env"] = [
@@ -130,7 +140,7 @@ def core_case(scenario, monkeypatch):
         record["State"]["Status"] = "running"
     s.records["migrate"]["State"]["Running"] = False
     s.records["migrate"]["State"]["Status"] = "exited"
-    paired.git(s.source, "remote", "set-url", "origin", URL)
+    paired.git(s.source, "remote", "set-url", "origin", url)
     versions = s.source / "backend/alembic/versions"
     versions.mkdir(parents=True)
     (versions / "0042.py").write_text(
@@ -146,10 +156,10 @@ def core_case(scenario, monkeypatch):
     paired.git(s.source, "update-ref", "refs/remotes/origin/main", s.sha)
     s.tree = paired.git(s.source, "rev-parse", "HEAD^{tree}")
     for metadata in s.metadata.values():
-        metadata["Config"]["Labels"]["org.opencontainers.image.source"] = URL
+        metadata["Config"]["Labels"]["org.opencontainers.image.source"] = url
     s.metadata[BACKEND] = {
         "Id": BACKEND,
-        "Architecture": "arm64",
+        "Architecture": deploy.architecture,
         "Os": "linux",
         "Created": "2026-11-12T00:00:00Z",
         "Config": {"Env": ["RELEASE_SHA=" + s.sha], "Labels": {}},
@@ -165,7 +175,8 @@ def core_case(scenario, monkeypatch):
     (s.old_state / "artifacts/value.bin").chmod(0o640)
     s.new_state = s.source.parent / "new/dagster/state"
     s.fingerprint = state.scan_state(s.old_state)
-    images = {"backend": BACKEND, "frontend": NEW_FRONTEND, "dagster-code-server": BACKEND}
+    built = {"backend": BACKEND, "frontend": NEW_FRONTEND, "dagster-code-server": BACKEND}
+    images = {role: built[role] for role in deploy.runtime}
     s.runtime = {
         "version": 1,
         "release_sha": s.sha,
@@ -178,7 +189,7 @@ def core_case(scenario, monkeypatch):
         },
         "instigators": [
             {
-                "location": core.LOCATION,
+                "location": deploy.location,
                 "repository": "transport-repo",
                 "kind": "schedule",
                 "name": "collect",
@@ -195,55 +206,58 @@ def core_case(scenario, monkeypatch):
     }
     s.normal = {
         "version": 1,
-        "kind": "transport-normal-build",
+        "kind": f"{service}-normal-build",
         "normalDockerBuild": True,
         "mode": "NORMAL_BUILD_ONLY",
         "actualApplyAllowed": False,
         "deployReady": False,
         "release_sha": s.sha,
         "tree": s.tree,
-        "source": URL,
-        "architecture": "arm64",
+        "source": url,
+        "architecture": deploy.architecture,
         "output": "docker",
         "images": {**images, "migrate": BACKEND},
         "artifacts": {},
     }
     for role, image_id in [("backend", BACKEND), ("frontend", NEW_FRONTEND)]:
+        if role not in images:
+            continue
         digest = hashlib.sha256(role.encode()).hexdigest()
         s.normal["artifacts"][role] = {
             "imageID": image_id,
             "loaded": True,
             "normalDockerBuild": True,
-            "architecture": "arm64",
+            "architecture": deploy.architecture,
             "COPY": {"sha256": digest},
         }
         s.metadata[image_id]["Config"]["Labels"] = {
             "org.opencontainers.image.revision": s.sha,
-            "org.opencontainers.image.source": URL,
-            "io.kor-travel-transport.source-tree": s.tree,
-            "io.kor-travel-transport.build-role": role,
-            "io.kor-travel-transport.copy-sha256": digest,
+            "org.opencontainers.image.source": url,
+            f"io.kor-travel-{service}.source-tree": s.tree,
+            f"io.kor-travel-{service}.build-role": role,
+            f"io.kor-travel-{service}.copy-sha256": digest,
         }
-    # 실제 normal producer처럼 public 두 입력의 명시 hash와 runner 기본값을 둔다.
-    public = {"NEXT_PUBLIC_API_BASE_URL": "https://old-api.invalid", "NEXT_PUBLIC_API_PORT": "8000"}
-    hashes = {key: hashlib.sha256(value.encode()).hexdigest() for key, value in public.items()}
-    public_label = hashlib.sha256(
-        json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-    old_frontend = s.records["frontend"]["Image"]
-    s.metadata[old_frontend]["Config"]["Env"] = [key + "=" + value for key, value in public.items()]
-    s.metadata[NEW_FRONTEND]["Config"]["Env"].extend(
-        key + "=" + value for key, value in public.items()
-    )
-    s.records["frontend"]["Config"]["Env"].extend(
-        key + "=" + value for key, value in public.items()
-    )
-    s.normal["artifacts"]["frontend"]["publicInputHashes"] = hashes
-    s.metadata[NEW_FRONTEND]["Config"]["Labels"]["io.kor-travel-transport.public-input-sha256"] = (
-        public_label
-    )
+    if deploy.public_web:
+        # 실제 normal producer처럼 public 두 입력의 명시 hash와 runner 기본값을 둔다.
+        public = {"NEXT_PUBLIC_API_BASE_URL": "https://old-api.invalid", "NEXT_PUBLIC_API_PORT": "8000"}
+        hashes = {key: hashlib.sha256(value.encode()).hexdigest() for key, value in public.items()}
+        public_label = hashlib.sha256(
+            json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        old_frontend = s.records["frontend"]["Image"]
+        s.metadata[old_frontend]["Config"]["Env"] = [key + "=" + value for key, value in public.items()]
+        s.metadata[NEW_FRONTEND]["Config"]["Env"].extend(
+            key + "=" + value for key, value in public.items()
+        )
+        s.records["frontend"]["Config"]["Env"].extend(
+            key + "=" + value for key, value in public.items()
+        )
+        s.normal["artifacts"]["frontend"]["publicInputHashes"] = hashes
+        s.metadata[NEW_FRONTEND]["Config"]["Labels"]["io.kor-travel-transport.public-input-sha256"] = (
+            public_label
+        )
     profile = entry._profile(
-        "transport", entry._declaration("transport", s.config), ["migrate=" + paired.OTHER]
+        service, entry._declaration(service, s.config), ["migrate=" + paired.OTHER]
     )
     (s.root / "current/map").unlink()
     s.current = release.adopt_release(profile, root=s.root, client=s.client)
@@ -318,7 +332,7 @@ def core_case(scenario, monkeypatch):
     def probe(cid, script, lease_fd, *, docker_host=None):
         assert docker_host == (persistent.LOCAL_DOCKER_HOST if s.runtime["version"] == 2 else None)
         state.check_lease(lease_fd, lease)
-        if script == VOLUME_POLICY.filesystem_probe():
+        if script == s.policy.filesystem_probe():
             s.fs_probes.append(cid)
             info = s.volume_root.stat()
             return [info.st_dev, info.st_ino + getattr(s, "probe_inode_delta", 0)]
@@ -382,13 +396,13 @@ def core_case(scenario, monkeypatch):
         phase = "create" if "--no-start" in argv else "start"
         s.steps.append(phase)
         frozen = json.loads(kwargs["input"])
-        assert argv[-3:] == sorted(core.RUNTIME)
+        assert argv[-len(deploy.runtime):] == sorted(deploy.runtime)
         assert "migrate" not in argv
-        assert set(frozen["services"]) == core.RUNTIME
+        assert set(frozen["services"]) == deploy.runtime
         assert all("depends_on" not in v for v in frozen["services"].values())
         if phase == "create":
             assert "--no-deps" in argv and "--no-build" in argv and "never" in argv
-            for i, role in enumerate(sorted(core.RUNTIME), 100):
+            for i, role in enumerate(sorted(deploy.runtime), 100):
                 record = s.records[role]
                 record["Id"], record["Image"] = f"{i + len(s.calls):064x}", frozen["services"][role]["image"]
                 record["State"].update(Status="created", Running=False)
@@ -401,7 +415,7 @@ def core_case(scenario, monkeypatch):
         else:
             if not hasattr(s, "mount_state_volume"):
                 assert state.semantic(state.scan_state(s.new_state)) == state.semantic(s.fingerprint)
-            for role in core.RUNTIME:
+            for role in deploy.runtime:
                 s.records[role]["State"].update(Status="running", Running=True)
         if hook := s.hooks.get(phase):
             hook()
@@ -422,11 +436,16 @@ def core_case(scenario, monkeypatch):
     return s
 
 
-def apply_core(s, *, execute=True, service="transport"):
+@pytest.fixture
+def core_case(scenario, monkeypatch):
+    return _core_case(scenario, monkeypatch, "transport")
+
+
+def apply_core(s, *, execute=True, service=None):
     s.receipt_path.write_text(json.dumps(s.runtime))
     s.build_path.write_text(json.dumps(s.normal))
     return core.apply_transport_core_candidate(
-        service,
+        service or s.profile.service,
         source_clone=s.source,
         source_sha=s.sha,
         root=s.root,
@@ -440,18 +459,16 @@ def apply_core(s, *, execute=True, service="transport"):
     )
 
 
-@pytest.fixture
-def volume_case(core_case, monkeypatch):
-    s = core_case
+def _volume_case(s, monkeypatch):
     s.original_state_proof = copy.deepcopy(s.runtime["state"])
-    s.volume_root = s.source.parent / "volumes" / VOLUME_POLICY.name / "_data"
+    s.volume_root = s.source.parent / "volumes" / s.policy.name / "_data"
     shutil.copytree(s.old_state, s.volume_root)
     marker = s.volume_root / persistent.GENERATION_FILE
     generation = "a1" * 16
     marker.write_text(generation + "\n")
     marker.chmod(0o444)
     s.volume_info = {
-        "Name": VOLUME_POLICY.name,
+        "Name": s.policy.name,
         "Driver": "local",
         "Scope": "local",
         "Mountpoint": str(s.volume_root),
@@ -479,7 +496,7 @@ def volume_case(core_case, monkeypatch):
     ]
     s.records["dagster-code-server"]["Mounts"] = copy.deepcopy(existing_mounts)
     s.resolved["volumes"] = {
-        "dagster-state": {"name": VOLUME_POLICY.name, "external": True},
+        "dagster-state": {"name": s.policy.name, "external": True},
         "collectors": {"name": collector_name},
     }
     s.resolved["services"]["dagster-code-server"]["volumes"] = [
@@ -491,7 +508,7 @@ def volume_case(core_case, monkeypatch):
     s.runtime["state"] = {
         "source_container": s.original_state_proof["source_container"],
         "volume": {
-            "name": VOLUME_POLICY.name,
+            "name": s.policy.name,
             "driver": "local",
             "scope": "local",
             "mountpoint": str(s.volume_root),
@@ -504,7 +521,7 @@ def volume_case(core_case, monkeypatch):
         cs = s.records["dagster-code-server"]
         cs["Mounts"] = [*copy.deepcopy(existing_mounts), {
             "Type": "volume",
-            "Name": VOLUME_POLICY.name,
+            "Name": s.policy.name,
             "Source": str(s.volume_root),
             "Destination": state.STATE_PATH,
             "Driver": "local",
@@ -514,7 +531,7 @@ def volume_case(core_case, monkeypatch):
         }]
         cs["HostConfig"]["Mounts"] = [{
             "Type": "volume",
-            "Source": VOLUME_POLICY.name,
+            "Source": s.policy.name,
             "Target": state.STATE_PATH,
             "VolumeOptions": {"NoCopy": True, "DriverConfig": {}},
         }]
@@ -525,6 +542,112 @@ def volume_case(core_case, monkeypatch):
     s.mount_state_volume = mount_state_volume
     monkeypatch.setattr(core, "_state_child", unexpected_archive)
     return s
+
+
+@pytest.fixture
+def volume_case(core_case, monkeypatch):
+    return _volume_case(core_case, monkeypatch)
+
+
+@pytest.fixture
+def forest_case(scenario, monkeypatch):
+    s = _volume_case(_core_case(scenario, monkeypatch, "forest"), monkeypatch)
+    s.mount_state_volume()  # 새 앱은 처음부터 volume으로 돈다 — writable layer 인계가 없다.
+    return s
+
+
+@pytest.mark.parametrize("execute", [False, True])
+def test_forest_deploys_its_two_roles_on_its_own_volume(forest_case, execute):
+    s = forest_case
+    original = copy.deepcopy(s.records)
+    result = apply_core(s, execute=execute)
+    assert result["success"] is True, result
+    for role in set(original) - {"backend", "dagster-code-server"}:
+        assert s.records[role] == original[role]
+    current = release.read_current_release("forest", root=s.root)
+    if not execute:
+        assert current == s.current and s.calls == []
+        return
+    assert s.steps == ["factory", "create", "start"]
+    assert {role: current["images"][role]["id"] for role in ("backend", "dagster-code-server", "migrate")} == {
+        "backend": BACKEND, "dagster-code-server": BACKEND, "migrate": BACKEND}
+    assert current["groups"]["admin"] == s.current["groups"]["admin"]
+
+
+_FOREST_DOC = Path(__file__).resolve().parents[2] / "docs" / "forest-onboarding.md"
+
+
+def _filled(example, real):
+    """문서 예시의 `<…>` 자리만 실제 값으로 채운다. 키가 하나라도 다르면 KeyError나 비교 실패로 드러난다."""
+    if isinstance(example, dict):
+        assert set(example) == set(real)
+        return {key: _filled(value, real[key]) for key, value in example.items()}
+    return real if isinstance(example, str) and example.startswith("<") else example
+
+
+def test_forest_documented_volume_and_receipt_pass_the_real_checks(forest_case, tmp_path):
+    """첫 기동 문서의 명령으로 만든 볼륨과 receipt 예시를 그대로 꺼내 배포 코드에 넣는다."""
+
+    s = forest_case
+    text = _FOREST_DOC.read_text(encoding="utf-8")
+    shutil.rmtree(s.volume_root)
+    s.volume_root.mkdir(mode=0o755)
+    commands = text[text.index("STATE="):]
+    commands = commands[:commands.index("```")]
+    shims, log = tmp_path / "bin", tmp_path / "install.log"
+    shims.mkdir()
+    for name, body in {
+        "docker": f"echo '{s.volume_root}'",
+        "sudo": 'exec "$@"',
+        # 소유자는 root만 바꿀 수 있다. 요청한 값은 기록하고 나머지만 실행한다.
+        "install": f'echo "$*" >> \'{log}\'; [ "$1 $2 $3 $4 $6" = "-d -m 755 -o -g" ]; shift 7; exec mkdir -p -m 755 "$@"',
+    }.items():
+        (shims / name).write_text(f"#!/bin/bash\n{body}\n")
+        (shims / name).chmod(0o755)
+    env = {**os.environ, "PATH": f"{shims}:{os.environ['PATH']}"}
+    for _ in range(2):  # 다시 돌려도 표식을 바꾸지 않는다
+        subprocess.run(["bash", "-euc", commands], check=True, env=env)
+        marker = (s.volume_root / persistent.GENERATION_FILE).read_text()
+    calls = log.read_text().splitlines()
+    assert any(f"-o 0 -g 0 {s.volume_root}" in call for call in calls)
+    assert any(f"-o 10001 -g 10001 {s.volume_root}/artifacts {s.volume_root}/compute_logs" in call for call in calls)
+    proof = persistent.observe_volume_proof(s.policy, s.client)
+    assert proof["generation"] + "\n" == marker
+    s.runtime["state"]["volume"] = proof
+
+    example = json.loads(text[text.index("```json") + 7:].split("```")[0])
+    row, rows = example.pop("instigators")[0], s.runtime["instigators"]
+    assert all(set(row) == set(real) for real in rows)
+    revisions = example.pop("schema_revisions")
+    assert revisions == ["0001_initial"] and isinstance(s.runtime["schema_revisions"], list)
+    rest = {key: s.runtime.pop(key) for key in ("instigators", "schema_revisions")}
+    s.runtime = _filled(example, s.runtime) | rest
+
+    with pytest.raises(ServiceReleaseError, match="artifact 또는 compute log"):
+        apply_core(s, execute=False)  # 실행 기록이 하나도 없는 볼륨
+    (s.volume_root / "compute_logs" / "run").mkdir()
+    result = apply_core(s)
+    assert result["success"] is True, result
+
+
+@pytest.mark.parametrize("change", ["layer-state", "arm64", "transport-kind", "transport-label", "frontend"])
+def test_forest_refuses_a_transport_shaped_candidate(forest_case, change):
+    s = forest_case
+    if change == "layer-state":
+        s.runtime["version"], s.runtime["state"] = 1, s.original_state_proof
+    elif change == "arm64":
+        s.metadata[BACKEND]["Architecture"] = "arm64"
+    elif change == "transport-kind":
+        s.normal["kind"] = "transport-normal-build"
+    elif change == "transport-label":
+        labels = s.metadata[BACKEND]["Config"]["Labels"]
+        labels["io.kor-travel-transport.source-tree"] = labels.pop("io.kor-travel-forest.source-tree")
+    else:
+        s.runtime["images"]["frontend"] = NEW_FRONTEND
+        s.normal["images"]["frontend"] = NEW_FRONTEND
+    with pytest.raises(ServiceReleaseError):
+        apply_core(s)
+    assert s.calls == [] and release.read_current_release("forest", root=s.root) == s.current
 
 
 @pytest.mark.parametrize("target, role", [

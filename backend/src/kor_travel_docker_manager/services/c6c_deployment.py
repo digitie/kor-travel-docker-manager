@@ -86,6 +86,7 @@ from kor_travel_docker_manager.services.trusted_install import (
     TRUSTED_INSTALL_ROOT,
     TRUSTED_STATE_ROOT,
 )
+from kor_travel_docker_manager.services.ui_password_rotation import UNSET_NAMES
 
 _MAP_API_SERVICE = "kor-travel-map-api"
 # Map API의 기본 실행 경계는 Compose override가 아니라 이미지 Dockerfile에
@@ -3553,7 +3554,7 @@ def _validate_concierge_ui_canonical_contract(
             "Concierge API and UI must use mapping environment"
         )
     if ui_environment is not None and "KTC_UI_PASSWORD_DB" in ui_environment:
-        # 별도 override에서만 허용한다. 기본 환경 목록과 명령 검증은 그대로 둔다.
+        # 값 없는 선언(`KEY:`)은 root `.env`에 줄이 없으면 컨테이너에도 변수가 없다(꺼짐). 볼륨은 늘 붙인다.
         source = "kor-travel-concierge-ui-auth"
         root = _UI_AUTH_VOLUME_TARGETS[source]
         expected_mount = {
@@ -3561,7 +3562,7 @@ def _validate_concierge_ui_canonical_contract(
         }
         mounts = ui_service.get("volumes")
         if (
-            ui_environment["KTC_UI_PASSWORD_DB"] != f"{root}/auth/password.sqlite"
+            ui_environment["KTC_UI_PASSWORD_DB"] not in (None, f"{root}/auth/password.sqlite")
             or mounts != [expected_mount]
             or mounts[0]["volume"]["nocopy"] is not True
         ):
@@ -7310,7 +7311,11 @@ def _runtime_environment_entries(
             if not isinstance(item, str):
                 raise DeploymentContractError("container returned invalid runtime Env")
             key, separator, env_value = item.partition("=")
-            if not key or not separator:
+            if not key:
+                raise DeploymentContractError("container returned invalid runtime Env")
+            if not separator:
+                if key in UNSET_NAMES:
+                    continue
                 raise DeploymentContractError("container returned invalid runtime Env")
             entries.append((key, env_value, {("Env", str(index))}))
         return entries

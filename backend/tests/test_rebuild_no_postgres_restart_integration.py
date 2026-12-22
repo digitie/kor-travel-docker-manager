@@ -82,7 +82,7 @@ class _Project:
                                 "POSTGRES_PASSWORD": "${IT_PG_PASSWORD:?}",
                             },
                             "command": ["postgres", "-p", str(_PORT), *pg_extra],
-                            "tmpfs": ["/var/lib/postgresql/data"],
+                            "tmpfs": ["/var/lib/postgresql"],
                             "healthcheck": {
                                 "test": [
                                     "CMD", "pg_isready", "--port", str(_PORT),
