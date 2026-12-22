@@ -282,7 +282,7 @@ def _restart(container, field):
 
 
 def test_the_second_look_comes_late_enough_to_see_a_quick_crash(restart_watch_seconds):
-    assert restart_watch_seconds >= 5
+    assert restart_watch_seconds >= 15
 
 
 @pytest.mark.parametrize("field", ["RestartCount", "StartedAt", "Id", "stopped"])
@@ -294,7 +294,7 @@ def test_without_a_healthcheck_a_restart_between_two_looks_is_not_healthy(setup,
     restart_watch.waits.clear()
     restart_watch.during = lambda: _restart(container, field)
     report = verify(setup)
-    assert report["result"] == "drift" and restart_watch.waits == [5.0]
+    assert report["result"] == "drift" and restart_watch.waits == [15.0]
     assert report["issues"] == (["api: 컨테이너가 running/healthy 조건을 만족하지 않습니다"] if field == "stopped" else _CHANGED)
 
 
@@ -305,7 +305,7 @@ def test_an_old_restart_count_alone_is_healthy_and_a_healthcheck_skips_the_wait(
     restart_watch.waits.clear()
     assert (verify(setup)["result"], restart_watch.waits) == ("healthy", [])
     container["Config"]["Healthcheck"] = None
-    assert (verify(setup)["result"], restart_watch.waits) == ("healthy", [5.0])
+    assert (verify(setup)["result"], restart_watch.waits) == ("healthy", [15.0])
 
 
 @pytest.mark.parametrize("probed", [True, False])
@@ -321,7 +321,7 @@ def test_adopt_refuses_a_container_that_restarts_between_two_looks(setup, restar
     restart_watch.during = lambda: container.update(RestartCount=1)
     with pytest.raises(release.ServiceReleaseError, match="관측 도중"):
         adopt(setup)
-    assert restart_watch.waits == [5.0]
+    assert restart_watch.waits == [15.0]
     assert (setup[0] / "current" / "sample").exists() is registered
 
 
@@ -335,11 +335,11 @@ def test_a_watch_keeps_the_first_look_and_waits_only_once(setup, restart_watch):
     restart_watch.waits.clear()
     assert compose._verify(manifest, setup[2], watch=watch)["sample"]["result"] == "healthy"
     assert compose._verify(manifest, setup[2], watch=watch)["sample"]["result"] == "healthy"
-    assert restart_watch.waits == [5.0] and not watch.changed
+    assert restart_watch.waits == [15.0] and not watch.changed
     container["RestartCount"] = 1
     for _ in range(2):
         assert compose._verify(manifest, setup[2], watch=watch)["sample"]["issues"] == _CHANGED
-    assert restart_watch.waits == [5.0] and watch.changed == _CHANGED
+    assert restart_watch.waits == [15.0] and watch.changed == _CHANGED
 
 
 def test_stopped_container_and_missing_oneshot_image_rejected(setup):

@@ -310,8 +310,8 @@ def _metadata(client: Any, image_id: str) -> dict[str, Any]:
     return _ObservedImage(id=image_id, source_sha=revision, image_created_at=created)
 
 
-#: 처음 본 뒤 적어도 이만큼(초) 지나서 다시 본다. 막 띄운 컨테이너가 바로 죽으면 이 안에 다시 시작한다.
-_RESTART_WATCH_SECONDS = 5.0
+#: 처음 본 뒤 적어도 이만큼(초) 지나서 다시 본다. 이보다 짧은 간격으로 죽는 컨테이너는 이 안에 다시 시작한다.
+_RESTART_WATCH_SECONDS = 15.0
 
 
 @dataclass(frozen=True)

@@ -423,7 +423,7 @@ def test_new_cs_worker_defers_cs_rollback_without_termination(pinvi_case):
     assert s.runs
 
 
-@pytest.mark.parametrize("seen", ["restarting", "between-crashes", "with-active-run"])
+@pytest.mark.parametrize("seen", ["restarting", "restarting-with-stale-run", "between-crashes", "with-active-run", "never-restarted"])
 def test_new_cs_that_keeps_crashing_is_rolled_back(pinvi_case, seen):
     """죽기를 되풀이하는 코드 서버는 정지 검사에 답하지 못한다. 그것만으로 고장 난 이미지에 남기지 않는다."""
     s = pinvi_case
@@ -432,18 +432,18 @@ def test_new_cs_that_keeps_crashing_is_rolled_back(pinvi_case, seen):
         if len(s.mutations) != 2:
             return
         record = s.records[pinvi.ROLES["code-server"]]
-        record["RestartCount"] = 3
+        record["RestartCount"] = 0 if seen == "never-restarted" else 3
         record["State"]["Health"] = {"Status": "unhealthy"}
-        if seen == "restarting":
+        if seen.startswith("restarting"):
             record["State"].update(Status="restarting", Restarting=True)
         s.workers = ["정지 검사가 실패한다"]
-        if seen == "with-active-run":
+        if seen in {"restarting-with-stale-run", "with-active-run"}:
             s.runs = [{"runId": "active", "repositoryOrigin": {"repositoryLocationName": pinvi.LOCATION}, "tags": []}]
 
     s.hooks["after_mutation"] = crash
     result = apply_pinvi(s, execute=True)
     cs = s.records[pinvi.ROLES["code-server"]]["Image"]
-    if seen == "with-active-run":
+    if seen in {"with-active-run", "never-restarted"}:
         assert result["rollbackDeferredForQuiet"] and cs == s.normal["images"]["code-server"]
     else:
         assert "rollbackDeferredForQuiet" not in result and cs == s.before[pinvi.ROLES["code-server"]]["Image"]

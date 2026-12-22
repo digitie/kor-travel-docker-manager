@@ -1070,8 +1070,8 @@ docker inspect -f '{{.State.Health.Status}} {{.RestartCount}} {{.State.StartedAt
 docker inspect -f '{{.State.Health.Status}} {{.RestartCount}} {{.State.StartedAt}}' kor-travel-concierge-ui-latest       # n150
 ```
 
-`service-release`는 컨테이너를 바꾼 뒤 처음 본 것과 current를 발행하기 직전의 것을 견준다. 그 사이(적어도 5초) 다시 시작했으면 발행하지 않는다.
-30초처럼 더 긴 간격으로 죽는 컨테이너는 놓칠 수 있다. 5분 뒤 확인은 그것을 잡으려는 것이다.
+`service-release`는 컨테이너를 바꾼 뒤 처음 본 것과 current를 발행하기 직전의 것을 견준다. 그 사이(적어도 15초) 다시 시작했으면 발행하지 않는다.
+15초보다 긴 간격으로 죽는 컨테이너는 놓칠 수 있다. 5분 뒤 확인은 그것을 잡으려는 것이다.
 
 **되돌릴 때는 거꾸로 한다.** 앱 이미지를 먼저 옛 이미지로 되돌리고, 그 다음에 Compose나 Manager를 되돌린다. 순서를 바꾸면 옛 명령이 줄인
 이미지에서 `next`를 찾지 못해 컨테이너가 재시작을 되풀이한다.
@@ -1087,7 +1087,7 @@ docker inspect -f '{{.State.Health.Status}} {{.RestartCount}} {{.State.StartedAt
 웹만 되돌리면 `verify`는 나머지 둘의 차이를 계속 보고하고 다음 배포도 막힌다. 웹이 `healthy`가 되면
 [배포 실패 기록](service-current-release.md#실패후속-수용-경계)대로 schema와 상태를 확인하고 고친 이미지를 낼지 정한다.
 
-수동 `docker compose`·일반 `ensure`로 대체하지 않는다. 성공 뒤 실제 공개 브라우저에서 Concierge 로그인→BFF 동작→로그아웃을 검증한다. 이 재생성은 기본 runtime인 Dagster code server를 사용한다(옛 APScheduler `legacy-scheduler` profile은 2026-11-02에 지웠다). backend 전환은 먼저 기존 실행자를 중지·drain하고 Concierge의 `docs/dagster-adoption.md`에 있는 generation CLI로 수행한다.
+Concierge는 수동 `docker compose`·일반 `ensure`로 대체하지 않는다. 성공 뒤 실제 공개 브라우저에서 Concierge 로그인→BFF 동작→로그아웃을 검증한다. 이 재생성은 기본 runtime인 Dagster code server를 사용한다(옛 APScheduler `legacy-scheduler` profile은 2026-11-02에 지웠다). backend 전환은 먼저 기존 실행자를 중지·drain하고 Concierge의 `docs/dagster-adoption.md`에 있는 generation CLI로 수행한다.
 
 ## 8. pinned runtime 배포 (ADR-51 마이그레이션 전진)
 
