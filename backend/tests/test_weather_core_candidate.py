@@ -761,11 +761,11 @@ def test_weather_legacy_compose_start_then_bounded_health_poll(weather_case, mon
         if "start" in argv and "--wait" in argv:
             return subprocess.CompletedProcess(argv, 1, "", "unknown flag: --wait"), []
         return original_mutation(argv, **kwargs)
-    def delayed_health(manifests, client):
+    def delayed_health(manifests, client, **kwargs):
         if "start" in s.steps and (timeout or len(pending) < 2):
             pending.append(True)
             return {"weather": {"result": "starting"}}
-        return original_verify(manifests, client)
+        return original_verify(manifests, client, **kwargs)
     ticks = iter([0, 1000000])
     clock = SimpleNamespace(monotonic=(lambda: next(ticks)) if timeout else (lambda: 0), sleep=sleeps.append)
     monkeypatch.setattr(weather.frozen, "_run_mutation", old_compose)
@@ -780,6 +780,39 @@ def test_weather_legacy_compose_start_then_bounded_health_poll(weather_case, mon
         assert result["success"], result
         assert len(pending) == 2 and sleeps == [1, 1]
     assert all("--wait" not in argv for argv, _ in s.calls if "start" in argv)
+
+
+@pytest.mark.parametrize("when", ["waiting", "publishing"])
+def test_weather_restart_after_the_first_look_is_not_published(weather_case, monkeypatch, when):
+    s = weather_case
+    api = weather.ROLES["api"]
+    mutation, publish, sleeps = weather.frozen._run_mutation, weather.candidate._publish, []
+
+    def start(argv, **kwargs):
+        done = mutation(argv, **kwargs)
+        if when == "waiting" and "start" in argv:
+            s.records[api]["State"]["Health"]["Status"] = "starting"
+        return done
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        s.records[api].update(RestartCount=1)
+        s.records[api]["State"]["Health"]["Status"] = "healthy"
+
+    def restarted(*args, **kwargs):
+        s.records[api]["RestartCount"] = 1
+        return publish(*args, **kwargs)
+
+    monkeypatch.setattr(weather.frozen, "_run_mutation", start)
+    monkeypatch.setattr(weather, "time", SimpleNamespace(monotonic=lambda: 0, sleep=sleep), raising=False)
+    monkeypatch.setattr(weather.candidate, "_publish", restarted)
+    result = apply_weather(s)
+    assert (result["success"], result["phase"]) == (False, "start" if when == "waiting" else "postproof")
+    assert sleeps == ([1] if when == "waiting" else [])
+    if when == "waiting":
+        assert "다시 시작되었거나 바뀌었습니다" in result["message"]
+    assert release.read_current_release("weather", root=s.root) == s.current
+
 
 @pytest.mark.parametrize("execute", [False, True])
 def test_weather_global_contention_preserves_type_before_client_or_lease(

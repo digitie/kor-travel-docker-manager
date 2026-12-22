@@ -1,8 +1,17 @@
 --- a/compose.yml
 +++ b/compose.yml
-@@ -734,14 +734,11 @@
+@@ -733,15 +733,20 @@
+     depends_on:
        kor-travel-weather-api:
          condition: service_healthy
++    init: true
++    healthcheck:
++      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}/login"]
++      interval: 90s
++      timeout: 5s
++      retries: 3
++      start_period: 300s
++      start_interval: 5s
      command:
 -    - npm
 -    - run

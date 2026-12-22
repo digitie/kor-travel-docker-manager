@@ -27,6 +27,8 @@ _ROOT = Path(__file__).resolve().parents[2]
         ("cadvisor", "30s"),
         ("kor-travel-map-api", "30s"),
         ("kor-travel-map-ui", "30s"),
+        ("kor-travel-concierge-ui", "30s"),
+        ("kor-travel-weather-web", "90s"),
     ],
 )
 def test_approved_health_intervals(service_name: str, interval: str) -> None:
@@ -35,14 +37,6 @@ def test_approved_health_intervals(service_name: str, interval: str) -> None:
         (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     )["services"]
     assert services[service_name]["healthcheck"]["interval"] == interval
-
-
-def test_weather_web_does_not_gain_a_healthcheck() -> None:
-    """간격 정합을 이유로 원래 없던 UI 점검을 추가하지 않는다."""
-    services = load_yaml_rejecting_duplicate_keys(
-        (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    )["services"]
-    assert "healthcheck" not in services["kor-travel-weather-web"]
 
 
 def test_no_always_on_probe_runs_more_often_than_every_30_seconds() -> None:
@@ -79,6 +73,7 @@ _CURL_TAIL = ["--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/n
         ("kor-travel-map-ui", "4", "http://127.0.0.1:${KOR_TRAVEL_MAP_UI_CONTAINER_PORT:-12705}/login"),
         ("pinvi-api", "4", "http://127.0.0.1:${PINVI_API_PORT:-12801}/health"),
         ("kor-travel-weather-api", "3", "http://127.0.0.1:${KOR_TRAVEL_WEATHER_API_PORT:-14101}/health"),
+        ("kor-travel-weather-web", "4", "http://127.0.0.1:${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}/login"),
     ],
 )
 def test_http_probes_are_exec_form_curl_and_apps_run_under_init(service_name: str, seconds: str, url: str) -> None:
@@ -92,17 +87,20 @@ def test_http_probes_are_exec_form_curl_and_apps_run_under_init(service_name: st
     assert service["init"] is True
 
 
-def test_pinvi_web_probe_is_transitional_curl_or_node_until_the_curl_image_rolls() -> None:
+@pytest.mark.parametrize(("service_name", "url"), [
+    ("pinvi-web", "http://127.0.0.1:${PINVI_WEB_PORT:-12805}/"),
+    ("kor-travel-concierge-ui", "http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}/login"),
+])
+def test_web_probe_is_transitional_curl_or_node_until_the_curl_image_rolls(service_name: str, url: str) -> None:
     """H1 리뷰 P1(배포 순서 교착): n150의 지금 pinvi-web 이미지엔 curl이 없고, curl 이미지는 compose healthcheck이
-    없으면 자기 HEALTHCHECK(포트 3000)으로 unhealthy다. 그래서 pinvi-web만 curl이 있으면 curl, 없으면 Node fetch다
+    없으면 자기 HEALTHCHECK(포트 3000)으로 unhealthy다. concierge-ui의 지금 이미지에도 curl이 없다. 그래서 두 웹은 curl이 있으면 curl, 없으면 Node fetch다
     — 어느 쪽을 먼저 배포해도 healthy. 두 갈래 모두 같은 포트·strict 2xx·redirect 비추종·4초 상한이다."""
     service = load_yaml_rejecting_duplicate_keys(
         (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    )["services"]["pinvi-web"]
+    )["services"][service_name]
     test = service["healthcheck"]["test"]
     assert test[0] == "CMD-SHELL" and len(test) == 2
     script = test[1]
-    url = "http://127.0.0.1:${PINVI_WEB_PORT:-12805}/"
     assert script.startswith("if command -v curl >/dev/null 2>&1; then exec curl ")
     curl_branch, node_branch = script.split("; else ", 1)
     assert " ".join([*_CURL[1:], "4", *_CURL_TAIL]).replace("*", "'*'") + f" {url}" in curl_branch

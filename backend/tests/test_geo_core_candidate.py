@@ -293,6 +293,22 @@ def test_post_health_failure_restores_old_pair(geo_case):
     assert all(s.records[n]["Image"] == s.before[n]["Image"] for n in geo.RUNTIME)
 
 
+def test_restart_between_health_and_registration_restores_old_pair(geo_case, monkeypatch):
+    s = geo_case
+    adopt, calls = release.adopt_release, []
+
+    def restarted(*args, **kwargs):
+        if not calls:
+            s.records[geo.ROLES["api"]]["RestartCount"] = 1
+        calls.append(True)
+        return adopt(*args, **kwargs)
+
+    monkeypatch.setattr(release, "adopt_release", restarted)
+    result = apply_geo(s, execute=True)
+    assert not result["success"] and result["rollbackImagesRestored"] and len(calls) == 2
+    assert all(s.records[n]["Image"] == s.before[n]["Image"] for n in geo.RUNTIME)
+
+
 def test_native_image_label_tamper_never_mutates(geo_case):
     s = geo_case
     s.metadata[s.normal["images"]["api"]]["Config"]["Labels"]["org.opencontainers.image.revision"] = "0" * 40
