@@ -14,7 +14,7 @@
 | 항목 | 결과 |
 |---|---|
 | storage migration | 새 revision이 없다(head `29b539ebc72a` 그대로). 되돌릴 때 DB를 내리지 않는다 |
-| 함께 바뀌는 패키지 | dagster 계열, dagster-postgres 0.29.35, SQLAlchemy 2.0.59, kor-travel-common 1.11.0. 나머지 잠금은 같다 |
+| 함께 바뀌는 패키지 | dagster 계열, dagster-postgres 0.29.35, SQLAlchemy 2.0.59, kor-travel-common 1.11.0. 나머지 잠금은 같다. backend의 Common 사본과 화면은 1.10.0 그대로다 |
 | 새 run 상태 | `SUSPENDED`가 생겼지만 1.13.35에서는 아무것도 이 상태를 쓰지 않는다(`suspended_runs` 설정은 기본이 꺼짐). 보존 정리는 끝난 상태로 보지 않고 남긴다 |
 | 보존 정리 SQL | `delete_run`, `delete_events`와 표 정의가 1.13.24와 같다. 검토한 버전 표시만 올렸다 |
 | 설정 파일 | `dagster.yaml`, `workspace.*.yaml`, `gateway.conf`는 바꾸지 않는다. run 큐 설정의 정의도 같다 |
@@ -24,17 +24,27 @@
 
 1. 앱 배포 스크립트가 host와 **정확히 같은** 버전만 받으면 "같은 minor, host 이하"로 먼저 바꾼다. 그대로 두면 host를 올린 뒤 그 앱은 1.13.35로 올릴 때까지 배포도, 옛 이미지로 되돌리기도 거부된다.
    고칠 곳은 kor-travel-transport와 kor-travel-forest의 `scripts/deploy-prod-remote.sh`다.
+   **고친 커밋이 든 앱 release를 그 서버에 먼저 배포한 다음 host를 올린다**(transport는 arm64 서버, forest는 amd64 서버).
+   host를 올린 뒤에는 그보다 앞선 앱 커밋으로 되돌릴 수 없다. 옛 검사가 거부한다. 꼭 되돌려야 하면 host를 먼저 내린다.
 2. 두 아키텍처 이미지를 WSL에서 만든다. amd64와 arm64 각각에서 아래 "섞어 띄우는 시험"을 통과해야 한다.
 3. 지금 떠 있는 host 이미지의 태그를 적고, 되돌리기가 끝날 때까지 지우지 않는다. 지금 설치된 Manager 릴리스도 남겨 둔다.
+   그동안 서버에서 `docker system prune --all`을 쓰지 않는다. 쓰지 않는 이미지로 보고 되돌릴 host 이미지까지 지운다.
 
 ### 순서
 
 한 번에 한 서버씩 한다. 첫 서버가 하루치 일정을 문제없이 돈 뒤 다음 서버로 간다.
 
 1. 새 이미지를 서버로 옮긴다(`dagster_host_image.py load`).
-2. 새 Manager를 설치한다. 이때 떠 있는 컨테이너는 바뀌지 않는다.
+2. 새 Manager를 설치하고 [설치 뒤 확인](prod-deployment.md)의 `pin rebind-execution`까지 한다. 이때 떠 있는 컨테이너와 화면은 바뀌지 않는다.
+   **설치한 뒤 4번을 마칠 때까지 `rebuild-pinned`를 돌리지 않는다.** 돌리면 Map·PinVi 배포가 host까지 함께 바꾼다.
 3. `ktdctl dagster-plane converge --dry-run`에서 `images`가 모두 `ready`이고, 바뀌는 것이 daemon과 webserver뿐인지 본다.
-4. 도는 run이 없고 다음 일정까지 여유가 있을 때 `converge --confirm`을 돌린다. 이 명령은 daemon과 webserver만 다시 만들고 storage migrate는 돌리지 않는다. 이번 버전은 새 migration이 없어 그대로 된다.
+4. 도는 run이 없고 다음 일정까지 여유가 있을 때 `converge --confirm`을 돌린다. 이 명령은 새 이미지의 storage migrate를 먼저 한 번 돌리고, 성공하면 daemon과 webserver만 다시 만든다. 이번 버전은 새 migration이 없어(두 버전 모두 head `29b539ebc72a`) DB가 바뀌지 않는다.
+   migrate는 옛 daemon과 webserver가 떠 있는 채로 돈다. 올릴 때와 되돌릴 때 모두 그 상태에서 성공하는지 아래 시험이 본다.
+
+   | converge 결과 | 뜻과 할 일 |
+   |---|---|
+   | 이미지 확인이나 storage migrate에서 거부 | 아무 컨테이너도 바뀌지 않았다. 원인을 고치고 다시 한다 |
+   | `recreated_not_healthy`(종료 코드 2) | 새 컨테이너가 이미 떠 있다. 스스로 되돌리지 않는다. 로그를 보고 고치거나 아래 되돌리기를 한다 |
 5. 확인한다: 두 컨테이너 healthy, 코드 위치 수와 켜진 일정·센서 수가 전과 같음, 다음 일정 하나와 센서 tick 하나 성공, webserver의 `version`이 1.13.35.
 6. 앱은 그 뒤 저장소마다 따로 올린다. 급하지 않다.
 
@@ -45,9 +55,17 @@
 
 ### 되돌리기
 
-1. 1.13.35로 올린 앱이 그 서버에 있으면 **먼저** 그 앱을 1.13.24 이미지로 되돌린다. host만 내리면 webserver가 unhealthy가 된다.
-2. 이전 Manager 릴리스를 다시 설치하고 `converge --confirm`을 돌린다. compose의 이미지 태그가 이전 것으로 돌아간다.
-3. DB는 그대로 둔다. 새 host가 남긴 run을 옛 host가 읽는다(아래 시험).
+1. 그 서버의 앱들이 쓰는 버전을 본다. 하나라도 되돌릴 host보다 높으면 2번부터 한다.
+
+   ```bash
+   curl -fsS http://127.0.0.1:11002/graphql -H 'Content-Type: application/json' \
+     -d '{"query":"{version workspaceOrError{... on Workspace{locationEntries{name locationOrLoadError{... on RepositoryLocation{dagsterLibraryVersions{name version}}}}}}}"}' | python3 -m json.tool
+   ```
+
+2. 1.13.35로 올린 앱이 그 서버에 있으면 **먼저** 그 앱을 1.13.24 이미지로 되돌린다. host만 내리면 webserver가 unhealthy가 된다.
+3. 이전 Manager 릴리스를 다시 설치하고 그 revision으로 `pin rebind-execution`을 한 뒤 `converge --confirm`을 돌린다. compose의 이미지 태그가 이전 것으로 돌아간다.
+   서버에는 지금과 직전 릴리스만 남는다. 올린 뒤 Manager를 한 번 더 설치했다면 옛 릴리스가 없으므로 그 revision의 wheel을 다시 만들어 설치한다.
+4. DB는 그대로 둔다. 새 host가 남긴 run을 옛 host가 읽는다(아래 시험).
 
 ## 섞어 띄우는 시험
 

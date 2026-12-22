@@ -6,6 +6,7 @@
 앱 역할은 `defs.py`를 올린 `<앱 이미지>`의 코드 서버다. 새 버전 앱은 새 host 이미지로 띄운다. 상태 점검은 compose의 원문을 쓴다.
 순서: 기준(옛 host + 옛 앱) → host만 올림 → 앱도 올림 → 앱, host 순서로 되돌림 → 순서를 어긴 조합을 상태 점검이 막는지.
 `WORK`는 아직 없는 경로여야 한다. arm64를 에뮬레이션으로 돌리면 `SLOW=4`로 기다리는 시간을 늘린다. 둘을 함께 돌리면 `PREFIX`를 다르게 준다.
+`CPUSET=0-3`처럼 주면 그 CPU에서만 돈다.
 """
 
 import hashlib
@@ -97,6 +98,7 @@ def run(name, image, cmd, env=None, detach=True, vols=()):
     a = [
         "docker",
         "run",
+        *(["--cpuset-cpus", os.environ["CPUSET"]] if os.environ.get("CPUSET") else []),
         "--name",
         P + name,
         "--network",
@@ -446,10 +448,12 @@ try:
     finish(old_run)
     n_old = int(psql("select count(*) from runs"))
     print("== 2. 새 host로 전환(앱은 그대로, 도는 run 하나를 둔 채)")
-    rm("web", "daemon")
+    # converge와 같은 순서: 옛 daemon·webserver가 떠 있는 채로 새 이미지의 migrate를 먼저 돌린다.
     migrate(NEW)
     mid = schema()
     migrate(NEW)
+    ok("새 migrate가 도는 동안 옛 host가 정상", probe("web")[0] == 0 and probe("daemon")[0] == 0)
+    rm("web", "daemon")
     ok("storage revision·열·색인이 그대로", base == mid == schema(), f"{base[0]} → {mid[0]}")
     plane(NEW)
     healthy("새 host")
@@ -477,8 +481,9 @@ try:
     finish(new_run)
     print("== 4. 되돌리기: 앱을 먼저 옛것으로, 그다음 host")
     restart_app("새 host + 되돌린 앱", 6, APP)
-    rm("web", "daemon")
     migrate(OLD)
+    ok("옛 migrate가 도는 동안 새 host가 정상", probe("web")[0] == 0 and probe("daemon")[0] == 0)
+    rm("web", "daemon")
     plane(OLD)
     healthy("되돌린 host")
     ok("되돌린 뒤 storage가 그대로", schema() == base)

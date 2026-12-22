@@ -1,8 +1,8 @@
 {
   "schema": "kor-travel-common.vendored.v1",
-  "common_commit": "38e00854b93ba5364a1252a1c17eb8f506c4094c",
+  "common_commit": "dae61aeb842829ba0107a42c097574122fa2cfeb",
   "copies": [
-    {"path": "backend/src/kor_travel_docker_manager/services/_common_backup/db_backup.py", "source": "packages/py/kor-travel-common/src/kortravelcommon/db_backup.py", "sha256": "9eea9c47647650d5ce3efc80a0dcd70fc1c65ff0191b42117191c263c8b152a7", "referenced_by": ["backend/src/kor_travel_docker_manager/services/_common_backup/__init__.py"]},
+    {"path": "backend/src/kor_travel_docker_manager/services/_common_backup/db_backup.py", "source": "packages/py/kor-travel-common/src/kortravelcommon/db_backup.py", "sha256": "de1cd3bce8b7258bace0417eb0a60c2833a66256b5478e97a166ab5f9854b522", "referenced_by": ["backend/src/kor_travel_docker_manager/services/_common_backup/__init__.py"]},
     {"path": "backend/src/kor_travel_docker_manager/services/_common_backup/db_restore_swap.py", "source": "packages/py/kor-travel-common/src/kortravelcommon/db_restore_swap.py", "sha256": "f52d4b7693900c1a4806be0aa5e5f69457164338eb2aba6811a4528ecf5dd631", "referenced_by": ["backend/src/kor_travel_docker_manager/services/_common_backup/__init__.py"]}
   ]
 }

@@ -3,7 +3,7 @@
 - Common 38e00854b93ba5364a1252a1c17eb8f506c4094c, 패키지 트리 79437fa94711fd627d2eb214e5d63e8f1682261b
 - wheel SHA-256 1a85232f7da74b9178628a5caeb6a2efeef87eb66682b4e63ebab304361254bd, sdist SHA-256 26a520e2fc70315b80cfff7bfcc08600f8ea4b2f125b6ac5594014575633dbef
 - 패키지 파일 182개, RECORD 해시 188개, 호스트 입력 태그 97579da91d9b2d3d.
-- 두 backend 사본을 같은 wheel과 대조했다. 이미지 빌드와 배포는 별도 작업이다.
+- backend 사본은 py-v1.10.0 그대로다. 다른 파일은 `health`, `secret_scrub`, `yaml_strict`, `db_backup` 넷이다. 이미지 빌드와 배포는 별도 작업이다.
 
 ## 이전 기록
 
