@@ -1,0 +1,43 @@
+# 공용 Dagster host 버전 올리기
+
+공용 daemon·webserver·storage migrate는 이미지 하나(`docker/dagster-host/`)를 쓴다. 이 문서는 그 이미지의 Dagster를 올리고 되돌리는 순서의 정본이다.
+이미지 빌드와 운반 명령은 [prod-deployment.md](prod-deployment.md) §8.2에 있다.
+
+## 규칙
+
+- **host를 먼저, 앱을 나중에 올린다.** webserver 상태 점검은 앱의 Dagster가 host보다 높으면 실패한다. 되돌릴 때는 반대로 앱을 먼저 내린다.
+- 앱은 host와 같은 minor이면서 host보다 높지 않은 버전이어야 한다. `scripts/dagster-shared-cutover.sh`도 이 규칙으로 앱 이미지를 받는다.
+- 올리기 전에 storage schema가 바뀌는지 본다. 새 alembic revision이 있으면 이 문서의 되돌리기를 쓸 수 없고, DB 백업과 복원 순서를 따로 정해야 한다.
+
+## 1.13.24 → 1.13.35
+
+| 항목 | 결과 |
+|---|---|
+| storage migration | 새 revision이 없다(head `29b539ebc72a` 그대로). 되돌릴 때 DB를 내리지 않는다 |
+| 함께 바뀌는 패키지 | dagster 계열, dagster-postgres 0.29.35, SQLAlchemy 2.0.59, kor-travel-common 1.11.0. 나머지 잠금은 같다 |
+| 새 run 상태 | `SUSPENDED`가 생겼다. 보존 정리는 끝난 상태로 보지 않고 남긴다 |
+| daemon 보호 코드 | `docker/dagster-host/daemon.py`가 감싸는 호출은 그대로다 |
+
+### 올리기 전에
+
+1. 앱 배포 스크립트가 host와 **정확히 같은** 버전만 받으면 "같은 minor, host 이하"로 먼저 바꾼다. 그대로 두면 host를 올린 뒤 그 앱은 1.13.35로 올릴 때까지 배포도, 옛 이미지로 되돌리기도 거부된다.
+   고칠 곳은 kor-travel-transport와 kor-travel-forest의 `scripts/deploy-prod-remote.sh`다.
+2. 두 아키텍처 이미지를 WSL에서 만든다. amd64와 arm64 각각에서 아래 "섞어 띄우는 시험"을 통과해야 한다.
+3. 지금 떠 있는 host 이미지의 태그를 적고, 되돌리기가 끝날 때까지 지우지 않는다. 지금 설치된 Manager 릴리스도 남겨 둔다.
+
+### 순서
+
+한 번에 한 서버씩 한다. 첫 서버가 하루치 일정을 문제없이 돈 뒤 다음 서버로 간다.
+
+1. 새 이미지를 서버로 옮긴다(`dagster_host_image.py load`).
+2. 새 Manager를 설치한다. 이때 떠 있는 컨테이너는 바뀌지 않는다.
+3. `ktdctl dagster-plane converge --dry-run`에서 `images`가 모두 `ready`이고, 바뀌는 것이 daemon과 webserver뿐인지 본다.
+4. 도는 run이 없고 다음 일정까지 여유가 있을 때 `converge --confirm`을 돌린다. 이 명령은 daemon과 webserver만 다시 만들고 storage migrate는 돌리지 않는다. 이번 버전은 새 migration이 없어 그대로 된다.
+5. 확인한다: 두 컨테이너 healthy, 코드 위치 수와 켜진 일정·센서 수가 전과 같음, 다음 일정 하나와 센서 tick 하나 성공, webserver의 `version`이 1.13.35.
+6. 앱은 그 뒤 저장소마다 따로 올린다. 급하지 않다.
+
+### 되돌리기
+
+1. 1.13.35로 올린 앱이 그 서버에 있으면 **먼저** 그 앱을 1.13.24 이미지로 되돌린다. host만 내리면 webserver가 unhealthy가 된다.
+2. 이전 Manager 릴리스를 다시 설치하고 `converge --confirm`을 돌린다. compose의 이미지 태그가 이전 것으로 돌아간다.
+3. DB는 그대로 둔다. 새 host가 남긴 run과 tick을 옛 host가 읽는 것을 시험으로 확인한다.

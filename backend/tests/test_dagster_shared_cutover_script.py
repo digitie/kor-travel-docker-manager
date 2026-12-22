@@ -429,9 +429,13 @@ def test_the_instigator_and_version_guards_run_before_the_fence() -> None:
     assert version < text.index('PHASE="f-precheck"') < fence
 
 
-@pytest.mark.parametrize(("image", "host", "ok"), [("1.13.24", "1.13.24", True), ("1.13.25", "1.13.24", False), ("", "1.13.24", False)])
-def test_a_sibling_image_with_another_dagster_than_the_plane_is_refused(image: str, host: str, ok: bool) -> None:
-    """H1: 형제 이미지의 dagster가 공용 plane과 다르면 펜스 전에 멈춘다(높으면 공용 webserver가 버전 상한으로 내려간다)."""
+@pytest.mark.parametrize(("image", "host", "ok"), [
+    ("1.13.24", "1.13.24", True), ("1.13.24", "1.13.35", True), ("1.13.9", "1.13.35", True),
+    ("1.13.25", "1.13.24", False), ("1.13.35", "1.13.9", False), ("1.12.40", "1.13.35", False), ("1.14.0", "1.13.35", False),
+    ("", "1.13.24", False), ("1.13.24", "", False), ("1.13.24rc1", "1.13.35", False),
+])
+def test_a_sibling_image_the_plane_cannot_run_is_refused(image: str, host: str, ok: bool) -> None:
+    """H1: 형제 이미지의 dagster가 공용 plane보다 높거나 minor가 다르면 펜스 전에 멈춘다. host를 먼저 올리므로 낮은 패치는 받는다."""
 
     fakes = (
         f'docker() {{ printf "%s" "{image}"; }}\n'

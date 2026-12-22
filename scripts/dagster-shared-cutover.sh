@@ -422,12 +422,14 @@ instigators_q() { printf '%s' '{ repositoryOrError(repositorySelector:{repositor
 # 새로 시작하므로(D1) 상태 행이 없고 코드의 기본값으로 돈다 — 옛 instance에서 손으로 멈춘(또는 켠) instigator는 전환 뒤
 # 기본값으로 돌아가 쏘고(이중 정책), 동등 검증(e-verify)은 펜스 **뒤**에야 실패한다. 상태는 옮기지 않는다(D4) — 펜스 전에
 # 멈추고 이름을 말한다. 코드의 기본값을 바꾸거나 옛 instance에서 상태를 기본값으로 되돌린 뒤 다시 한다.
-dagster_versions_match() {  # $1: 이미지. 그 이미지의 dagster 버전 = 공용 webserver의 버전이면 0(둘을 말한다)
+dagster_versions_match() {  # $1: 이미지. 그 이미지의 dagster가 공용 webserver와 같은 minor이고 더 높지 않으면 0(둘을 말한다)
   local image_version host_version
   image_version="$(docker run --rm --network none --entrypoint python "$1" -I -c 'import importlib.metadata as m; print(m.version("dagster"))' 2>/dev/null)" || return 1
   host_version="$(graphql '{ version }' | python3 -c 'import json, sys; print(json.load(sys.stdin)["data"]["version"])')" || return 1
   say "dagster: $1 has ${image_version:-?}, the shared plane runs ${host_version:-?}"
-  [[ -n "$image_version" && "$image_version" == "$host_version" ]]
+  [[ "$image_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$host_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  # host를 앱보다 먼저 올린다(docs/dagster-host-upgrade.md) — 그 사이 앱은 한동안 더 낮은 패치로 돈다. 높은 앱은 webserver 상태 점검도 막는다.
+  [[ "${image_version%.*}" == "${host_version%.*}" ]] && ((10#${image_version##*.} <= 10#${host_version##*.}))
 }
 instigators_off_their_code_default() {
   python3 -c '
@@ -728,7 +730,7 @@ if [[ -n "$TWD" ]]; then
   # Manager 자신의 code-server는 Manager가 짓는 이미지라 호스트와 같은 dagster로 맞춰지지만, 형제 프로젝트의 이미지는 그
   # 저장소가 짓는다. 다른 버전이면 공용 webserver가 unhealthy가 되어(버전 상한) 전 테넌트가 함께 내려가고, 그것이 펜스
   # **뒤**의 wait_health에서야 드러난다. 그래서 펜스 전에 같은지 본다.
-  dagster_versions_match "$CODE_IMAGE" || fail "the dagster version of $CODE_IMAGE differs from the shared plane's — pin the sibling project to the host version and prepare again"
+  dagster_versions_match "$CODE_IMAGE" || fail "the dagster version of $CODE_IMAGE is not one the shared plane can run (same minor, not above the host) — pin the sibling project at or below the host version and prepare again"
 fi
 
 # ═════════════════════════════════════════════════════════════════════════
