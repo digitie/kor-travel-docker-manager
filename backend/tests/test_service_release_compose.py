@@ -15,6 +15,7 @@ from kor_travel_docker_manager.services.service_release import ServiceReleaseErr
 A = "sha256:" + "a" * 64
 B = "sha256:" + "b" * 64
 C = "sha256:" + "c" * 64
+_VERIFY = compose.service_release.verify_release_manifest
 
 
 @pytest.fixture
@@ -260,4 +261,66 @@ def test_preflight_keeps_service_and_runtime_failure_reason(scenario, monkeypatc
                         lambda manifest, **kwargs: {"result": "drift", "issues": ["api: running/healthy 조건 실패"]})
     with pytest.raises(ServiceReleaseError, match="weather: api: running/healthy 조건 실패"):
         compose.recreate_current(scenario.plan, scenario.manifests, client=scenario.client, execute=True)
+    assert scenario.calls == []
+
+
+_EXITED, _CREATED, _DEAD = ({"Running": False, "Status": name} for name in ("exited", "created", "dead"))
+_HEALTHY = {"Running": True, "Status": "running", "Health": {"Status": "healthy"}}
+_UNHEALTHY = {**_HEALTHY, "Health": {"Status": "unhealthy"}}
+
+
+def _observed(scenario, monkeypatch, *, api=((A, _HEALTHY),), web):
+    """표식과 컨테이너의 비교를 대역 없이 돌린다."""
+    monkeypatch.setattr(compose.service_release, "verify_release_manifest", _VERIFY)
+    scenario.manifests["weather"]["release_directory"] = "/releases/weather"
+    rows = {"api": list(api), "web": list(web)}
+
+    def listed(*, all, filters):
+        assert all is True
+        name = filters["label"][1].split("=", 1)[1]
+        return [SimpleNamespace(attrs={
+            "Id": f"{name}-{index}", "Image": image, "Config": {"Healthcheck": {"Test": ["CMD", "probe"]}},
+            "State": {"StartedAt": "2026-12-22T00:00:00Z", **state},
+        }) for index, (image, state) in enumerate(rows[name])]
+
+    scenario.client.containers = SimpleNamespace(list=listed)
+    return rows
+
+
+@pytest.mark.parametrize("state", [_EXITED, _CREATED], ids=["exited", "created"])
+def test_the_one_chosen_service_may_be_stopped(scenario, monkeypatch, state):
+    """비밀번호 저장소를 복원하려면 먼저 멈춘다. 멈춘 컨테이너를 거부하면 다시 만들 방법이 없다."""
+    rows = _observed(scenario, monkeypatch, web=[(A, state)])
+    assert recreate(scenario, only="web")["result"] == "resolved"
+    run = compose.subprocess.run
+
+    def up(argv, **kwargs):
+        if "up" in argv:
+            rows["web"] = [(A, _HEALTHY)]
+        return run(argv, **kwargs)
+
+    monkeypatch.setattr(compose.subprocess, "run", up)
+    result = recreate(scenario, only="web", execute=True)
+    assert result["result"] == "healthy" and scenario.calls[-1][0][-1] == "web"
+
+
+def test_a_service_that_stays_stopped_is_not_a_success(scenario, monkeypatch):
+    _observed(scenario, monkeypatch, web=[(A, _EXITED)])
+    assert recreate(scenario, only="web", execute=True)["result"] == "drift"
+
+
+@pytest.mark.parametrize(("only", "api", "web"), [
+    (None, [(A, _HEALTHY)], [(A, _EXITED)]),
+    ("web", [(A, _EXITED)], [(A, _EXITED)]),
+    ("web", [(A, _UNHEALTHY)], [(A, _EXITED)]),
+    ("web", [(A, _HEALTHY)], [(A, _UNHEALTHY)]),
+    ("web", [(A, _HEALTHY)], [(A, _DEAD)]),
+    ("web", [(A, _HEALTHY)], [(C, _EXITED)]),
+    ("web", [(A, _HEALTHY)], [(A, _EXITED), (A, _CREATED)]),
+    ("web", [(A, _HEALTHY)], []),
+], ids=["whole-group", "sibling-stopped", "sibling-unhealthy", "unhealthy", "dead", "other-image", "two", "none"])
+def test_only_a_stopped_target_with_the_registered_image_is_accepted(scenario, monkeypatch, only, api, web):
+    _observed(scenario, monkeypatch, api=api, web=web)
+    with pytest.raises(ServiceReleaseError, match="healthy"):
+        recreate(scenario, only=only, execute=True)
     assert scenario.calls == []

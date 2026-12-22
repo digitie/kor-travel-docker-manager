@@ -219,17 +219,19 @@ def _require_ui_password_gated(service: str, config: dict[str, Any], *, gated: b
 
     앱 저장소의 배포 스크립트는 파일을 바꾸기 전에 `verify`를 부른다. 관문이 생기기 전 커밋의 스크립트도 그렇다. 그 커밋의 compose에는
     저장소 경로가 없어, 배포되면 처음 비밀번호가 다시 통한다. Manager가 직접 만드는 앱은 재생성 경로가 스스로 관문을 지난다.
+    켠 기록이 사라졌어도 배포 env 파일에 경로가 있으면 켠 것으로 본다.
     """
     from kor_travel_docker_manager.services import ui_password_rotation as rotation
+    from kor_travel_docker_manager.services import ui_password_store
 
     app = rotation.BY_APP.get(service)
     groups = config['service_releases'][service]['groups'].values()
     if gated or app is None or not any(group.get('external_project') for group in groups):
         return
     try:
-        enabled = rotation.enabled_record(app) is not None
+        enabled = rotation.enabled_record(app) is not None or ui_password_store.path_declared(app, config)
     except (OSError, ValueError) as exc:
-        raise ServiceReleaseError(f'비밀번호 저장소를 켠 기록을 읽지 못했습니다({type(exc).__name__})') from exc
+        raise ServiceReleaseError(f'비밀번호 저장소를 켠 기록이나 배포 env 파일을 읽지 못했습니다({type(exc).__name__})') from exc
     if enabled:
         raise ServiceReleaseError(
             f'{app.title}은 비밀번호 저장소를 켰습니다. ui-password gate를 부르지 않는 이전 배포 스크립트는 쓸 수 없습니다. '
@@ -393,7 +395,7 @@ def add_service_release_parser(subparsers: Any) -> None:
         if action in {'compose-args', 'resolve', 'recreate'}:
             child.add_argument('--group', default='main')
         if action in {'resolve', 'recreate'}:
-            child.add_argument('--only', metavar='SERVICE', help='묶음의 서비스 하나만 다시 만듭니다(나머지는 멈추지 않습니다).')
+            child.add_argument('--only', metavar='SERVICE', help='묶음의 서비스 하나만 다시 만듭니다. 그 서비스는 멈춰 있어도 되고 나머지는 그대로 둡니다.')
         if action == 'configure-transport':
             child.allow_abbrev = False
             child.add_argument('--mode', required=True, choices=(

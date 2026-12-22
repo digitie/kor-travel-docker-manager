@@ -10,12 +10,17 @@ import os
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from kor_travel_docker_manager import cli, service_release_cli
-from kor_travel_docker_manager.services import h1_preflight, registry
+from kor_travel_docker_manager.services import (
+    h1_preflight,
+    registry,
+    service_release_compose,
+)
 from kor_travel_docker_manager.services import ui_password_rotation as rotation
 from kor_travel_docker_manager.services import ui_password_store as store
 from kor_travel_docker_manager.services.compose_service import get_env_path
@@ -27,6 +32,7 @@ _WEATHER = rotation.BY_APP["weather"]
 _VOLUME = "kor-travel-odroid_kor-travel-weather-ui-auth"
 _HASH = "pbkdf2_sha256$600000$" + "S" * 22 + "$" + "D" * 43
 _PASSWORD = "현재 비밀번호 $1'"
+_NEW_PASSWORD = "새로 정한 비밀번호 $2'"
 
 
 class _Daemon:
@@ -418,8 +424,8 @@ def test_forest_is_prepared_before_its_first_deploy(_host: Any) -> None:
     host = _host("forest", daemon, "FOREST_UI_PASSWORD=\nFOREST_UI_USER=admin\n")
     with pytest.raises(store.UiPasswordError, match="--image"):
         store.prepare("forest", host=host)
-    store.prepare("forest", image="sha256:first", host=host, ask=lambda: _PASSWORD)
-    assert _verify(_PASSWORD, host.values()["FOREST_UI_PASSWORD"])
+    store.prepare("forest", image="sha256:first", host=host, ask=lambda: _NEW_PASSWORD)
+    assert _verify(_NEW_PASSWORD, host.values()["FOREST_UI_PASSWORD"])
     [created] = [call for call in daemon.calls if call[1:3] == ["volume", "create"]]
     assert created[-1] == host.volume and "com.docker.compose.volume=kor-travel-forest-ui-auth" in created
     with pytest.raises(store.UiPasswordError, match="끌 수 없다"):
@@ -534,11 +540,113 @@ def test_reset_sets_a_new_password_when_nobody_can_log_in(_host: Any) -> None:
     host = _host("weather", daemon, f"WEATHER_UI_PASSWORD_HASH='{_HASH}'\n")
     store.retire_initial("weather", host=host)
     with pytest.raises(store.UiPasswordError, match="실행 중"):
-        store.reset("weather", host=host, ask=lambda: _PASSWORD)
+        store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
     _stopped(host)
-    report = store.reset("weather", host=host, ask=lambda: _PASSWORD)
-    assert daemon.state == {"version": 0} and _verify(_PASSWORD, host.values()["WEATHER_UI_PASSWORD_HASH"])
-    assert _PASSWORD not in json.dumps([report, daemon.calls], ensure_ascii=False)
+    report = store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
+    assert daemon.state == {"version": 0} and _verify(_NEW_PASSWORD, host.values()["WEATHER_UI_PASSWORD_HASH"])
+    assert _NEW_PASSWORD not in json.dumps([report, daemon.calls], ensure_ascii=False)
+
+
+_REFUSED = {"short": "열한 글자 비밀번호", "bytes": "가" * 342, "blank": " " * 12, "tab": "tab\t" + "x" * 12, "escape": "\x1b[D" + "x" * 12,
+            "undecodable": "\udcff" + "x" * 12, "hash": _HASH, "empty": ""}
+
+
+@pytest.mark.parametrize("password", list(_REFUSED.values()), ids=list(_REFUSED))
+def test_a_newly_chosen_password_meets_the_screen_policy(_host: Any, password: str) -> None:
+    """화면은 12자 이상, 1024바이트 이하를 받는다. 여기서 더 약한 값을 넣을 수 있으면 화면의 기준이 소용없다."""
+
+    text = f"WEATHER_UI_PASSWORD_HASH='{_HASH}'\n"
+    daemon = _Daemon(state={"version": 1}, live={"WEATHER_UI_PASSWORD_HASH": _HASH})
+    host = _stopped(_host("weather", daemon, text))
+    with pytest.raises(store.UiPasswordError, match="새 비밀번호") as refused:
+        store.reset("weather", host=host, ask=lambda: password)
+    assert not password or password not in str(refused.value)
+    assert daemon.written == [] and host.env_file.read_text(encoding="utf-8") == text
+    first = _host("forest", _Daemon(volume=False), "FOREST_UI_PASSWORD=\nFOREST_UI_USER=admin\n")
+    with pytest.raises(store.UiPasswordError, match="새 비밀번호"):
+        store.prepare("forest", image="sha256:first", host=first, ask=lambda: password)
+    assert first.values()["FOREST_UI_PASSWORD"] == ""
+
+
+def test_the_shortest_and_longest_new_passwords_are_accepted() -> None:
+    for password in ("x" * 12, "가" * 341 + "x"):
+        assert store._new_password(lambda value=password: value) == password
+
+
+def test_a_short_password_in_use_can_still_become_a_hash(_host: Any) -> None:
+    """이미 쓰는 비밀번호는 바꾸지 않는다. 짧다고 막으면 켤 수 없다."""
+
+    host = _host("weather", _Daemon(volume=False, live={"WEATHER_UI_PASSWORD": "short"}), "WEATHER_UI_PASSWORD=short\n")
+    store.prepare("weather", host=host)
+    assert _verify("short", host.values()["WEATHER_UI_PASSWORD_HASH"])
+
+
+@pytest.mark.real_h1_preflight
+@pytest.mark.parametrize("command", ["restore", "reset"])
+def test_a_stopped_app_is_recreated_with_the_restored_store(
+    _host: Any, _records: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """멈춤 → restore/reset → 재생성. 실제 재생성 검사와 관문을 지나고, 새 컨테이너는 바뀐 env 파일로 만들어진다."""
+
+    image, old_hash = "sha256:" + "a" * 64, _HASH
+    daemon = _Daemon(state={"version": 5}, live={"WEATHER_UI_PASSWORD_HASH": old_hash})
+    monkeypatch.setattr(store.Docker.__init__, "__kwdefaults__", {"env": None, "runner": daemon})
+    _record(_records)
+    host = _host("weather", daemon, f"WEATHER_UI_PASSWORD_DB={_WEATHER.store}\nWEATHER_UI_PASSWORD_HASH='{old_hash}'\n")
+    states = {"api": True, _WEATHER.service: True}
+    group = {"project": "kor-travel-odroid", "working_dir": str(tmp_path), "env_file": ".env",
+             "runtime_services": list(states), "oneshot_images": {}}
+    manifests = {"weather": {"service": "weather", "release_directory": "/releases/weather", "groups": {"main": group},
+                             "images": {name: {"id": image} for name in states}}}
+    plan = {"service": "weather", "group": "main", "project": group["project"], "runtime_services": list(states),
+            "argv": ["docker", "compose", "-f", "compose.yml"]}
+
+    def listed(*, all: bool, filters: dict[str, list[str]]) -> list[Any]:
+        name = filters["label"][1].partition("=")[2]
+        state = {"Running": states[name], "Status": "running" if states[name] else "exited", "StartedAt": "2026-12-22T00:00:00Z"}
+        return [SimpleNamespace(attrs={"Id": name, "Image": image, "Config": {}, "State": state})]
+
+    client = SimpleNamespace(containers=SimpleNamespace(list=listed),
+                             images=SimpleNamespace(get=lambda ref: SimpleNamespace(attrs={"Id": ref})))
+    created: list[dict[str, Any]] = []
+
+    def run(argv: list[str], **kwargs: Any) -> Any:
+        if "config" in argv:
+            values = host.values()
+            document = _document({key: values[key].replace("$", "$$") for key in ("WEATHER_UI_PASSWORD_DB", "WEATHER_UI_PASSWORD_HASH")})
+            document["services"][_WEATHER.service]["image"] = image
+            document["services"]["api"] = {"image": image}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(document), "")
+        assert argv[-1] == _WEATHER.service
+        created.append(json.loads(kwargs["input"])["services"][_WEATHER.service]["environment"])
+        states[_WEATHER.service] = True
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(service_release_compose.subprocess, "run", run)
+    monkeypatch.setattr(service_release_compose, "_mutation_lock_fd", lambda: 0)
+
+    def recreate(only: str | None) -> dict[str, Any]:
+        return service_release_compose.recreate_current(plan, manifests, client=client, execute=True, only=only)
+
+    states[_WEATHER.service] = False
+    _stopped(host)
+    if command == "restore":
+        report = store.restore("weather", _backup_file(tmp_path, b"sqlite"), host=host)
+    else:
+        report = store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
+    assert "docker start로 띄우지 않는다" in report[-1]
+    with pytest.raises(ServiceReleaseError, match="healthy"):
+        recreate(None)
+    assert not created and recreate(_WEATHER.service)["result"] == "healthy"
+    [environment] = created
+    assert environment["WEATHER_UI_PASSWORD_DB"] == _WEATHER.store
+    deployed = environment["WEATHER_UI_PASSWORD_HASH"].replace("$$", "$")
+    assert deployed == old_hash if command == "restore" else _verify(_NEW_PASSWORD, deployed)
+    # 저장소가 없으면 멈춘 앱이라도 관문이 막는다.
+    states[_WEATHER.service], daemon.state = False, None
+    with pytest.raises(ServiceReleaseError, match="비밀번호 저장소"):
+        recreate(_WEATHER.service)
+    assert len(created) == 1
 
 
 def test_an_unset_store_path_does_not_break_the_release_checks() -> None:

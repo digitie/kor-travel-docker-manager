@@ -24,6 +24,7 @@ import stat
 import subprocess
 import sys
 import time
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
@@ -113,6 +114,10 @@ db.exec("VACUUM INTO '/tmp/backup.sqlite'");
 const {version}=new DatabaseSync("/tmp/backup.sqlite",{readOnly:true}).prepare("SELECT version FROM credential").get();
 console.log(JSON.stringify({version,data:fs.readFileSync("/tmp/backup.sqlite").toString("base64")}));
 """
+
+
+#: 멈춘 컨테이너는 만들 때의 환경을 그대로 갖고 있다. 그대로 띄우면 env 파일에서 바꾼 값이 들어가지 않는다.
+_RECREATE: Final = "docker start로 띄우지 않는다. 옛 처음 비밀번호가 다시 통할 수 있다(docs/ui-password.md §5)"
 
 
 class UiPasswordError(RuntimeError):
@@ -344,12 +349,7 @@ class Host:
         return dict(item.split("=", 1) for item in self.live["Config"].get("Env") or () if "=" in item)
 
     def values(self) -> dict[str, str]:
-        text = self.env_file.read_text(encoding="utf-8")
-        if self.raw:
-            return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
-        from io import StringIO
-
-        return {key: value or "" for key, value in dotenv_values(stream=StringIO(text), interpolate=False).items()}
+        return _env_values(self.env_file, raw=self.raw)
 
     @property
     def actor(self) -> str:
@@ -423,6 +423,25 @@ class Host:
         return int(observed["version"])
 
 
+def _env_values(path: Path, *, raw: bool) -> dict[str, str]:
+    text = path.read_text(encoding="utf-8")
+    if raw:
+        return dict(line.split("=", 1) for line in text.splitlines() if "=" in line and not line.startswith("#"))
+    from io import StringIO
+
+    return {key: value or "" for key, value in dotenv_values(stream=StringIO(text), interpolate=False).items()}
+
+
+def path_declared(app: RotationApp, config: Mapping[str, Any]) -> bool:
+    """배포 env 파일에 저장소 경로가 있는가. 켠 기록이 사라진 앱을 알아본다."""
+
+    path = _deployment(app, config)[0]
+    try:
+        return app.store_env in _env_values(path, raw=app.raw_env_file is not None)
+    except FileNotFoundError:
+        return False
+
+
 def _deployment(app: RotationApp, config: Mapping[str, Any]) -> tuple[Path, str]:
     """(배포 env 파일, compose project)."""
 
@@ -477,6 +496,20 @@ def _ask_password() -> str:
     return first
 
 
+def _new_password(ask: Callable[[], str]) -> str:
+    """새로 정하는 비밀번호. 화면의 변경 기능과 같은 기준을 쓰고, 눈에 보이지 않는 제어 문자는 모두 막는다."""
+
+    password = ask()
+    # 읽을 수 없는 바이트는 surrogate로 들어온다. UTF-8 길이를 재기 전에 거른다.
+    if any(unicodedata.category(character) in {"Cc", "Cs"} for character in password):
+        raise UiPasswordError("새 비밀번호에 제어 문자나 읽을 수 없는 문자가 있다")
+    if not password.strip() or len(password) < 12 or len(password.encode("utf-8")) > 1024:
+        raise UiPasswordError("새 비밀번호는 12자 이상, UTF-8로 1024바이트 이하여야 한다")
+    if password.startswith("pbkdf2_sha256$"):
+        raise UiPasswordError("새 비밀번호를 평문으로 준다")
+    return password
+
+
 def _ensure_hash(host: Host, module_image: str, ask: Callable[[], str]) -> str:
     """env 파일의 버전 0 값을 해시로 만든다. 지금 통하는 비밀번호는 바뀌지 않는다."""
 
@@ -491,7 +524,7 @@ def _ensure_hash(host: Host, module_image: str, ask: Callable[[], str]) -> str:
     else:
         password = next((values[key] for key in app.login_envs if values.get(key)), "")
         if host.live is None:
-            password = password or ask()
+            password = password or _new_password(ask)
         else:
             # 지금 통하는 값은 컨테이너의 것이다. 파일이 다르면 어느 쪽이 맞는지 여기서 정하지 않는다.
             live = host.live_env()
@@ -656,14 +689,12 @@ def reset(name: str, *, image: str | None = None, module_image: str | None = Non
     host.require_stopped()
     image = host.image(image)
     module_image = _require_modules(host, image, module_image)
-    password = ask()
-    if not password or password.startswith("pbkdf2_sha256$"):
-        raise UiPasswordError("새 비밀번호를 평문으로 준다")
+    password = _new_password(ask)
     fresh = _new_store(host, module_image)
     host.write({host.app.hash_key: _verified_hash(host, module_image, password)})
     _install(host, image, fresh, empty=False)
     return [f"{host.env_file}의 {host.app.hash_key}와 볼륨 {host.volume}의 저장소를 새로 만들었다(버전 {host.version(image)})",
-            f"{host.app.title} 관리 화면을 다시 만들고 새 비밀번호로 로그인한다"]
+            f"{host.app.title} 관리 화면을 다시 만들고 새 비밀번호로 로그인한다. {_RECREATE}"]
 
 
 # ── 백업 ─────────────────────────────────────────────────────────────────────
@@ -752,4 +783,5 @@ def restore(name: str, source: Path, *, image: str | None = None, host: Host | N
     version = host.version(image)
     return [f"볼륨 {host.volume}을 백업 {source.name}(버전 {version})으로 되돌렸다",
             f"{host.env_file}의 처음 비밀번호로 로그인한다" if version == 0 else
-            "이 백업을 뜬 때의 비밀번호가 다시 통한다. 그 비밀번호를 폐기했다면 화면을 띄우고 바로 바꾼다"]
+            "이 백업을 뜬 때의 비밀번호가 다시 통한다. 그 비밀번호를 폐기했다면 화면을 띄우고 바로 바꾼다",
+            f"이제 {host.app.title} 관리 화면을 다시 만든다. {_RECREATE}"]

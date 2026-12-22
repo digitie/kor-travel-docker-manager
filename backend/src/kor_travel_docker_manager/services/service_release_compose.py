@@ -64,8 +64,9 @@ def _detail(text: str | bytes | None, secrets: list[tuple[str, str | None]] | No
     return redact_secret_text(text or "", secrets)[:4000]
 
 
-def _verify(manifests: dict[str, dict[str, Any]], client: Any) -> dict[str, Any]:
-    return {name: service_release.verify_release_manifest(manifest, client=client)
+def _verify(manifests: dict[str, dict[str, Any]], client: Any, *, stopped: str | None = None) -> dict[str, Any]:
+    allowed = {} if stopped is None else {"stopped": stopped}
+    return {name: service_release.verify_release_manifest(manifest, client=client, **allowed)
             for name, manifest in manifests.items()}
 
 
@@ -137,6 +138,9 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
                      only: str | None = None) -> dict[str, Any]:
     """root/G를 보유한 호출자 아래 config를 고정하고 선택 runtime만 다룬다. ``only``는 그 묶음의 서비스 하나로 좁힌다.
 
+    ``only``로 고른 서비스는 멈춰 있어도 된다. 비밀번호 저장소를 복원하거나 새로 정하려면 먼저 멈춰야 하기 때문이다. 컨테이너가
+    하나이고 이미지가 표식과 같아야 하며, 나머지 서비스는 모두 healthy여야 하는 것은 그대로다.
+
     execute=False도 현재 release 건강·resolved 이미지 ID를 검증한다. Docker 변경은
     execute=True일 때만 수행한다. mutation subprocess의 host timeout은 두지 않는다.
     CLI만 죽이고 daemon의 작업이 계속되는 동안 호출자가 G를 놓지 않도록 Compose의
@@ -184,7 +188,7 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
         prefix = net.local_prefix()
         environment = net.local_environment()
         argv = [*prefix, *argv[1:]]
-    before = _verify(manifests, client)
+    before = _verify(manifests, client, stopped=only)
     if any(value.get("result") != "healthy" for value in before.values()):
         issues = '; '.join(name + ': ' + '; '.join(value.get('issues', []))
                            for name, value in before.items() if value.get('result') != 'healthy')
