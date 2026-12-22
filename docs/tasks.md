@@ -1,3 +1,13 @@
+## 2026-12-22 — [향후] kor-travel-forest 등록과 n150 배포
+
+- [ ] `T-FOREST-20261222` [향후] — 숲·산 데이터를 맡을 새 앱을 대상으로 등록하고 n150에 배포한다. 포트, DB, 공용 Dagster, 비밀값, 백업, 경보와
+  순서는 [제안](proposals/2026-12-22-forest-onboarding.md)에 있다. 선행: forest의 가져오기·정리 PR 병합, 숲·산 수집기 하나 이상 동작.
+  - [ ] 포트 대역 배정과 forest compose 기본값 변경
+  - [ ] 대상·배포 경로 등록과 transport 이름으로 고정된 코드 정리
+  - [ ] DB·역할·접속 예산·백업
+  - [ ] 공용 Dagster 위치와 동시 실행 몫
+  - [ ] amd64 이미지 확인, 배포, 지표·경보, 되돌리기 연습
+
 ## 2026-12-18 — [향후] 컨테이너 베이스 이미지를 common T-510 권장안으로 통일
 
 - [ ] `T-BASEIMG-20261218` [향후] — 모든 이미지를 common [컨테이너 베이스 이미지 권장안](https://github.com/digitie/kor-travel-common/blob/main/docs/standards/container-base-images.md)
