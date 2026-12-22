@@ -22,8 +22,8 @@ _ROOT = Path(__file__).resolve().parents[2]
 _IMAGE = _ROOT / "docker/dagster-host"
 _VENDOR = _IMAGE / "vendor"
 _WHEEL = _VENDOR / "kor_travel_common-1.10.0-py3-none-any.whl"
-# PR511 d021의71개 runtime 버전·전체 해시 집합. 주석/행 순서는 설치 의미가 아니다.
-_PRIOR_RUNTIME_MAP_SHA = "1bce71dd6639cca0be56d6d6f22a0503d5c12e01201afd946bab10c26d855ce8"
+# Common을 뺀 71개 runtime 버전·전체 해시 집합(PR511 d021에서 certifi·filelock만 보안 수정 버전으로 바꿨다). 주석/행 순서는 설치 의미가 아니다.
+_PRIOR_RUNTIME_MAP_SHA = "586f1b367131bdf4c4251efc827ff68f7f7174a26909e57744a072a12618407a"
 
 
 def test_vendor_whole_record_source_and_official_metadata() -> None:
