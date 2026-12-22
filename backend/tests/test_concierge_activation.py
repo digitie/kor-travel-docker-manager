@@ -627,16 +627,20 @@ def test_unknown_ui_start_mode_fails_before_compose(tmp_path, mode):
                                      compose_up_runner=_must_not_run, require_root=False)
 
 
-@pytest.mark.parametrize("field", ["source", "revision", "Cmd", "WorkingDir", "Id"])
-def test_prebuilt_refuses_non_normal_image_before_recreate(tmp_path, monkeypatch, field):
+@pytest.mark.parametrize(("field", "value"), [
+    ("source", "wrong"), ("revision", "wrong"), ("WorkingDir", "/"), ("Id", "sha256:" + "c" * 64),
+    ("Cmd", None), ("Cmd", ["node"]), ("Cmd", ["node", "other.js"]), ("Cmd", ["node", "server.js", "--inspect"]),
+    ("Cmd", ["npm", "run", "dev"]), ("Cmd", ["sh", "-c", "node server.js"]),
+])
+def test_prebuilt_refuses_non_normal_image_before_recreate(tmp_path, monkeypatch, field, value):
     root = _prebuilt_tree(tmp_path)
     metadata = _normal_ui_metadata()
     if field in ("source", "revision"):
-        metadata["Config"]["Labels"][f"org.opencontainers.image.{field}"] = "wrong"
+        metadata["Config"]["Labels"][f"org.opencontainers.image.{field}"] = value
     elif field == "Id":
-        metadata[field] = "sha256:" + "c" * 64
+        metadata[field] = value
     else:
-        metadata["Config"][field] = ["node"] if field == "Cmd" else "/"
+        metadata["Config"][field] = value
     monkeypatch.setattr(c6c_module, "_run_docker_query", lambda command, **kwargs:
                         activation_module.subprocess.CompletedProcess(command, 0, json.dumps(metadata)))
     with pytest.raises((ConciergeActivationError, DeploymentContractError), match="prebuilt"):
