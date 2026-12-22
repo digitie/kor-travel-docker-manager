@@ -1167,11 +1167,29 @@ def test_failures_after_an_alert_keep_it_instead_of_resolving(config):
     assert check["state"] == "unavailable" and "판정 보류" in check["detail"]
 
 
+def test_watchdog_reports_a_renamed_override_schedule_until_the_config_follows(config):
+    base = _epoch("2026-11-24T08:00:00Z")
+    probes = FakeProbes()
+    probes.tagged_source = lambda now: []
+    probes.instigator_source = lambda now: [_schedule("renamed", _FUEL_AFTER, last_tick=now)]
+    watchdog = _watchdog(config, probes)
+    probes.now = base
+    watchdog.evaluate_once()
+    assert [(alert["rule"], alert["severity"]) for alert in watchdog.status_payload()["alerts"]] == [
+        ("schedule_no_success", "warning")]
+    probes.instigator_source = lambda now: [
+        _schedule("other", "*/5 * * * *", last_tick=now), _schedule(_FUEL[1], _FUEL_AFTER, last_tick=now - 3600)]
+    probes.now = base + 600
+    watchdog.evaluate_once()
+    assert watchdog.status_payload()["alerts"] == []
+
+
 def test_missing_runs_resolve_on_a_plane_without_the_location_but_not_where_it_is_active(config):
     base = _epoch("2026-11-24T08:00:00Z")
     stale = [_tagged("s2", base - 60, "stale"), _tagged("s1", base - 600, "stale")]
     active_transport = [pr.Instigator("sel", "SCHEDULE", "RUNNING", "realtime_collection_job_schedule",
-                                      "kor-travel-transport", "*/5 * * * *", None, base)]
+                                      "kor-travel-transport", "*/5 * * * *", None, base),
+                        _schedule(_FUEL[1], _FUEL_BEFORE, last_tick=base)]
 
     for instigators, expected_state, alerts_after in (
         ([], "not_applicable", []),  # n150 — transport location이 없다: 남은 경보는 풀린다.
