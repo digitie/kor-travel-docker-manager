@@ -6,10 +6,8 @@ from copy import deepcopy
 from functools import wraps
 from threading import Lock
 from time import monotonic
-from typing import Any, ParamSpec, TypeVar
+from typing import Any
 
-P = ParamSpec("P")
-R = TypeVar("R")
 Snapshot = list[dict[str, Any]]
 
 _epoch_lock = Lock()
@@ -22,7 +20,7 @@ def _version() -> tuple[int, int]:
         return _epoch, _mutations
 
 
-def invalidates_status(method: Callable[P, R]) -> Callable[P, R]:
+def invalidates_status[**P, R](method: Callable[P, R]) -> Callable[P, R]:
     """실패/부분 변경도 포함하여 작업 전후의 관측 캐시를 무효화한다."""
     @wraps(method)
     def wrapped(*args: P.args, **kwargs: P.kwargs) -> R:

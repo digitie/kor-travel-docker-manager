@@ -126,6 +126,7 @@ from kor_travel_docker_manager.services.map_application_candidate import (
     MapApplicationCandidate,
 )
 from kor_travel_docker_manager.services.memswap_policy import memswap_violations
+from kor_travel_docker_manager.services.path_presence import path_exists, path_may_exist
 from kor_travel_docker_manager.services.pinned_runtime_generation import (
     PinnedRuntimeGeneration,
     PinnedRuntimeStatePaths,
@@ -1351,8 +1352,8 @@ def c6c_deployment_lock_from_environment() -> Iterator[C6cDeploymentLockSnapshot
 @contextmanager
 def _pinned_runtime_rebuild_environment_lock(
     *,
-    prewrite_admission: Callable[["ComposeEnvironmentSnapshot"], None],
-) -> Iterator["ComposeEnvironmentSnapshot"]:
+    prewrite_admission: Callable[[ComposeEnvironmentSnapshot], None],
+) -> Iterator[ComposeEnvironmentSnapshot]:
     """rebuild 전용 lock/snapshot 순서(ADR-51 C-3).
 
     host 변경 lock ``G`` 하나를 잡은 **뒤에** trusted `/opt` root `.env`만 process
@@ -1382,7 +1383,7 @@ def _pinned_runtime_rebuild_environment_lock(
 def _capture_pinned_runtime_rebuild_environment_snapshot(
     *,
     environment_override: Mapping[str, str] | None = None,
-) -> "ComposeEnvironmentSnapshot":
+) -> ComposeEnvironmentSnapshot:
     """root rebuild의 canonical release root와 env/Compose pair를 ambient에서 분리한다."""
 
     root = trusted_pinned_runtime_project_root()
@@ -1425,7 +1426,7 @@ def _assert_pinned_runtime_rebuild_execution_paths(root: Path) -> None:
 
 
 def _c6c_deployment_lock_snapshot_from_environment(
-    environment_snapshot: "ComposeEnvironmentSnapshot",
+    environment_snapshot: ComposeEnvironmentSnapshot,
 ) -> C6cDeploymentLockSnapshot:
     return C6cDeploymentLockSnapshot(
         lock_path=c6c_state_paths(environment_snapshot.effective)[1],
@@ -1437,7 +1438,7 @@ def _c6c_deployment_lock_snapshot_from_environment(
 
 @contextmanager
 def _c6c_deployment_lock_from_transaction(
-    transaction: "ComposeTransactionSnapshot",
+    transaction: ComposeTransactionSnapshot,
 ) -> Iterator[C6cDeploymentLockSnapshot]:
     snapshot = _c6c_deployment_lock_snapshot_from_environment(
         transaction.environment,
@@ -1448,7 +1449,7 @@ def _c6c_deployment_lock_from_transaction(
 
 
 def _assert_env_file_evidence_matches(
-    environment_snapshot: "ComposeEnvironmentSnapshot",
+    environment_snapshot: ComposeEnvironmentSnapshot,
     *,
     env_path: Path,
     env_file_identity: ComposeEnvFileIdentity,
@@ -1472,7 +1473,7 @@ def _assert_env_file_evidence_matches(
 
 
 def assert_environment_snapshot_matches_c6c_lock(
-    environment_snapshot: "ComposeEnvironmentSnapshot",
+    environment_snapshot: ComposeEnvironmentSnapshot,
     lock_snapshot: C6cDeploymentLockSnapshot,
 ) -> None:
     # ADR-51 C-3: lock 경로 동등 검사는 지웠다. lock 경로는 이 `.env` 바이트만으로
@@ -1488,7 +1489,7 @@ def assert_environment_snapshot_matches_c6c_lock(
 
 
 def _assert_transaction_matches_c6c_lock(
-    transaction: "ComposeTransactionSnapshot",
+    transaction: ComposeTransactionSnapshot,
     lock_snapshot: C6cDeploymentLockSnapshot,
 ) -> None:
     assert_environment_snapshot_matches_c6c_lock(
@@ -2917,7 +2918,7 @@ class ComposeService:
         candidate = _project_compose_service_scope(
             document, scope, snapshot.effective, authority=authority,
         )
-        if Path(snapshot.override_path).exists():
+        if path_may_exist(snapshot.override_path):
             raise ComposeCandidateContractError("host compose override file is unsupported")
         external = _capture_compose_external_input_snapshot(
             candidate, environment_snapshot=snapshot, environment_override=None,
@@ -2934,7 +2935,7 @@ class ComposeService:
             external, candidate=candidate, environment_snapshot=snapshot,
             environment_override=None,
         )
-        if source_path.read_bytes() != source_bytes or Path(snapshot.override_path).exists():
+        if source_path.read_bytes() != source_bytes or path_may_exist(snapshot.override_path):
             raise ComposeCandidateContractError("host compose source changed during preflight")
 
     def capture_transaction_unlocked(
@@ -3647,7 +3648,7 @@ class ComposeService:
 
         try:
             override_path = Path(environment_snapshot.override_path)
-            override_exists = override_path.exists()
+            override_exists = path_exists(override_path)
         except (OSError, ValueError) as exc:
             raise ComposeCandidateContractError(
                 "compose candidate override path cannot be resolved"
@@ -3978,7 +3979,7 @@ class ComposeService:
         try:
             source_bytes = compose_path.read_bytes()
             loaded = yaml.safe_load(source_bytes.decode("utf-8")) or {}
-            override_exists = Path(environment_snapshot.override_path).exists()
+            override_exists = path_exists(environment_snapshot.override_path)
         except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
             raise ComposeCandidateContractError(
                 "compose single-file mutation boundary cannot be revalidated"

@@ -336,7 +336,7 @@ WHEELHOUSE=<this-release's-root-owned-offline-wheelhouse>   # 예: /var/lib/kor-
 sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$SHA" --wheelhouse "$WHEELHOUSE" "$CLONE"
 ```
 
-배포 호스트에서 backend 빌드가 금지된 경우에도 같은 설치기를 사용한다. 깨끗한 WSL ext4에서
+배포 호스트에서 backend 빌드가 금지된 경우에도 같은 설치기를 사용한다. 깨끗한 WSL ext4에서 Python 3.14로
 동일한 병합 revision을 archive로 풀어, 저장소 루트 기준 `python -m pip wheel --no-deps ./backend`로
 `kor_travel_docker_manager_backend-…-py3-none-any.whl`을 만든다. SHA-256을 확인하고 운영 호스트의
 root 소유·group/other 쓰기 금지 경로로 전달한 뒤 위 명령에
@@ -358,6 +358,9 @@ installer도 같은 이유로 멈춘다, §3.1).
 돌다 venv bootstrap에서 멈췄다), odroid에는 그 경로가 아예 없다. 지금 운영의 wheelhouse는 release마다 발행한 root 소유
 디렉터리다(예: `manager627-offline-db78d1a869c6-<host>/wheelhouse` — pip 26.3 포함). installer는 새 release를 만들기 전에
 그 commit의 constraints가 고정한 pip wheel(`pip-<pin>-*.whl`)이 wheelhouse에 있는지 보고, 없으면 아무것도 지우지 않고 멈춘다.
+그보다 먼저 서버의 `python3`가 그 commit이 고정한 버전(`backend/pyproject.toml`의 `python = "~3.14"`)과 같은 minor인지 보고, 다르면
+아무것도 바꾸지 않고 멈춘다. 시험하지 않은 Python으로 운영이 바뀌는 것을 막는다. 이미 완성된 release를 다시 설치하거나 되돌릴 때도 본다.
+고정 전의 옛 commit은 `python = "^3.11"`처럼 적혀 있고, 이 표기일 때만 확인 없이 지나가 되돌리기를 막지 않는다. 그 밖의 표기는 읽지 못한 것으로 보고 멈춘다.
 constraints의 pip 고정을 올리는 PR은 그 pip wheel을 담은 새 wheelhouse를 두 호스트에 발행해야 설치된다. root 소유가 아니거나 group/other 쓰기가 가능한 항목이 하나라도 있으면
 거부한다. `--restart-backend`·`--allow-live`는 받되 무시한다(백엔드는 항상 재기동한다).
 `--env-file`은 없어졌다.

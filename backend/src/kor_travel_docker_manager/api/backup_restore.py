@@ -110,7 +110,11 @@ def get_engine_backups(role: str | None = Query(default=None)) -> dict[str, Any]
 def get_legacy_candidates(role: str) -> dict[str, Any]:
     """엔진에 아직 등록하지 않은 옛 백업. 등록은 CLI `ktdctl db-restore adopt-legacy`(root)."""
     _role(role)
-    return {"items": backup_engine.legacy_candidates(role)}
+    try:
+        return {"items": backup_engine.legacy_candidates(role)}
+    except backup_engine.BackupEngineError as exc:
+        raise HTTPException(status_code=503, detail={"code": exc.code, "message": exc.message}
+                            ) from exc
 
 
 @router.get("/{role}/backups/{backup_id}/plan")
