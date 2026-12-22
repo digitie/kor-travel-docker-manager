@@ -561,7 +561,7 @@ n150에서 깨진 둘을 고치는 최소 변경만 먼저 넣는다(계획 모�
 
 ## ADR-59: Map의 Valkey(`kor-travel-map-valkey`)를 Manager가 n150에 띄운다 — loopback 전용, `.env` 비밀번호, 백업 없음
 
-- 상태: superseded — Map이 이 저장소를 쓰지 않아 #750이 서비스를, #753이 감시를 지웠다(소유자 결정 2026-12-22). 내리는 절차는
+- 상태: superseded — Map이 이 저장소를 쓰지 않아 #750이 서비스를, #753이 감시를 지웠다(소유자 결정 2026-12-22). Map의 주소 조회 캐시로 다시 쓰기로 했고, 지금 상태는
   [docker-management.md](docker-management.md) §7.3b
 - 날짜: 2026-10-23
 - 결정자: 소유자(방향 — Map ADR-114 이행 2단계), Claude(구현)

@@ -719,34 +719,21 @@ overlay라 재생성마다 사라지고 root 디스크를 압박했다. 옛 변�
 - **이름.** `name:`/`external`을 두지 않는다 — resolved 이름이 compose project에서 파생되어 격리 스택은 자기
   volume을 갖는다(아래 named volume 규칙).
 
-### 7.3b Map Valkey 내리기
+### 7.3b Map Valkey
 
-Map은 더 이상 자기 Valkey(`kor-travel-map-valkey`, n150 `127.0.0.1:12704`)를 쓰지 않는다. 서비스와 볼륨 선언은 #750이, 감시는 #753이 지웠다.
-Transport(12304)와 Weather(12204)의 Valkey는 다른 것이다. 건드리지 않는다.
+`kor-travel-map-valkey`(n150 `127.0.0.1:12704`)는 **Map의 주소 조회 캐시로 다시 쓴다. Map 코드가 준비될 때까지 컨테이너를 그대로 둔다**(소유자 결정
+2026-12-22). 컨테이너와 볼륨을 멈추거나 지우지 않고, root `.env`의 `KOR_TRAVEL_MAP_VALKEY_PASSWORD`도 남겨 둔다. `docker compose down`이나
+`--remove-orphans`를 쓰지 않는다. Transport(12304)와 Weather(12204)의 Valkey는 다른 것이다.
 
-옛 컨테이너는 저절로 없어지지 않는다. 새 Manager를 설치한 뒤에도 돌고 있을 수 있지만 Manager는 그것을 감시하거나 다시 띄우지 않는다. 멈춘 채 두면
-호스트를 재부팅해도 올라오지 않고, 돌던 채 재부팅하면 Docker가 다시 띄운다(`unless-stopped`).
+지금 배포한 Map은 이 Valkey를 쓰지 않는다. 서비스와 볼륨 선언은 #750이, 감시는 #753이 지웠으므로 Manager는 이 컨테이너를 감시하거나 다시 띄우지
+않는다. 돌던 채 호스트를 재부팅하면 Docker가 다시 띄운다(`unless-stopped`). 서비스 정의와 환경 변수, 감시는 Map 쪽 요구가 정해지면 따로 더한다.
 
 2026-12-22 읽기 전용 확인: 접속한 클라이언트가 없고, 실행 중인 컨테이너의 환경에 이 저장소를 가리키는 것이 없다. 남은 키 92개는 옛 날씨 상태다.
-**캐시로 쓰지 않고 제거한다**(소유자 결정 2026-12-22). 새 Manager를 n150에 설치하고 나서 컨테이너를 멈추고, 4시간 지켜본 뒤 컨테이너와 데이터를 지운다.
-
-```bash
-# 접속이 0인지 다시 본다(connected_clients는 이 명령 자신 때문에 1이다). 비밀번호는 컨테이너가 스스로 읽는다.
-docker exec kor-travel-map-valkey valkey-cli -e -p 12704 --no-auth-warning info clients | grep connected_clients
-docker stop kor-travel-map-valkey
-# 4시간 뒤 Map·PinVi·Dagster에 새 오류가 없으면 컨테이너와 데이터를 지운다. 데이터는 되살릴 수 없다.
-docker rm kor-travel-map-valkey
-docker volume rm kor-travel-docker-manager_kor-travel-map-valkey-data
-```
-
-문제가 있으면 지우기 전에는 `docker start kor-travel-map-valkey`로 돌아온다. `docker compose down`이나 `--remove-orphans`로 지우지 않는다.
-
-root `.env`의 `KOR_TRAVEL_MAP_VALKEY_PASSWORD`는 컨테이너를 지운 뒤 줄을 지운다.
 
 **옛 Map으로 되돌리기.** Map `720d37752`(#1707, 2026-12-21)보다 앞의 이미지는 교통·날씨 상태에 이 Valkey를 쓴다. 없어도 기동은 하지만 상태 적재
 작업이 실패하고 상태 조회가 503이다(나머지 기능은 그대로). 그보다 먼저 막는 것은 DB다. 같은 병합이 migration `482_retire_transport_operations`를
 더해서, 그 앞의 이미지는 지금 DB의 revision을 알지 못한다. 따라서 **`720d37752`보다 앞으로는 이미지만 바꿔서 되돌릴 수 없다.** 482 이전의 DB
-백업, #750 이전의 Manager, 이 Valkey 컨테이너와 볼륨이 모두 있어야 하므로, 데이터를 지운 뒤에는 되돌릴 수 없다. `720d37752`부터는 Valkey가 필요 없다.
+백업, #750 이전의 Manager, 이 Valkey 컨테이너와 볼륨이 모두 있어야 한다. `720d37752`부터 지금까지의 이미지는 Valkey가 필요 없다.
 
 ### 7.3c Weather 승인 export 파일 저장소
 
