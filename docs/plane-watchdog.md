@@ -27,9 +27,10 @@ healthcheck는 healthy였다(평소 fd 13~24개).
 |---|---|---|
 | `storage_unreachable` | storage 질의가 연속 N회 실패 | 아래 질의 |
 | `location_tick_stall` | location의 활성 schedule·sensor 전부가 `max(min_silence, cadence_multiplier × 가장 짧은 기대 간격)` 동안 tick 없음 | instigator별 마지막 tick |
-| `schedule_no_success` | 창(`cycles × 최대 간격 + grace`, 간격은 cron 또는 `max_gap_overrides`) 안 종료 run이 있는데 성공 0 | schedule의 job 종료 run |
+| `schedule_no_success` | 창(`cycles × 최대 간격 + grace`, 간격은 cron과 `schedule_overrides` 중 긴 쪽) 안 종료 run이 있는데 성공 0 | schedule의 job 종료 run |
+| `schedule_override_unused` | `schedule_overrides`에 적은 schedule만 창 동안 tick 없음 | instigator별 마지막 tick |
 | `tick_failures` | location 안 schedule·sensor의 최근 tick `count`개가 모두 FAILURE | instigator별 최근 tick 5개와 오류 문구 |
-| `consecutive_failures` | job의 최근 종료 run이 `count`회 연속 FAILURE(CANCELED는 건너뜀) | 종료 run |
+| `consecutive_failures` | job의 최근 종료 run이 `count`회(또는 `schedule_overrides`의 횟수) 연속 FAILURE(CANCELED는 건너뜀) | 종료 run |
 | `launch_failure_streak` | location의 최근 종료 run이 `count`회 연속 "시작 없이 FAILURE" | 종료 run(`start_time IS NULL`) |
 | `launch_failure_rate` | 최근 창에서 launch 실패 비율 | 종료 run |
 | `analytics_refresh_lag` | transport 공항 수집 run의 사전집계 상태 태그가 최근 `consecutive_runs`회 연속 경보 | 그 job의 최근 종료 run과 태그 하나(§3.2) |
@@ -47,12 +48,16 @@ healthcheck는 healthy였다(평소 fd 13~24개).
   끈 location은 lookback 동안 정지 경보가 날 수 있다(R4 같은 전수 정지 창). 의도된 정지면 무시한다.
 - **schedule의 job**: schedule tag(`dagster/schedule_name`)가 붙은 가장 최근 run의 job이다. 성공은 그 job의 **모든 run**(수동·요청
   실행 포함)에서 센다 — schedule tag가 붙은 run만 보면 11-16 수동 성공이 있는 MCST job을 잘못 울린다(실측).
-- **창이 feed보다 긴 schedule**(일·월 단위)은 그 job의 최근 종료 run 10개를 6시간마다 따로 읽는다. 창의 앞부분을 모르면 울리지
-  않는다.
-- **schedule별 간격 지정**(`schedule_no_success.max_gap_overrides`): 정기 시각과 재시도 시각을 한 cron에 담은 schedule은 cron 간격이 정기 주기보다
-  짧다. 그대로 두면 창이 줄어 일찍 울리므로 정기 주기를 직접 적는다. 경보 창과, 창이 긴 schedule의 run을 따로 읽는 판정에 함께 쓴다.
-  tick 정지 판정에는 쓰지 않는다. 적은 schedule이 같은 location의 다른 tick보다 창만큼 뒤처지면 주의 경보를 낸다. 이름이 바뀌면 지정이
-  조용히 풀리기 때문이다. 그 location이 없는 호스트에서는 아무 일도 하지 않는다.
+- **창이 feed보다 긴 schedule**(일·월 단위, 재기동 직후의 유가)은 그 job의 최근 종료 run 30개를 6시간마다 따로 읽는다. 창의 앞부분을 모르면
+  울리지 않는다. 30개가 창을 다 덮지 못할 때도 같다. 그동안의 실패는 `consecutive_failures`가 알린다.
+- **schedule별 기준**(`schedule_overrides`): 정기 시각과 재시도 시각을 한 cron에 담은 schedule에 쓴다. cron 간격이 정기 주기보다 짧아 창이 줄고,
+  못 받은 회차 하나가 실패를 여러 건 남기기 때문이다. `max_gap_hours`는 경보 창과 run을 따로 읽는 판정에 쓰는 최소 간격이다. cron이 더 느리면
+  cron을 따른다. `consecutive_failures`는 그 schedule이 띄우는 job의 연속 실패 횟수다. tick 정지 판정은 바뀌지 않는다.
+- **지정이 쓰이지 않을 때**(`schedule_override_unused`): 이름이 바뀌면 지정이 조용히 풀리므로 주의 경보를 낸다. 그 location이 최근
+  `activity_lookback_hours` 안에 tick했을 때만 본다. 옛 행만 남은 호스트와 location 전체가 멈춘 때는 내지 않는다.
+  - 이름이 바뀌었거나 꺼졌으면 마지막 tick에서 경보 창이 지난 뒤 낸다. 일부러 껐다면 지정을 지운다.
+  - tick이 한 번도 없으면 새 plane의 첫 회차 전일 수 있다. Manager가 그 location이 도는 것을 창만큼 이어서 본 뒤에 낸다. Manager를 다시
+    시작하면 처음부터 센다.
 - 같은 job을 `schedule_no_success`가 이미 울리면 `consecutive_failures`는 그 job을 다시 울리지 않는다.
 - **측정 실패**: 측정하지 못한 규칙은 "확인 불가"로 보이고, 그 규칙의 기존 경보는 그대로 둔다(측정 실패로 경보가 풀리지 않는다).
 

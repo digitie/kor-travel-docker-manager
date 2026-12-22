@@ -80,7 +80,7 @@ def test_repository_config_parses_and_keeps_external_delivery_off(config):
 
 def test_config_rejects_unknown_and_missing_keys(config):
     document = json.loads(json.dumps({
-        "version": 1, "interval_seconds": 120, "storage": dict(config.storage),
+        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "storage": dict(config.storage),
         "rules": {name: dict(value) for name, value in config.rules.items()},
         "diagnostics": dict(config.diagnostics), "notifiers": {name: dict(item) for name, item in config.notifiers.items()}, "auto_restart": dict(config.auto_restart),
     }))
@@ -105,7 +105,7 @@ def test_config_rejects_unknown_and_missing_keys(config):
 def test_config_rejects_values_the_common_tick_watch_refuses(config, rule, key, value):
     # Common `dagster_tick_watch`는 이 값들에 ValueError를 낸다 — 평가 루프가 아니라 설정 단계에서 막는다.
     document = {
-        "version": 1, "interval_seconds": 120, "storage": dict(config.storage),
+        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "storage": dict(config.storage),
         "rules": {name: dict(item) for name, item in config.rules.items()},
         "diagnostics": dict(config.diagnostics),
         "notifiers": {name: dict(item) for name, item in config.notifiers.items()},
@@ -229,9 +229,9 @@ def test_window_older_than_coverage_needs_backfill_before_judging(config):
         == [("loc", "daily")]
     # backfill이 그 job의 수동 성공을 보여 주면 울리지 않는다(MCST 11-16 수동 성공 실측).
     manual = pr.RunRecord("r0", "job", "loc", None, "SUCCESS", now - 2 * 86400, now - 2 * 86400 + 60, False)
-    assert wd.evaluate_schedule_no_success([daily], [failure], {("loc", "daily"): [manual, failure]}, now,
+    assert wd.evaluate_schedule_no_success([daily], [failure], {("loc", "daily"): pr.ScheduleHistory((manual, failure), 0.0)}, now,
                                            now - 12 * 3600, config.rule("schedule_no_success"), 24) == []
-    findings = wd.evaluate_schedule_no_success([daily], [failure], {("loc", "daily"): [failure]}, now,
+    findings = wd.evaluate_schedule_no_success([daily], [failure], {("loc", "daily"): pr.ScheduleHistory((failure,), 0.0)}, now,
                                                now - 12 * 3600, config.rule("schedule_no_success"), 24)
     assert [item.rule for item in findings] == ["schedule_no_success"]
 
@@ -267,11 +267,17 @@ def _schedule(name: str, cron: str, *, location: str = _FUEL[0], last_tick: floa
 @pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER])
 def test_fuel_schedule_keeps_its_window_when_retry_times_join_the_cron(config, cron):
     rule = config.rule("schedule_no_success")
-    assert wd._schedule_window(_schedule(_FUEL[1], cron), rule) == _FUEL_WINDOW
+    assert wd._schedule_window(_schedule(_FUEL[1], cron), rule, config.schedule_overrides) == _FUEL_WINDOW
     # 지정이 없으면 새 cron의 창은 14시간 45분이다 — 이 지정이 필요한 이유.
-    bare = {**rule, "max_gap_overrides": []}
-    assert wd._schedule_window(_schedule(_FUEL[1], cron), bare) == (
+    assert wd._schedule_window(_schedule(_FUEL[1], cron), rule) == (
         _FUEL_WINDOW if cron == _FUEL_BEFORE else 14 * 3600 + 45 * 60)
+
+
+def test_a_slower_cron_wins_over_the_override(config):
+    # 정기 주기가 하루 한 번으로 느려지면 지정한 8시간이 아니라 cron을 따른다. 읽지 못한 cron은 지정으로 본다.
+    rule, overrides = config.rule("schedule_no_success"), config.schedule_overrides
+    assert wd._schedule_window(_schedule(_FUEL[1], "0 3 * * *"), rule, overrides) == 3 * 86400 + 1800
+    assert wd._schedule_window(_schedule(_FUEL[1], "읽을 수 없음"), rule, overrides) == _FUEL_WINDOW
 
 
 @pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER, "25 */4 * * *", "*/5 * * * *", "0 3 * * *", "0 4 1 * *", "읽을 수 없음"])
@@ -283,7 +289,7 @@ def test_other_schedules_keep_the_window_their_cron_gives(config, location, name
     rule = config.rule("schedule_no_success")
     period = cron_period(cron)
     expected = None if period is None else 3 * period.max_gap_seconds + 1800
-    assert wd._schedule_window(_schedule(name, cron, location=location), rule) == expected
+    assert wd._schedule_window(_schedule(name, cron, location=location), rule, config.schedule_overrides) == expected
 
 
 @pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER])
@@ -299,13 +305,14 @@ def test_fuel_alert_and_backfill_use_the_same_window(config, cron):
     # 15시간 전 성공은 창 안이다 — 울리지 않는다. 창을 넘긴 성공만 남으면 울린다.
     for age, fires in ((15 * 3600, False), (_FUEL_WINDOW - 60, False), (_FUEL_WINDOW + 60, True)):
         findings = wd.evaluate_schedule_no_success(
-            [fuel], [failure, run("s", "SUCCESS", age)], {}, now, now - 48 * 3600, rule, 24)
+            [fuel], [failure, run("s", "SUCCESS", age)], {}, now, now - 48 * 3600, rule, 24, config.schedule_overrides)
         assert bool(findings) is fires, age
         assert not fires or "24시간 30분" in findings[0].title
     # 창을 다 읽지 못했으면 따로 읽게 하고, 읽기 전에는 판정하지 않는다.
-    assert wd.schedules_needing_backfill([fuel], now, now - 20 * 3600, rule, 24) == [_FUEL]
-    assert wd.schedules_needing_backfill([fuel], now, now - 25 * 3600, rule, 24) == []
-    assert wd.evaluate_schedule_no_success([fuel], [failure], {}, now, now - 20 * 3600, rule, 24) == []
+    assert wd.schedules_needing_backfill([fuel], now, now - 20 * 3600, rule, 24, config.schedule_overrides) == [_FUEL]
+    assert wd.schedules_needing_backfill([fuel], now, now - 25 * 3600, rule, 24, config.schedule_overrides) == []
+    assert wd.evaluate_schedule_no_success(
+        [fuel], [failure], {}, now, now - 20 * 3600, rule, 24, config.schedule_overrides) == []
 
 
 def test_gap_override_does_not_change_the_tick_stall_threshold(config):
@@ -314,52 +321,146 @@ def test_gap_override_does_not_change_the_tick_stall_threshold(config):
     assert states[0].threshold_seconds == 3 * cron_period(_FUEL_AFTER).min_gap_seconds
 
 
-@pytest.mark.parametrize(("own_age", "other_age", "says"), [
-    (60, 0, False),  # 돈다
-    (_FUEL_WINDOW, 0, False),
-    (_FUEL_WINDOW + 60, 0, True),  # 이름이 바뀌어 옛 행만 남았다
-    (None, 0, True),  # 행이 있지만 tick이 없다
-    ("absent", 0, True),  # 행이 없다
-    (_FUEL_WINDOW + 60, _FUEL_WINDOW + 60, False),  # location 전체가 멈췄다 — tick 정지 규칙의 몫
+@pytest.mark.parametrize(("own_age", "other_age", "watched", "says"), [
+    (60, 0, 0, False),  # 돈다
+    (_FUEL_WINDOW, 0, 0, False),
+    (_FUEL_WINDOW + 60, 0, 0, True),  # 이름이 바뀌거나 꺼져 옛 행만 남았다
+    (None, 0, _FUEL_WINDOW, False),  # 행은 있지만 첫 tick 전이다
+    ("absent", 0, _FUEL_WINDOW, False),  # 새 plane — 행도 아직 없다
+    (None, 0, _FUEL_WINDOW + 60, True),  # 창만큼 지켜봤는데도 tick이 없다
+    ("absent", 0, _FUEL_WINDOW + 60, True),
+    ("absent", 0, None, False),  # 언제부터 돌았는지 모른다
+    (_FUEL_WINDOW + 60, 24 * 3600, 0, True),  # 24시간 안의 tick까지는 도는 location으로 본다
+    (60 * 86400, 24 * 3600 + 60, 0, False),  # 다른 서버로 옮기고 남은 옛 행, 또는 location 전체가 멈춤
+    ("absent", 30 * 86400, 30 * 86400, False),
 ])
-def test_gap_override_for_a_schedule_that_no_longer_runs_is_reported(config, own_age, other_age, says):
+def test_override_for_a_schedule_that_no_longer_runs_is_reported(config, own_age, other_age, watched, says):
     rule, now = config.rule("schedule_no_success"), 10_000_000.0
     rows = [_schedule("renamed_fuel_schedule", _FUEL_AFTER, last_tick=now - other_age)]
     if own_age != "absent":
         rows.append(_schedule(_FUEL[1], _FUEL_AFTER, last_tick=None if own_age is None else now - own_age))
-    findings = wd.evaluate_gap_override_targets(rows, rule)
+    since = {} if watched is None else {_FUEL[0]: now - watched}
+    findings = wd.evaluate_schedule_override_targets(rows, now, rule, "warning", 24, config.schedule_overrides, since)
     assert [(item.rule, item.severity, item.subject) for item in findings] == (
-        [("schedule_no_success", "warning", f"{'/'.join(_FUEL)}/max_gap_overrides")] if says else [])
+        [("schedule_override_unused", "warning", "/".join(_FUEL))] if says else [])
+    assert all("일부러 껐다면 지정을 지우세요" in item.detail for item in findings)
 
 
-def test_gap_override_is_silent_on_a_host_without_that_location(config):
-    rows = [_schedule(_FUEL[1], _FUEL_AFTER, location="other", last_tick=1.0)]
-    assert wd.evaluate_gap_override_targets(rows, config.rule("schedule_no_success")) == []
+def test_unused_override_has_its_own_name_on_screen():
+    assert wd.RULE_LABELS["schedule_override_unused"] != wd.RULE_LABELS["schedule_no_success"]
 
 
-def test_gap_overrides_name_a_location_some_host_loads(config):
+def test_schedule_overrides_name_a_location_some_host_loads(config):
     locations = {entry["grpc_server"]["location_name"]
                  for path in (REPO_ROOT / "config" / "dagster-shared").glob("workspace.*.yaml")
                  for entry in yaml.safe_load(path.read_text(encoding="utf-8")).get("load_from") or []}
-    named = {item["location"] for item in config.rule("schedule_no_success")["max_gap_overrides"]}
-    assert named == {_FUEL[0]} and named <= locations
+    named = {location for location, _ in config.schedule_overrides}
+    assert named <= locations
+
+
+_BAD = {"location": "a", "schedule": "b", "max_gap_hours": 8, "consecutive_failures": 9}
 
 
 @pytest.mark.parametrize(("items", "message"), [
+    ("a/b", "목록이어야"),
+    (["a/b"], "mapping"),
     ([{"location": "a", "schedule": "b"}], "키가 다릅니다"),
-    ([{"location": "a", "schedule": "b", "max_gap_hours": 8, "x": 1}], "키가 다릅니다"),
-    ([{"location": " ", "schedule": "b", "max_gap_hours": 8}], "location"),
-    ([{"location": "a", "schedule": "b ", "max_gap_hours": 8}], "schedule"),
-    ([{"location": "a", "schedule": "b", "max_gap_hours": 0}], "max_gap_hours"),
-    ([{"location": "a", "schedule": "b", "max_gap_hours": float("inf")}], "max_gap_hours"),
-    ([{"location": "a", "schedule": "b", "max_gap_hours": True}], "max_gap_hours"),
-    ([{"location": "a", "schedule": "b", "max_gap_hours": 8}] * 2, "두 번"),
+    ([{**_BAD, "x": 1}], "키가 다릅니다"),
+    ([{**_BAD, "location": " "}], "location"),
+    ([{**_BAD, "schedule": "b "}], "schedule"),
+    *(([{**_BAD, "max_gap_hours": value}], "max_gap_hours") for value in (
+        0, -1, -0.5, 168.1, 10**400, float("inf"), float("nan"), True, "8", None)),
+    *(([{**_BAD, "consecutive_failures": value}], "consecutive_failures") for value in (
+        0, -1, 51, 10**400, 9.0, True, "9", None)),
+    ([_BAD] * 2, "두 번"),
 ])
-def test_config_rejects_broken_gap_overrides(items, message):
+def test_config_rejects_broken_schedule_overrides(items, message):
     document = yaml.safe_load((REPO_ROOT / "config" / "plane-watchdog.yml").read_text(encoding="utf-8"))
-    document["rules"]["schedule_no_success"]["max_gap_overrides"] = items
+    document["schedule_overrides"] = items
     with pytest.raises(wd.ConfigError, match=message):
         wd.parse_config(document)
+
+
+def _fuel_runs(ages: list[float], now: float, status: str = "FAILURE", **changes) -> list[pr.RunRecord]:
+    values = {"job": "fuel_collection_job", "location": _FUEL[0], "schedule": _FUEL[1], **changes}
+    return [pr.RunRecord(f"{status}-{age}-{values['job']}", values["job"], values["location"], values["schedule"], status,
+                         now - age, now - age, False) for age in ages]
+
+
+def test_only_the_named_schedules_job_waits_for_nine_failures(config):
+    rule, now = config.rule("consecutive_failures"), 10_000_000.0
+
+    def subjects(feed: list[pr.RunRecord], backfill=None) -> list[str]:
+        counts = wd.consecutive_failure_counts(feed, backfill or {}, config.schedule_overrides)
+        return [item.subject for item in wd.evaluate_consecutive_failures(feed, now, rule, (), counts)]
+
+    ages = [600.0 * index for index in range(1, 10)]
+    fuel = _fuel_runs(ages, now)
+    assert subjects(fuel[:8]) == [] and subjects(fuel) == ["kor-travel-transport/fuel_collection_job"]
+    # 같은 location의 다른 job, 다른 location의 같은 이름은 전처럼 5회다.
+    other = _fuel_runs(ages[:5], now, job="other_job", schedule="other_schedule")
+    elsewhere = _fuel_runs(ages[:5], now, location="elsewhere")
+    assert subjects(fuel[:8] + other + elsewhere) == ["elsewhere/fuel_collection_job", "kor-travel-transport/other_job"]
+    # feed에 수동 실행만 있어도 따로 읽은 run으로 그 schedule의 job을 안다.
+    manual = _fuel_runs(ages[:8], now, schedule=None)
+    history = {_FUEL: pr.ScheduleHistory(tuple(fuel[:1]), 0.0)}
+    assert subjects(manual, history) == [] and subjects(manual) == ["kor-travel-transport/fuel_collection_job"]
+
+
+def _fuel_shortage_ages(now: float, since: float) -> list[float]:
+    """#471 뒤 지역 목록 부족이 이어질 때 유가 run이 생기는 때(회차마다 정기와 재시도 세 번)."""
+
+    offsets = [hour * 3600 + retry for hour in (0, 8, 16) for retry in (0, 900, 4500, 11700)]
+    midnight = _epoch("2026-12-21T15:00:00Z")  # 12-22 00시 KST
+    times = [midnight + day * 86400 + offset for day in range(4) for offset in offsets]
+    return [now - at for at in times if since < at <= now]
+
+
+def test_restart_during_a_long_shortage_does_not_hide_the_success_inside_the_window(config):
+    """재기동하면 feed에는 최근 12시간만 있다. 따로 읽은 run이 창 안의 성공까지 닿아야 한다."""
+
+    now, success = _epoch("2026-12-23T15:20:00Z"), _epoch("2026-12-22T15:00:00Z")  # 12-24 00:20, 성공은 12-23 00시
+    fuel = _schedule(_FUEL[1], _FUEL_AFTER, last_tick=now - 300)
+    failures = _fuel_runs(_fuel_shortage_ages(now, success + 7 * 3600), now)  # 08시 회차부터 모두 실패
+    success_run = _fuel_runs([now - success], now, "SUCCESS")
+    assert len(failures) == 10  # 옛 한도 10이면 실패만 읽혀 성공이 잘린다.
+
+    def judge(history: pr.ScheduleHistory) -> list[wd.Finding]:
+        return wd.evaluate_schedule_no_success(
+            [fuel], [run for run in failures if run.created > now - 12 * 3600], {_FUEL: history}, now, now - 12 * 3600,
+            config.rule("schedule_no_success"), 24, config.schedule_overrides)
+
+    assert wd._SCHEDULE_BACKFILL_LIMIT == 30
+    assert judge(pr.ScheduleHistory((*failures, *success_run), 0.0)) == []
+    # 읽은 run이 창을 다 덮지 못하면 성공이 없다고 말하지 않는다. 다 덮었는데 성공이 없으면 울린다.
+    oldest = min(run.created for run in failures)
+    assert judge(pr.ScheduleHistory(tuple(failures), oldest)) == []
+    assert [item.severity for item in judge(pr.ScheduleHistory(tuple(failures), now - _FUEL_WINDOW))] == ["critical"]
+
+
+def test_schedule_history_says_how_far_back_it_read(monkeypatch):
+    storage = object.__new__(pr.StorageClient)
+    run = {"run_id": "r", "job": "j", "status": "FAILURE", "created": 100.0, "updated": 101.0, "never_started": False,
+           "location": "loc", "schedule": "s"}
+    seen: list[dict[str, str]] = []
+
+    def answer(rows):
+        def query(sql, variables=None):
+            seen.append(variables)
+            return rows
+        monkeypatch.setattr(storage, "query_json", query, raising=False)
+        return storage.schedule_runs([("loc", "s")], limit=3)
+
+    row = {"want_location": "loc", "want_schedule": "s", "scanned": 3, "scanned_from": 90.5, "runs": [run]}
+    full = answer([row])[("loc", "s")]
+    assert [item.run_id for item in full.runs] == ["r"] and full.covered_from == 90.5
+    assert seen[0]["limit"] == "3"
+    # 한도보다 적게 읽었으면 그 job의 기록을 다 읽은 것이다.
+    assert answer([{**row, "scanned": 2}])[("loc", "s")].covered_from == 0.0
+    assert answer([]) == {}
+    assert answer([{**row, "want_schedule": "other"}]) == {}
+    with pytest.raises(pr.ProbeError):
+        answer([{**row, "scanned_from": None}])
 
 
 # ---------------------------------------------------------------------------
@@ -584,6 +685,7 @@ class FakeProbes:
         self.now = 0.0
         self.instigator_source = lambda now: []
         self.run_source = lambda since, now: []
+        self.schedule_source = lambda schedules: {}
         self.storage_error: str | None = None
         self.captures: list[str] = []
         self.fds: list[pr.ContainerFds] = []
@@ -624,7 +726,7 @@ class FakeProbes:
         return self.run_source(since, self.now)
 
     def schedule_runs(self, schedules):
-        return {key: [] for key in schedules}
+        return self.schedule_source(schedules)
 
     def tagged_job_runs(self, location, job, tag_key, since, limit):
         self.tagged_calls.append((location, job, tag_key, since, limit))
@@ -978,7 +1080,7 @@ def test_repository_config_carries_the_analytics_refresh_rule(config):
 ])
 def test_analytics_refresh_config_is_validated(config, key, value, message):
     document = json.loads(json.dumps({
-        "version": 1, "interval_seconds": 120, "storage": dict(config.storage),
+        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "storage": dict(config.storage),
         "rules": {name: dict(item) for name, item in config.rules.items()},
         "diagnostics": dict(config.diagnostics), "notifiers": {name: dict(item) for name, item in config.notifiers.items()}, "auto_restart": dict(config.auto_restart),
     }))
@@ -1167,21 +1269,57 @@ def test_failures_after_an_alert_keep_it_instead_of_resolving(config):
     assert check["state"] == "unavailable" and "판정 보류" in check["detail"]
 
 
-def test_watchdog_reports_a_renamed_override_schedule_until_the_config_follows(config):
+def test_watchdog_uses_the_fuel_overrides_after_a_restart(config):
+    """설정의 지정이 실제 평가까지 닿는다: 실패 8건과 창 안의 성공이면 조용하고, 9건째에 연속 실패만 알린다."""
+
+    now = _epoch("2026-12-23T08:30:00Z")
+    probes = FakeProbes()
+    probes.now = now
+    probes.instigator_source = lambda now: [_schedule(_FUEL[1], _FUEL_AFTER, last_tick=now)]
+    ages = [600.0 * index for index in range(1, 10)]
+    for count, expected in ((8, []), (9, [("consecutive_failures", "warning")])):
+        failures = _fuel_runs(ages[-count:], now)
+        success = _fuel_runs([20 * 3600.0], now, "SUCCESS")
+        probes.run_source = lambda since, now, runs=failures: runs
+        asked: list[tuple[str, str]] = []
+
+        def history(schedules, runs=(*failures, *success), asked=asked):
+            asked.extend(schedules)
+            return {_FUEL: pr.ScheduleHistory(runs, 0.0)}
+
+        probes.schedule_source = history
+        watchdog = _watchdog(config, probes)
+        watchdog.evaluate_once()
+        fuel = [(alert["rule"], alert["severity"]) for alert in watchdog.status_payload()["alerts"]
+                if alert["subject"].startswith("kor-travel-transport/fuel")]
+        assert asked == [_FUEL] and fuel == expected
+
+
+def test_watchdog_reports_an_unused_override_only_after_watching_for_the_window(config):
     base = _epoch("2026-11-24T08:00:00Z")
     probes = FakeProbes()
-    probes.tagged_source = lambda now: []
-    probes.instigator_source = lambda now: [_schedule("renamed", _FUEL_AFTER, last_tick=now)]
     watchdog = _watchdog(config, probes)
-    probes.now = base
-    watchdog.evaluate_once()
-    assert [(alert["rule"], alert["severity"]) for alert in watchdog.status_payload()["alerts"]] == [
-        ("schedule_no_success", "warning")]
-    probes.instigator_source = lambda now: [
-        _schedule("other", "*/5 * * * *", last_tick=now), _schedule(_FUEL[1], _FUEL_AFTER, last_tick=now - 3600)]
-    probes.now = base + 600
-    watchdog.evaluate_once()
-    assert watchdog.status_payload()["alerts"] == []
+
+    def rules_at(seconds: float, *rows: pr.Instigator) -> list[tuple[str, str]]:
+        probes.now = base + seconds
+        probes.instigator_source = lambda now: list(rows)
+        watchdog.evaluate_once()
+        return [(alert["rule"], alert["severity"]) for alert in watchdog.status_payload()["alerts"]
+                if alert["rule"] == "schedule_override_unused"]
+
+    def renamed(seconds: float) -> pr.Instigator:
+        return _schedule("renamed", "*/5 * * * *", last_tick=base + seconds)
+
+    unused = [("schedule_override_unused", "warning")]
+    assert rules_at(0, renamed(0)) == []
+    assert rules_at(_FUEL_WINDOW, renamed(_FUEL_WINDOW)) == []
+    later = _FUEL_WINDOW + 120
+    assert rules_at(later, renamed(later)) == unused
+    assert rules_at(later + 600, renamed(later + 600), _schedule(_FUEL[1], _FUEL_AFTER, last_tick=base + later)) == []
+    # location이 멈췄다가 새로 돌기 시작하면 다시 처음부터 센다.
+    gone = later + 3 * 86400
+    assert rules_at(gone, renamed(0)) == []
+    assert rules_at(gone + 600, renamed(gone + 600)) == []
 
 
 def test_missing_runs_resolve_on_a_plane_without_the_location_but_not_where_it_is_active(config):

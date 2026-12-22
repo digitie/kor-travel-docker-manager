@@ -415,7 +415,7 @@ def test_single_instance_lock_excludes_a_second_holder(tmp_path: Path) -> None:
 
 
 def test_monthly_schedule_watchdog_window_is_covered_by_the_newest_success_protection() -> None:
-    """watchdog `schedule_no_success`의 창(cycles × cron 최대 간격, 월 1회면 cycles × 31일)이 SUCCESS 보존보다 길면, 창 안의
+    """watchdog `schedule_no_success`의 창(cycles × 최대 간격, 월 1회면 cycles × 31일)이 SUCCESS 보존보다 길면, 창 안의
     "마지막 성공"은 job별 최신 SUCCESS 보호만이 남긴다(2026-12-12 적대 리뷰 P1 — 한 번 실패한 월 1회 job이 critical).
     보존을 줄이거나 cycles를 늘릴 때 이 보호를 빼면 빨강."""
 

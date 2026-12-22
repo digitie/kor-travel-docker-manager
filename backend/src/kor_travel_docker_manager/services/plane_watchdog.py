@@ -61,6 +61,7 @@ from kor_travel_docker_manager.services.plane_watchdog_probe import (
     PrometheusAlerts,
     RoleConnections,
     RunRecord,
+    ScheduleHistory,
     TaggedRun,
 )
 from kor_travel_docker_manager.services.plane_watchdog_restart import (
@@ -84,6 +85,7 @@ RULE_LABELS: dict[str, str] = {
     "storage_unreachable": "Dagster storage 접근",
     "location_tick_stall": "location tick 정지",
     "schedule_no_success": "schedule 주기 내 성공 없음",
+    "schedule_override_unused": "따로 정한 경보 기준이 쓰이지 않음",
     "tick_failures": "schedule·sensor tick 연속 실패",
     "consecutive_failures": "job 연속 실패",
     "launch_failure_streak": "location launch 연속 실패",
@@ -96,13 +98,17 @@ RULE_LABELS: dict[str, str] = {
     "prometheus_unreachable": "중앙 Prometheus 경보 읽기",
     "prometheus_alerts": "Prometheus 경보 규칙(weather 등)",
 }
-_STORAGE_RULES = ("location_tick_stall", "schedule_no_success", "tick_failures", "consecutive_failures",
-                  "launch_failure_streak", "launch_failure_rate", "analytics_refresh_lag")
+_STORAGE_RULES = ("location_tick_stall", "schedule_no_success", "schedule_override_unused", "tick_failures",
+                  "consecutive_failures", "launch_failure_streak", "launch_failure_rate", "analytics_refresh_lag")
 _SEVERITIES = ("warning", "critical")
 _RESOLVED_HISTORY = 50
 _RETAIN_FEED_HOURS = 48
 _FEED_OVERLAP_SECONDS = 300
-_SCHEDULE_BACKFILL_LIMIT = 10
+#: 따로 읽는 schedule 하나의 run 수. 유가는 하루 12회까지 돌아(정기 3회와 재시도 9회) 24시간 30분 창에 14회가 들어간다.
+_SCHEDULE_BACKFILL_LIMIT = 30
+#: `schedule_overrides` 값의 상한. 7일 넘는 간격이나 50회 넘는 연속 실패는 경보를 끄는 것과 같다.
+_OVERRIDE_MAX_GAP_HOURS = 168
+_OVERRIDE_MAX_FAILURES = 50
 #: 긴 창 schedule의 최근 run을 다시 읽는 간격. feed가 이보다 길게(_RETAIN_FEED_HOURS) 남으므로
 #: 두 자료의 합집합은 끊기지 않는다.
 _SCHEDULE_BACKFILL_REFRESH_SECONDS = 6 * 3600
@@ -124,6 +130,20 @@ class ConfigError(ValueError):
 
 
 @dataclass(frozen=True)
+class ScheduleOverride:
+    """schedule 하나에만 쓰는 경보 기준(`schedule_overrides`)."""
+
+    #: cron에서 구한 최대 간격이 이보다 짧으면 이 값을 쓴다.
+    max_gap_seconds: float
+    #: 그 schedule의 job에 `consecutive_failures.count` 대신 쓴다.
+    consecutive_failures: int
+
+
+ScheduleOverrides = Mapping[tuple[str, str], ScheduleOverride]
+_NO_OVERRIDES: ScheduleOverrides = {}
+
+
+@dataclass(frozen=True)
 class WatchdogConfig:
     interval_seconds: int
     storage: Mapping[str, Any]
@@ -131,6 +151,7 @@ class WatchdogConfig:
     diagnostics: Mapping[str, Any]
     notifiers: Mapping[str, Mapping[str, Any]]
     auto_restart: Mapping[str, Any] = field(default_factory=dict)
+    schedule_overrides: ScheduleOverrides = field(default_factory=dict)
 
     def rule(self, name: str) -> Mapping[str, Any]:
         return self.rules[name]
@@ -142,8 +163,8 @@ class WatchdogConfig:
 _RULE_KEYS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "location_tick_stall": {"enabled": bool, "severity": str, "min_silence_minutes": (int, float),
                             "cadence_multiplier": (int, float), "activity_lookback_hours": (int, float)},
-    "schedule_no_success": {"enabled": bool, "severity": str, "cycles": int, "grace_minutes": (int, float),
-                            "max_gap_overrides": list},
+    "schedule_no_success": {"enabled": bool, "severity": str, "cycles": int, "grace_minutes": (int, float)},
+    "schedule_override_unused": {"enabled": bool, "severity": str},
     "tick_failures": {"enabled": bool, "severity": str, "count": int},
     "consecutive_failures": {"enabled": bool, "severity": str, "count": int, "active_hours": (int, float)},
     "launch_failure_streak": {"enabled": bool, "severity": str, "count": int, "active_hours": (int, float)},
@@ -199,21 +220,28 @@ def _check_mapping(value: Any, keys: Mapping[str, type | tuple[type, ...]], wher
     return dict(value)
 
 
-def _check_gap_overrides(items: Sequence[Any]) -> None:
-    where = "rules.schedule_no_success.max_gap_overrides"
-    keys: dict[str, type | tuple[type, ...]] = {"location": str, "schedule": str, "max_gap_hours": (int, float)}
-    seen: set[tuple[str, str]] = set()
+def _parse_schedule_overrides(items: Any) -> dict[tuple[str, str], ScheduleOverride]:
+    if not isinstance(items, list):
+        raise ConfigError("schedule_overrides: 목록이어야 합니다")
+    keys: dict[str, type | tuple[type, ...]] = {
+        "location": str, "schedule": str, "max_gap_hours": (int, float), "consecutive_failures": int}
+    parsed: dict[tuple[str, str], ScheduleOverride] = {}
     for index, raw in enumerate(items):
-        item = _check_mapping(raw, keys, f"{where}[{index}]")
+        where = f"schedule_overrides[{index}]"
+        item = _check_mapping(raw, keys, where)
         for key in ("location", "schedule"):
             if not item[key].strip() or item[key] != item[key].strip():
-                raise ConfigError(f"{where}[{index}].{key}: 비우거나 앞뒤에 공백을 둘 수 없습니다")
-        if not (math.isfinite(item["max_gap_hours"]) and item["max_gap_hours"] > 0):
-            raise ConfigError(f"{where}[{index}].max_gap_hours: 유한한 양수여야 합니다")
+                raise ConfigError(f"{where}.{key}: 비우거나 앞뒤에 공백을 둘 수 없습니다")
+        # nan도 비교에서 걸러진다. float로 바꾸기 전에 보므로 아주 큰 정수도 설정 오류다.
+        if not 0 < item["max_gap_hours"] <= _OVERRIDE_MAX_GAP_HOURS:
+            raise ConfigError(f"{where}.max_gap_hours: 0보다 크고 {_OVERRIDE_MAX_GAP_HOURS} 이하여야 합니다")
+        if not 1 <= item["consecutive_failures"] <= _OVERRIDE_MAX_FAILURES:
+            raise ConfigError(f"{where}.consecutive_failures: 1~{_OVERRIDE_MAX_FAILURES}이어야 합니다")
         target = (item["location"], item["schedule"])
-        if target in seen:
-            raise ConfigError(f"{where}: {'/'.join(target)}가 두 번 있습니다")
-        seen.add(target)
+        if target in parsed:
+            raise ConfigError(f"schedule_overrides: {'/'.join(target)}가 두 번 있습니다")
+        parsed[target] = ScheduleOverride(float(item["max_gap_hours"]) * 3600, item["consecutive_failures"])
+    return parsed
 
 
 def _check_analytics_refresh(rule: Mapping[str, Any]) -> None:
@@ -237,7 +265,8 @@ def _check_analytics_refresh(rule: Mapping[str, Any]) -> None:
 def parse_config(document: Any) -> WatchdogConfig:
     if not isinstance(document, dict):
         raise ConfigError("최상위는 mapping이어야 합니다")
-    expected = {"version", "interval_seconds", "storage", "rules", "diagnostics", "notifiers", "auto_restart"}
+    expected = {"version", "interval_seconds", "storage", "rules", "schedule_overrides", "diagnostics", "notifiers",
+                "auto_restart"}
     if set(document) != expected:
         raise ConfigError(f"최상위 키가 다릅니다: {sorted(set(document) ^ expected)}")
     if document["version"] != 1:
@@ -272,7 +301,6 @@ def parse_config(document: Any) -> WatchdogConfig:
         raise ConfigError("rules.schedule_no_success.cycles: 1 이상이어야 합니다")
     if not math.isfinite(no_success_rule["grace_minutes"]):
         raise ConfigError("rules.schedule_no_success.grace_minutes: 유한한 수여야 합니다")
-    _check_gap_overrides(no_success_rule["max_gap_overrides"])
     _check_analytics_refresh(rules["analytics_refresh_lag"])
     prom_rule = rules["prometheus_alerts"]
     if not 1 <= float(prom_rule["timeout_seconds"]) <= 30:
@@ -309,7 +337,8 @@ def parse_config(document: Any) -> WatchdogConfig:
         if not str(telegram[key]).strip():
             raise ConfigError(f"notifiers.telegram.{key}: 비울 수 없습니다")
     return WatchdogConfig(interval_seconds=interval, storage=storage, rules=rules,
-                          diagnostics=diagnostics, notifiers=notifiers, auto_restart=auto_restart)
+                          diagnostics=diagnostics, notifiers=notifiers, auto_restart=auto_restart,
+                          schedule_overrides=_parse_schedule_overrides(document["schedule_overrides"]))
 
 
 def load_config(path: Path | None = None) -> WatchdogConfig:
@@ -367,10 +396,10 @@ def _finite_or_none(value: float | None) -> float | None:
     return value if value is not None and math.isfinite(value) and value >= 0 else None
 
 
-def _tick_view(instigator: Instigator, max_gap_seconds: float | None = None) -> tick_watch.InstigatorTicks:
+def _tick_view(instigator: Instigator, min_max_gap: float = 0.0) -> tick_watch.InstigatorTicks:
     """저장소 행 → Common 판정 입력. cron 간격은 Manager(`cron_period`)가 계산해 넣는다.
 
-    `max_gap_seconds`를 주면 cron에서 구한 최대 간격 대신 쓴다(`max_gap_overrides`).
+    최대 간격은 `min_max_gap`(`schedule_overrides`)보다 짧게 두지 않는다. cron이 나중에 더 느려지면 cron을 따른다.
 
     Common은 유한하지 않은 값을 `ValueError`로 거부한다 — 감시 루프가 행 하나 때문에 멈추지 않도록
     유한하지 않은 시각·간격은 "모름"(None)으로 옮긴다(어댑터 책임, Common 모듈 docstring).
@@ -381,7 +410,7 @@ def _tick_view(instigator: Instigator, max_gap_seconds: float | None = None) -> 
     else:
         period = cron_period(instigator.cron)
         min_gap = period.min_gap_seconds if period else None
-        max_gap = max_gap_seconds or (period.max_gap_seconds if period else None)
+        max_gap = max(period.max_gap_seconds if period else 0.0, min_max_gap) or None
     last_tick = instigator.last_tick
     return tick_watch.InstigatorTicks(
         location=instigator.location, name=instigator.name, type=instigator.type or "UNKNOWN",
@@ -462,64 +491,93 @@ def evaluate_location_stalls(
     return findings, states
 
 
-def _gap_override(instigator: Instigator, rule: Mapping[str, Any]) -> float | None:
-    """설정이 이 schedule의 최대 간격을 따로 정했으면 그 초. 재시도 시각을 cron에 섞은 schedule이 쓴다."""
-
-    for item in rule["max_gap_overrides"]:
-        if (item["location"], item["schedule"]) == (instigator.location, instigator.name):
-            return float(item["max_gap_hours"]) * 3600
-    return None
+def _no_success_view(instigator: Instigator, overrides: ScheduleOverrides) -> tick_watch.InstigatorTicks:
+    override = overrides.get((instigator.location, instigator.name))
+    return _tick_view(instigator, override.max_gap_seconds if override else 0.0)
 
 
-def _no_success_view(instigator: Instigator, rule: Mapping[str, Any]) -> tick_watch.InstigatorTicks:
-    return _tick_view(instigator, _gap_override(instigator, rule))
+def _window_seconds(max_gap_seconds: float, rule: Mapping[str, Any]) -> float:
+    return int(rule["cycles"]) * max_gap_seconds + float(rule["grace_minutes"]) * 60
 
 
-def _schedule_window(instigator: Instigator, rule: Mapping[str, Any]) -> float | None:
-    max_gap = _no_success_view(instigator, rule).max_gap_seconds
-    if max_gap is None:
-        return None
-    return int(rule["cycles"]) * max_gap + float(rule["grace_minutes"]) * 60
+def _schedule_window(
+    instigator: Instigator, rule: Mapping[str, Any], overrides: ScheduleOverrides = _NO_OVERRIDES
+) -> float | None:
+    max_gap = _no_success_view(instigator, overrides).max_gap_seconds
+    return None if max_gap is None else _window_seconds(max_gap, rule)
 
 
-def evaluate_gap_override_targets(instigators: Sequence[Instigator], rule: Mapping[str, Any]) -> list[Finding]:
-    """`max_gap_overrides`가 가리키는 schedule이 실제로 도는지 본다(이름이 바뀌면 지정이 조용히 풀린다).
+def location_recent_tick(instigators: Sequence[Instigator], location: str, since: float) -> float | None:
+    """그 location의 schedule·sensor가 ``since`` 뒤에 남긴 마지막 tick."""
 
-    그 location의 다른 schedule·sensor가 마지막으로 tick한 때보다 판정 창만큼 뒤처졌거나 tick이 아예 없으면 낸다.
-    저장소에는 없어진 schedule의 행이 남으므로 행이 있는지만 보지 않는다. location 자체가 이 호스트에 없거나 다른
-    tick이 없으면 말하지 않는다(정지는 `location_tick_stall`이 본다).
+    ticks = [_finite_or_none(row.last_tick) for row in instigators if row.location == location]
+    return max((tick for tick in ticks if tick is not None and tick >= since), default=None)
+
+
+def evaluate_schedule_override_targets(
+    instigators: Sequence[Instigator], now: float, no_success_rule: Mapping[str, Any], severity: str,
+    lookback_hours: float, overrides: ScheduleOverrides, active_since: Mapping[str, float],
+) -> list[Finding]:
+    """`schedule_overrides`가 가리키는 schedule이 실제로 도는지 본다(이름이 바뀌면 지정이 조용히 풀린다).
+
+    그 location이 `lookback_hours` 안에 tick했는데 지정한 schedule만 판정 창 넘게 tick이 없으면 낸다. 저장소에는
+    없어진 schedule의 행도, 다른 서버로 옮긴 location의 행도 남으므로 행이 있는지만 보지 않는다. tick이 한 번도 없으면
+    새 plane의 첫 회차 전일 수 있으므로, 이 감시가 그 location이 도는 것을 창만큼 본 뒤에(`active_since`) 낸다.
     """
 
     findings: list[Finding] = []
-    for item in rule["max_gap_overrides"]:
-        location, name = item["location"], item["schedule"]
-        ticks = [(row, _finite_or_none(row.last_tick)) for row in instigators if row.location == location]
-        others = [tick for row, tick in ticks if tick is not None and (row.type, row.name) != ("SCHEDULE", name)]
-        own = max((tick for row, tick in ticks if tick is not None and (row.type, row.name) == ("SCHEDULE", name)),
-                  default=None)
-        window = int(rule["cycles"]) * float(item["max_gap_hours"]) * 3600 + float(rule["grace_minutes"]) * 60
-        if not others or (own is not None and max(others) - own <= window):
+    for (location, name), override in overrides.items():
+        latest = location_recent_tick(instigators, location, now - lookback_hours * 3600)
+        if latest is None:
+            continue
+        own = max((tick for row in instigators if (row.type, row.location, row.name) == ("SCHEDULE", location, name)
+                   and (tick := _finite_or_none(row.last_tick)) is not None), default=None)
+        window = _window_seconds(override.max_gap_seconds, no_success_rule)
+        if now - (own if own is not None else active_since.get(location, now)) <= window:
             continue
         findings.append(Finding(
-            rule="schedule_no_success", subject=f"{location}/{name}/max_gap_overrides", severity="warning",
+            rule="schedule_override_unused", subject=f"{location}/{name}", severity=severity,
             title=f"경보 기준을 따로 정한 schedule {name}이 돌지 않습니다",
             detail=(f"{location}의 다른 schedule·sensor는 도는데 이 schedule의 마지막 tick은 {_iso(own) or '없음'}입니다. "
                     "이름이 바뀌었거나 꺼졌습니다. 이름이 바뀌었으면 config/plane-watchdog.yml의 "
-                    "schedule_no_success.max_gap_overrides를 고치세요. 고칠 때까지 새 이름은 cron 간격으로 판정합니다."),
-            evidence={"last_tick_at": _iso(own), "location_last_tick_at": _iso(max(others)),
+                    "schedule_overrides를 고치세요. 고칠 때까지 새 이름은 기본 기준으로 판정합니다. "
+                    "일부러 껐다면 지정을 지우세요."),
+            evidence={"last_tick_at": _iso(own), "location_last_tick_at": _iso(latest),
                       "window_seconds": round(window)},
         ))
     return findings
 
 
+def _jobs_by_schedule(
+    feed: Iterable[RunRecord], backfill: Mapping[tuple[str, str], ScheduleHistory]
+) -> dict[tuple[str, str], set[str]]:
+    jobs: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for record in feed:
+        if record.schedule:
+            jobs[(record.location, record.schedule)].add(record.job)
+    for key, history in backfill.items():
+        jobs[key].update(record.job for record in history.runs)
+    return jobs
+
+
+def consecutive_failure_counts(
+    feed: Iterable[RunRecord], backfill: Mapping[tuple[str, str], ScheduleHistory], overrides: ScheduleOverrides,
+) -> dict[tuple[str, str], int]:
+    """(location, job)별로 따로 정한 연속 실패 횟수. 지정은 schedule 이름으로 하고, job은 그 schedule의 run에서 찾는다."""
+
+    jobs = _jobs_by_schedule(feed, backfill)
+    return {(key[0], job): override.consecutive_failures
+            for key, override in overrides.items() for job in jobs.get(key, ())}
+
+
 def schedules_needing_backfill(
     instigators: Sequence[Instigator], now: float, coverage_start: float,
-    rule: Mapping[str, Any], lookback_hours: float,
+    rule: Mapping[str, Any], lookback_hours: float, overrides: ScheduleOverrides = _NO_OVERRIDES,
 ) -> list[tuple[str, str]]:
     """증분 feed가 덮지 못하는 긴 창의 schedule(location, 이름). 판정은 Common `dagster_tick_watch`."""
 
     return tick_watch.schedules_needing_backfill(
-        [_no_success_view(item, rule) for item in instigators], now, coverage_start,
+        [_no_success_view(item, overrides) for item in instigators], now, coverage_start,
         cycles=int(rule["cycles"]), grace_minutes=float(rule["grace_minutes"]), lookback_hours=lookback_hours,
     )
 
@@ -527,39 +585,36 @@ def schedules_needing_backfill(
 def evaluate_schedule_no_success(
     instigators: Sequence[Instigator],
     feed: Sequence[RunRecord],
-    backfill: Mapping[tuple[str, str], Sequence[RunRecord]],
+    backfill: Mapping[tuple[str, str], ScheduleHistory],
     now: float,
     coverage_start: float,
     rule: Mapping[str, Any],
     lookback_hours: float,
+    overrides: ScheduleOverrides = _NO_OVERRIDES,
 ) -> list[Finding]:
-    """창 = cycles × 최대 간격(cron, 또는 `max_gap_overrides`) + grace. 창 안 종료 run이 있고 성공이 0이면 낸다.
+    """창 = cycles × 최대 간격(cron, 또는 `schedule_overrides`) + grace. 창 안 종료 run이 있고 성공이 0이면 낸다.
 
     run은 그 schedule이 띄운 run의 job(같은 location)으로 모은다 — 재실행 run은 schedule tag가
     없을 수 있으나 같은 job이므로 성공으로 센다.
     """
 
-    jobs_by_schedule: dict[tuple[str, str], set[str]] = defaultdict(set)
+    jobs_by_schedule = _jobs_by_schedule(feed, backfill)
     feed_by_job: dict[tuple[str, str], list[RunRecord]] = defaultdict(list)
     for record in feed:
         feed_by_job[(record.location, record.job)].append(record)
-        if record.schedule:
-            jobs_by_schedule[(record.location, record.schedule)].add(record.job)
-    for key, records in backfill.items():
-        for record in records:
-            jobs_by_schedule[key].add(record.job)
 
     findings: list[Finding] = []
     for item in active_instigators(instigators, now, lookback_hours):
         if item.type != "SCHEDULE" or not item.location:
             continue
-        window = _schedule_window(item, rule)
+        window = _schedule_window(item, rule, overrides)
         if window is None:
             continue
         key = (item.location, item.name)
         start = now - window
-        if start < coverage_start and key not in backfill:
-            continue  # 창 앞부분을 모른다 — 모르는 것으로 경보를 내지 않는다.
+        history = backfill.get(key)
+        if start < min(coverage_start, history.covered_from if history else math.inf):
+            continue  # 창 앞부분을 모른다(따로 읽은 run도 거기까지 닿지 않는다) — 모르는 것으로 경보를 내지 않는다.
         jobs = jobs_by_schedule.get(key, set())
         if not jobs:
             continue
@@ -567,7 +622,7 @@ def evaluate_schedule_no_success(
         for job in jobs:
             for record in feed_by_job.get((item.location, job), []):
                 runs[record.run_id] = record
-        for record in backfill.get(key, []):
+        for record in history.runs if history else ():
             runs[record.run_id] = record
         in_window = [record for record in runs.values() if record.created >= start]
         successes = [record for record in in_window if record.status == "SUCCESS"]
@@ -677,13 +732,12 @@ def evaluate_launch_failure_streak(
 
 def evaluate_consecutive_failures(
     feed: Sequence[RunRecord], now: float, rule: Mapping[str, Any],
-    suppressed_jobs: Iterable[tuple[str, str]] = (),
+    suppressed_jobs: Iterable[tuple[str, str]] = (), counts: Mapping[tuple[str, str], int] | None = None,
 ) -> list[Finding]:
     suppressed = set(suppressed_jobs)
     by_job: dict[tuple[str, str], list[RunRecord]] = defaultdict(list)
     for record in feed:
         by_job[(record.location, record.job)].append(record)
-    threshold = int(rule["count"])
     horizon = now - float(rule["active_hours"]) * 3600
     findings: list[Finding] = []
     for (location, job), records in sorted(by_job.items()):
@@ -695,6 +749,7 @@ def evaluate_consecutive_failures(
                 break
             if record.status == "FAILURE":
                 streak.append(record)
+        threshold = (counts or {}).get((location, job), int(rule["count"]))
         if len(streak) < threshold or streak[0].updated < horizon:
             continue
         findings.append(Finding(
@@ -1228,7 +1283,7 @@ class Probes(Protocol):
     def plane_expected(self) -> bool: ...
     def instigators(self) -> list[Instigator]: ...
     def runs_since(self, since: float) -> list[RunRecord]: ...
-    def schedule_runs(self, schedules: Sequence[tuple[str, str]]) -> dict[tuple[str, str], list[RunRecord]]: ...
+    def schedule_runs(self, schedules: Sequence[tuple[str, str]]) -> dict[tuple[str, str], ScheduleHistory]: ...
     def tagged_job_runs(
         self, location: str, job: str, tag_key: str, since: float, limit: int) -> list[TaggedRun]: ...
     def disks(self, paths: Sequence[str]) -> tuple[list[DiskObservation], list[str]]: ...
@@ -1281,7 +1336,7 @@ class HostProbes:
     def runs_since(self, since: float) -> list[RunRecord]:
         return self._storage.runs_since(since)
 
-    def schedule_runs(self, schedules: Sequence[tuple[str, str]]) -> dict[tuple[str, str], list[RunRecord]]:
+    def schedule_runs(self, schedules: Sequence[tuple[str, str]]) -> dict[tuple[str, str], ScheduleHistory]:
         return self._storage.schedule_runs(schedules, limit=_SCHEDULE_BACKFILL_LIMIT)
 
     def tagged_job_runs(self, location: str, job: str, tag_key: str, since: float, limit: int) -> list[TaggedRun]:
@@ -1436,7 +1491,9 @@ class PlaneWatchdog:
         self._feed: dict[str, RunRecord] = {}
         self._cursor: float | None = None
         self._coverage_start: float | None = None
-        self._backfill: dict[tuple[str, str], list[RunRecord]] = {}
+        self._backfill: dict[tuple[str, str], ScheduleHistory] = {}
+        #: `schedule_overrides`의 location이 도는 것을 이 프로세스가 이어서 보기 시작한 때. 멈추면 지운다.
+        self._override_active_since: dict[str, float] = {}
         self._backfill_at: dict[tuple[str, str], float] = {}
         self._storage_failures = 0
         self._prometheus_failures = 0
@@ -1563,7 +1620,7 @@ class PlaneWatchdog:
             if self.config.enabled("schedule_no_success"):
                 wanted = [key for key in schedules_needing_backfill(
                     instigators, now, self._feed_coverage_start(now),
-                    self.config.rule("schedule_no_success"), lookback,
+                    self.config.rule("schedule_no_success"), lookback, self.config.schedule_overrides,
                 ) if now - self._backfill_at.get(key, float("-inf")) >= _SCHEDULE_BACKFILL_REFRESH_SECONDS]
                 if wanted:
                     self._backfill.update(self._probes.schedule_runs(wanted))
@@ -1597,19 +1654,27 @@ class PlaneWatchdog:
             instigators, now, self.config.rule("location_tick_stall"))
         schedule_findings = evaluate_schedule_no_success(
             instigators, feed, self._backfill, now, self._feed_coverage_start(now),
-            self.config.rule("schedule_no_success"), lookback)
+            self.config.rule("schedule_no_success"), lookback, self.config.schedule_overrides)
         # 같은 job을 두 번 울리지 않는다 — schedule 경보가 이미 그 job을 덮는다.
         covered_jobs = {(item.subject.split("/", 1)[0], job)
                         for item in schedule_findings for job in item.evidence.get("jobs", [])}
+        self._override_active_since = {
+            location: self._override_active_since.get(location, now)
+            for location, _ in self.config.schedule_overrides
+            if location_recent_tick(instigators, location, now - lookback * 3600) is not None}
         containers = self._containers_by_location()
         produced = {
             "location_tick_stall": stall_findings,
-            "schedule_no_success": [
-                *schedule_findings, *evaluate_gap_override_targets(instigators, self.config.rule("schedule_no_success"))],
+            "schedule_no_success": schedule_findings,
+            "schedule_override_unused": evaluate_schedule_override_targets(
+                instigators, now, self.config.rule("schedule_no_success"),
+                str(self.config.rule("schedule_override_unused")["severity"]), lookback,
+                self.config.schedule_overrides, self._override_active_since),
             "tick_failures": evaluate_tick_failures(
                 instigators, now, self.config.rule("tick_failures"), lookback, containers),
             "consecutive_failures": evaluate_consecutive_failures(
-                feed, now, self.config.rule("consecutive_failures"), covered_jobs),
+                feed, now, self.config.rule("consecutive_failures"), covered_jobs,
+                consecutive_failure_counts(feed, self._backfill, self.config.schedule_overrides)),
             "launch_failure_streak": evaluate_launch_failure_streak(
                 feed, now, self.config.rule("launch_failure_streak"), containers),
             "launch_failure_rate": evaluate_launch_failures(feed, now, self.config.rule("launch_failure_rate")),
