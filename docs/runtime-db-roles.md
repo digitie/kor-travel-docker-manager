@@ -26,6 +26,8 @@ common §5.7은 원장(`ops_event`·`ops_event_pending`·`ops_event_txmark`·`op
 | map | n150 | `ktm_feature_service`(api·code-server) | `ktm_feature_schema_owner`(NOLOGIN, 표 165). `ktm_feature_service`는 그 구성원(**INHERIT false, SET true**) + `ktm_feature_runtime` 등 INHERIT | **역할 분리됨, 단 같은 LOGIN이 `SET ROLE`로 소유자가 된다**(Map ADR-100 — migration이 같은 DSN으로 돈다). 기본 세션은 최소 권한이지만 탈취된 세션은 소유자가 된다 |
 | 공용 Dagster | 두 호스트 | `kor_travel_dagster_shared_app` | 같은 역할(`dagster_shared` 표 43) | 단일 역할 — 원장이 없는 Dagster storage라 이 결정의 대상이 아니다 |
 
+forest(n150, 꺼짐)는 `kor_travel_forest_app` 하나로 시작한다 — 앱의 compose가 DSN 하나만 받는다. 역할 분리는 다른 단일 역할 앱과 함께 한다.
+
 곁가지 발견(이 문서 범위 밖, 따로 다룬다): n150 `pinvi` DB의 ACL이 비어 있다(`datacl` NULL = PUBLIC CONNECT·TEMP 기본값) — 다른 앱 DB와 달리 PUBLIC
 CONNECT가 회수되지 않았다.
 

@@ -1,7 +1,8 @@
-"""Transport core의 정상 immutable 이미지와 기존 state를 한 G 세션에서 적용한다.
+"""Transport 골격 앱(transport·forest) core의 정상 immutable 이미지와 기존 state를 한 G 세션에서 적용한다.
 
 새 일반 배포 framework가 아니다. 기존 current/catalog/frozen/FD/publication을
-재사용하며, 세 runtime 외 migrate·DB·admin·공용 plane은 실행하지 않는다.
+재사용하며, 선택한 runtime 외 migrate·DB·admin·공용 plane은 실행하지 않는다. 앱마다 다른 이름·역할·
+architecture는 `core_candidate_profile`이 정한다.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from uuid import uuid4
 import docker
 
 from kor_travel_docker_manager import service_release_cli as entry
+from kor_travel_docker_manager.services import core_candidate_profile as profiles
 from kor_travel_docker_manager.services import persistent_dagster_state as persistent
 from kor_travel_docker_manager.services import runtime_pin_registry as pin_registry
 from kor_travel_docker_manager.services import service_release as release
@@ -54,14 +56,13 @@ from kor_travel_docker_manager.services.runtime_topology import listen_address
 from kor_travel_docker_manager.services.secret_scrub import redact_secret_text
 from kor_travel_docker_manager.services.service_release import ServiceReleaseError
 
-RUNTIME = {"backend", "frontend", "dagster-code-server"}
-LOCATION = "kor-travel-transport"
+RUNTIME = set(profiles.TRANSPORT.runtime)
+LOCATION = profiles.TRANSPORT.location
 # Transport #430 전용. test_transport_mobility_publication에서 전체 이름을 대조한다.
 _MOBILITY_SCHEDULES = frozenset(
     f"mobility_{slug}_collection_job_schedule"
     for slug in ("parking", "parking_live", "shelters", "ev", "ferry", "specs", "forecast")
 )
-_STATE_VOLUME = persistent.policy_for("transport", "dagster-code-server")
 _ACTIVE = ["NOT_STARTED", "QUEUED", "STARTING", "STARTED", "CANCELING"]
 _SCHEMA_PROBE = r"""
 import asyncio,json,os
@@ -204,7 +205,7 @@ def _lease_contract(source: Path, sha: str, path: Path) -> None:
     body = _git(source, "show", sha + ":scripts/deploy-prod-remote.sh")
     declarations = re.findall(r'^release_lock_path="([^"]+)"$', body, flags=re.MULTILINE)
     if declarations != [str(path)]:
-        raise ServiceReleaseError("승인 Transport 소스와 catalog의 기존 project lease가 다릅니다")
+        raise ServiceReleaseError("승인 소스와 catalog의 기존 project lease가 다릅니다")
 
 
 def _receipt(path: Path, checksum: str) -> dict:
@@ -249,12 +250,13 @@ def _receipt(path: Path, checksum: str) -> dict:
     return value
 
 
-def _receipts(normal: dict, runtime: dict, sha: str, tree: str, heads: list[str]) -> None:
+def _receipts(normal: dict, runtime: dict, sha: str, tree: str, heads: list[str],
+              profile: profiles.CoreCandidateProfile = profiles.TRANSPORT) -> None:
     try:
         if (
             type(normal["version"]) is not int
             or normal["version"] != 1
-            or normal["kind"] != "transport-normal-build"
+            or normal["kind"] != profile.build_kind
             or normal["normalDockerBuild"] is not True
             or normal["mode"] != "NORMAL_BUILD_ONLY"
             or normal["actualApplyAllowed"] is not False
@@ -262,17 +264,17 @@ def _receipts(normal: dict, runtime: dict, sha: str, tree: str, heads: list[str]
             or normal["release_sha"] != sha
             or normal["tree"] != tree
             or normal["output"] != "docker"
-            or normal["architecture"] != "arm64"
+            or normal["architecture"] != profile.architecture
         ):
             raise ValueError
         if (
             type(runtime["version"]) is not int
-            or runtime["version"] not in {1, 2}
+            or runtime["version"] not in ({1, 2} if profile.layer_state else {2})
             or runtime["release_sha"] != sha
-            or set(runtime["images"]) != RUNTIME
+            or set(runtime["images"]) != profile.runtime
             or runtime["schema_revisions"] != heads
             or not heads
-            or {k: normal["images"][k] for k in RUNTIME} != runtime["images"]
+            or {k: normal["images"][k] for k in profile.runtime} != runtime["images"]
         ):
             raise ValueError
         if runtime["images"]["backend"] != runtime["images"]["dagster-code-server"]:
@@ -292,15 +294,17 @@ def _receipts(normal: dict, runtime: dict, sha: str, tree: str, heads: list[str]
         else:
             if set(proof) - {"source_container", "volume", "seed"}:
                 raise ValueError
-            persistent.validate_volume_proof(_STATE_VOLUME, proof["volume"])
+            persistent.validate_volume_proof(profile.state_volume, proof["volume"])
             if "seed" in proof:
+                if not profile.layer_state:
+                    raise ValueError
                 seed = proof["seed"]
                 if set(seed) != {"fingerprint", "manifest"}:
                     raise ValueError
                 _state_fingerprint_proof(seed)
                 if persistent.GENERATION_FILE in seed["manifest"]:
                     raise ValueError
-        _instigators(runtime["instigators"])
+        _instigators(runtime["instigators"], location=profile.location)
     except (KeyError, TypeError, ValueError) as exc:
         raise ServiceReleaseError(
             "normal build와 runtime receipt projection이 다릅니다"
@@ -314,7 +318,8 @@ def _state_fingerprint_proof(proof: dict) -> None:
         raise ValueError
 
 
-def _images(client: Any, normal: dict, runtime: dict, sha: str, tree: str, url: str) -> dict:
+def _images(client: Any, normal: dict, runtime: dict, sha: str, tree: str, url: str,
+            profile: profiles.CoreCandidateProfile = profiles.TRANSPORT) -> dict:
     if normal.get("source") != url:
         raise ServiceReleaseError("normal build canonical source가 다릅니다")
     metadata = {}
@@ -327,19 +332,19 @@ def _images(client: Any, normal: dict, runtime: dict, sha: str, tree: str, url: 
         artifact = normal["artifacts"][build_role]
         if (
             metadata[role]["source_sha"] != sha
-            or image.get("Architecture") != "arm64"
+            or image.get("Architecture") != profile.architecture
             or image.get("Os", image.get("OS")) != "linux"
             or artifact["imageID"] != image_id
             or artifact["loaded"] is not True
             or artifact["normalDockerBuild"] is not True
-            or artifact["architecture"] != "arm64"
+            or artifact["architecture"] != profile.architecture
             or labels.get("org.opencontainers.image.source") != url
-            or labels.get("io.kor-travel-transport.source-tree") != tree
-            or labels.get("io.kor-travel-transport.build-role") != build_role
-            or labels.get("io.kor-travel-transport.copy-sha256") != artifact["COPY"]["sha256"]
+            or labels.get(profile.label("source-tree")) != tree
+            or labels.get(profile.label("build-role")) != build_role
+            or labels.get(profile.label("copy-sha256")) != artifact["COPY"]["sha256"]
         ):
             raise ServiceReleaseError("core 후보의 정상 build/OCI/ID 증명이 다릅니다")
-        if role == "frontend" and cfg.get("User") != "node":
+        if role == profile.public_web and cfg.get("User") != "node":
             raise ServiceReleaseError("정상 public web USER 계약이 다릅니다")
         if not isinstance(artifact["COPY"]["sha256"], str) or not re.fullmatch(
             r"[0-9a-f]{64}", artifact["COPY"]["sha256"]
@@ -403,7 +408,7 @@ def _instigators(rows: list[dict], *, location: str = LOCATION) -> dict:
             raise ServiceReleaseError("instigator catalog가 올바르지 않습니다")
         result[key] = row["status"]
     if len({k[1] for k in result if k[0] == location}) != 1:
-        raise ServiceReleaseError("Transport repository가 없거나 모호합니다")
+        raise ServiceReleaseError(f"{location} repository가 없거나 모호합니다")
     return result
 
 
@@ -459,7 +464,7 @@ def _probe(
         env=frozen._environment(),
     )
     if completed.returncode or interrupted or len(completed.stdout) > 32 * 1024 * 1024:
-        raise ServiceReleaseError("Transport 읽기 전용 probe가 실패했습니다")
+        raise ServiceReleaseError("컨테이너 읽기 전용 probe가 실패했습니다")
     return json.loads(completed.stdout)
 
 
@@ -480,7 +485,7 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
     if repos["__typename"] != "RepositoryConnection":
         raise ServiceReleaseError("instigator catalog 조회가 실패했습니다")
     if len([r for r in repos["nodes"] if r["location"]["name"] == location]) != 1:
-        raise ServiceReleaseError("Transport repository가 없거나 모호합니다")
+        raise ServiceReleaseError(f"{location} repository가 없거나 모호합니다")
     rows = []
     for repo in repos["nodes"]:
         for kind in ("schedule", "sensor"):
@@ -507,7 +512,7 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
         if additions.keys().isdisjoint(expected):
             expected.update(additions)
     if observed != expected:
-        raise ServiceReleaseError("Transport가 pause되지 않았거나 다른 instigator가 변경되었습니다")
+        raise ServiceReleaseError(f"{location}이 pause되지 않았거나 다른 instigator가 변경되었습니다")
     runs = _graphql(
         "{runsOrError(filter:{statuses:["
         + ",".join(_ACTIVE)
@@ -523,7 +528,7 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
         raise ServiceReleaseError("대상 위치의 active run 또는 불명확한 run이 있습니다")
     probe_options = {} if docker_host is None else {"docker_host": docker_host}
     if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
-        raise ServiceReleaseError("Transport worker가 실행 중입니다")
+        raise ServiceReleaseError(f"{location} worker가 실행 중입니다")
     return expanded
 
 
@@ -540,7 +545,7 @@ def _fingerprint(cid: str, lease_fd: int, *, docker_host: str | None = None) -> 
     return _probe(cid, script, lease_fd, timeout=180)
 
 
-def _selected(records: list[dict], project: str, runtime: set[str]) -> dict:
+def _selected(records: list[dict], project: str, runtime: frozenset[str] | set[str]) -> dict:
     result = {}
     for name in runtime:
         rows = [r for r in records if candidate._selected(r, project, name)]
@@ -550,9 +555,9 @@ def _selected(records: list[dict], project: str, runtime: set[str]) -> dict:
     return result
 
 
-def _others(records: list[dict], project: str) -> dict:
+def _others(records: list[dict], project: str, runtime: frozenset[str] | set[str]) -> dict:
     return candidate._nonselected(
-        [r for r in records if not any(candidate._selected(r, project, n) for n in RUNTIME)],
+        [r for r in records if not any(candidate._selected(r, project, n) for n in runtime)],
         project,
         "",
     )
@@ -699,7 +704,7 @@ def apply_transport_core_candidate(
     client_factory: Any = None,
     metrics_approval_fd: int | None = None,
 ) -> dict:
-    """Transport 전용 공개 SDK. 원문 입력·오류의 secret 값을 반환하지 않는다."""
+    """`core_candidate_profile`에 등록한 앱의 공개 SDK. 원문 입력·오류의 secret 값을 반환하지 않는다."""
     try:
         return _apply_transport_core_candidate(
             service,
@@ -743,32 +748,35 @@ def _apply_transport_core_candidate(
     client_factory: Any = None,
     metrics_approval: bytes | None = None,
 ) -> dict:
-    """승인한 Transport core 세 runtime만 적용한다. dry-run은 Docker/파일을 쓰지 않는다."""
+    """승인한 core runtime만 적용한다. dry-run은 Docker/파일을 쓰지 않는다."""
+    profile = profiles.PROFILES.get(service) if isinstance(service, str) else None
     if (
-        service != "transport"
+        profile is None
         or type(execute) is not bool
         or not isinstance(source_sha, str)
         or not re.fullmatch(r"[0-9a-f]{40}", source_sha)
     ):
-        raise ServiceReleaseError("Transport core와 승인 merged SHA가 필요합니다")
+        raise ServiceReleaseError("등록한 Transport 골격 core와 승인 merged SHA가 필요합니다")
+    if metrics_approval is not None and not profile.metrics_admission:
+        raise ServiceReleaseError(f"{profile.title}에는 최초 계측 전환 승인을 쓰지 않습니다")
     if os.geteuid() != 0:
-        raise ServiceReleaseError("Transport core 후보는 root로 실행해야 합니다")
+        raise ServiceReleaseError(f"{profile.title} core 후보는 root로 실행해야 합니다")
     release._root(root)
     config = load_targets_config() if config is None else config
     group, lease_path = transport_core_candidate_for_target(service, config)
     declaration = entry._declaration(service, config)["groups"][group]
-    if set(declaration["runtime_services"]) != RUNTIME or declaration["oneshot_services"] != [
+    if set(declaration["runtime_services"]) != profile.runtime or declaration["oneshot_services"] != [
         "migrate"
     ]:
-        raise ServiceReleaseError("Transport core runtime/one-shot catalog가 다릅니다")
+        raise ServiceReleaseError(f"{profile.title} core runtime/one-shot catalog가 다릅니다")
     url = config["targets"][service]["ui_candidate"]["source_url"]
     with manager_mutation_lock(), state.project_lease(lease_path) as lease_fd:
         state.check_lease(lease_fd, lease_path)
-        tree, heads = _source(source_clone, source_sha, url)
+        tree, heads = _source(source_clone, source_sha, url, service=service)
         _lease_contract(source_clone, source_sha, lease_path)
         normal = _receipt(build_receipt_path, build_receipt_sha256)
         runtime = _receipt(receipt_path, receipt_sha256)
-        _receipts(normal, runtime, source_sha, tree, heads)
+        _receipts(normal, runtime, source_sha, tree, heads, profile)
         if metrics_approval is not None:
             metrics.require(runtime["version"] == 2 and "seed" not in runtime["state"])
         plan, manifests = entry._compose_plan(service, group, root=root, config=config)
@@ -778,7 +786,7 @@ def _apply_transport_core_candidate(
             try:
                 client = docker.DockerClient(base_url=persistent.LOCAL_DOCKER_HOST, timeout=10)
             except docker.errors.DockerException:
-                raise ServiceReleaseError("Transport state 검증에 필요한 로컬 Docker에 연결할 수 없습니다") from None
+                raise ServiceReleaseError(f"{profile.title} state 검증에 필요한 로컬 Docker에 연결할 수 없습니다") from None
         else:
             client = docker.from_env(timeout=10)
         try:
@@ -828,19 +836,24 @@ def _apply(
     execute,
     metrics_approval=None,
 ):
-    own = manifests["transport"]
-    group = own["groups"]["core"]
+    service = plan["service"]
+    profile = profiles.PROFILES[service]
+    selection = profile.runtime
+    own = manifests[service]
+    group = own["groups"][plan["group"]]
     project, cwd = group["project"], group["working_dir"]
-    metadata = _images(client, normal, runtime, sha, tree, url)
+    metadata = _images(client, normal, runtime, sha, tree, url, profile)
     if any(v.get("result") != "healthy" for v in frozen._verify(manifests, client).values()):
         raise ServiceReleaseError("기존 모든 current runtime이 healthy여야 합니다")
     records = candidate._inventory(client)
-    selected = _selected(records, project, RUNTIME)
+    selected = _selected(records, project, selection)
     if selected["dagster-code-server"]["Id"] != runtime["state"]["source_container"]:
         raise ServiceReleaseError("receipt source CS identity가 현재와 다릅니다")
-    public_inputs_unchanged = _preserve_baked_public_inputs(
-        client, selected["frontend"]["Image"], runtime["images"]["frontend"], normal
-    )
+    public_inputs_unchanged = None
+    if profile.public_web is not None:
+        public_inputs_unchanged = _preserve_baked_public_inputs(
+            client, selected[profile.public_web]["Image"], runtime["images"][profile.public_web], normal
+        )
     proof = runtime["state"]
     volume = proof["volume"] if runtime["version"] == 2 else None
     seed = proof.get("seed") if volume is not None else None
@@ -849,7 +862,7 @@ def _apply(
         k: (v["Id"], v["Image"], v["State"]["StartedAt"], v.get("RestartCount"))
         for k, v in selected.items()
     }
-    others = _others(records, project)
+    others = _others(records, project, selection)
     pins = _paired_pin_baseline(config, records)
 
     def capture():
@@ -873,9 +886,9 @@ def _apply(
         inputs_unchanged(env_snapshot)
     secrets = frozen._secrets(manifests)
     environments, bindings = {}, []
-    for role in sorted(RUNTIME):
+    for role in sorted(selection):
         oldenv = component._environment_values(selected[role]["Config"].get("Env"))
-        if role != "frontend" and oldenv.get("RUN_DB_MIGRATIONS") != "false":
+        if role != profile.public_web and oldenv.get("RUN_DB_MIGRATIONS") != "false":
             raise ServiceReleaseError(
                 "backend/CS migration은 기존 환경에서 명시적 false여야 합니다"
             )
@@ -884,7 +897,7 @@ def _apply(
             project,
             role,
             runtime["images"][role],
-            release_env=config["targets"]["transport"]["core_candidate"]["release_env"],
+            release_env=config["targets"][service]["core_candidate"]["release_env"],
             source_sha=sha,
         )
         secrets.extend(values)
@@ -924,11 +937,11 @@ def _apply(
                 raise ServiceReleaseError("rendered current image identity가 다릅니다")
             materialized["services"][name]["image"] = image["id"]
     persistent_mount = (
-        persistent.volume_declaration(_STATE_VOLUME, materialized, project, volume["mountpoint"])
+        persistent.volume_declaration(profile.state_volume, materialized, project, volume["mountpoint"])
         if volume is not None
         else None
     )
-    for role in RUNTIME:
+    for role in selection:
         definition = materialized["services"][role]
         protecting_volume = persistent_mount is not None and role == "dagster-code-server"
         if protecting_volume and seed is not None:
@@ -945,9 +958,9 @@ def _apply(
     materialized["services"]["migrate"]["image"] = runtime["images"]["backend"]
     for bind in bindings:
         bind(materialized)
-    wait = _compose_wait_timeout_seconds({k: materialized["services"][k] for k in RUNTIME})
-    # start에도 의존 one-shot이 들어올 수 없게 실행 문서는 runtime 세 개로 한정한다.
-    materialized["services"] = {k: materialized["services"][k] for k in sorted(RUNTIME)}
+    wait = _compose_wait_timeout_seconds({k: materialized["services"][k] for k in selection})
+    # start에도 의존 one-shot이 들어올 수 없게 실행 문서는 선택 runtime으로 한정한다.
+    materialized["services"] = {k: materialized["services"][k] for k in sorted(selection)}
     for definition in materialized["services"].values():
         definition.pop("depends_on", None)
         definition.pop("build", None)
@@ -989,11 +1002,11 @@ def _apply(
     candidate_manifest = deepcopy(own)
     candidate_manifest["images"].update(metadata)
     candidate_manifest["images"]["migrate"] = metadata["backend"]
-    candidate_manifest["groups"]["core"]["oneshot_images"]["migrate"] = runtime["images"]["backend"]
+    candidate_manifest["groups"][plan["group"]]["oneshot_images"]["migrate"] = runtime["images"]["backend"]
     old_cs = selected["dagster-code-server"]["Id"]
     result = {
-        "service": "transport",
-        "group": "core",
+        "service": service,
+        "group": plan["group"],
         "source_sha": sha,
         "images": runtime["images"],
         "success": False,
@@ -1004,15 +1017,15 @@ def _apply(
 
     def verify_volume(records, cs, *, running=False):
         nonlocal volume_inode
-        observed = persistent.verify_volume(_STATE_VOLUME, client, volume, records, cs)
+        observed = persistent.verify_volume(profile.state_volume, client, volume, records, cs)
         if volume_inode is None:
             volume_inode = observed
         if observed != volume_inode or (
             running
-            and _probe(cs["Id"], _STATE_VOLUME.filesystem_probe(), lease_fd, docker_host=docker_host)
+            and _probe(cs["Id"], profile.state_volume.filesystem_probe(), lease_fd, docker_host=docker_host)
             != observed
         ):
-            raise ServiceReleaseError("Transport state volume과 CS filesystem identity가 다릅니다")
+            raise ServiceReleaseError(f"{profile.title} state volume과 CS filesystem identity가 다릅니다")
 
     projection = _escape_materialized_compose_environment_values(materialized)
     if metrics_gate is not None:
@@ -1021,7 +1034,8 @@ def _apply(
     frozen_input = json.dumps(projection, ensure_ascii=False)
 
     def common(*, after_create=False):
-        public_inputs_unchanged()
+        if public_inputs_unchanged is not None:
+            public_inputs_unchanged()
         state.check_lease(lease_fd, lease_path)
         candidate._unchanged_pointers(manifests, root)
         # 이 경계 안에서만 공유한다. 다음 호출은 전체 Docker 관측을 다시 읽는다.
@@ -1032,7 +1046,7 @@ def _apply(
         ):
             raise ServiceReleaseError("보호 파일 또는 pin이 변경되었습니다")
         _revalidate_compose_environment_snapshot(env_snapshot)
-        if _others(records, project) != others:
+        if _others(records, project, selection) != others:
             raise ServiceReleaseError("비선택 runtime identity 또는 설정이 변경되었습니다")
         if metrics_gate is not None:
             inputs_unchanged(env_snapshot)
@@ -1044,7 +1058,7 @@ def _apply(
     def admission():
         common()
         _lease_contract(source, sha, lease_path)
-        if _source(source, sha, url) != (tree, runtime["schema_revisions"]):
+        if _source(source, sha, url, service=service) != (tree, runtime["schema_revisions"]):
             raise ServiceReleaseError("승인 source가 변경되었습니다")
         _receipts(
             _receipt(build_path, build_hash),
@@ -1052,16 +1066,18 @@ def _apply(
             sha,
             tree,
             runtime["schema_revisions"],
+            profile,
         )
         records = candidate._inventory(client)
-        current = _selected(records, project, RUNTIME)
+        current = _selected(records, project, selection)
         identities = {
             k: (v["Id"], v["Image"], v["State"]["StartedAt"], v.get("RestartCount"))
             for k, v in current.items()
         }
         if identities != old_ids:
             raise ServiceReleaseError("교체 전 선택 runtime identity가 변경되었습니다")
-        _quiet(runtime, old_cs, candidate._inventory(client), config, lease_fd, docker_host=docker_host)
+        _quiet(runtime, old_cs, candidate._inventory(client), config, lease_fd,
+               location=profile.location, docker_host=docker_host)
         if _probe(current["backend"]["Id"], _SCHEMA_PROBE, lease_fd, docker_host=docker_host) != runtime["schema_revisions"]:
             raise ServiceReleaseError("live schema와 승인 source head가 다릅니다")
         if seed is not None:
@@ -1073,18 +1089,19 @@ def _apply(
         if seed is not None:
             persistent.verify_seed(volume, seed)
         records = candidate._inventory(client)
-        _quiet(runtime, old_cs, records, config, lease_fd, docker_host=docker_host)
+        _quiet(runtime, old_cs, records, config, lease_fd,
+               location=profile.location, docker_host=docker_host)
         if volume is not None:
-            prior_cs = _selected(records, project, RUNTIME)[_STATE_VOLUME.role]
+            prior_cs = _selected(records, project, selection)[profile.state_volume.role]
             if prior_cs["Id"] != old_cs:
-                raise ServiceReleaseError("volume 검사 전 이전 Transport CS CID가 변경되었습니다")
+                raise ServiceReleaseError(f"volume 검사 전 이전 {profile.title} CS CID가 변경되었습니다")
             verify_volume(records, prior_cs if seed is None else None, running=seed is None)
         # H1: state snapshot·재생성 **전**에(plan 모드 포함) 새 컨테이너 렌더의 이미지 능력을 본다.
         frozen.preflight_capabilities(
             [*_docker_args(docker_host), "compose", "--project-name", project, "--project-directory", cwd,
              "--env-file", "/dev/null", "-f", "-"],
             frozen_input,
-            sorted(RUNTIME), env=frozen._environment())
+            sorted(selection), env=frozen._environment())
 
     admission()
     if volume is not None:
@@ -1118,7 +1135,7 @@ def _apply(
         if metrics_gate is not None:
             latest = common()
             if args[0] == "start":
-                stopped = _selected(latest, project, RUNTIME)
+                stopped = _selected(latest, project, selection)
                 for role, row in stopped.items():
                     metrics.require(
                         row["Id"] == created[role]["Id"]
@@ -1163,11 +1180,11 @@ def _apply(
                 "--pull",
                 "never",
                 "--force-recreate",
-                *sorted(RUNTIME),
+                *sorted(selection),
             ]
         )
         created_records = common(after_create=True)
-        created = _selected(created_records, project, RUNTIME)
+        created = _selected(created_records, project, selection)
         for role, record in created.items():
             mounts = _mounts(record)
             if seed is not None and role == "dagster-code-server":
@@ -1195,9 +1212,9 @@ def _apply(
             verify_volume(created_records, created["dagster-code-server"])
         result["phase"] = "start"
         # start는 이미 만든 컨테이너만 시작한다. up 재호출로 state를 다시 지우지 않는다.
-        compose(["start", *sorted(RUNTIME)])
+        compose(["start", *sorted(selection)])
         deadline = time.monotonic() + wait
-        while any(v.get("result") != "healthy" for v in frozen._verify({**manifests, "transport": candidate_manifest}, client).values()):
+        while any(v.get("result") != "healthy" for v in frozen._verify({**manifests, service: candidate_manifest}, client).values()):
             common()
             if time.monotonic() >= deadline:
                 raise ServiceReleaseError("선택 core 시작 뒤 health 대기 시간이 초과되었습니다")
@@ -1208,13 +1225,13 @@ def _apply(
         def healthy():
             nonlocal mobility_added
             records = common()
-            actual = _selected(records, project, RUNTIME)
+            actual = _selected(records, project, selection)
             if any(
                 actual[k]["Id"] != created[k]["Id"] or _mounts(actual[k]) != _mounts(created[k])
-                for k in RUNTIME
+                for k in selection
             ):
                 raise ServiceReleaseError("시작 뒤 선택 CID 또는 mount가 변경되었습니다")
-            verified = frozen._verify({**manifests, "transport": candidate_manifest}, client)
+            verified = frozen._verify({**manifests, service: candidate_manifest}, client)
             if any(v.get("result") != "healthy" for v in verified.values()):
                 raise ServiceReleaseError("선택 core가 healthy current 후보가 아닙니다")
             if (
@@ -1230,12 +1247,12 @@ def _apply(
                 verify_volume(records, actual["dagster-code-server"], running=True)
             expanded = _quiet(
                 runtime, new_cs, candidate._inventory(client), config, lease_fd,
-                docker_host=docker_host, transport_post=True,
+                location=profile.location, docker_host=docker_host, transport_post=True,
             )
             if mobility_added is not None and mobility_added != expanded:
-                raise ServiceReleaseError("발행 검사 중 Transport 예약 목록이 변경되었습니다")
+                raise ServiceReleaseError(f"발행 검사 중 {profile.title} 예약 목록이 변경되었습니다")
             mobility_added = expanded
-            _images(client, normal, runtime, sha, tree, url)
+            _images(client, normal, runtime, sha, tree, url, profile)
             if metrics_gate is not None:
                 script = metrics.probe_script(
                     metrics_gate.addr, _transport_backend_api_port(config, project, internal=True)
@@ -1270,8 +1287,8 @@ def _apply(
     return result
 
 
-# ---- 배포 직후 best-effort warm (Transport scripts/post-deploy-warm.sh) ----
-# Transport가 소유한 스크립트다. 인수 오류(exit 2)를 빼면 항상 exit 0이고 문제는 stderr
+# ---- 배포 직후 best-effort warm (앱 저장소의 scripts/post-deploy-warm.sh) ----
+# Transport 골격 앱이 소유한 스크립트다. 인수 오류(exit 2)를 빼면 항상 exit 0이고 문제는 stderr
 # `post-deploy-warm: WARN ...` 줄로만 남긴다. Manager는 그 결과를 기록만 하고 배포 성패·current를
 # 바꾸지 않는다. 스크립트 내부 상한(준비 180+70초, smoke 20*8+70초, /health 5초)보다 넉넉한 바깥 안전망이다.
 WARM_SCRIPT = "scripts/post-deploy-warm.sh"
@@ -1295,22 +1312,22 @@ def _transport_backend_api_port(config: dict, project: str, *, internal: bool = 
         and spec.get("compose_service") == "backend"
     ]
     if len(ports) != 1 or not isinstance(ports[0], list) or len(ports[0]) != 1:
-        raise ServiceReleaseError("Transport backend의 단일 expected_ports 선언이 필요합니다")
+        raise ServiceReleaseError("backend의 단일 expected_ports 선언이 필요합니다")
     parts = str(ports[0][0]).split(":")  # HOST:CONTAINER 또는 IP:HOST:CONTAINER
     host_port = parts[-1 if internal else -2] if len(parts) >= 2 else ""
     if not host_port.isdigit() or not 1 <= int(host_port) <= 65535:
-        raise ServiceReleaseError("Transport backend 호스트 포트가 올바르지 않습니다")
+        raise ServiceReleaseError("backend 호스트 포트가 올바르지 않습니다")
     return int(host_port)
 
 
-def _warm_secrets(root: Path) -> list[tuple[str, str | None]] | None:
+def _warm_secrets(root: Path, service: str = "transport") -> list[tuple[str, str | None]] | None:
     """가릴 값. env 파일이 없거나 읽지 못하면 None — 호출자는 본문을 내지 않는다(fail-closed)."""
     try:
-        manifest = release.read_current_release("transport", root=root)
+        manifest = release.read_current_release(service, root=root)
         for group in manifest["groups"].values():
             if group.get("env_file") and not Path(group["env_file"]).is_file():
                 return None
-        return frozen._secrets({"transport": manifest})
+        return frozen._secrets({service: manifest})
     except Exception:
         return None
 
@@ -1341,6 +1358,7 @@ def post_deploy_warm(
     source_sha: str,
     root: Path,
     config: dict,
+    service: str = "transport",
     timeout: int = WARM_TIMEOUT_SECONDS,
 ) -> dict:
     """성공한 core 적용 뒤(G·project lease를 푼 다음) 승인 M의 warm 스크립트를 한 번 부른다.
@@ -1365,7 +1383,7 @@ def post_deploy_warm(
         previous = {}
     failed = {**result, "warning_count": 0, "warnings": [], "clean": False}
     try:
-        return _post_deploy_warm(source_clone, source_sha, config, timeout, started, result, root)
+        return _post_deploy_warm(source_clone, source_sha, config, timeout, started, result, root, service)
     except _WarmInterrupted:
         return {**failed, "status": "interrupted",
                 "message": "warm이 신호로 중단됐습니다(배포 결과와 무관)"}
@@ -1377,10 +1395,10 @@ def post_deploy_warm(
             signal.signal(signum, handler)
 
 
-def _post_deploy_warm(source_clone, source_sha, config, timeout, started, result, root) -> dict:
+def _post_deploy_warm(source_clone, source_sha, config, timeout, started, result, root, service) -> dict:
     skipped = {**result, "warning_count": 0, "warnings": [], "clean": False}
     try:
-        project = config["targets"]["transport"]["external_project"]["project"]
+        project = config["targets"][service]["external_project"]["project"]
         port = _transport_backend_api_port(config, project)
         result.update(project=project, api_port=port)
         if not _git(source_clone, "ls-tree", "--name-only", source_sha, WARM_SCRIPT).strip():
@@ -1431,7 +1449,7 @@ def _post_deploy_warm(source_clone, source_sha, config, timeout, started, result
         "warning_count": warning_count,
         "clean": status == "completed" and warning_count == 0,
     }
-    secrets = _warm_secrets(root)
+    secrets = _warm_secrets(root, service)
     if secrets is None:
         # 개수만 남긴다(내용 없음). 가릴 값을 모르면 본문을 내지 않는다.
         return {**payload, "warnings": [], "output_withheld": True, "stdout": None, "stderr": None}

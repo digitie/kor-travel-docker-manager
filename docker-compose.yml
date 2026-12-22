@@ -797,6 +797,51 @@ services:
       psql -d "$$PGDATABASE" -c "REVOKE CONNECT ON DATABASE \"$$KOR_TRAVEL_TRANSPORT_SHARED_APP_DB\" FROM PUBLIC"
       psql -d "$$PGDATABASE" -c "GRANT CONNECT ON DATABASE \"$$KOR_TRAVEL_TRANSPORT_SHARED_APP_DB\" TO \"$$KOR_TRAVEL_TRANSPORT_SHARED_APP_USER\""
 
+  # forest DB와 소유 역할(kor-travel-forest 등록, docs/forest-onboarding.md). 등록을 켜기 전에는 아무도 돌리지 않는다:
+  # target 밖(registry `unowned_services`)이고 profile 뒤에 있으며, 비밀번호는 secret 선언 없이 stdin으로만 받는다 — root
+  # `.env`에 값이 없어도 다른 compose 명령에 영향이 없다(위 runtime 역할 one-shot과 같은 이유). 이름은 literal이다: 앱
+  # 배포 스크립트가 이 DB 이름만 받는다. Dagster metadata DB는 만들지 않는다(공용 `dagster_shared`를 쓴다).
+  #   sed -n 's/^KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD=//p' .env | tail -n 1 | docker compose run --rm --no-deps -T kor-travel-shared-db-init-forest
+  kor-travel-shared-db-init-forest:
+    profiles: [forest-init]
+    image: ${KTDM_POSTGRES_CLIENT_IMAGE:-postgis/postgis:18-3.6}
+    network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
+    restart: "no"
+    environment:
+      PGHOST: 127.0.0.1
+      PGPORT: ${KOR_TRAVEL_SHARED_DB_PORT:-11000}
+      PGUSER: ${KOR_TRAVEL_SHARED_POSTGRES_USER:-shared_admin}
+      PGDATABASE: ${KOR_TRAVEL_SHARED_POSTGRES_BOOTSTRAP_DB:-postgres}
+      APP_DB: kor_travel_forest
+      OWNER_ROLE: kor_travel_forest_app
+    secrets:
+    - source: kor-travel-shared-postgres-password
+      target: /run/secrets/kor-travel-shared-postgres-password
+    command:
+    - sh
+    - -ec
+    - |
+      IFS= read -r APP_PASSWORD || true
+      case "$$APP_PASSWORD" in
+        ''|*[!A-Za-z0-9._~-]*) echo "KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD must be non-empty URI-unreserved characters on stdin" >&2; exit 2 ;;
+      esac
+      PGPASSWORD="$$(cat /run/secrets/kor-travel-shared-postgres-password)"
+      export PGPASSWORD
+      sql() { psql -X -v ON_ERROR_STOP=1 -d "$$PGDATABASE" "$$@"; }
+      verb=CREATE
+      if [ "$$(sql -tAc "SELECT count(*) FROM pg_roles WHERE rolname = '$$OWNER_ROLE'")" = 1 ]; then verb=ALTER; fi
+      # 비밀번호는 argv가 아니라 stdin SQL로 보낸다(`ps`에 남지 않는다). 위에서 문자 집합을 좁혔으므로 따옴표가 없다.
+      printf "%s ROLE \"%s\" WITH LOGIN PASSWORD '%s' NOSUPERUSER NOCREATEDB NOCREATEROLE;\n" "$$verb" "$$OWNER_ROLE" "$$APP_PASSWORD" | sql -q
+      if [ "$$(sql -tAc "SELECT count(*) FROM pg_database WHERE datname = '$$APP_DB'")" = 0 ]; then
+        createdb -O "$$OWNER_ROLE" "$$APP_DB"
+      fi
+      # 이미 있던 DB의 소유자가 다르면 다른 앱의 자리일 수 있다 — ACL을 바꾸기 전에 멈춘다.
+      owner="$$(sql -tAc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '$$APP_DB'")"
+      [ "$$owner" = "$$OWNER_ROLE" ] || { echo "database $$APP_DB is owned by $$owner, not $$OWNER_ROLE" >&2; exit 1; }
+      sql -qc "REVOKE CONNECT ON DATABASE \"$$APP_DB\" FROM PUBLIC"
+      sql -qc "GRANT CONNECT ON DATABASE \"$$APP_DB\" TO \"$$OWNER_ROLE\""
+      echo "database $$APP_DB and role $$OWNER_ROLE are ready"
+
   # 공용 Dagster instance의 metadata DB(`dagster_shared`)와 그 소유 role 하나만 만든다
   # (platform-topology.md §7 2단계, dagster-shared-plan §4). 어느 프로젝트의 것도 아니므로
   # 프로젝트 db-init에 얹지 않고 자기 one-shot을 갖는다(onboarding §5.1 규칙 3).
@@ -1170,6 +1215,7 @@ services:
   #
   # `DAGSTER_FRAME_ANCESTORS`: Dagster UI를 iframe으로 여는 프로젝트 UI의 origin(geo admin).
   # 공백으로 여럿을 줄 수 있다. `DAGSTER_PUBLIC_ORIGIN`: 브라우저가 POST에 싣는 공개 origin.
+  # `DAGSTER_EXTRA_PUBLIC_ORIGINS`: 그 밖의 공개 origin(공백으로 여럿, 기본은 없음).
   kor-travel-dagster-gateway:
     image: nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     container_name: ${KOR_TRAVEL_DAGSTER_GATEWAY_CONTAINER:-kor-travel-dagster-gateway}
@@ -1186,6 +1232,8 @@ services:
       DAGSTER_GATEWAY_PORT: ${KOR_TRAVEL_DAGSTER_GATEWAY_PORT:-11001}
       DAGSTER_WEBSERVER_PORT: ${KOR_TRAVEL_DAGSTER_WEBSERVER_PORT:-11002}
       DAGSTER_PUBLIC_ORIGIN: ${KTDM_PROD_URL_DAGSTER:-}
+      # 같은 gateway로 오는 앱별 공개 host(예: https://forest-dagster.digitie.mywire.org). 빠지면 화면은 열리고 실행 요청만 403이다.
+      DAGSTER_EXTRA_PUBLIC_ORIGINS: ${KOR_TRAVEL_DAGSTER_EXTRA_PUBLIC_ORIGINS:-}
       DAGSTER_FRAME_ANCESTORS: ${KOR_TRAVEL_DAGSTER_FRAME_ANCESTORS:-${KTDM_PROD_URL_GEO:-}}
       DAGSTER_UI_USER: ${KOR_TRAVEL_DAGSTER_UI_USER:-admin}
       # 붙인 `gateway.conf`의 내용 digest — 설치본 symlink를 거친 bind라 내용만 바뀌면 재생성되지 않는다
@@ -1222,7 +1270,7 @@ services:
       '*) fail "KOR_TRAVEL_DAGSTER_UI_PASSWORD must be a single line" ;; esac
       printf '%s:{PLAIN}%s\n' "$$user" "$$password" > /tmp/nginx/htpasswd
       : > /tmp/nginx/allowed-origins.map
-      for origin in "$$DAGSTER_PUBLIC_ORIGIN" "http://127.0.0.1:$$DAGSTER_GATEWAY_PORT" "http://localhost:$$DAGSTER_GATEWAY_PORT"; do
+      for origin in "$$DAGSTER_PUBLIC_ORIGIN" $$DAGSTER_EXTRA_PUBLIC_ORIGINS "http://127.0.0.1:$$DAGSTER_GATEWAY_PORT" "http://localhost:$$DAGSTER_GATEWAY_PORT"; do
         origin="$${origin%/}"
         [ -n "$$origin" ] || continue
         origin_ok "$$origin" || fail "not an origin: '$$origin'"
@@ -1305,6 +1353,8 @@ services:
       KRTOUR_MAP_RUSTFS_BUCKET: ${KRTOUR_MAP_RUSTFS_BUCKET:-krtour-map}
       KRTOUR_MAP_OFFLINE_UPLOAD_BUCKET: ${KRTOUR_MAP_OFFLINE_UPLOAD_BUCKET:-krtour-uploads}
       KOR_TRAVEL_TRANSPORT_RUSTFS_BUCKET: ${KOR_TRAVEL_TRANSPORT_RUSTFS_BUCKET:-kor-travel-transport-raw}
+      # 비면 만들지 않는다(등록 전 기본). 켤 때 `kor-travel-forest-raw`를 넣는다(docs/forest-onboarding.md).
+      KOR_TRAVEL_FOREST_RUSTFS_BUCKET: ${KOR_TRAVEL_FOREST_RUSTFS_BUCKET:-}
     volumes:
     - ./scripts/ensure-rustfs-buckets.sh:/opt/kor-travel-docker-manager/ensure-rustfs-buckets.sh:ro
     entrypoint:

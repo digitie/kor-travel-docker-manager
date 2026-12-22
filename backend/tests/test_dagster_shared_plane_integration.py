@@ -64,6 +64,7 @@ _CARRIED_KEYS = (
 )
 
 _PUBLIC_ORIGIN = "https://dagster.example.test"
+_EXTRA_ORIGINS = ("https://forest-dagster.example.test", "https://other-dagster.example.test")
 _FRAME_ANCESTOR = "https://geo.example.test"
 _UI_USER = "admin"
 
@@ -72,6 +73,7 @@ _GATEWAY_PROBE = """
 import base64, json, sys, urllib.error, urllib.request
 
 port, user, password, public = sys.argv[1:5]
+extra = sys.argv[5:]
 
 def call(path, method="GET", secret=password, origin=None, body=None, headers=None):
     request = urllib.request.Request(
@@ -127,6 +129,7 @@ print(json.dumps({
         "/graphql", "POST", body=query, headers={"Sec-Fetch-Site": "same-origin"})[0],
     "post_foreign_origin": call("/graphql", "POST", origin="https://evil.example.test", body=query)[0],
     "post_public_origin": call("/graphql", "POST", origin=public, body=query)[0],
+    "post_extra_origins": [call("/graphql", "POST", origin=item, body=query)[0] for item in extra],
     "post_local_origin": call("/graphql", "POST", origin="http://127.0.0.1:%s" % port, body=query)[0],
     "post_public_origin_anonymous": call(
         "/graphql", "POST", secret=None, origin=public, body=query)[0],
@@ -279,6 +282,7 @@ def _isolated(tmp_path: Path, *, build_host_image: bool) -> Iterator[_Plane]:
         **os.environ,
         "KOR_TRAVEL_SHARED_DB_PORT": _ISOLATED_PORT,
         "KTDM_PROD_URL_DAGSTER": _PUBLIC_ORIGIN,
+        "KOR_TRAVEL_DAGSTER_EXTRA_PUBLIC_ORIGINS": " ".join(_EXTRA_ORIGINS),
         "KOR_TRAVEL_DAGSTER_FRAME_ANCESTORS": _FRAME_ANCESTOR,
         "KOR_TRAVEL_DAGSTER_UI_USER": _UI_USER,
     }
@@ -415,7 +419,7 @@ def test_the_empty_plane_is_healthy_and_the_gateway_guards_the_ui(isolated_plane
     port = _resolve(str(canonical[_GATEWAY]["environment"]["DAGSTER_GATEWAY_PORT"]), {})
     answered = _run(
         "docker", "exec", _container(plane, _WEBSERVER), "python", "-I", "-c", _GATEWAY_PROBE,
-        port, _UI_USER, plane.ui_password, _PUBLIC_ORIGIN,
+        port, _UI_USER, plane.ui_password, _PUBLIC_ORIGIN, *_EXTRA_ORIGINS,
         timeout=120,
     )
     assert answered.returncode == 0, answered.stderr
@@ -440,6 +444,7 @@ def test_the_empty_plane_is_healthy_and_the_gateway_guards_the_ui(isolated_plane
         "post_without_origin_same_origin_fetch": 403,
         "post_foreign_origin": 403,
         "post_public_origin": 200,
+        "post_extra_origins": [200, 200],
         "post_local_origin": 200,
         "post_public_origin_anonymous": 401,
         "get_graphql_query_arg": 403,
@@ -465,6 +470,7 @@ def test_the_empty_plane_is_healthy_and_the_gateway_guards_the_ui(isolated_plane
     [
         ({"__password__": ""}, "KOR_TRAVEL_DAGSTER_UI_PASSWORD is empty"),
         ({"KTDM_PROD_URL_DAGSTER": 'https://x.test/" 1; default 1; "'}, "not an origin"),
+        ({"KOR_TRAVEL_DAGSTER_EXTRA_PUBLIC_ORIGINS": "https://x.test/path"}, "not an origin"),
         ({"KOR_TRAVEL_DAGSTER_FRAME_ANCESTORS": "'unsafe-inline'"}, "not an origin"),
         ({"KOR_TRAVEL_DAGSTER_UI_USER": "a:b"}, "KOR_TRAVEL_DAGSTER_UI_USER must be"),
     ],

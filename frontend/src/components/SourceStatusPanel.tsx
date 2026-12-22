@@ -538,7 +538,10 @@ function ReadinessResults({ model }: { model: SourceStatusPanelModel }) {
                         next_action: '',
                       },
                     }}
-                    extra={<p className="text-xs text-muted-foreground mt-1">{check.detail}</p>}
+                    extra={
+                      // 여러 앱을 함께 보는 항목은 앱마다 한 줄이다.
+                      <p className="text-xs text-muted-foreground mt-1 whitespace-pre-line">{check.detail}</p>
+                    }
                   />
                 ))}
               </ul>

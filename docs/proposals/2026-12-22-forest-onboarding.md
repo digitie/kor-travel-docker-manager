@@ -1,6 +1,6 @@
 # [향후] kor-travel-forest 등록과 n150 배포
 
-- **상태**: 제안. 구현하지 않았다. 소유자가 n150 배포를 정했다(2026-12-22).
+- **상태**: 등록 준비를 마쳤고 꺼 뒀다. 배포하지 않았다. 켜는 방법은 [forest-onboarding.md](../forest-onboarding.md)에 있다. 소유자가 n150 배포를 정했다(2026-12-22).
 - **대상**: [kor-travel-forest](https://github.com/digitie/kor-travel-forest). 숲·산 데이터를 맡을 새 앱이며 transport를 복사해 시작했다.
 
 ## 먼저 끝나야 하는 것
@@ -48,17 +48,17 @@
 
 ### 등록
 
-- [ ] `docs/ports.md`를 실제와 맞춘다. 표에는 transport가 `14001`~`14005`, weather가 `14101`~`14107`로 적혀 있지만 odroid에서는 transport `12301`~`12310`, weather `12201`~`12206`을 쓴다. 서버별 값을 나눠 적는다.
+- [x] `docs/ports.md`를 실제와 맞춘다. 표에는 transport가 `14001`~`14005`, weather가 `14101`~`14107`로 적혀 있지만 odroid에서는 transport `12301`~`12310`, weather `12201`~`12206`을 쓴다. 서버별 값을 나눠 적는다.
 
-- [ ] `docs/ports.md`에 대역을 배정하고 위 표의 남은 곳을 정리한다. forest의 compose 기본값은 forest PR에서 맞춘다.
-- [ ] `config/docker-targets.yml`에 forest 서비스와 대상, `n150` 묶음을 더한다. 외부 compose 프로젝트 방식과 Manager가 직접 갖는 방식 중 하나를 고른다. transport처럼 **외부 프로젝트로 두고 `service_releases`로 배포하는 쪽을 권한다.** 앱의 compose를 두 저장소에 중복해서 두지 않기 때문이다.
-- [ ] transport 이름으로 고정된 코드를 확인한다. `service_release_core_candidate.py`, `transport_runtime.py`, `transport_core_state.py`, `transport_metrics_admission.py`, `transport_listener.py`가 앱 이름을 직접 다룬다. 이름만 바꿔 복사하지 말고 공통으로 쓸 수 있는 부분은 매개변수로 바꾼다. forest 전용으로 필요한 것만 더한다.
-- [ ] `ktdctl service-release`가 n150에서도 외부 프로젝트를 다룰 수 있는지 확인한다. 지금 transport는 odroid에서만 이 경로를 쓴다.
+- [x] `docs/ports.md`에 대역을 배정하고 Manager의 `prom` 대역을 고친다. 다른 저장소에 남은 곳은 `docs/tasks.md`에 있다. forest의 compose 기본값은 forest PR에서 맞춘다.
+- [x] (꺼 둔 등록) `config/docker-targets.yml`에 forest 서비스와 대상, `n150` 묶음을 더한다. 외부 compose 프로젝트 방식과 Manager가 직접 갖는 방식 중 하나를 고른다. transport처럼 **외부 프로젝트로 두고 `service_releases`로 배포하는 쪽을 권한다.** 앱의 compose를 두 저장소에 중복해서 두지 않기 때문이다.
+- [x] transport 이름으로 고정된 코드를 확인한다. 앞으로도 쓰는 `service_release_core_candidate.py`는 프로필로 나눴다. 나머지 넷은 odroid transport의 한 번짜리 전환과 지표 도입용이라 그대로 뒀다. `service_release_core_candidate.py`, `transport_runtime.py`, `transport_core_state.py`, `transport_metrics_admission.py`, `transport_listener.py`가 앱 이름을 직접 다룬다. 이름만 바꿔 복사하지 말고 공통으로 쓸 수 있는 부분은 매개변수로 바꾼다. forest 전용으로 필요한 것만 더한다.
+- [x] (격리 시험까지. 운영 실행은 배포 때) `ktdctl service-release`가 n150에서도 외부 프로젝트를 다룰 수 있는지 확인한다. 지금 transport는 odroid에서만 이 경로를 쓴다.
 
 ### 데이터베이스
 
 - [ ] 공용 PostgreSQL에 `kor_travel_forest` DB와 migration·실행·지표 역할을 나눠 만든다. [온보딩 절차](../shared-postgres-onboarding.md)와 [역할 분리](../runtime-db-roles.md)를 따른다.
-- [ ] 접속 예산표에 forest를 더한다. API 5+5, 코드 서버 2+2, 운영 콘솔 5로 시작한다. n150 `max_connections` 상향 결정과 함께 본다.
+- [x] 접속 예산표에 forest를 더한다. API 5+5, 코드 서버 2+0(run당), 운영 콘솔 5로 시작한다. n150 `max_connections` 상향 결정과 함께 본다.
 - [ ] DB 백업 대상과 복원 시험을 더한다.
 
 ### 공용 Dagster

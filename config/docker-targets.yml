@@ -544,7 +544,8 @@ targets:
     # gateway `12107`이다(ADR-73 — `/api/v1/query`·`/api/v1/query_range`만, 출발지 주소 허용 목록). `{host}`는 R1으로
     # 렌더한다: n150의 Map·PinVi는 `127.0.0.1`, odroid의 geo·weather·transport는 n150 addr.
     consumer_origin: "http://{host}:12107"
-    port_band: "12400-12499"
+    # Prometheus 12102, 질의 gateway 12107(ADR-48·73). 옛 대역 12400-12499는 forest 몫이다(docs/ports.md).
+    port_band: "12100-12199"
     depends_on: [cadv]
     display_name: Prometheus
     description: cAdvisor와 앱 메트릭을 수집하고 Grafana datasource로 제공하는 메트릭 저장소입니다. 앱 운영 콘솔은 읽기 전용 질의 gateway(:12107)로 읽습니다.
@@ -1327,6 +1328,8 @@ unowned_services:
   - kor-travel-shared-db-init-geo-runtime
   - kor-travel-shared-db-init-concierge-runtime
   - kor-travel-shared-db-init-concierge-ops-maintenance
+  # forest DB·소유 역할 one-shot(profile `forest-init`). 배포를 켤 때 운영자가 한 번 run한다(docs/forest-onboarding.md).
+  - kor-travel-shared-db-init-forest
 
 # 현재 release 소유 image의 배포 좌표. target의 lifecycle/depends_on/legacy 범위와 별개다.
 # D-568: services/runtime_services에는 공용 DB·구 monitoring이 있으므로 복사하지 않는다.
@@ -1407,3 +1410,167 @@ dagster_compute_log_retention:
     service: dagster-code-server
     python: /opt/venv/bin/python
     module: app.dagster.compute_log_retention
+
+# 준비했지만 **꺼 둔** 등록. 여기 있는 이름은 어떤 명령·화면·감시·파생물에도 나타나지 않는다 — 활성 절만 읽는 모든 소비자가
+# 이 절을 보지 않는다(로더도 합치지 않는다). 켤 때는 앱 블록의 각 키를 이 파일의 **같은 이름 최상위 절**로 옮기고, 이 파일
+# 밖으로 가는 `dagster_tag_concurrency_limits`는 `config/dagster-shared/dagster.yaml`의 `tag_concurrency_limits`로 옮긴 뒤
+# 이 블록을 지운다. 순서와 나머지 할 일은 docs/forest-onboarding.md에 있다.
+# 켠 모양이 맞는지는 `backend/tests/test_disabled_registrations.py`가 `registry.with_registrations`로 합쳐서 본다.
+disabled_registrations:
+  forest:
+    observed_public_url_envs:
+      kor-travel-forest-forest-admin-web-1: KTDM_PROD_URL_FOREST
+      kor-travel-forest-forest-api-gateway-1: KTDM_PROD_URL_FOREST_API
+    dependency_order: [forest]
+    containers:
+      kor-travel-forest-backend:
+        name: kor-travel-forest-backend-1
+        compose_service: backend
+        external_project: kor-travel-forest
+        role: forest-backend
+        display_name: Kor Travel Forest 백엔드
+        connection: "http://{host}:12402"
+        # 등록을 켠 뒤에도 수집은 따로 켠다 — 토큰(FOREST_METRICS_TOKEN)을 앱과 Manager 양쪽에 넣은 뒤다.
+        metrics_enabled: false
+        metrics_path: /v1/ops/metrics
+        metrics_interval: 30s
+        metrics_bearer_secret: kor-travel-forest-metrics-token
+        expected_ports:
+          - "12402:12402"
+    targets:
+      forest:
+        # transport를 복사해 시작한 형제 프로젝트다. compose 정본은 kor-travel-forest 저장소에 있고 배포는
+        # `service_releases`로 한다. Manager compose 명령(`ensure`)의 대상이 아니므로 `all`에도 넣지 않는다.
+        host: n150
+        excluded_from_all: true
+        core_candidate:
+          group: core
+          release_env: RELEASE_SHA
+          project_lease: /home/digitie/apps/.kor-travel-forest-build/.kor-travel-forest-deploy.lock
+        # core 묶음에 웹이 없다(parking-radar 없음). 관리 웹은 component로만 고른다.
+        ui_candidate:
+          source_url: https://github.com/digitie/kor-travel-forest.git
+          components:
+            admin:
+              runtime: forest-admin-web
+              release_env: FOREST_ADMIN_RELEASE_SHA
+        external_project:
+          project: kor-travel-forest
+          working_dir: /home/digitie/apps/kor-travel-forest
+          config_files:
+            - docker-compose.yml
+        port_band: "12400-12499"
+        depends_on: []
+        display_name: Kor Travel Forest
+        description: 숲·산 정보 서비스입니다. API gateway(:12401), 백엔드(:12402), 관리 웹(:12405), Dagster 코드 서버(gRPC :12406)로 구성되며 DB는 공용 instance(:11000)의 kor_travel_forest database에 있습니다.
+        aliases:
+          - kor-travel-forest
+        # 관리 웹은 다른 compose 파일(docker-compose.forest-admin.yml)에 있어 상태 조회 대상(`runtime_services`)에서 뺀다.
+        services:
+          - backend
+          - forest-admin-web
+        runtime_services:
+          - backend
+        containers:
+          - kor-travel-forest-backend
+        ops_console:
+          app: forest
+          admin_origin_env: KTDM_PROD_URL_FOREST
+          database: kor_travel_forest
+          runtime_roles: [kor_travel_forest_app]
+          ticket_issuers: [forest-admin-web]
+          ticket_verifiers: [backend]
+        dagster:
+          control_plane: shared
+          external:
+            code_server: dagster-code-server
+            webserver: dagster-webserver
+            daemon: dagster-daemon
+            gateways: [dagster-gateway]
+            location_name: kor-travel-forest
+            port: 12406
+    service_releases:
+      forest:
+        groups:
+          core:
+            external_project: true
+            config_files:
+              - docker-compose.yml
+              - docker-compose.shared.yml
+              - forest.override.yml
+            env_file: .env.prod
+            runtime_services: [backend, dagster-code-server]
+            oneshot_services: [migrate]
+          admin:
+            external_project: true
+            config_files: [docker-compose.forest-admin.yml]
+            env_file: .env.prod
+            runtime_services: [forest-admin-web, forest-api-gateway]
+            oneshot_services: []
+    dagster_compute_log_retention:
+      forest:
+        service: dagster-code-server
+        python: /opt/venv/bin/python
+        module: app.dagster.compute_log_retention
+    # 목적지는 이 파일이 아니라 config/dagster-shared/dagster.yaml이다. location 2는 PinVi·Concierge와 같은 몫이다
+    # (전역 6, docs/dagster-queue-budget.md). run group 둘은 앱이 겹치지 않게 묶은 수집이다(forest `app/dagster/definitions.py`).
+    dagster_tag_concurrency_limits:
+      - key: dagster/code_location
+        value: kor-travel-forest
+        limit: 2
+      - key: kortravelforest/run_group
+        value: realtime
+        limit: 1
+      - key: kortravelforest/run_group
+        value: reference
+        limit: 1
+
+  # 공개 웹은 산림 화면이 준비된 뒤에 따로 켠다(소유자 결정 2026-12-22).
+  forest-public:
+    dependency_order: [forest-public]
+    containers:
+      kor-travel-forest-public-api-gateway:
+        name: kor-travel-forest-public-forest-public-api-gateway-1
+        compose_service: forest-public-api-gateway
+        external_project: kor-travel-forest-public
+        role: forest-public-api-gateway
+        display_name: 공개 숲 API 게이트웨이
+        connection: "http://{host}:12407"
+        prod_url_env: KTDM_PROD_URL_FOREST_PUBLIC_API
+        prod_url_path: /health
+        expected_ports: ["12407:12407"]
+      kor-travel-forest-public-web:
+        name: kor-travel-forest-public-forest-public-web-1
+        compose_service: forest-public-web
+        external_project: kor-travel-forest-public
+        role: forest-public-web
+        display_name: 공개 숲 웹
+        connection: "http://{host}:12408"
+        prod_url_env: KTDM_PROD_URL_FOREST_PUBLIC
+        expected_ports: ["12408:12408"]
+    targets:
+      forest-public:
+        host: n150
+        excluded_from_all: true
+        external_project:
+          project: kor-travel-forest-public
+          working_dir: /home/digitie/apps/kor-travel-forest-public
+          config_files: [docker-compose.forest-public.yml]
+        port_band: "12400-12499"
+        depends_on: []
+        display_name: 공개 숲 웹
+        description: Forest의 공개 조회만 여는 API 게이트웨이(:12407)와 공개 웹(:12408)입니다.
+        aliases: [kor-travel-forest-public]
+        services: [forest-public-api-gateway, forest-public-web]
+        runtime_services: [forest-public-api-gateway, forest-public-web]
+        containers: [kor-travel-forest-public-api-gateway, kor-travel-forest-public-web]
+        init_steps: []
+    service_releases:
+      forest-public:
+        groups:
+          public:
+            external_project: true
+            config_files: [docker-compose.forest-public.yml]
+            env_file: .env
+            runtime_services: [forest-public-api-gateway, forest-public-web]
+            oneshot_services: []

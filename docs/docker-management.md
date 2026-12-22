@@ -1084,6 +1084,17 @@ XFF가 아예 없을 때만 `X-Real-IP`를 본다. 의미는 geo의 `KTG_UI_TRUS
 
 HAProxy 한 단만 앞에 있고 직접 경로가 막혀 있으면 `1`이다.
 
+**확인 결과(2026-12-22, 읽기 전용): 직접 경로가 열려 있으므로 값은 `0`이다.**
+
+| 확인 | 결과 |
+|---|---|
+| 1. 듣는 주소 | `0.0.0.0:12705` |
+| 2. n150 방화벽 | `INPUT` 기본 정책 ACCEPT, 12705를 제한하는 규칙 없음. ufw·nftables·firewalld 꺼짐 |
+| 3. OPNsense HAProxy | 볼 수 없다. 소유자가 backend 주소, `option forwardfor`, 앞단의 다른 프록시 유무를 확인해야 한다 |
+| 4. LAN 직접 접속 | 개발 PC와 odroid에서 `/login`이 모두 200 |
+
+`1`로 올리려면 먼저 n150에서 12705를 front proxy에만 연다. 지금 배포된 Map UI 컨테이너에는 이 변수가 없다. 없으면 0단이다.
+
 ### 7.7 pinned runtime 배포 (ADR-51 마이그레이션 전진)
 
 새 Map·PinVi generation을 배포하는 mutation은 격리된 `rehearsal/rebuildable` 환경의 다음 명령 하나다.

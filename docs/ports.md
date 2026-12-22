@@ -37,9 +37,10 @@
 |---|---:|---|---|
 | — | `12000-12099` | 없음 | 비어 있다. 폐지된 통합 instance(ADR-37)와, 그 뒤 geo 전용 instance만 가리키던 `db` target(2026-09-28 폐지)의 자리였다. |
 | `storage` | `12100-12199` | S3 API `12101`, console `12105`, **Prometheus `12102`, cAdvisor `12103`, Grafana `12104`, node_exporter `12106`, Prometheus 질의 gateway `12107`**(ADR-48, 대역 예외 — 아래 참고; node_exporter·질의 gateway는 아래 절) | RustFS |
-| `gra` | `12200-12299` | Web UI `12104`(ADR-48로 `storage` 대역 안으로 재배치, 아래 참고). 대역 안의 `12205`는 **weather Web**이 쓴다(ADR-57, 아래 참고) | Grafana |
-| `cadv` | `12300-12399` | Exporter `12103`(ADR-48로 `storage` 대역 안으로 재배치, 아래 참고) | cAdvisor |
-| `prom` | `12400-12499` | HTTP `12102`(ADR-48로 `storage` 대역 안으로 재배치, 아래 참고) | Prometheus |
+| `gra` | `12200-12299` | Web UI `12104`(ADR-48로 `storage` 대역 안으로 재배치, 아래 참고). 이 대역은 이제 **weather**가 쓴다(아래 서버별 표) | Grafana |
+| `cadv` | `12300-12399` | Exporter `12103`(ADR-48로 `storage` 대역 안으로 재배치, 아래 참고). 이 대역은 이제 **transport**가 쓴다(아래 서버별 표) | cAdvisor |
+| `prom` | `12100-12199` | HTTP `12102`(ADR-48), 질의 gateway `12107`. 옛 대역 `12400-12499`는 forest에 넘겼다 | Prometheus |
+| `forest`, `forest-public`(**꺼짐**) | `12400-12499` | 배정만 했다. 지금 듣는 프로세스는 없다(아래 서버별 표). [켜는 방법](forest-onboarding.md) | `kor-travel-forest` (외부 프로젝트, n150) |
 | `geo` | `12500-12599` | API `12501`, Dagster `12502`, Web UI `12505` (DB는 공용 `11000`) | `kor-travel-geo` |
 | `conc` | `12600-12699` | API `12601`, MCP `12602`, Dagster code-server gRPC `12603`(loopback, ADR-55), Web UI `12605` (DB는 공용 `11000`) | `kor-travel-concierge` |
 | `map` | `12700-12799` | API `12701`, Dagster `12702`, Dagster code-server(gRPC) `12703`(loopback), 옛 Map Valkey `12704`(재사용 보류), Web UI `12705`(`12700`은 퇴역한 전용 PostgreSQL의 자리, ADR-53) | `kor-travel-map` |
@@ -49,6 +50,26 @@
 | 공용 Dagster(`dagster`) | 대역 밖 | gateway `11001`(`kor-travel-dagster-gateway`, nginx Basic Auth, `0.0.0.0` — 공개 host `dagster.digitie.mywire.org`, `/health`만 무인증), webserver `127.0.0.1:11002`(`kor-travel-dagster-webserver`, loopback 전용), daemon 포트 없음(`kor-travel-dagster-daemon`). storage one-shot 둘(`kor-travel-shared-db-init-dagster`, `kor-travel-dagster-storage-migrate`, DB는 공용 `11000`의 `dagster_shared`) | Manager (platform-topology.md §7, ADR-54) |
 | `transport` | `14001-14099` | Backend `14001`, Frontend `14002`, Dagster code-server(gRPC) `14005`(loopback, 공용 Dagster plane의 location `kor-travel-transport`, ADR-54 개정). 옛 전용 Dagster 게이트웨이 `14003`·webserver `14004`는 그 저장소의 `legacy-dagster` profile이라 평소 듣지 않는다 (DB는 공용 `11000`의 `kor_travel_transport`) | `kor-travel-transport` (외부 프로젝트) |
 
+위 표의 `weather`·`transport` 행은 compose 기본값이다. 두 앱이 도는 odroid의 값은 다르다.
+
+### 서버별 실제 값 — transport 계열과 weather
+
+2026-12-22에 두 서버의 수신 포트를 읽어 확인했다. forest는 transport의 끝자리 규칙을 그대로 따른다(소유자 결정 2026-12-22).
+
+| 끝자리 | 용도 | transport(odroid) | forest(n150, 꺼짐) |
+|---:|---|---:|---:|
+| 1 | API gateway | `12301` | `12401` |
+| 2 | 백엔드 | `12302` | `12402` |
+| 3 | 프런트(parking-radar) | `12303` | `12403` 비움. 이 앱이 없다 |
+| 4 | Valkey(loopback) | `12304` | `12404` 예약. 쓸 때만 |
+| 5 | 관리 웹 | `12305` | `12405` |
+| 6 | Dagster 코드 서버(gRPC, loopback) | `12306` | `12406` |
+| 7 | 공개 API gateway | `12307`(Fuel) | `12407` |
+| 8 | 공개 웹 | `12308`(Fuel) | `12408` |
+| 9, 10 | EV gateway, 웹 | `12309`, `12310` | 쓰지 않는다 |
+
+weather는 odroid에서 `12201`~`12206`을 쓴다. 웹은 `12205`다. `14001`~`14005`와 `14101`~`14107`은 compose 기본값과 n150의 옛 배치에만 남아 있다.
+
 ### `gra`/`cadv`/`prom`의 대역 예외 (ADR-48)
 
 Grafana(`12104`)·cAdvisor(`12103`)·Prometheus(`12102`)는 2026-09-21부터 자신의
@@ -57,7 +78,7 @@ target 이름이 가리키는 100단위 대역(`12200-12299`/`12300-12399`/`1240
 (console) 사이가 비어 있어 실제 포트 충돌은 없지만, "target 이름 대역 = 실제 포트
 대역"이라는 §기본 규칙 전제는 이 세 target에 더 이상 성립하지 않는다 — target 이름
 (`gra`/`cadv`/`prom`)과 `config/docker-targets.yml`의 키는 바뀌지 않았고 포트만
-옮겼다. 근거·배경은 `docs/decisions.md` ADR-48(ADR-10의 포트 배정 부분을 supersede).
+옮겼다. `prom`은 옛 대역을 forest에 넘기면서 registry의 `port_band`도 `12100-12199`로 고쳤다(2026-12-22). 근거·배경은 `docs/decisions.md` ADR-48(ADR-10의 포트 배정 부분을 supersede).
 
 ### weather Web의 대역 예외 (ADR-57)
 

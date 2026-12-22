@@ -2,11 +2,18 @@
 
 - [ ] `T-FOREST-20261222` [향후] — 숲·산 데이터를 맡을 새 앱을 대상으로 등록하고 n150에 배포한다. 포트, DB, 공용 Dagster, 비밀값, 백업, 경보와
   순서는 [제안](proposals/2026-12-22-forest-onboarding.md)에 있다. 선행: forest의 가져오기·정리 PR 병합, 숲·산 수집기 하나 이상 동작.
-  - [ ] 포트 대역 배정과 forest compose 기본값 변경
-  - [ ] 대상·배포 경로 등록과 transport 이름으로 고정된 코드 정리
-  - [ ] DB·역할·접속 예산·백업
-  - [ ] 공용 Dagster 위치와 동시 실행 몫
+  - [x] 등록 준비(꺼 둔 상태): 포트 대역, 대상·배포 묶음, 배포 코드 매개변수화, DB·bucket one-shot, 접속 예산, 백업 좌표, Dagster
+    위치·상한·허용 origin. [켜는 방법](forest-onboarding.md)
+  - [ ] 다른 저장소의 12400번대 정리: PinVi `PINVI_PROMETHEUS_PORT`, concierge `MCP_PORT`, Map·geo·PinVi 문서의 "Prometheus 12401"
+  - [ ] 등록 켜기(같은 문서 2~4절)
   - [ ] amd64 이미지 확인, 배포, 지표·경보, 되돌리기 연습
+
+## 2026-12-22 — 관리자 비밀번호 변경 기능의 가용 여부
+
+- [x] 원인 확인과 표시: 준비 상태 조회의 503은 기능이 꺼진 기본 상태다. `ktdctl ui-password status`와 운영 화면 "사전 점검"이 앱마다 가용 여부,
+  로그인 방식, 조치를 보인다([prod-deployment.md](prod-deployment.md) "UI 비밀번호 교체").
+- [ ] 소유자: 다섯 앱 중 어디에 켤지 정한다. Weather와 Transport는 PBKDF2 해시로 먼저 바꿔야 한다.
+- [ ] common: 저장소 미설정과 저장소 고장이 같은 `503 UNAVAILABLE`이다. 미설정을 다른 코드로 나눈다.
 
 ## 2026-12-18 — [향후] 컨테이너 베이스 이미지를 common T-510 권장안으로 통일
 
@@ -23,9 +30,10 @@
 - [x] 저장소 준비(draft PR): compose `kor-travel-map-ui` env에 `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS: ${KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS:-0}`,
   `.env.example`(`=0`), [docker-management.md](docker-management.md) "Map UI 신뢰 프록시", 배선 시험. root `.env`에 값이 있어도 컨테이너에
   가지 않아 로그인 실패 제한이 모든 요청을 `local` 하나로 묶던 누락이다(98327187·917126a6 모두).
-- [ ] 머지 전 관문(읽기 전용, 소유자): n150 12705로 가는 경로가 OPNsense HAProxy 하나뿐인지 — `ss -ltnp`·n150 방화벽·HAProxy backend
-  `option forwardfor`·LAN 직접 `curl`. 직접 경로가 있으면 방화벽으로 front proxy만 허용하기 전에는 root `.env`를 `0`으로 둔다.
-- [ ] 머지 뒤 적용: root `.env` 값을 확인된 단 수(HAProxy 한 단이면 `1`)로 두고 Map UI만 다시 만든다(이미지 재빌드 불필요). 확인: 컨테이너 env에
+- [x] 머지 전 관문(읽기 전용, 2026-12-22): **직접 경로가 열려 있다.** 12705는 `0.0.0.0`에서 듣고 막는 방화벽 규칙이 없으며, LAN의 다른 두
+  호스트에서 직접 연 `/login`이 200이다. 그래서 root `.env`는 `0`으로 둔다. 근거는 [docker-management.md](docker-management.md) 같은 절.
+- [ ] 소유자: HAProxy의 Map UI backend 주소, `option forwardfor`, 그 앞의 다른 프록시 유무를 확인하고, 12705를 front proxy에만 열지 정한다.
+- [ ] 직접 경로를 막은 뒤 적용: root `.env` 값을 확인된 단 수(HAProxy 한 단이면 `1`)로 두고 Map UI만 다시 만든다(이미지 재빌드 불필요). 확인: 컨테이너 env에
   키가 보이고, 다른 클라이언트의 실패가 관리자 로그인을 잠그지 않는다.
 
 ## 2026-12-16 — 공용 1.3.0 전환

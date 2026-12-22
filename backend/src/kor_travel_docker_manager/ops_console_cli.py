@@ -1,4 +1,4 @@
-"""`ktdctl ops-monitor …`·`ktdctl ops-console env` — 공용 운영 콘솔의 Manager 몫 명령(ADR-73).
+"""`ktdctl ops-monitor …`·`ops-console env`·`ui-password status` — 공용 운영 콘솔의 Manager 몫 명령(ADR-73).
 
 - `ops-monitor provision [--target T] [--dry-run] [--print-sql]`: 이 호스트의 공용 PostgreSQL에서 모니터 역할을 맞추고, 이
   호스트에 도는 운영 콘솔 앱(registry `ops_console`)의 DB마다 `ops_monitor`를 멱등하게 만든다. 앱 DB를 만들지는 않는다.
@@ -7,6 +7,7 @@
 - `ops-console env <target> [--format dotenv|json]`: 앱 API가 받을 KT_OPS_* 값을 렌더한다 — Manager compose 밖에서 도는
   앱(형제 저장소 compose의 transport, Manager 설치 전 odroid 호스트 compose의 geo·weather)의 배포 env에 붙일 줄이다.
   비밀(bot token·ticket 서명 비밀)은 값을 내지 않고 root `.env` 키와 설정 여부(`set`/`EMPTY`)만 보인다.
+- `ui-password status [--json]`: 앱 관리 화면의 비밀번호 변경 기능이 켜져 있는지와 조치를 앱마다 보인다. 바꾸지 않는다.
 """
 
 from __future__ import annotations
@@ -16,7 +17,12 @@ import json
 import sys
 from typing import Any
 
-from kor_travel_docker_manager.services import ops_console, ops_monitor, registry
+from kor_travel_docker_manager.services import (
+    ops_console,
+    ops_monitor,
+    registry,
+    ui_password_rotation,
+)
 
 
 def _selected_apps(args: argparse.Namespace, config: dict[str, Any]) -> list[ops_console.OpsConsoleApp]:
@@ -122,7 +128,23 @@ def _cmd_env(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_ui_password_status(args: argparse.Namespace) -> int:
+    rows = ui_password_rotation.read_statuses()
+    if args.json:
+        print(json.dumps({"apps": ui_password_rotation.payload(rows)}, ensure_ascii=False, indent=2))
+    else:
+        print("\n".join(row.text for row in rows))
+    return {"ok": 0, "warn": 1, "unknown": 2}[ui_password_rotation.overall(rows)]
+
+
 def add_ops_console_parsers(subparsers: Any) -> None:
+    password = subparsers.add_parser("ui-password", help="앱 관리 화면의 비밀번호 변경 기능 상태를 봅니다(변경하지 않음).")
+    password_status = password.add_subparsers(dest="ui_password_action", required=True).add_parser(
+        "status", help="이 호스트의 앱별 가용 여부·로그인 방식·조치. 종료 코드 0 정상·꺼짐, 1 설정 확인 필요, 2 확인 불가."
+    )
+    password_status.add_argument("--json", action="store_true")
+    password_status.set_defaults(func=_cmd_ui_password_status)
+
     monitor = subparsers.add_parser(
         "ops-monitor", help="앱 DB마다 ops_monitor(자기 DB 활동만 보는 SECURITY DEFINER 함수)를 만들거나 검증합니다."
     )
