@@ -146,10 +146,24 @@ def _canonical_tree(tmp_path: Path) -> tuple[Path, Path]:
     )
     _write(
         root / "docker-compose.yml",
-        yaml.safe_dump(_canonical_compose_document(), sort_keys=False),
+        # 긴 명령을 여러 줄로 접지 않는다. 접히면 아래 `_drift_ui_command`가 바꿀 문자열을 찾지 못한다.
+        yaml.safe_dump(_canonical_compose_document(), sort_keys=False, width=10_000),
         mode=0o644,
     )
     return root, root_env
+
+
+def _drift_ui_command(compose_path: Path, old: str, new: str) -> None:
+    text = compose_path.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    compose_path.write_text(text.replace(old, new), encoding="utf-8")
+    compose_path.chmod(0o644)
+
+
+_UI_COMMAND_DRIFTS = pytest.mark.parametrize("old,new", [
+    ("npm run build && exec npm run start", "npm run dev"),
+    ("exec node server.js", "exec node other.js"),
+])
 
 
 def test_activate_canonical_concierge_recreates_only_exact_service_set(tmp_path: Path) -> None:
@@ -276,16 +290,10 @@ def test_activation_refuses_resolved_c6c_contract_drift_without_recreate(tmp_pat
         )
 
 
-def test_activation_refuses_raw_ui_production_command_drift(tmp_path: Path) -> None:
+@_UI_COMMAND_DRIFTS
+def test_activation_refuses_raw_ui_production_command_drift(tmp_path: Path, old: str, new: str) -> None:
     root, _root_env = _canonical_tree(tmp_path)
-    compose_path = root / "docker-compose.yml"
-    compose_path.write_text(
-        compose_path.read_text(encoding="utf-8").replace(
-            "npm run build && exec npm run start", "npm run dev"
-        ),
-        encoding="utf-8",
-    )
-    compose_path.chmod(0o644)
+    _drift_ui_command(root / "docker-compose.yml", old, new)
 
     with pytest.raises(ConciergeActivationError, match="C6c contract"):
         activate_canonical_concierge(
@@ -547,7 +555,11 @@ def test_project_context_follows_the_release_symlink_without_resolving_it(
 
 # prebuilt는 같은 네 runtime 재생성 경로에서 UI 시작 명령만 바꾼다.
 _PREBUILT_IMAGE = "sha256:" + "a" * 64
-_PREBUILT_COMMAND = ["npm", "run", "start", "--", "-H", "0.0.0.0", "-p", "12605"]
+_PREBUILT_COMMAND = [
+    "sh", "-ec",
+    "if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT=12605; exec node server.js; fi; "
+    "exec npm run start -- -H 0.0.0.0 -p 12605",
+]
 
 
 def _prebuilt_tree(tmp_path: Path) -> Path:
@@ -580,10 +592,12 @@ def _normal_ui_metadata():
     }
 
 
-def test_prebuilt_start_recreates_same_four_roles_without_compile(tmp_path, monkeypatch):
+@pytest.mark.parametrize("image_command", [["npm", "run", "start"], ["node", "server.js"]])
+def test_prebuilt_start_recreates_same_four_roles_without_compile(tmp_path, monkeypatch, image_command):
     root = _prebuilt_tree(tmp_path)
     observed = []
     metadata = _normal_ui_metadata()
+    metadata["Config"]["Cmd"] = image_command
     inspections = []
     def inspect(command, **kwargs):
         inspections.append(command)
@@ -613,16 +627,20 @@ def test_unknown_ui_start_mode_fails_before_compose(tmp_path, mode):
                                      compose_up_runner=_must_not_run, require_root=False)
 
 
-@pytest.mark.parametrize("field", ["source", "revision", "Cmd", "WorkingDir", "Id"])
-def test_prebuilt_refuses_non_normal_image_before_recreate(tmp_path, monkeypatch, field):
+@pytest.mark.parametrize(("field", "value"), [
+    ("source", "wrong"), ("revision", "wrong"), ("WorkingDir", "/"), ("Id", "sha256:" + "c" * 64),
+    ("Cmd", None), ("Cmd", ["node"]), ("Cmd", ["node", "other.js"]), ("Cmd", ["node", "server.js", "--inspect"]),
+    ("Cmd", ["npm", "run", "dev"]), ("Cmd", ["sh", "-c", "node server.js"]),
+])
+def test_prebuilt_refuses_non_normal_image_before_recreate(tmp_path, monkeypatch, field, value):
     root = _prebuilt_tree(tmp_path)
     metadata = _normal_ui_metadata()
     if field in ("source", "revision"):
-        metadata["Config"]["Labels"][f"org.opencontainers.image.{field}"] = "wrong"
+        metadata["Config"]["Labels"][f"org.opencontainers.image.{field}"] = value
     elif field == "Id":
-        metadata[field] = "sha256:" + "c" * 64
+        metadata[field] = value
     else:
-        metadata["Config"][field] = ["node"] if field == "Cmd" else "/"
+        metadata["Config"][field] = value
     monkeypatch.setattr(c6c_module, "_run_docker_query", lambda command, **kwargs:
                         activation_module.subprocess.CompletedProcess(command, 0, json.dumps(metadata)))
     with pytest.raises((ConciergeActivationError, DeploymentContractError), match="prebuilt"):
@@ -630,10 +648,10 @@ def test_prebuilt_refuses_non_normal_image_before_recreate(tmp_path, monkeypatch
                                      compose_up_runner=_must_not_run, require_root=False)
 
 
-def test_prebuilt_cannot_mask_source_command_drift(tmp_path):
+@_UI_COMMAND_DRIFTS
+def test_prebuilt_cannot_mask_source_command_drift(tmp_path, old, new):
     root = _prebuilt_tree(tmp_path)
-    path = root / "docker-compose.yml"
-    path.write_text(path.read_text().replace("npm run build && exec npm run start", "npm run dev"))
+    _drift_ui_command(root / "docker-compose.yml", old, new)
     with pytest.raises((ConciergeActivationError, DeploymentContractError), match="command"):
         activate_canonical_concierge(project_root=root, compose_config_runner=_must_not_run,
                                      compose_up_runner=_must_not_run, require_root=False)

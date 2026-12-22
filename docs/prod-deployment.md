@@ -409,7 +409,8 @@ sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl pin verify; echo $?
   중간에 설치했던 sha를 먼저 결박할 필요도, `rollback`·`rotate-pair`도 없다. Manager만 바뀐 설치는 컨테이너를
   바꾸지 않으므로 같은 pair 수렴(`rebuild-pinned --confirm`, 결과 `outcome: converged`)은 반영 단계가 아니라
   **확인** 단계다: 모든 재구축이 지나는 `prebuild_snapshot`의 C6c 후보 검사를 실제 `.env`로 통과하는지와
-  컨테이너 재생성 0을 본다(ADR-56 설치 뒤에는 `KOR_TRAVEL_CONCIERGE_REPO_DIR`를 켠 채로). 단 compose가 빌드하는
+  컨테이너 재생성 0을 본다(ADR-56 설치 뒤에는 `KOR_TRAVEL_CONCIERGE_REPO_DIR`를 켠 채로). 웹 시작 명령을 바꾼 설치(#760)
+  뒤 첫 수렴에서는 `pinvi-web` 하나만 한 번 다시 만들어진다. 단 compose가 빌드하는
   후보 이미지의 build 입력 label(`io.kor-travel-docker-manager.compose-build-sha256`)이 지금 render와 다르면 —
   그 label을 처음 싣는 설치(2026-11-02) 직후, `.env`의 build arg(`NEXT_PUBLIC_*`) 변경, build 절을 바꾸는 설치 —
   그 서비스를 다시 빌드하고 이미지 ID가 바뀌므로 결과는 `deployed`(정지·migration 전진을 거치는 전체 경로)다.
@@ -452,7 +453,7 @@ readlink "$K"'
 - 컨테이너는 건드리지 않는다. 이미 붙은 bind는 inode를 쥐고 있어 그대로 돌고, bind 문자열
   (`/opt/kor-travel-docker-manager/...`)도 바뀌지 않는다.
 - 확인: `readlink /opt/kor-travel-docker-manager`, `/health`, `ktdctl pin verify` 0, M05 launcher
-  preflight, 같은 pair 수렴(`run-pinned-rebuild-once`)에서 컨테이너 재생성 0.
+  preflight, 같은 pair 수렴(`run-pinned-rebuild-once`)에서 컨테이너 재생성 0(#760을 설치한 뒤 첫 번째만 `pinvi-web` 하나).
 
 역전환(평평한 설치본으로 되돌리기 — 옛 installer로 I-1 아래로 내려갈 때만):
 
@@ -951,6 +952,8 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:12905/   # 200
 dev 모드는 원격/리버스 프록시 접속에서 HMR WebSocket 실패와 hydration 정지를 만들 수 있어 운영 경계에서
 허용하지 않는다. 컨테이너 시작은 password hash·session secret·proxy secret이 비었거나 secret 길이가 짧으면
 fail-close하고, 기본 `build` 모드는 통과할 때만 build 뒤 `next start`로 전환한다.
+이미지에 `server.js`가 있으면(실행 파일만 담은 이미지) `build` 모드도 다시 빌드하지 않는다. 이때 실행 env로 준
+`NEXT_PUBLIC_API_BASE_URL`은 무시되므로, 바꾸려면 이미지를 새로 빌드한다.
 공식 재생성 경로에서만 아래의 `prebuilt` 모드를 명시해 이미지에 들어 있는 정상 빌드를 재사용할 수 있다.
 
 Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제한다.
@@ -959,9 +962,11 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
   섞인 Concierge 전체 `.env`는 browser-facing UI process에 전달하지 않는다.
 - BFF `BACKEND_ORIGIN`은 canonical loopback API 주소에 고정하며 public API base는 빈 same-origin BFF다.
 - API와 UI는 raw Compose의 `${KTDM_DOCKER_NETWORK_MODE:-host}` 및 resolved `host` network를 같이 유지한다.
-  API는 loopback BFF가 요구하는 `ktc.cli api --host 0.0.0.0 --port 12601`, UI는 auth guard 뒤
-   기본 `build`의 `npm run build && exec npm run start` 또는 명시한 `prebuilt`의 고정
-   `npm run start -- -H 0.0.0.0 -p 12605` 명령을 유지한다. 두 모드 모두 `12605` port다.
+  API는 loopback BFF가 요구하는 `ktc.cli api --host 0.0.0.0 --port 12601`, UI는
+   두 모드 모두 이미지에 `server.js`가 있는지 본다. 있으면 `exec node server.js`로 띄운다. 없으면(옛 이미지)
+   기본 `build`는 `npm run build && exec npm run start`, `prebuilt`는
+   `npm run start -- -H 0.0.0.0 -p 12605`로 띄운다. 어느 쪽이든 `12605` port다. 셸이 인증 값을 먼저 확인하는 것은 `build`뿐이고, `prebuilt`는
+   Manager가 재생성 전에 같은 값을 확인한다.
 - API와 UI의 `KTC_ADMIN_PROXY_SECRET`은 단 하나의 Manager root source
   `KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET`를 같이 사용한다.
 - UI credential source는 Manager root `.env`의 `KOR_TRAVEL_CONCIERGE_UI_*`와
@@ -1019,11 +1024,11 @@ sudo -n /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl \
 이미 Dockerfile 정상 빌드가 끝난 UI는 root `.env`에
 `KOR_TRAVEL_CONCIERGE_UI_START_MODE=prebuilt`를 명시하고
 `KOR_TRAVEL_CONCIERGE_UI_IMAGE=sha256:<64자리 이미지 ID>`로 선택한다. 기본값은 `build`이며 빈 값·오타·그 외 값은 거부한다.
-공식 projection이 정본의 기존 명령을 확인한 뒤 shell 없이 고정 npm 시작 argv를 렌더링한다.
+공식 projection이 정본의 기존 명령을 확인한 뒤 고정된 `prebuilt` 시작 명령을 렌더링한다.
 C6c는 raw/resolved 양쪽의 모드별 명령·기존 root 인증/allowlist·loopback/host 경계를 그대로 검사한다.
 재생성 전 같은 G 아래에서 선택한 실제 이미지 ID와 OCI source
 `https://github.com/digitie/kor-travel-concierge.git`, 40자리 소문자 revision,
-정상 이미지 기본 `Cmd=["npm","run","start"]`, `WorkingDir=/app`를 확인한다.
+정상 이미지 기본 `Cmd`가 `["node","server.js"]`나 `["npm","run","start"]`인지, `WorkingDir=/app`인지 확인한다.
 태그·일반 Node 이미지·다른 명령/workdir/entrypoint override는 거부한다.
 이 metadata 검사는 `.next` 빌드 성공이나 browser용 공개 입력의 일치를 증명하지 않으므로,
 운영자는 선택 revision의 정상 빌드·BUILD_ID·공개 입력·native 부품 검증을 먼저 마쳐야 한다.
@@ -1032,6 +1037,35 @@ C6c는 raw/resolved 양쪽의 모드별 명령·기존 root 인증/allowlist·lo
 API/MCP/Dagster 이미지 선택은 그대로 유지할 수 있지만 재생성 범위는 여전히 네 runtime 전체다.
 별도 override·UI 단독 적용·자동 이미지 생성/retag는 없고, `build`로 되돌리면 기존 시작 동작을 쓴다.
 이 옵션을 사용하려면 해당 SDK 소스가 포함된 trusted Manager를 먼저 설치한다.
+
+### 7.1 실행 파일만 담은 웹 이미지로 바꾸는 순서
+
+앱이 웹 이미지에서 개발 도구를 빼면 `next`와 `npm run start`를 쓸 수 없다. 시작 명령이 두 이미지를 모두 받게 된 뒤에만 이미지를 바꾼다.
+
+| 앱 | 시작 명령이 있는 곳 | 이미지를 바꾸기 전에 할 일 |
+|---|---|---|
+| Concierge, PinVi | Manager의 `docker-compose.yml` | 새 Manager 설치 |
+| Weather | 운영 호스트에 따로 둔 Compose | 아래 patch 적용 |
+| Transport의 웹 세 개 | Transport 저장소의 Compose와 그 배포 사본 | 세 웹의 Compose를 모두 새 명령으로 바꾸기(Transport 배포 문서) |
+| Map, Geo | 이미지의 기본 명령 | 없음 |
+
+Weather는 Manager를 설치한 뒤 `deploy/web-start/odroid-host-compose.weather.patch`를 [ui-password.md §3.1](ui-password.md#31-weather-odroid)과 같은
+방법으로 적용한다(백업, `--dry-run`, 적용). 백업 이름은 `compose.yml.before-web-start`로 한다. 그 다음 옛 이미지 그대로 다시 만들어 새 명령부터 확인한다.
+
+```bash
+k service-release resolve weather --group main --only kor-travel-weather-web --json
+k service-release recreate weather --group main --only kor-travel-weather-web --confirm --wait-timeout 180 --json
+docker inspect -f '{{.State.Status}} {{.RestartCount}} {{json .Config.Cmd}}' kor-travel-weather-web-latest   # running 0 ["sh","-ec",…]
+```
+
+`k`는 [ui-password.md](ui-password.md)에서와 같다. `--dry-run`이 어긋나면 `compose.yml`이 바뀐 것이니 멈추고 patch를 다시 만든다.
+`resolve`가 막히면 `compose.yml.before-web-start`로 되돌린다. 로그인 화면까지 확인한 뒤에 새 이미지를 배포한다.
+
+**새 이미지를 올린 뒤에도 같은 것을 본다.** Weather와 Concierge 웹에는 상태 점검이 없다. `service-release`는 `Running`만 보므로, 켜졌다 죽기를
+되풀이하는 컨테이너도 정상으로 기록할 수 있다. 위 `docker inspect`를 몇 초 간격으로 두 번 돌려 `RestartCount`가 계속 0인지 보고, 로그인 화면을 연다.
+
+**되돌릴 때는 거꾸로 한다.** 앱 이미지를 먼저 옛 이미지로 되돌리고, 그 다음에 Compose나 Manager를 되돌린다. 순서를 바꾸면 옛 명령이 줄인
+이미지에서 `next`를 찾지 못해 컨테이너가 재시작을 되풀이한다.
 
 수동 `docker compose`·일반 `ensure`로 대체하지 않는다. 성공 뒤 실제 공개 브라우저에서 Concierge 로그인→BFF 동작→로그아웃을 검증한다. 이 재생성은 기본 runtime인 Dagster code server를 사용한다(옛 APScheduler `legacy-scheduler` profile은 2026-11-02에 지웠다). backend 전환은 먼저 기존 실행자를 중지·drain하고 Concierge의 `docs/dagster-adoption.md`에 있는 generation CLI로 수행한다.
 
