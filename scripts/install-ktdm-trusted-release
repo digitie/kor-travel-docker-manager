@@ -223,6 +223,16 @@ if [[ "$(cat "${REL}/.ktdm-source-revision" 2>/dev/null)" != "${SHA}" ]]; then
   PIP_PIN="$(git_src show "${SHA}:backend/constraints.txt" | sed -n -E 's/^pip==([0-9][0-9A-Za-z.]*)[[:space:]]*$/\1/p')"
   [[ -n "${PIP_PIN}" ]] || die "backend/constraints.txt at ${SHA} does not pin pip"
   compgen -G "${WHEELHOUSE}/pip-${PIP_PIN}-*.whl" > /dev/null     || die "offline wheelhouse has no pip ${PIP_PIN} wheel (pinned by backend/constraints.txt): ${WHEELHOUSE} — pass the release's wheelhouse with --wheelhouse"
+  # >>> host-python
+  # 이 commit이 `~X.Y`로 고정한 Python에서만 시험했다. 서버의 시스템 Python이 바뀌었으면 무엇을 지우기 전에 멈춘다.
+  # 고정 전의 commit(`^3.11` 등)은 값이 비어 그대로 지나간다 — 되돌리기를 막지 않는다.
+  PYTHON_PIN="$(git_src show "${SHA}:backend/pyproject.toml" | sed -n -E 's/^python = "~([0-9]+\.[0-9]+)"[[:space:]]*$/\1/p')"
+  if [[ -n "${PYTHON_PIN}" ]]; then
+    HOST_PYTHON="$(python3 -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')" || die "cannot read the host python3 version"
+    [[ "${HOST_PYTHON}" == "${PYTHON_PIN}" ]] \
+      || die "host python3 is ${HOST_PYTHON} but this release is tested on ${PYTHON_PIN} only (backend/pyproject.toml); nothing was changed (docs/prod-deployment.md §3)"
+  fi
+  # <<< host-python
   rm -rf -- "${REL}"
   install -d -o root -g root -m 0755 "${REL}"
   # >>> extract

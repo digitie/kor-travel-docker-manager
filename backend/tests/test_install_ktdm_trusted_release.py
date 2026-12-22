@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import stat
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -926,3 +928,48 @@ def test_pip_pin_extraction_reads_backreference() -> None:
         check=True,
     ).stdout.strip()
     assert out == "26.3"
+
+
+def _run_host_python(tmp_path: Path, declared: str, host: str) -> subprocess.CompletedProcess[str]:
+    """실제 블록을 가짜 git·python3로 돌린다."""
+    (tmp_path / "pyproject.toml").write_text(
+        f'[tool.poetry.dependencies]\npython = "{declared}"\nfastapi = "==0.165.0"\n', encoding="utf-8"
+    )
+    stub = f"""set -euo pipefail
+die() {{ echo "$1" >&2; exit 126; }}
+git_src() {{ [[ "$*" == "show abc:backend/pyproject.toml" ]] && cat '{tmp_path}/pyproject.toml'; }}
+python3() {{ echo '{host}'; }}
+SHA=abc
+"""
+    return subprocess.run(
+        ["bash", "-c", stub + _installer_section("host-python") + "\necho continued\n"],
+        capture_output=True, text=True, check=False,
+    )
+
+
+@pytest.mark.parametrize("host", ["3.12", "3.15"])
+def test_a_host_python_the_release_was_not_tested_on_is_refused(tmp_path: Path, host: str) -> None:
+    result = _run_host_python(tmp_path, "~3.14", host)
+    assert result.returncode == 126
+    assert f"host python3 is {host}" in result.stderr and "3.14 only" in result.stderr
+
+
+@pytest.mark.parametrize(("declared", "host"), [("~3.14", "3.14"), ("^3.11", "3.14"), ("^3.12", "3.15")])
+def test_the_pinned_python_and_older_revisions_are_not_blocked(tmp_path: Path, declared: str, host: str) -> None:
+    result = _run_host_python(tmp_path, declared, host)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "continued"
+
+
+def test_the_host_python_check_runs_before_the_release_is_deleted() -> None:
+    text = _INSTALLER.read_text(encoding="utf-8")
+    assert text.index("# <<< host-python") < text.index('rm -rf -- "${REL}"')
+
+
+def test_ci_and_the_installer_use_the_same_python_pin() -> None:
+    root = _INSTALLER.parents[1]
+    project = tomllib.loads((root / "backend/pyproject.toml").read_text(encoding="utf-8"))
+    pin = project["tool"]["poetry"]["dependencies"]["python"].removeprefix("~")
+    workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert set(re.findall(r'python-version: "([^"]+)"', workflow)) == {pin}
+    assert project["tool"]["ruff"]["target-version"] == "py" + pin.replace(".", "")
