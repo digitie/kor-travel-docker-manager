@@ -244,8 +244,9 @@ def read_current_release(service: str, *, root: Path) -> dict[str, Any]:
         raise ServiceReleaseError("현재 release를 안전하게 읽을 수 없습니다") from exc
 
 
+# Python 3.14의 fromisoformat은 24:00:00을 다음 날 0시로 받아들이므로 시각 범위를 여기서 막는다.
 _DOCKER_TIME = re.compile(
-    r"([0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2})"
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}[Tt](?:[01][0-9]|2[0-3]):[0-9]{2}:[0-9]{2})"
     r"(\.[0-9]+)?([Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
 )
 
