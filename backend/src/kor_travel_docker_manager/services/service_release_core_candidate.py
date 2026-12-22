@@ -475,11 +475,6 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
            location: str = LOCATION, docker_host: str | None = None,
            transport_post: bool = False) -> frozenset[str]:
     """모든 정지 검사를 통과한 뒤 교체로 추가된 Transport 일정 이름을 반환한다."""
-    try:
-        from ._common.dagster_deploy_runs import IncompleteActiveRuns, assess_active_runs
-    except (ImportError, OSError):
-        raise ServiceReleaseError("Common 활성 실행 판정 파일 검증이 실패했습니다") from None
-
     repos = _graphql(
         "{repositoriesOrError{__typename ... on RepositoryConnection{nodes{name location{name} schedules{name scheduleState{status}} sensors{name sensorState{status}}}}}}",
         records,
@@ -518,6 +513,19 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
                 added |= names
     if observed != expected:
         raise ServiceReleaseError(f"{location}이 pause되지 않았거나 다른 instigator가 변경되었습니다")
+    _no_active_run(records, config, location)
+    probe_options = {} if docker_host is None else {"docker_host": docker_host}
+    if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
+        raise ServiceReleaseError(f"{location} worker가 실행 중입니다")
+    return added
+
+
+def _no_active_run(records: list[dict], config: dict, location: str) -> None:
+    try:
+        from ._common.dagster_deploy_runs import IncompleteActiveRuns, assess_active_runs
+    except (ImportError, OSError):
+        raise ServiceReleaseError("Common 활성 실행 판정 파일 검증이 실패했습니다") from None
+
     runs = _graphql(
         "{runsOrError(filter:{statuses:["
         + ",".join(_ACTIVE)
@@ -531,10 +539,29 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
         raise ServiceReleaseError("active run 관측이 불완전합니다") from None
     if any(verdict != "other" for verdict in verdicts):
         raise ServiceReleaseError("대상 위치의 active run 또는 불명확한 run이 있습니다")
-    probe_options = {} if docker_host is None else {"docker_host": docker_host}
-    if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
-        raise ServiceReleaseError(f"{location} worker가 실행 중입니다")
-    return added
+
+
+def may_replace_code_server(runtime: dict, record: dict, records: list[dict], config: dict, lease_fd: int, *,
+                            location: str) -> bool:
+    """되돌릴 때 새 코드 서버를 바꿔도 실행 중인 작업을 죽이지 않는가.
+
+    죽기를 되풀이하는 코드 서버는 정지 검사에 답하지 못한다. 그것을 작업이 있는 것으로 읽으면 고장 난 이미지에 남는다.
+    """
+    state = record["State"]
+    if state.get("Running") is not True or release.restarting(state):
+        return True
+    try:
+        _quiet(runtime, record["Id"], records, config, lease_fd, location=location)
+        return True
+    except ServiceReleaseError:
+        if not record.get("RestartCount"):
+            return False
+    # 새로 만든 컨테이너가 이미 다시 시작했다. 실행 기록에 남은 작업이 없으면 바꾼다.
+    try:
+        _no_active_run(records, config, location)
+        return True
+    except ServiceReleaseError:
+        return False
 
 
 def _fingerprint(cid: str, lease_fd: int, *, docker_host: str | None = None) -> dict:

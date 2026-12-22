@@ -293,19 +293,16 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
             for name in sorted(RUNTIME):
                 matches = [r for r in rows if candidate._selected(r, project, name)]
                 if (len(matches) != 1 or matches[0]["Image"] != selected[name]["Image"]
-                        or matches[0]["State"].get("Running") is not True
+                        or matches[0]["State"].get("Running") is not True or release.restarting(matches[0]["State"])
                         or component._environment_values(matches[0]["Config"]["Env"])
                         != component._environment_values(selected[name]["Config"]["Env"])):
                     rollback_names.append(name)
             live_cs = [r for r in rows if candidate._selected(r, project, ROLES["code-server"])]
             if (ROLES["code-server"] in rollback_names and len(live_cs) == 1
-                    and live_cs[0]["State"].get("Running") is True):
-                try:
-                    core._quiet(runtime, live_cs[0]["Id"], rows, config, fd, location=LOCATION)
-                except ServiceReleaseError:
-                    # 새 worker가 이미 생겼다면 죽이지 않는다. API만 복구하고 외부 drain으로 인계한다.
-                    rollback_names.remove(ROLES["code-server"])
-                    result["rollbackDeferredForQuiet"] = True
+                    and not core.may_replace_code_server(runtime, live_cs[0], rows, config, fd, location=LOCATION)):
+                # 새 worker가 이미 생겼다면 죽이지 않는다. API만 복구하고 외부 drain으로 인계한다.
+                rollback_names.remove(ROLES["code-server"])
+                result["rollbackDeferredForQuiet"] = True
             if rollback_names:
                 compose(baseline, rollback_names)
             common()
