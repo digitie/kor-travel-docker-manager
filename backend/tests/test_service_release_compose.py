@@ -86,6 +86,16 @@ def test_recreate_scopes_runtime_without_oneshot_build_pull_or_dependencies(scen
     assert "SECRET-stdout" not in json.dumps(result)
 
 
+def test_recreate_can_be_limited_to_one_service_of_the_group(scenario):
+    """관리 화면 비밀번호를 켤 때 같은 묶음의 API를 함께 멈추지 않는다."""
+    result = recreate(scenario, execute=True, only="web")
+    assert scenario.calls[1][0][-3:] == ["--wait-timeout", "120", "web"]
+    assert result["result"] == "healthy"
+    with pytest.raises(ServiceReleaseError, match="없는 서비스"):
+        recreate(scenario, execute=True, only="migrate")
+    assert len(scenario.calls) == 2
+
+
 def test_frozen_stdin_pins_resolved_ids_and_preserves_dollar_values(scenario):
     original = deepcopy(scenario.resolved)
     recreate(scenario, execute=True)

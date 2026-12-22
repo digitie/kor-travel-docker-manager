@@ -383,6 +383,8 @@ def test_concierge_env_file_allows_only_what_every_loader_or_the_ui_alone_receiv
         "KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY",
         "NEXT_PUBLIC_VWORLD_API_KEY",
         "KT_OPS_LIVE_TICKET_SECRET_CONCIERGE",
+        # 비밀번호 변경 저장소의 경로(값은 비밀이 아니다). 파일을 읽지 않는 UI만 받는다.
+        "KTC_UI_PASSWORD_DB",
         # provider 키 암호화 key: 세 loader 모두 compose env로 받는다(정본은 root `.env`, 파일 값은 compose가 덮는다).
         "KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY",
     }

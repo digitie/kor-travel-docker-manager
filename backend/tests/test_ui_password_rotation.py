@@ -7,14 +7,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from kor_travel_docker_manager import cli
 from kor_travel_docker_manager.services import registry
 from kor_travel_docker_manager.services import ui_password_rotation as rotation
 
-_REPO = Path(__file__).resolve().parents[2]
-_BY_APP = {app.app: app for app in rotation.APPS}
+_BY_APP = rotation.BY_APP
+_READY = ("route", "store-ok")
 _HASH = "pbkdf2_sha256$600000$SALTSALT$DIGESTDIGEST"
 _STORE = "/var/lib/kor-travel/weather-ui/auth/password.sqlite"
 _VOLUME = "kor-travel-odroid_kor-travel-weather-ui-auth"
@@ -47,7 +46,7 @@ def _mount(rw: bool = True) -> dict[str, Any]:
 def test_rotation_and_login_are_judged_separately(
     env: dict[str, str], mounts: list[dict[str, Any]], volumes: list[str], expected: tuple[str, str]
 ) -> None:
-    row = rotation.decide(_BY_APP["weather"], _observed(env, *mounts), volumes)
+    row = rotation.decide(_BY_APP["weather"], _observed(env, *mounts), volumes, _READY)
     assert (row.rotation, row.login) == expected
     assert row.action
     rendered = json.dumps(rotation.payload([row]), ensure_ascii=False) + row.text
@@ -57,8 +56,9 @@ def test_rotation_and_login_are_judged_separately(
 
 def test_a_configured_store_without_a_hash_names_the_lockout() -> None:
     env = {"WEATHER_UI_PASSWORD_DB": _STORE}
-    without = rotation.decide(_BY_APP["weather"], _observed(env, _mount()), [])
-    with_hash = rotation.decide(_BY_APP["weather"], _observed({**env, "WEATHER_UI_PASSWORD_HASH": _HASH}, _mount()), [])
+    without = rotation.decide(_BY_APP["weather"], _observed(env, _mount()), [], _READY)
+    with_hash = rotation.decide(
+        _BY_APP["weather"], _observed({**env, "WEATHER_UI_PASSWORD_HASH": _HASH}, _mount()), [], _READY)
     assert "로그인할 수 없다" in without.action and "로그인할 수 없다" not in with_hash.action
 
 
@@ -71,32 +71,50 @@ def test_only_a_broken_setup_is_a_warning() -> None:
     assert rotation.overall([row("unknown"), row("misconfigured")]) == "warn"
 
 
-def test_table_matches_the_registry_and_the_overrides() -> None:
-    """앱 표는 registry와 `deploy/ui-password` override에 묶인다 — 한쪽만 이름을 바꾸면 조용히 '꺼짐'이 된다."""
+@pytest.mark.parametrize(("env", "probed", "enabled", "expected"), [
+    # 기능이 없는 이미지는 꺼짐도 고장도 아니다.
+    ({"WEATHER_UI_PASSWORD_HASH": _HASH}, (), False, "unsupported"),
+    ({"WEATHER_UI_PASSWORD_DB": _STORE}, ("route", "store-missing"), True, "misconfigured"),
+    ({"WEATHER_UI_PASSWORD_DB": _STORE}, ("route", "store-readonly"), True, "misconfigured"),
+    ({"WEATHER_UI_PASSWORD_DB": _STORE}, ("route", "store-mode"), True, "misconfigured"),
+    ({"WEATHER_UI_PASSWORD_DB": _STORE}, None, True, "unknown"),
+    ({"WEATHER_UI_PASSWORD_HASH": _HASH}, None, False, "unknown"),
+    # 켠 기록이 있는데 경로가 빠졌다: 볼륨이 붙어 있어도 이전 비밀번호가 다시 통한다.
+    ({"WEATHER_UI_PASSWORD_HASH": _HASH}, ("route",), True, "misconfigured"),
+])
+def test_unsupported_off_and_broken_stores_are_told_apart(
+    env: dict[str, str], probed: tuple[str, ...] | None, enabled: bool, expected: str
+) -> None:
+    row = rotation.decide(_BY_APP["weather"], _observed(env, _mount()), [_VOLUME], probed, enabled=enabled)
+    assert row.rotation == expected
+    [item] = rotation.payload([row])
+    assert item["rotation_text"] and item["login_text"] and item["action"]
+
+
+def test_table_matches_the_registry() -> None:
+    """앱 표는 registry에 묶인다 — 한쪽만 이름을 바꾸면 조용히 '꺼짐'이 된다."""
 
     config = registry.load_targets_config()
-    observed = config["observed_public_url_envs"]
+    assert "forest" not in config["targets"]  # 등록을 켜기 전이라 상태 목록에도 나오지 않는다.
+    config = registry.with_registrations(config, "forest")
     for app in rotation.APPS:
         assert app.target in config["targets"]
-        assert app.container_id in config["containers"] if app.container_id else app.name in observed
-        override = _REPO / "deploy" / "ui-password" / f"{app.app}.yml"
-        if not override.exists():
-            assert app.app == "geo"  # Geo는 기본 compose가 볼륨을 갖고 경로는 raw env 파일이 고른다.
-            continue
-        document = yaml.safe_load(override.read_text(encoding="utf-8"))
-        (service,) = document["services"].values()
-        assert app.store_env in service["environment"]
-        assert list(document["volumes"]) == [app.volume_suffix]
-    assert {path.stem for path in (_REPO / "deploy" / "ui-password").glob("*.yml")} <= set(_BY_APP)
+        if app.container_id:
+            assert config["containers"][app.container_id]["compose_service"] == app.service
+        else:
+            assert app.name in config["observed_public_url_envs"]
+        if app.group is not None:
+            assert app.service in config["service_releases"][app.target]["groups"][app.group]["runtime_services"]
 
 
 def test_reader_covers_every_app_and_says_where_the_others_run(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     monkeypatch.setenv("KTDM_HOST", "n150")
     monkeypatch.setattr(rotation.registry, "current_host", lambda config=None: "n150")
     monkeypatch.setattr(rotation, "docker_daemon_reachable", lambda: True)
-    monkeypatch.setattr(rotation, "_read_only_text", lambda argv, timeout: "")
+    monkeypatch.setattr(rotation, "_read_only_text", lambda argv, timeout: "route" if "exec" in argv else "")
+    monkeypatch.setattr(rotation, "RECORD_ROOT", tmp_path)
     monkeypatch.setattr(rotation, "_inspect", lambda name: _observed({
         "KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH": _HASH, "KTC_ADMIN_PASSWORD_HASH": _HASH}))
 

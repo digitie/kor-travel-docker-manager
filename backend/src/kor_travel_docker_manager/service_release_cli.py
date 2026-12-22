@@ -282,7 +282,8 @@ def _run(args: argparse.Namespace) -> int:
                 try:
                     payload = recreate_current(plan, manifests, client=client,
                                                execute=args.release_action == 'recreate',
-                                               wait_timeout=getattr(args, 'wait_timeout', 120))
+                                               wait_timeout=getattr(args, 'wait_timeout', 120),
+                                               only=args.only)
                 finally:
                     client.close()
         elif args.release_action == 'adopt':
@@ -341,6 +342,8 @@ def add_service_release_parser(subparsers: Any) -> None:
             child.add_argument('--oneshot-image', action='append', default=[], metavar='SERVICE=sha256:ID')
         if action in {'compose-args', 'resolve', 'recreate'}:
             child.add_argument('--group', default='main')
+        if action in {'resolve', 'recreate'}:
+            child.add_argument('--only', metavar='SERVICE', help='묶음의 서비스 하나만 다시 만듭니다(나머지는 멈추지 않습니다).')
         if action == 'configure-transport':
             child.allow_abbrev = False
             child.add_argument('--mode', required=True, choices=(

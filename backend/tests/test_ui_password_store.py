@@ -1,0 +1,334 @@
+"""비밀번호 저장소의 준비·켜기·관문·백업(docs/ui-password.md). docker는 가짜로 두고 실물은 문서의 리허설이 본다."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import os
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from kor_travel_docker_manager import cli
+from kor_travel_docker_manager.services import h1_preflight, registry
+from kor_travel_docker_manager.services import ui_password_rotation as rotation
+from kor_travel_docker_manager.services import ui_password_store as store
+
+pytestmark = pytest.mark.skipif(not hasattr(os, "geteuid"), reason="POSIX 소유권과 권한을 쓴다")
+
+_WEATHER = rotation.BY_APP["weather"]
+_VOLUME = "kor-travel-odroid_kor-travel-weather-ui-auth"
+_HASH = "pbkdf2_sha256$600000$" + "S" * 22 + "$" + "D" * 43
+_PASSWORD = "현재 비밀번호 $1'"
+
+
+class _Daemon:
+    """볼륨 하나와 저장소 상태를 가진 가짜 daemon."""
+
+    def __init__(self, *, volume: bool = True, state: dict[str, Any] | None = None, live: dict[str, str] | None = None) -> None:
+        self.volume, self.state, self.live = volume, state, live
+        self.calls: list[list[str]] = []
+        self.inputs: list[bytes] = []
+
+    def __call__(self, argv: Sequence[str], *, env: Any = None, input: bytes | None = None) -> Any:
+        self.calls.append(list(argv))
+        if input is not None:
+            self.inputs.append(input)
+        code, out = 0, b""
+        words = list(argv)[1:]
+        if words[:2] == ["volume", "inspect"]:
+            code = 0 if self.volume else 1
+        elif words[:2] == ["volume", "create"]:
+            self.volume = True
+        elif words[:2] == ["container", "inspect"]:
+            code = 0 if self.live is not None else 1
+            out = json.dumps([{"Image": "sha256:live", "Config": {
+                "Env": [f"{key}={value}" for key, value in (self.live or {}).items()]}}]).encode()
+        elif words[:2] == ["container", "ls"]:
+            out = b"sha256:live\n"
+        elif store._CHECK in words:
+            out = json.dumps(self.state or {"error": "missing"}).encode()
+        elif store._INITIALIZE in words:
+            self.state = {"version": 0}
+        elif store._BACKUP in words:
+            out = json.dumps({"version": 3, "data": base64.b64encode(b"sqlite").decode()}).encode()
+        elif any("getuid()+" in word for word in words):
+            out = b"1000:1000\n"
+        return subprocess.CompletedProcess(argv, code, out, b"")
+
+    def ran(self, script: str) -> bool:
+        return any(script in call for call in self.calls)
+
+
+@pytest.fixture(autouse=True)
+def _records(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    monkeypatch.setattr(rotation, "RECORD_ROOT", tmp_path / "records")
+    monkeypatch.setattr(store.os, "geteuid", lambda: 0)
+    return tmp_path / "records"
+
+
+def _record(records: Path, app: str = "weather", volume: str = _VOLUME) -> None:
+    records.mkdir(exist_ok=True)
+    (records / f"{app}.json").write_text(json.dumps({"app": app, "volume": volume, "image": "sha256:old"}), encoding="utf-8")
+
+
+def _document(env: dict[str, str | None] | None = None, *, volumes: bool = True, app: rotation.RotationApp = _WEATHER,
+              volume: str = _VOLUME) -> dict[str, Any]:
+    environment = {app.store_env: app.store, app.login_envs[0]: _HASH.replace("$", "$$"), **(env or {})}
+    service: dict[str, Any] = {"image": "sha256:new", "environment": environment}
+    if volumes:
+        service["volumes"] = [{"type": "volume", "source": app.volume_suffix, "target": app.root, "volume": {"nocopy": True}}]
+    return {"services": {app.service: service}, "volumes": {app.volume_suffix: {"name": volume}}}
+
+
+def _gate(document: dict[str, Any], daemon: _Daemon) -> list[str]:
+    return store.problems(document, list(document["services"]), docker=store.Docker(runner=daemon))
+
+
+def test_an_app_that_was_never_turned_on_passes_without_docker() -> None:
+    daemon = _Daemon(volume=False)
+    assert _gate(_document({"WEATHER_UI_PASSWORD_DB": None}), daemon) == []
+    assert _gate({"services": {"kor-travel-weather-api": {}}}, daemon) == []
+    assert daemon.calls == []
+
+
+def test_a_ready_store_passes_and_is_read_with_the_image_being_deployed(_records: Path) -> None:
+    _record(_records)
+    daemon = _Daemon(state={"version": 2})
+    assert _gate(_document(), daemon) == []
+    [check] = [call for call in daemon.calls if store._CHECK in call]
+    assert "sha256:new" in check and any(word.endswith("volume-nocopy,readonly") for word in check)
+
+
+@pytest.mark.parametrize(("env", "volumes", "daemon", "expected"), [
+    ({"WEATHER_UI_PASSWORD_DB": None}, True, _Daemon(state={"version": 1}), "처음 비밀번호가 다시 통한다"),
+    ({"WEATHER_UI_PASSWORD_DB": ""}, True, _Daemon(state={"version": 1}), "비우지 말고"),
+    ({}, False, _Daemon(state={"version": 1}), "전용 볼륨이 없다"),
+    ({}, True, _Daemon(volume=False), "백업에서 복구한다"),
+    ({}, True, _Daemon(state={"error": "missing"}), "새로 만들지 말고"),
+    # 기능이 없는 옛 이미지로 되돌리는 것.
+    ({}, True, _Daemon(state={"error": "route"}), "이미지에 비밀번호 변경 기능이 없다"),
+    ({}, True, _Daemon(state={"error": "처음 보는 값"}), "읽지 못했다"),
+    ({"WEATHER_UI_PASSWORD_HASH": ""}, True, _Daemon(state={"version": 0}), "아무도 로그인할 수 없다"),
+])
+def test_a_deploy_that_would_lose_the_store_is_stopped(
+    _records: Path, env: dict[str, str | None], volumes: bool, daemon: _Daemon, expected: str
+) -> None:
+    _record(_records)
+    [problem] = _gate(_document(env, volumes=volumes), daemon)
+    assert expected in problem and problem.startswith("Weather: ")
+    if not daemon.volume:
+        # 없는 볼륨에 `docker run --mount`을 하면 빈 볼륨이 생긴다.
+        assert not any(call[1] == "run" for call in daemon.calls)
+
+
+def test_a_different_volume_or_an_unreadable_record_is_stopped(_records: Path) -> None:
+    _record(_records)
+    [problem] = _gate(_document(volume="other_kor-travel-weather-ui-auth"), _Daemon(state={"version": 1}))
+    assert "켤 때와 다르다" in problem
+    (_records / "weather.json").write_text("{", encoding="utf-8")
+    [problem] = _gate(_document({"WEATHER_UI_PASSWORD_DB": None}), _Daemon())
+    assert "켠 기록을 읽지 못했다" in problem
+
+
+def test_an_empty_plaintext_hash_after_the_first_change_is_allowed(_records: Path) -> None:
+    _record(_records)
+    assert _gate(_document({"WEATHER_UI_PASSWORD_HASH": ""}), _Daemon(state={"version": 1})) == []
+
+
+def test_forest_never_deploys_without_a_store() -> None:
+    forest = rotation.BY_APP["forest"]
+    document = _document({forest.store_env: None}, app=forest, volume="kor-travel-forest-ui-auth")
+    [problem] = _gate(document, _Daemon())
+    assert "FOREST_UI_PASSWORD_DB가 없다" in problem
+
+
+@pytest.mark.real_h1_preflight
+def test_the_gate_runs_at_the_boundary_every_compose_change_crosses(_records: Path) -> None:
+    _record(_records)
+    command = ["docker", "compose", "--project-name", "kor-travel-odroid", "-f", "-", "up", "-d", "--no-deps", "--no-build",
+               _WEATHER.service]
+    document = json.dumps(_document({"WEATHER_UI_PASSWORD_DB": None}))
+    with pytest.raises(h1_preflight.H1PreflightError, match="비밀번호 저장소"):
+        h1_preflight.assert_render_capabilities(command, document, runner=lambda argv, env=None: _Daemon()(argv))
+    # 멈추거나 지우는 명령은 막지 않는다.
+    assert h1_preflight.assert_render_capabilities([*command[:6], "stop", _WEATHER.service], document) == []
+
+
+def test_gate_command_reads_a_rendered_compose_without_printing_it(
+    _records: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Transport 배포 스크립트처럼 Manager 밖에서 compose를 돌리는 쪽이 쓴다."""
+
+    _record(_records)
+    daemon = _Daemon(state={"version": 1})
+    monkeypatch.setattr(store, "_runner", daemon)
+    monkeypatch.setattr(store.Docker.__init__, "__kwdefaults__", {"env": None, "runner": daemon})
+
+    def gate(document: dict[str, Any]) -> int:
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(document)))
+        return cli.main(["ui-password", "gate", "weather", "--image", "sha256:built"])
+
+    assert gate(_document()) == 0
+    assert any("sha256:built" in call for call in daemon.calls)
+    assert gate(_document({"WEATHER_UI_PASSWORD_DB": None, "WEATHER_UI_PASSWORD": _PASSWORD})) == 1
+    assert gate({"services": {}}) == 2
+    captured = capsys.readouterr()
+    assert _PASSWORD not in captured.out + captured.err and "S" * 22 not in captured.out + captured.err
+
+
+# ── 준비·켜기·끄기 ─────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def _host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    env_file = tmp_path / ".env"
+
+    def build(name: str, daemon: _Daemon, text: str) -> store.Host:
+        env_file.write_text(text, encoding="utf-8")
+        env_file.chmod(0o600)
+        monkeypatch.setattr(registry, "current_host", lambda config=None: "n150" if name == "forest" else "odroid")
+        monkeypatch.setattr(store, "_deployment", lambda app, config: (env_file, "kor-travel-odroid"))
+        return store.Host(name, docker=store.Docker(runner=daemon))
+
+    return build
+
+
+def _verify(password: str, encoded: str) -> bool:
+    _, iterations, salt, digest = encoded.split("$")
+    raw = base64.urlsafe_b64decode(salt + "=" * (-len(salt) % 4))
+    actual = hashlib.pbkdf2_hmac("sha256", password.encode(), raw, int(iterations))
+    return base64.urlsafe_b64encode(actual).rstrip(b"=").decode() == digest
+
+
+def test_prepare_converts_plaintext_and_repeats_safely(_host: Any, _records: Path) -> None:
+    daemon = _Daemon(volume=False, live={"WEATHER_UI_PASSWORD": _PASSWORD, "WEATHER_UI_PASSWORD_HASH": ""})
+    host = _host("weather", daemon, f'# 주석\nWEATHER_UI_PASSWORD="{_PASSWORD}"\nOTHER=1\n')
+    report = store.prepare("weather", host=host)
+
+    values = host.values()
+    assert values["WEATHER_UI_PASSWORD"] == _PASSWORD  # Dagster도 쓰므로 원래 키는 그대로다.
+    assert values["WEATHER_WEB_UI_PASSWORD"] == ""
+    assert _verify(_PASSWORD, values["WEATHER_UI_PASSWORD_HASH"])
+    text = host.env_file.read_text(encoding="utf-8")
+    assert text.startswith("# 주석\n") and "OTHER=1\n" in text
+    assert "WEATHER_UI_PASSWORD_HASH='pbkdf2_sha256$" in text  # compose가 `$`를 보간하지 않게.
+    assert "WEATHER_UI_PASSWORD_DB" not in text and not _records.exists()  # 준비만 하고 켜지 않는다.
+    assert host.env_file.stat().st_mode & 0o777 == 0o600
+    # 비밀은 표준 입력으로만 간다.
+    said = json.dumps([report, daemon.calls], ensure_ascii=False)
+    assert _PASSWORD not in said and values["WEATHER_UI_PASSWORD_HASH"] not in said and len(daemon.inputs) == 1
+
+    initialized = sum(store._INITIALIZE in call for call in daemon.calls)
+    again = store.prepare("weather", host=host)
+    assert host.env_file.read_text(encoding="utf-8") == text
+    assert initialized == 1 == sum(store._INITIALIZE in call for call in daemon.calls)
+    assert "그대로 뒀다" in again[1]
+
+
+def test_prepare_refuses_to_recreate_a_lost_store(_host: Any, _records: Path) -> None:
+    _record(_records)
+    daemon = _Daemon(volume=False, live={"WEATHER_UI_PASSWORD_HASH": _HASH})
+    host = _host("weather", daemon, f"WEATHER_UI_PASSWORD_HASH='{_HASH}'\nWEATHER_WEB_UI_PASSWORD=\n")
+    with pytest.raises(store.UiPasswordError, match="백업에서 복구"):
+        store.prepare("weather", host=host)
+    assert not daemon.volume and not daemon.ran(store._INITIALIZE)
+
+
+def test_prepare_stops_when_the_file_and_the_running_login_differ(_host: Any) -> None:
+    host = _host("weather", _Daemon(live={"WEATHER_UI_PASSWORD": "running"}), "WEATHER_UI_PASSWORD=in-file\n")
+    with pytest.raises(store.UiPasswordError) as caught:
+        store.prepare("weather", host=host)
+    assert "다르다" in str(caught.value) and "running" not in str(caught.value) and "in-file" not in str(caught.value)
+
+
+def test_enable_then_disable_only_before_the_first_change(_host: Any, _records: Path) -> None:
+    daemon = _Daemon(state={"version": 0}, live={"WEATHER_UI_PASSWORD_HASH": _HASH})
+    host = _host("weather", daemon, f"WEATHER_UI_PASSWORD_HASH='{_HASH}'\n")
+    store.enable("weather", host=host)
+    assert host.values()["WEATHER_UI_PASSWORD_DB"] == _WEATHER.store
+    record = json.loads((_records / "weather.json").read_text(encoding="utf-8"))
+    assert record["volume"] == host.volume == _VOLUME and "pbkdf2" not in json.dumps(record)
+    with pytest.raises(store.UiPasswordError, match="버전 0"):
+        store.retire_initial("weather", host=host)
+
+    daemon.state = {"version": 1}
+    with pytest.raises(store.UiPasswordError, match="끄지 않는다"):
+        store.disable("weather", host=host)
+    store.retire_initial("weather", host=host)
+    retired = host.values()["WEATHER_UI_PASSWORD_HASH"]
+    assert retired != _HASH and store._HASH.fullmatch(retired)
+
+    daemon.state = {"version": 0}
+    store.disable("weather", host=host)
+    assert "WEATHER_UI_PASSWORD_DB" not in host.values() and not (_records / "weather.json").exists()
+
+
+def test_enable_needs_a_hash_and_a_store(_host: Any) -> None:
+    host = _host("weather", _Daemon(live={}), "WEATHER_UI_PASSWORD=x\n")
+    with pytest.raises(store.UiPasswordError, match="저장소 파일이 없다"):
+        store.enable("weather", host=host)
+    host = _host("weather", _Daemon(live={}, state={"version": 0}), "WEATHER_UI_PASSWORD=x\n")
+    with pytest.raises(store.UiPasswordError, match="prepare"):
+        store.enable("weather", host=host)
+
+
+def test_forest_is_prepared_before_its_first_deploy(_host: Any) -> None:
+    daemon = _Daemon(volume=False)
+    host = _host("forest", daemon, "FOREST_UI_PASSWORD=\nFOREST_UI_USER=admin\n")
+    with pytest.raises(store.UiPasswordError, match="--image"):
+        store.prepare("forest", host=host)
+    store.prepare("forest", image="sha256:first", host=host, ask=lambda: _PASSWORD)
+    assert _verify(_PASSWORD, host.values()["FOREST_UI_PASSWORD"])
+    [created] = [call for call in daemon.calls if call[1:3] == ["volume", "create"]]
+    assert created[-1] == "kor-travel-forest-ui-auth" and "--label" not in created
+    with pytest.raises(store.UiPasswordError, match="끌 수 없다"):
+        store.disable("forest", host=host)
+
+
+@pytest.mark.parametrize("damage", ["duplicate", "mode"])
+def test_an_ambiguous_or_readable_env_file_is_not_edited(_host: Any, damage: str) -> None:
+    text = "WEATHER_UI_PASSWORD_DB=a\n" * (2 if damage == "duplicate" else 1)
+    host = _host("weather", _Daemon(live={}), text)
+    if damage == "mode":
+        host.env_file.chmod(0o644)
+    with pytest.raises(store.UiPasswordError):
+        host.write({"WEATHER_UI_PASSWORD_DB": "b"})
+    assert host.env_file.read_text(encoding="utf-8") == text
+
+
+def test_the_raw_env_file_gets_no_quotes(_host: Any) -> None:
+    host = _host("geo", _Daemon(live={}), "KTG_UI_ADMIN_PASSWORD_HASH=old\n")
+    host.write({"KTG_UI_ADMIN_PASSWORD_HASH": _HASH})
+    assert host.env_file.read_text(encoding="utf-8") == f"KTG_UI_ADMIN_PASSWORD_HASH={_HASH}\n"
+    assert host.values()["KTG_UI_ADMIN_PASSWORD_HASH"] == _HASH
+
+
+# ── 백업 ──────────────────────────────────────────────────────────────────────
+
+
+def test_backup_keeps_private_copies_and_reports_each_failure(
+    _records: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("KTDM_BACKUP_ROOT", str(tmp_path / "backups"))
+    clock = iter(range(100, 200))
+    monkeypatch.setattr(store.time, "time", lambda: next(clock))
+    docker = store.Docker(runner=_Daemon())
+    assert store.backup(keep=2, docker=docker) == ["켠 앱이 없다"]
+    _record(_records)
+    for _ in range(3):
+        [line] = store.backup(keep=2, docker=docker)
+        assert "버전 3" in line
+    root = tmp_path / "backups" / "ui_password"
+    assert sorted(path.name for path in root.iterdir()) == [
+        "weather-101.json", "weather-101.sqlite", "weather-102.json", "weather-102.sqlite"]
+    manifest = json.loads((root / "weather-102.json").read_text(encoding="utf-8"))
+    assert manifest["sha256"] == hashlib.sha256(b"sqlite").hexdigest() and manifest["version"] == 3
+    assert (root / "weather-102.sqlite").stat().st_mode & 0o777 == 0o600
+    with pytest.raises(store.UiPasswordError, match="백업 실패 — Weather: 볼륨"):
+        store.backup(keep=2, docker=store.Docker(runner=_Daemon(volume=False)))

@@ -470,7 +470,7 @@ def test_the_empty_plane_is_healthy_and_the_gateway_guards_the_ui(isolated_plane
     [
         ({"__password__": ""}, "KOR_TRAVEL_DAGSTER_UI_PASSWORD is empty"),
         ({"KTDM_PROD_URL_DAGSTER": 'https://x.test/" 1; default 1; "'}, "not an origin"),
-        ({"KOR_TRAVEL_DAGSTER_EXTRA_PUBLIC_ORIGINS": "https://x.test/path"}, "not an origin"),
+        ({"KOR_TRAVEL_DAGSTER_EXTRA_PUBLIC_ORIGINS": 'https://ok.test https://x.test"1;default'}, "not an origin"),
         ({"KOR_TRAVEL_DAGSTER_FRAME_ANCESTORS": "'unsafe-inline'"}, "not an origin"),
         ({"KOR_TRAVEL_DAGSTER_UI_USER": "a:b"}, "KOR_TRAVEL_DAGSTER_UI_USER must be"),
     ],

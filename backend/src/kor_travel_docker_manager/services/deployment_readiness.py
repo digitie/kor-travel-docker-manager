@@ -961,7 +961,7 @@ def _check_ui_password_rotation() -> ReadinessCheck:
         id="ui_password_rotation",
         state=ui_password_rotation.overall(rows),
         label_ko=_CHECK_LABELS["ui_password_rotation"],
-        detail="\n".join(row.text for row in rows),
+        detail=ui_password_rotation.summary(rows),
         source="docker_cli",
         evidence={"apps": ui_password_rotation.payload(rows)},
     )

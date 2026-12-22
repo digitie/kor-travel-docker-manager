@@ -133,8 +133,9 @@ def _run_mutation(command: list[str], *, additional_fds: tuple[int, ...] = (), *
 
 
 def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]], *,
-                     client: Any, wait_timeout: int = 120, execute: bool = False) -> dict[str, Any]:
-    """root/G를 보유한 호출자 아래 config를 고정하고 선택 runtime만 다룬다.
+                     client: Any, wait_timeout: int = 120, execute: bool = False,
+                     only: str | None = None) -> dict[str, Any]:
+    """root/G를 보유한 호출자 아래 config를 고정하고 선택 runtime만 다룬다. ``only``는 그 묶음의 서비스 하나로 좁힌다.
 
     execute=False도 현재 release 건강·resolved 이미지 ID를 검증한다. Docker 변경은
     execute=True일 때만 수행한다. mutation subprocess의 host timeout은 두지 않는다.
@@ -152,6 +153,10 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
         if (not runtime or plan["project"] != project
                 or plan["runtime_services"] != runtime):
             raise ServiceReleaseError("선택한 runtime과 현재 release가 다릅니다")
+        if only is not None:
+            if only not in runtime:
+                raise ServiceReleaseError("이 묶음에 없는 서비스입니다")
+            runtime = [only]
         argv = plan["argv"]
         allowed = {"--project-name", "--project-directory", "--env-file", "-f"}
         if (not isinstance(argv, list) or argv[:2] != ["docker", "compose"]
@@ -220,24 +225,26 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
         if secrets is not None:
             secrets.extend(_resolved_secrets(resolved))
     result["images"] = expected
-    if not execute:
-        result.update(success=True, result="resolved")
-        return result
     # 검증된 tag도 ID로 고정해 resolve 뒤 tag 이동이 재생성 이미지를 바꾸지 못하게 한다.
     materialized = deepcopy(resolved)
     for name, image_id in expected.items():
         materialized["services"][name]["image"] = image_id
+    payload = json.dumps(_escape_materialized_compose_environment_values(materialized),
+                         ensure_ascii=False, separators=(",", ":"))
     command = [*prefix, "compose", "--project-name", project,
-               "--project-directory", working_dir, "--env-file", "/dev/null", "-f", "-",
-               "up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate",
-               "--wait", "--wait-timeout", str(wait_timeout), *runtime]
+               "--project-directory", working_dir, "--env-file", "/dev/null", "-f", "-"]
+    if not execute:
+        # 실행 때는 `_run_mutation`이 같은 점검을 한다. 미리 보기에서도 막힐 이유를 보인다.
+        preflight_capabilities(command, payload, runtime, env=environment)
+        result.update(success=True, result="resolved")
+        return result
+    command += ["up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate",
+                "--wait", "--wait-timeout", str(wait_timeout), *runtime]
     if transport and tr.local_runtime(client, project, runtime) != initial:
         raise ServiceReleaseError("재생성 전 Transport 대상이 변경되었습니다")
     try:
         completed, interrupted = _run_mutation(
-            command, cwd=working_dir, env=environment, text=True, capture_output=True, check=False,
-            input=json.dumps(_escape_materialized_compose_environment_values(materialized),
-                             ensure_ascii=False, separators=(",", ":")),
+            command, cwd=working_dir, env=environment, text=True, capture_output=True, check=False, input=payload,
         )
         result["returncode"] = completed.returncode
         if interrupted:

@@ -1,4 +1,4 @@
-"""`ktdctl ops-monitor …`·`ops-console env`·`ui-password status` — 공용 운영 콘솔의 Manager 몫 명령(ADR-73).
+"""`ktdctl ops-monitor …`·`ops-console env`·`ui-password …` — 공용 운영 콘솔의 Manager 몫 명령(ADR-73).
 
 - `ops-monitor provision [--target T] [--dry-run] [--print-sql]`: 이 호스트의 공용 PostgreSQL에서 모니터 역할을 맞추고, 이
   호스트에 도는 운영 콘솔 앱(registry `ops_console`)의 DB마다 `ops_monitor`를 멱등하게 만든다. 앱 DB를 만들지는 않는다.
@@ -8,6 +8,7 @@
   앱(형제 저장소 compose의 transport, Manager 설치 전 odroid 호스트 compose의 geo·weather)의 배포 env에 붙일 줄이다.
   비밀(bot token·ticket 서명 비밀)은 값을 내지 않고 root `.env` 키와 설정 여부(`set`/`EMPTY`)만 보인다.
 - `ui-password status [--json]`: 앱 관리 화면의 비밀번호 변경 기능이 켜져 있는지와 조치를 앱마다 보인다. 바꾸지 않는다.
+- `ui-password prepare|enable|disable|retire-initial <앱>`·`backup`·`gate`: 저장소를 준비하고 켜고 끄고 뜨고, 배포 전에 본다(docs/ui-password.md).
 """
 
 from __future__ import annotations
@@ -22,7 +23,12 @@ from kor_travel_docker_manager.services import (
     ops_monitor,
     registry,
     ui_password_rotation,
+    ui_password_store,
 )
+from kor_travel_docker_manager.services.c6c_deployment import manager_mutation_lock
+from kor_travel_docker_manager.services.errors import DeploymentContractError
+from kor_travel_docker_manager.services.registry import TargetsConfigError
+from kor_travel_docker_manager.services.service_release import ServiceReleaseError
 
 
 def _selected_apps(args: argparse.Namespace, config: dict[str, Any]) -> list[ops_console.OpsConsoleApp]:
@@ -137,9 +143,85 @@ def _cmd_ui_password_status(args: argparse.Namespace) -> int:
     return {"ok": 0, "warn": 1, "unknown": 2}[ui_password_rotation.overall(rows)]
 
 
+def _cmd_ui_password_change(args: argparse.Namespace) -> int:
+    """비밀번호 자체는 바꾸지 않는다. 저장소를 준비하고 켜고 끄고 뜬다. 실패 문구에도 값을 싣지 않는다."""
+
+    action = args.ui_password_action
+    try:
+        if action == "backup":
+            report = ui_password_store.backup(keep=args.keep)
+        elif not args.confirm:
+            print("변경하려면 --confirm이 필요합니다", file=sys.stderr)
+            return 2
+        else:
+            with manager_mutation_lock():
+                if action == "prepare":
+                    report = ui_password_store.prepare(args.app, image=args.image, module_image=args.module_image)
+                elif action == "enable":
+                    report = ui_password_store.enable(args.app, image=args.image)
+                elif action == "disable":
+                    report = ui_password_store.disable(args.app)
+                else:
+                    report = ui_password_store.retire_initial(args.app)
+    except (ui_password_store.UiPasswordError, DeploymentContractError, ServiceReleaseError, TargetsConfigError) as exc:
+        print(f"멈췄다: {exc}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"멈췄다: {type(exc).__name__}", file=sys.stderr)
+        return 2
+    print("\n".join(report))
+    return 0
+
+
+def _cmd_ui_password_gate(args: argparse.Namespace) -> int:
+    """Manager 밖에서 compose를 돌리는 배포(Transport·Forest 저장소, 호스트 compose)의 관문. 문서에 비밀이 있어 출력하지 않는다."""
+
+    app = ui_password_rotation.BY_APP[args.app]
+    try:
+        document = json.load(sys.stdin)
+        service = document["services"][app.service]
+        if args.image:
+            service["image"] = args.image
+        found = ui_password_store.problems(document, [app.service], project=document.get("name"))
+    except (ValueError, KeyError, TypeError):
+        print(f"멈췄다: `docker compose … config --format json`에 {app.service}가 없다", file=sys.stderr)
+        return 2
+    if found:
+        print("멈췄다: " + "; ".join(found), file=sys.stderr)
+        return 1
+    print(f"{app.title}: 배포해도 된다")
+    return 0
+
+
 def add_ops_console_parsers(subparsers: Any) -> None:
-    password = subparsers.add_parser("ui-password", help="앱 관리 화면의 비밀번호 변경 기능 상태를 봅니다(변경하지 않음).")
-    password_status = password.add_subparsers(dest="ui_password_action", required=True).add_parser(
+    password = subparsers.add_parser(
+        "ui-password", help="앱 관리 화면의 비밀번호 변경 기능을 보고 준비하고 켭니다(비밀번호는 바꾸지 않음, docs/ui-password.md)."
+    )
+    password_actions = password.add_subparsers(dest="ui_password_action", required=True)
+    for action, text in (
+        ("prepare", "해시·볼륨·저장소를 준비하고 확인합니다. 있는 저장소는 바꾸지 않습니다."),
+        ("enable", "배포 env 파일에 저장소 경로를 넣습니다. 다음 재생성부터 켜집니다."),
+        ("disable", "한 번도 바꾸지 않은 앱(버전 0)만 끕니다."),
+        ("retire-initial", "첫 변경 뒤 env의 처음 해시를 폐기합니다."),
+    ):
+        child = password_actions.add_parser(action, help=text)
+        child.add_argument("app", choices=sorted(ui_password_rotation.BY_APP))
+        child.add_argument("--confirm", action="store_true")
+        if action in {"prepare", "enable"}:
+            child.add_argument("--image", help="배포할 이미지 ID. 기본은 실행 중인 컨테이너의 이미지입니다.")
+        if action == "prepare":
+            child.add_argument("--module-image", help="앱 이미지에 공용 모듈이 없을 때(Map) 저장소를 만들 이미지입니다.")
+        child.set_defaults(func=_cmd_ui_password_change)
+    password_gate = password_actions.add_parser(
+        "gate", help="표준 입력의 compose 문서(config --format json)로 배포해도 되는지 봅니다. 아니면 1로 끝납니다."
+    )
+    password_gate.add_argument("app", choices=sorted(ui_password_rotation.BY_APP))
+    password_gate.add_argument("--image", help="새로 띄울 이미지 ID(문서에 image가 없을 때).")
+    password_gate.set_defaults(func=_cmd_ui_password_gate)
+    password_backup = password_actions.add_parser("backup", help="켠 앱의 저장소를 KTDM_BACKUP_ROOT/ui_password에 뜹니다.")
+    password_backup.add_argument("--keep", type=int, default=7)
+    password_backup.set_defaults(func=_cmd_ui_password_change)
+    password_status = password_actions.add_parser(
         "status", help="이 호스트의 앱별 가용 여부·로그인 방식·조치. 종료 코드 0 정상·꺼짐, 1 설정 확인 필요, 2 확인 불가."
     )
     password_status.add_argument("--json", action="store_true")

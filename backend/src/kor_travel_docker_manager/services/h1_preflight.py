@@ -457,6 +457,17 @@ def assert_render_capabilities(
         raise H1PreflightError(
             "H1 이미지 능력 사전 점검 실패 — compose를 바꾸기 전에 멈춘다: " + "; ".join(problems)
         )
+    # 관리 화면의 비밀번호 저장소도 같은 문서·같은 자리에서 본다. Manager의 모든 compose 변경이 여기를 지난다.
+    from kor_travel_docker_manager.services import ui_password_store
+
+    project = next((args[index + 1] for index, word in enumerate(args[:-1]) if word in {"-p", "--project-name"}), None)
+    custom = None if runner is None else (lambda argv, *, env=None, input=None: runner(argv, env=env))
+    target = ui_password_store.Docker(docker, env=env, **({"runner": custom} if custom else {}))
+    problems = ui_password_store.problems(document, services, docker=target, project=project)
+    if problems:
+        raise H1PreflightError(
+            "관리 화면 비밀번호 저장소 점검 실패 — compose를 바꾸기 전에 멈춘다(docs/ui-password.md): " + "; ".join(problems)
+        )
     return services
 
 

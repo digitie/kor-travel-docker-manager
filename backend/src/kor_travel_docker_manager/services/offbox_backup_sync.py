@@ -36,6 +36,10 @@ from kor_travel_docker_manager.services.standalone_backup import (
     BackupRole,
     backup_root_for_role,
 )
+from kor_travel_docker_manager.services.ui_password_store import BACKUP_ROLE
+from kor_travel_docker_manager.services.ui_password_store import (
+    backup_root as ui_password_backup_root,
+)
 
 OFFBOX_HOST_ENV = "KTDM_OFFBOX_HOST"
 OFFBOX_USER_ENV = "KTDM_OFFBOX_USER"
@@ -337,6 +341,20 @@ def sync_backups_offbox(
                 remote_subpath=role,
                 manifest_builder=_backup_directory_checksum_manifest,
                 timeout=timeout,
+            )
+        )
+
+    password_dir = backup_root / BACKUP_ROLE if backup_root is not None else ui_password_backup_root()
+    if password_dir.is_dir():
+        # 비밀번호 변경을 켠 앱이 없는 호스트에는 이 디렉터리가 없다.
+        targets.append(
+            _sync_target_safely(
+                password_dir,
+                destination,
+                label=BACKUP_ROLE,
+                remote_subpath=BACKUP_ROLE,
+                manifest_builder=_plain_directory_checksum_manifest,
+                timeout=300,
             )
         )
 
