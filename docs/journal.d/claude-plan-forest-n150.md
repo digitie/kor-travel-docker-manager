@@ -30,6 +30,8 @@
   비밀번호에는 화면과 같은 기준을 쓰고, `verify`는 켠 기록이 사라진 앱도 env 파일로 알아본다.
 - Map Valkey는 소유자가 정할 때까지 그대로 둔다. 새 일정이 생긴 Transport는 이전 release로 되돌리지 않고 고친 release를 앞으로 배포한다.
 - forest가 교통 데이터를 모두 지웠다(forest #2). 등록과 문서에서 RustFS bucket, `realtime` 상한, Valkey 자리, 교통 일정과 GDAL·Playwright 확인을 뺐다.
-  첫 배포 뒤의 갱신 방법을 `docs/forest-onboarding.md` §4.1에 적었다. 접속 몫은 18이고 실측 최고 59 기준으로 여유가 없다
+  첫 배포 뒤의 갱신 방법을 `docs/forest-onboarding.md` §4.1에 적었다. forest의 동시 실행 상한을 1로 내려 접속 몫은 15다
   (`docs/pg-connection-budget.md` §3.3).
+- forest의 첫 기동 순서에 상태 볼륨 준비가 빠져 있었다. 빈 볼륨이면 앱(uid 10001)이 실행 로그를 쓰지 못하고, 표식 파일이 없어 다음 배포가 거절된다.
+  폴더, 표식, 백업 폴더를 만드는 명령과 receipt 예시를 넣었고, 시험이 문서의 명령과 예시를 그대로 꺼내 실제 검사에 넣는다.
 - 다음: 운영에서 앱별로 켜고, `ui_password` 백업 cron을 건다. Map Valkey를 내릴지는 소유자가 정한다.

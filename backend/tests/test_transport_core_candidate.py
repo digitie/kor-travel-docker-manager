@@ -37,6 +37,7 @@ import fcntl
 import hashlib
 import io
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -571,6 +572,62 @@ def test_forest_deploys_its_two_roles_on_its_own_volume(forest_case, execute):
     assert {role: current["images"][role]["id"] for role in ("backend", "dagster-code-server", "migrate")} == {
         "backend": BACKEND, "dagster-code-server": BACKEND, "migrate": BACKEND}
     assert current["groups"]["admin"] == s.current["groups"]["admin"]
+
+
+_FOREST_DOC = Path(__file__).resolve().parents[2] / "docs" / "forest-onboarding.md"
+
+
+def _filled(example, real):
+    """문서 예시의 `<…>` 자리만 실제 값으로 채운다. 키가 하나라도 다르면 KeyError나 비교 실패로 드러난다."""
+    if isinstance(example, dict):
+        assert set(example) == set(real)
+        return {key: _filled(value, real[key]) for key, value in example.items()}
+    return real if isinstance(example, str) and example.startswith("<") else example
+
+
+def test_forest_documented_volume_and_receipt_pass_the_real_checks(forest_case, tmp_path):
+    """첫 기동 문서의 명령으로 만든 볼륨과 receipt 예시를 그대로 꺼내 배포 코드에 넣는다."""
+
+    s = forest_case
+    text = _FOREST_DOC.read_text(encoding="utf-8")
+    shutil.rmtree(s.volume_root)
+    s.volume_root.mkdir(mode=0o755)
+    commands = text[text.index("STATE="):]
+    commands = commands[:commands.index("```")]
+    shims, log = tmp_path / "bin", tmp_path / "install.log"
+    shims.mkdir()
+    for name, body in {
+        "docker": f"echo '{s.volume_root}'",
+        "sudo": 'exec "$@"',
+        # 소유자는 root만 바꿀 수 있다. 요청한 값은 기록하고 나머지만 실행한다.
+        "install": f'echo "$*" >> \'{log}\'; [ "$1 $2 $3 $4 $6" = "-d -m 755 -o -g" ]; shift 7; exec mkdir -p -m 755 "$@"',
+    }.items():
+        (shims / name).write_text(f"#!/bin/bash\n{body}\n")
+        (shims / name).chmod(0o755)
+    env = {**os.environ, "PATH": f"{shims}:{os.environ['PATH']}"}
+    for _ in range(2):  # 다시 돌려도 표식을 바꾸지 않는다
+        subprocess.run(["bash", "-euc", commands], check=True, env=env)
+        marker = (s.volume_root / persistent.GENERATION_FILE).read_text()
+    calls = log.read_text().splitlines()
+    assert any(f"-o 0 -g 0 {s.volume_root}" in call for call in calls)
+    assert any(f"-o 10001 -g 10001 {s.volume_root}/artifacts {s.volume_root}/compute_logs" in call for call in calls)
+    proof = persistent.observe_volume_proof(s.policy, s.client)
+    assert proof["generation"] + "\n" == marker
+    s.runtime["state"]["volume"] = proof
+
+    example = json.loads(text[text.index("```json") + 7:].split("```")[0])
+    row, rows = example.pop("instigators")[0], s.runtime["instigators"]
+    assert all(set(row) == set(real) for real in rows)
+    revisions = example.pop("schema_revisions")
+    assert revisions == ["0001_initial"] and isinstance(s.runtime["schema_revisions"], list)
+    rest = {key: s.runtime.pop(key) for key in ("instigators", "schema_revisions")}
+    s.runtime = _filled(example, s.runtime) | rest
+
+    with pytest.raises(ServiceReleaseError, match="artifact 또는 compute log"):
+        apply_core(s, execute=False)  # 실행 기록이 하나도 없는 볼륨
+    (s.volume_root / "compute_logs" / "run").mkdir()
+    result = apply_core(s)
+    assert result["success"] is True, result
 
 
 @pytest.mark.parametrize("change", ["layer-state", "arm64", "transport-kind", "transport-label", "frontend"])

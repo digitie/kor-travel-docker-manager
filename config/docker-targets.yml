@@ -1512,13 +1512,13 @@ disabled_registrations:
         service: dagster-code-server
         python: /opt/venv/bin/python
         module: app.dagster.compute_log_retention
-    # 목적지는 이 파일이 아니라 config/dagster-shared/dagster.yaml이다. location 2는 PinVi·Concierge와 같은 몫이다
-    # (전역 6, docs/dagster-queue-budget.md). run group `reference`는 앱이 하나씩 돌리는 숲·산 수집이다(forest
+    # 목적지는 이 파일이 아니라 config/dagster-shared/dagster.yaml이다. location 1이면 forest의 run은 한 번에
+    # 하나만 돈다(수집이 드물고 접속 예산이 작다, docs/pg-connection-budget.md §3.3). run group `reference`는 앱이 하나씩 돌리는 숲·산 수집이다(forest
     # `app/dagster/definitions.py`).
     dagster_tag_concurrency_limits:
       - key: dagster/code_location
         value: kor-travel-forest
-        limit: 2
+        limit: 1
       - key: kortravelforest/run_group
         value: reference
         limit: 1

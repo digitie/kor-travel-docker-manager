@@ -36,7 +36,7 @@ count ≥ limit). location 상한이 작을수록 이 문턱이 낮다(Map 10이
 | n150 | 6 | Map 4 · PinVi 2 · Concierge 2 | `config/dagster-shared/dagster.yaml`(n150은 override 없이 기본을 쓴다) |
 | odroid | 5 | transport 3 · weather 4(그중 batch 3) · geo 1 | `config/docker-targets.yml`의 `hosts.odroid`(transport는 기본 파일 값) |
 
-- forest(꺼짐): n150에 켤 때 2를 준다. 숲·산 수집은 모두 `kortravelforest/run_group=reference`이고 이 묶음의 상한은 1이다. 값은
+- forest(꺼짐): n150에 켤 때 1을 준다. 수집이 드물고 접속 예산이 작다. 숲·산 수집 묶음 `kortravelforest/run_group=reference`도 1이다. 값은
   `config/docker-targets.yml`의 `disabled_registrations.forest`에 있고 켤 때 기본 파일로 옮긴다([켜는 방법](forest-onboarding.md)).
 - n150: 2026-11-24 전에는 map·pinvi 10이었다. Map 전체 적재 하나가 6을 다 차지하면 PinVi·Concierge run이 큐에 남았다.
   Map 4면 Map이 몰려도 2자리가 다른 테넌트에 남는다. PinVi 2는 Concierge와 같은 크기다.

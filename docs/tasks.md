@@ -5,7 +5,7 @@
   - [x] 등록 준비(꺼 둔 상태): 포트 대역, 대상·배포 묶음, 배포 코드 매개변수화, DB one-shot, 접속 예산, 백업 좌표, Dagster
     위치·상한. [켜는 방법](forest-onboarding.md)
   - [ ] 다른 저장소의 12400번대 정리: PinVi `PINVI_PROMETHEUS_PORT`, concierge `MCP_PORT`, Map·geo·PinVi 문서의 "Prometheus 12401"
-  - [ ] 접속 여유 만들기: 실측 최고 59 기준으로 여유가 0이다. 방법은 [접속 예산](pg-connection-budget.md) §3.3에서 고른다
+  - [ ] 켜기 직전에 접속 최고를 다시 재기. 62를 넘으면 먼저 여유를 만든다([접속 예산](pg-connection-budget.md) §3.3)
   - [ ] 등록 켜기(같은 문서 2~4절)
   - [ ] amd64 이미지 확인, 배포, 지표·경보, 되돌리기 연습
 

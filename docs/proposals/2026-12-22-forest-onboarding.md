@@ -58,7 +58,7 @@
 ### 데이터베이스
 
 - [ ] 공용 PostgreSQL에 `kor_travel_forest` DB와 migration·실행·지표 역할을 나눠 만든다. [온보딩 절차](../shared-postgres-onboarding.md)와 [역할 분리](../runtime-db-roles.md)를 따른다.
-- [x] 접속 예산표에 forest를 더한다. 최대 18이다(백엔드 10, 수집 실행 6, 센서 2). 켜기 전에 여유를 만들 방법을 고른다.
+- [x] 접속 예산표에 forest를 더한다. 최대 15이다(백엔드 10, 수집 실행 3, 센서 2).
 - [ ] DB 백업 대상과 복원 시험을 더한다.
 
 ### 공용 Dagster

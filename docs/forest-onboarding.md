@@ -29,7 +29,7 @@ forest 등록은 **준비했지만 꺼 뒀다.** 이 문서는 무엇이 준비�
 2. 소유자가 HAProxy 대상을 n150으로 맞췄다: `forest` → 12405, `forest-api` → 12401. Dagster 화면은 기존 공용 화면
    (`KTDM_PROD_URL_DAGSTER`)을 함께 쓰므로 forest 전용 주소가 없다. 맞게 가는지는 4절의 도메인 확인으로 본다.
 3. n150의 12400~12499를 듣는 프로세스가 없다. PinVi의 `PINVI_PROMETHEUS_PORT` 기본값(12401)과 concierge의 `MCP_PORT` 기본값(12402)을 바꿨다.
-4. 접속 예산을 다시 셌다([pg-connection-budget.md](pg-connection-budget.md) §3.3).
+4. 공용 PostgreSQL의 접속 최고를 다시 쟀고 62 이하다([pg-connection-budget.md](pg-connection-budget.md) §3.3).
 5. 백엔드와 관리 웹의 amd64 이미지를 개발 PC에서 만들었다.
 
 ## 3. 저장소에서 켜기(PR 하나)
@@ -71,11 +71,12 @@ sudo sh -c "cd $KTDM && sed -n 's/^KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD=//p' .e
   docker compose run --rm --no-deps -T kor-travel-shared-db-init-forest"
 docker volume create kor-travel-forest-dagster-state
 STATE="$(docker volume inspect -f '{{.Mountpoint}}' kor-travel-forest-dagster-state)"
+sudo install -d -m 755 -o 0 -g 0 "$STATE"
 sudo install -d -m 755 -o 10001 -g 10001 "$STATE/artifacts" "$STATE/compute_logs"
 sudo sh -c "[ -e '$STATE/.ktdm-state-generation' ] || { openssl rand -hex 16 > '$STATE/.ktdm-state-generation' && chmod 444 '$STATE/.ktdm-state-generation'; }"
 ```
 
-볼륨은 만들기만 하면 비어 있다. 앱은 uid 10001로 돌아 root 소유인 볼륨에 폴더를 만들지 못하므로 두 폴더를 먼저 만든다. 표식 파일
+볼륨은 만들기만 하면 비어 있다. 앱은 uid 10001로 돌아 root 소유인 볼륨에 폴더를 만들지 못하므로 두 폴더를 먼저 만든다. 볼륨 자체는 root 소유로 둔다. Manager가 확인한다. 표식 파일
 `.ktdm-state-generation`이 없으면 다음 배포의 `apply-core-candidate`가 거절한다.
 
 **3. 앱 폴더와 이미지를 둔다.**
@@ -206,6 +207,40 @@ check "$API" 12401 /health
 - `service-release recreate forest --group core`는 쓰지 않는다. Manager root `.env`의 암호화 키를 읽지 않아, 저장한 제공자 키를 풀지 못하게 된다.
 - 관리 웹 스크립트는 `verify forest --ui-password-gated`와 `ui-password gate forest`를 부른다. 둘 중 하나라도 통과하지 못하면 컨테이너를 바꾸지 않는다
   ([ui-password.md](ui-password.md) §1).
+
+**실행 상태 기록(`--receipt`) 예시.** forest는 처음부터 볼륨을 쓰므로 `version`은 2이고 `state.seed`를 넣지 않는다. 넣으면 거절된다. 이미지만 되돌릴
+때도 같은 모양이다. 파일은 root 소유, 권한 600으로 둔다.
+
+```json
+{
+  "version": 2,
+  "release_sha": "<배포할 forest 커밋 40자>",
+  "images": {
+    "backend": "<백엔드 이미지 ID>",
+    "dagster-code-server": "<백엔드와 같은 이미지 ID>"
+  },
+  "schema_revisions": ["0001_initial"],
+  "instigators": [
+    {"location": "kor-travel-forest", "repository": "<repository 이름>", "kind": "schedule", "name": "<일정 이름>", "status": "STOPPED"}
+  ],
+  "state": {
+    "source_container": "<지금 도는 코드 서버의 컨테이너 ID 64자리>",
+    "volume": {
+      "name": "kor-travel-forest-dagster-state",
+      "driver": "local",
+      "scope": "local",
+      "mountpoint": "<볼륨의 Mountpoint>",
+      "createdAt": "<볼륨의 CreatedAt>",
+      "generation": "<표식 파일의 32자리>"
+    }
+  }
+}
+```
+
+- `schema_revisions`는 배포할 커밋의 최신 revision이다. DB도 같아야 한다.
+- `instigators`에는 forest만이 아니라 공용 Dagster의 **모든 위치**의 일정과 센서를 지금 상태로 적는다. forest의 것은 모두 멈춘 뒤에 배포한다.
+- 볼륨 값은 `docker volume inspect kor-travel-forest-dagster-state`와 표식 파일에서, 컨테이너 ID는
+  `docker inspect -f '{{.Id}}' kor-travel-forest-dagster-code-server-1`에서 읽는다.
 
 ## 5. 지표와 경보
 
