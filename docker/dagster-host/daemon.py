@@ -21,7 +21,7 @@ def _rpc_status(error: DagsterUserCodeUnreachableError):
     rpc = error.__cause__
     if not isinstance(rpc, grpc.RpcError):
         return None
-    # 1.13.24 proxy.StartRun은 자식의 _InactiveRpcError를 그대로 던진다.
+    # 1.13.35 proxy.StartRun은 자식의 _InactiveRpcError를 그대로 던진다.
     # grpcio가 바깥 RPC를 UNKNOWN으로 바꾸므로 내부 상태 줄만 확인한다.
     if rpc.code() == grpc.StatusCode.UNKNOWN:
         for line in (rpc.details() or "").splitlines():

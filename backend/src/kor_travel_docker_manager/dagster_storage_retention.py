@@ -11,12 +11,12 @@ workspace에서 빠진 instigator의 tick은 아무도 지우지 않는다. 그�
 
 를 배치로 지운다. 한 배치가 한 트랜잭션이고 statement·lock timeout을 건다. 기본은 dry-run(읽기 전용 트랜잭션)이다.
 
-**Dagster `delete_run`을 쓰지 않는 이유**(1.13.24 원문 검토): `DagsterInstance.delete_run`은 run 행 삭제와
+**Dagster `delete_run`을 쓰지 않는 이유**(1.13.35 원문 검토): `DagsterInstance.delete_run`은 run 행 삭제와
 `delete_events`(그 run의 event_log·asset_event_tags 삭제, concurrency slot 해제)를 각자 연결로 부른다. 그 의미를 그대로
 SQL 한 트랜잭션으로 옮기되 세 가지를 더한다 — ① 배치·timeout(한 run씩 세 연결은 수만 건에 맞지 않고 timeout을 걸 수 없다),
 ② 자산 상태 보존(`delete_run`은 자산의 **최신** materialization·observation event까지 지워 자산 카탈로그·partition 상태가
 바뀐다 — 그런 run은 남긴다), ③ `asset_check_executions` 삭제(`delete_run`은 남겨 고아가 된다). Dagster를 import하지 않으므로
-schema는 Dagster 1.13.24의 alembic head(`DAGSTER_STORAGE_REVISION`)와 맞을 때만 돈다 — 버전이 바뀌면 멈추고 다시 검토한다.
+schema는 Dagster 1.13.35의 alembic head(`DAGSTER_STORAGE_REVISION`)와 맞을 때만 돈다 — 버전이 바뀌면 멈추고 다시 검토한다.
 
 storage 접근은 백업·수집 감시와 같은 길이다: `docker exec … psql`(컨테이너 안 local socket, `POSTGRES_USER`) — 비밀번호·DSN을
 읽지 않는다. systemd timer(`deploy/systemd/ktdm-dagster-storage-retention.*`)가 주 1회 부른다.
@@ -46,7 +46,7 @@ from kor_travel_docker_manager.services.registry import get_project_root
 
 #: 이 SQL을 검토한 Dagster 버전과 그 storage alembic head. `docker/dagster-host/requirements.txt`의 dagster 핀과
 #: `test_dagster_storage_retention.py`가 대조한다 — Dagster를 올리면 시험이 이 검토를 다시 요구한다.
-DAGSTER_VERSION = "1.13.24"
+DAGSTER_VERSION = "1.13.35"
 DAGSTER_STORAGE_REVISION = "29b539ebc72a"
 
 CONFIG_PATH = Path("config/dagster-storage-retention.yml")

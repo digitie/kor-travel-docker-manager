@@ -15,7 +15,9 @@
 |---|---|
 | storage migration | 새 revision이 없다(head `29b539ebc72a` 그대로). 되돌릴 때 DB를 내리지 않는다 |
 | 함께 바뀌는 패키지 | dagster 계열, dagster-postgres 0.29.35, SQLAlchemy 2.0.59, kor-travel-common 1.11.0. 나머지 잠금은 같다 |
-| 새 run 상태 | `SUSPENDED`가 생겼다. 보존 정리는 끝난 상태로 보지 않고 남긴다 |
+| 새 run 상태 | `SUSPENDED`가 생겼지만 1.13.35에서는 아무것도 이 상태를 쓰지 않는다(`suspended_runs` 설정은 기본이 꺼짐). 보존 정리는 끝난 상태로 보지 않고 남긴다 |
+| 보존 정리 SQL | `delete_run`, `delete_events`와 표 정의가 1.13.24와 같다. 검토한 버전 표시만 올렸다 |
+| 설정 파일 | `dagster.yaml`, `workspace.*.yaml`, `gateway.conf`는 바꾸지 않는다. run 큐 설정의 정의도 같다 |
 | daemon 보호 코드 | `docker/dagster-host/daemon.py`가 감싸는 호출은 그대로다 |
 
 ### 올리기 전에
@@ -35,6 +37,11 @@
 4. 도는 run이 없고 다음 일정까지 여유가 있을 때 `converge --confirm`을 돌린다. 이 명령은 daemon과 webserver만 다시 만들고 storage migrate는 돌리지 않는다. 이번 버전은 새 migration이 없어 그대로 된다.
 5. 확인한다: 두 컨테이너 healthy, 코드 위치 수와 켜진 일정·센서 수가 전과 같음, 다음 일정 하나와 센서 tick 하나 성공, webserver의 `version`이 1.13.35.
 6. 앱은 그 뒤 저장소마다 따로 올린다. 급하지 않다.
+
+앱을 같은 날 올릴 때도 순서는 같다. 5번 확인이 끝난 뒤에 앱을 배포한다. 이때는 하루를 기다리는 대신 5번의 일정과 센서를 앱마다 하나씩 본다.
+
+**멈추는 시간**: converge는 2~3분 걸리고, 그 가운데 화면과 GraphQL이 응답하지 않는 시간은 약 30초다(2026-12-23 다른 host 이미지로 바꿀 때 잰 값). 앱의 코드 서버와 API는 멈추지 않는다.
+도는 run은 코드 서버 안에서 계속 돈다. 그 사이에 돌아온 일정은 daemon이 뜬 뒤 이어서 실행한다.
 
 ### 되돌리기
 

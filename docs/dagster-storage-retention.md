@@ -40,7 +40,7 @@ RUNNING instigator의 tick은 손대지 않는다 — Dagster가 자기 tick 때
 
 ## 2. 왜 Dagster `delete_run`이 아닌가
 
-Dagster 1.13.24의 `DagsterInstance.delete_run(run_id)`은 `runs` 행 삭제(run_tags는 FK cascade)와 `delete_events`(그 run의
+Dagster 1.13.35의 `DagsterInstance.delete_run(run_id)`은 `runs` 행 삭제(run_tags는 FK cascade)와 `delete_events`(그 run의
 event_logs, materialization·observation event의 asset_event_tags 삭제, concurrency slot 해제)를 각자 연결로 부른다. 정리 job은
 **같은 표들을** 한 문장(data-modifying CTE, 같은 snapshot)의 한 트랜잭션으로 지우고 넷을 더한다.
 
@@ -52,7 +52,7 @@ event_logs, materialization·observation event의 asset_event_tags 삭제, concu
 
 concurrency slot·대기 step은 해제 대신 그것을 쥔 run을 지우지 않는다(종료 run이면 Dagster가 이미 풀었어야 한다).
 
-정리 job은 Dagster를 import하지 않는다. 그래서 schema가 검토한 판(Dagster 1.13.24, alembic head `29b539ebc72a`)일 때만 돈다 —
+정리 job은 Dagster를 import하지 않는다. 그래서 schema가 검토한 판(Dagster 1.13.35, alembic head `29b539ebc72a`)일 때만 돈다 —
 다르면 아무것도 지우지 않고 실패한다. 실행 중에 storage migrate가 Dagster를 올려도 멈추도록 쓰기 배치마다 같은 트랜잭션 안에서
 schema 판을 다시 본다(`DO` 블록이 다르면 예외 → 그 배치 rollback). host 이미지의 Dagster 핀을 올리면 `test_pinned_dagster_version_matches_the_host_image`가
 SQL 재검토를 요구한다. 손대지 않는 표: `snapshots`(job·실행 계획 snapshot — `delete_run`도 남긴다, 두 호스트 12행), `jobs`·
@@ -118,7 +118,7 @@ job_ticks 184 MB. 두 호스트 모두 partition 있는 asset event·asset check
 
 - `backend/tests/test_dagster_storage_retention.py`: 설정 검증, dry-run이 읽기만 하는지, 배치·쉼·시간 상한, schema·시각 사전 확인,
   배치 실패 시 멈춤, selector 검증, SQL이 run 키 표를 빠짐없이 다루는지.
-- `backend/tests/test_dagster_storage_retention_integration.py`: 실제 공용 PG·Dagster 1.13.24 storage(정본 compose의 db-init·storage
+- `backend/tests/test_dagster_storage_retention_integration.py`: 실제 공용 PG·Dagster 1.13.35 storage(정본 compose의 db-init·storage
   migrate)에 Dagster API로 run·event·materialization·observation·partition·instigator·tick을 만들고 정리 — 보호마다 **그 보호
   하나로만** 남는 run을 두어(최신 observation, partition별 최신, last_run_id, check 최신, backfill, slot, 대기 step, 계보 ①②) 보호를
   하나 빼면 실패한다. 고아 0(계보 tag 포함), 정리 뒤 Dagster가 run·로그·최신 materialization·partition·run group·tick을 그대로

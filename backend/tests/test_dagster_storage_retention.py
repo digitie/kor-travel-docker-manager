@@ -68,7 +68,7 @@ def test_invalid_policy_is_refused(mutate: Any) -> None:
 
 
 def test_pinned_dagster_version_matches_the_host_image() -> None:
-    """SQL은 Dagster 1.13.24 schema를 보고 썼다. host 이미지의 Dagster를 올리면 이 시험이 재검토를 요구한다."""
+    """SQL은 Dagster 1.13.35 schema를 보고 썼다. host 이미지의 Dagster를 올리면 이 시험이 재검토를 요구한다."""
 
     requirements = (ROOT / "docker/dagster-host/requirements.txt").read_text(encoding="utf-8")
     assert re.search(rf"^dagster=={re.escape(retention.DAGSTER_VERSION)} ", requirements, re.M)
@@ -266,7 +266,7 @@ def test_query_variables_are_validated() -> None:
 
 
 def test_run_deletion_covers_every_run_keyed_table_of_the_reviewed_schema() -> None:
-    """Dagster 1.13.24에서 run_id로 run을 가리키는 표: run_tags(FK cascade)·event_logs·asset_event_tags(event_id)·
+    """Dagster 1.13.35에서 run_id로 run을 가리키는 표: run_tags(FK cascade)·event_logs·asset_event_tags(event_id)·
     asset_check_executions·concurrency_slots·pending_steps. 앞의 넷은 지우고 뒤의 둘은 쥔 run을 지우지 않는다."""
 
     sql = retention.DELETE_RUNS_SQL

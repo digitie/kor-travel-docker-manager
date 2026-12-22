@@ -94,7 +94,7 @@ x-dagster-nofile: &dagster-nofile
 
 # 공용 plane code-server(`dagster code-server start`)의 proxy RPC 예산 — map·pinvi·concierge·weather가 병합한다(geo는
 # 자기 변수로 같은 값을 준다). daemon의 StartRun은 proxy를 거쳐 자식에 닿고, proxy는 그것을 **자기**
-# `DAGSTER_GRPC_TIMEOUT_SECONDS`(없으면 60)로 넘긴다(Dagster 1.13.24 `proxy_server.StartRun`) — daemon 예산만 올리면 proxy가
+# `DAGSTER_GRPC_TIMEOUT_SECONDS`(없으면 60)로 넘긴다(Dagster 1.13.35 `proxy_server.StartRun`) — daemon 예산만 올리면 proxy가
 # 먼저 끊고 daemon은 gRPC `UNKNOWN`("Could not reach user code server")을 받는다. 자식의 StartRun은 run 프로세스를 spawn하고
 # 그 안에서 dagster import·instance 열기·run 조회가 끝나야 답한다(`_grpc/impl._run_in_subprocess`; definitions 적재는 그 뒤
 # `core_execute_run`). CPU·IO 포화 때 이것만으로 60초를 넘는다(odroid run worker 기동 p50 30초, step worker 2분 33초).
@@ -103,7 +103,7 @@ x-dagster-nofile: &dagster-nofile
 # 그새 자식은 run 프로세스를 이미 띄웠다. 재제출마다 프로세스가 더 뜨고, 늦게 뜬 쪽이 "Ignoring a duplicate run"으로 exit 0
 # 하면 code server가 그 run을 "unexpectedly exited with code 0"으로 FAILURE 처리한다(`server._check_for_orphaned_runs`는
 # run_id당 마지막 프로세스만 추적한다) — 원래 프로세스는 계속 돌다 lease를 잃는다(odroid run `30c6e83e`, 14일 52+38건).
-# Dagster 1.13.24 `run_queue`에는 재제출 전에 떠 있는 run 프로세스를 확인하는 설정이 없다. 공용 daemon은 직접·proxy StartRun 시간 초과를
+# Dagster 1.13.35 `run_queue`에는 재제출 전에 떠 있는 run 프로세스를 확인하는 설정이 없다. 공용 daemon은 직접·proxy StartRun 시간 초과를
 # 재제출하지 않고 시작 감시에 맡긴다(docker/dagster-host/daemon.py). 정상 응답을 받을 여유도 유지한다.
 # proxy 300 < daemon 360 < 시작 감시 600(감시는 `STARTING`부터 세므로 StartRun과 그 뒤 definitions 적재가 함께 600 안에
 # 든다). 대가: 느린 StartRun이 dequeue 루프를 그 시간만큼 붙잡는다(2026-12-11부터 `dequeue_use_threads: true`·worker 2라 같은 확인의
@@ -982,7 +982,7 @@ services:
   # (ADR-67) — 개발 장비(WSL)에서 `scripts/dagster_host_image.py build`로 만들어 `... load --ssh <host>`로 옮긴다. plane 수렴은
   # 받은 이미지(내용 label·arch)만 쓴다. `build:`는 개발 환경의 `ensure dagster --build`용이다. env override는 두지 않는다(정본이 둘이 된다).
   kor-travel-dagster-storage-migrate:
-    image: kor-travel-dagster-host:6f2884aec906ae2a
+    image: kor-travel-dagster-host:97579da91d9b2d3d
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_STORAGE_MIGRATE_CONTAINER:-kor-travel-dagster-storage-migrate}
@@ -1021,7 +1021,7 @@ services:
   # 둘 다 code-server에 `depends_on`하지 않는다 — 어느 code-server가 합류했는지는 workspace가
   # 말하고, 합류한 location이 떴는지는 두 probe가 본다(아래).
   kor-travel-dagster-daemon:
-    image: kor-travel-dagster-host:6f2884aec906ae2a
+    image: kor-travel-dagster-host:97579da91d9b2d3d
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_DAEMON_CONTAINER:-kor-travel-dagster-daemon}
@@ -1125,7 +1125,7 @@ services:
   # - gRPC를 부르지 않는다 — `locationOrLoadError`·`dagsterLibraryVersions`는 webserver가 이미 들고 있는
   #   location 상태를 읽을 뿐 code-server에 닿지 않는다. 느린 code-server가 probe를 붙잡지 못한다.
   kor-travel-dagster-webserver:
-    image: kor-travel-dagster-host:6f2884aec906ae2a
+    image: kor-travel-dagster-host:97579da91d9b2d3d
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_WEBSERVER_CONTAINER:-kor-travel-dagster-webserver}
