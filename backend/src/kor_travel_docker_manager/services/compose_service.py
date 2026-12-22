@@ -5654,7 +5654,7 @@ class ComposeService:
                 and self._observe_deployed_databases(runtimes) == dict(previous.databases)
                 and self._observe_schema_heads(runtimes) == dict(previous.schema_heads)
             ):
-                # target이 소유한 비-slot 서비스(Map Valkey, ADR-59) — 아래 전체 경로의 같은 자리 주석.
+                # target이 소유한 비-slot 서비스(지금은 없다 — 옛 Map Valkey, ADR-59) — 아래 전체 경로의 같은 자리 주석.
                 self._up_pinned_infrastructure(
                     runtime_transaction=runtime_transaction,
                     topology=topology,
@@ -5718,7 +5718,7 @@ class ComposeService:
                     environment=runtime_transaction.environment.effective,
                 )
 
-            # target이 소유한 비-slot 서비스(Map Valkey, ADR-59)는 읽기 전용 거부 판정이 **모두 끝난 뒤**, 무엇도 멈추거나
+            # target이 소유한 비-slot 서비스(지금은 없다 — 옛 Map Valkey, ADR-59)는 읽기 전용 거부 판정이 **모두 끝난 뒤**, 무엇도 멈추거나
             # `in_progress`를 쓰기 **전에** 올린다. 실패하면 떠 있던 Map·PinVi와 deploy-status.json을 건드리지 않은 채
             # 끝난다 — 전체 경로의 실패 정리(`stop`)는 아래 `_deploy_forward`의 try 안에만 있다.
             self._up_pinned_infrastructure(

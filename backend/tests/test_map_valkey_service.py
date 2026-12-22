@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from kor_travel_docker_manager.services import plane_watchdog
 from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
 )
@@ -39,3 +40,16 @@ def test_no_implicit_infrastructure_after_retirement() -> None:
     # 옛 registry의 선언이 남아 있으면 파생은 여전히 그것을 잡아야 한다.
     targets["targets"]["map"]["runtime_services"].append(_SERVICE)
     assert derive_pinned_infrastructure(targets, excluded=excluded) == (_SERVICE,)
+
+
+def test_a_leftover_container_is_neither_watched_nor_restarted() -> None:
+    """새 Manager를 설치한 뒤에도 옛 컨테이너가 잠시 남는다(docs/prod-deployment.md). 경보와 자동 재시작의 대상이 아니다."""
+
+    config = plane_watchdog.load_config(_ROOT / "config" / "plane-watchdog.yml")
+    assert not any("valkey" in rule for rule in config.rules)
+    targets = load_yaml_rejecting_duplicate_keys(
+        (_ROOT / "config/docker-targets.yml").read_text(encoding="utf-8")
+    )
+    assert all(spec["name"] != _SERVICE and spec.get("role") != "map-valkey" for spec in targets["containers"].values())
+    for rules in (_ROOT / "config" / "prometheus" / "rules").glob("*.yml"):
+        assert _SERVICE not in rules.read_text(encoding="utf-8")
