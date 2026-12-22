@@ -5,7 +5,7 @@
 
 ## 먼저 끝나야 하는 것
 
-1. forest의 가져오기 PR(#1)과 정리 PR이 병합된다. 정리 PR은 주차·EV를 지우고 유가 공개 웹앱의 이름을 forest로 바꾼다.
+1. forest의 가져오기 PR(#1)과 정리 PR(#3)이 병합된다. **끝남(2026-12-22).** 주차·EV를 지우고 유가 공개 웹앱의 이름을 `forest-public`으로 바꿨다.
 2. forest의 숲·산 수집기가 하나 이상 동작한다. 그 전에 배포하면 transport와 같은 교통 데이터를 n150에서 한 번 더 수집하게 되어 제공자 호출 한도를 두 배로 쓴다. 그래서 첫 수집기가 동작한 뒤에 배포하고, 배포할 때 남아 있는 교통 수집 스케줄은 모두 끈다.
 3. Common의 소비자 등록(T-515)은 배포를 막지 않는다.
 
@@ -64,16 +64,18 @@
 ### 공용 Dagster
 
 - [ ] workspace에 `kor-travel-forest` 위치(`12406`)를 더하고, 동시 실행 몫과 [대기열 예산](../dagster-queue-budget.md)을 정한다. Map의 산림 수집이 forest로 옮겨 오는 동안 두 곳이 같은 제공자를 동시에 부르지 않게 한다.
+- [ ] 공용 Dagster 설정에 `kortravelforest/run_group=realtime` 동시 실행 상한 1을 더한다. 없으면 고속도로 수집과 분할 정리가 겹칠 수 있다. 교통 수집을 모두 지운 뒤에도 남길지 다시 본다.
 - [ ] plane 감시와 `config/plane-watchdog.yml`에 더한다.
 
 ### 비밀값과 공개 주소
 
 - [ ] 숲·산 제공자 키, 관리자 비밀번호 해시, 서비스 토큰, `KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY`를 n150 `.env`에 둔다. transport의 키를 복사하지 않고 새로 만든다. 값은 소유자가 직접 넣는다.
-- [ ] 소유자: `forest`, `forest-api`, 관리 도메인의 DNS와 HAProxy 연결. 운영 콘솔의 실시간 연결을 위해 API 쪽 `timeout tunnel`을 60초 이상으로 둔다.
+- [ ] 소유자: `forest`, `forest-api`, 관리 도메인을 정한다. forest 코드의 기본값은 `forest-public`, `forest-public-api`라 정한 이름에 맞춰야 한다. 그 도메인의 DNS와 HAProxy 연결. 운영 콘솔의 실시간 연결을 위해 API 쪽 `timeout tunnel`을 60초 이상으로 둔다.
 
 ### 배포와 확인
 
 - [ ] 이미지는 개발 PC에서 amd64로 빌드해 파일로 옮긴다. transport는 지금까지 odroid의 arm64로만 운영했으므로 **amd64 실행을 처음 확인하는 것**이다. GDAL과 Playwright를 특히 본다.
+- [ ] 미리 빌드한 이미지 목록에서 `frontend` 역할을 뺀다. forest에는 parking-radar 웹이 없다.
 - [ ] 불러올 때 디스크 부하가 90%를 넘은 적이 있다(2026-12-18). 속도를 제한하고 서비스 응답을 전후로 확인한다.
 - [ ] 지표 수집 대상과 경보 규칙을 더한다. transport 규칙을 그대로 두면 없는 유가·주차 지표로 잘못 울리므로 forest에 남은 수집만 남긴다.
 - [ ] 관리 화면(대시보드, 백업, 로그)에 forest가 나오는지 확인한다.
