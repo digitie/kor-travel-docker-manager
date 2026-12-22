@@ -27,7 +27,7 @@ from io import StringIO
 from itertools import combinations
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Any, Final, Literal, TypeVar, cast
+from typing import Any, Final, Literal, cast
 from urllib.parse import SplitResult, unquote, urlsplit
 
 from dotenv import dotenv_values
@@ -364,7 +364,6 @@ _MAP_FIXTURE_BUDGET_SECONDS: Final = 180.0
 #: PinVi가 upstream(Map) 미준비를 알리는 envelope — `map_ops_errors`의 `KorTravelMapUnavailable` 분기(502/503).
 _PINVI_UPSTREAM_UNAVAILABLE_STATUSES: Final = frozenset({502, 503})
 _PINVI_UPSTREAM_UNAVAILABLE_CODE: Final = "FEATURE_SERVICE_UNAVAILABLE"
-_T = TypeVar("_T")
 # 읽기 전용 docker/git 조회 주입점. Docker 없는 단위 검증이 argv를 그대로 관측한다.
 C6cCommandRunner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 _MAP_UI_AUTH_ENV_NAMES = frozenset(
@@ -6705,12 +6704,12 @@ def _retry_safe_smoke_get(
     raise AssertionError("unreachable safe GET retry state")
 
 
-def _retry_smoke_connection(
-    operation: Callable[[], _T],
+def _retry_smoke_connection[T](
+    operation: Callable[[], T],
     *,
     unavailable_message: str,
     attempt_count: int | None = None,
-) -> _T:
+) -> T:
     """컨테이너 health 직후의 loopback 연결 race만 제한적으로 재시도한다."""
 
     attempt_count = (

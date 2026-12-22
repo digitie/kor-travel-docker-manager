@@ -8,7 +8,7 @@ readme = "../README.md"
 packages = [{include = "kor_travel_docker_manager", from = "src"}]
 
 [tool.poetry.dependencies]
-python = "^3.11"
+python = "^3.12"
 fastapi = "==0.165.0"
 uvicorn = "==0.54.0"
 docker = "==7.2.0"
@@ -37,8 +37,12 @@ build-backend = "poetry.core.masonry.api"
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
 ignore = ["E501", "E402"]
+
+[tool.ruff.lint.per-file-ignores]
+# Common 원본과 바이트가 같아야 하는 사본이다. 3.12 제네릭 문법은 Common이 바꾼 뒤 사본과 함께 받는다.
+"src/kor_travel_docker_manager/services/_common/*" = ["UP040", "UP046", "UP047"]

@@ -215,7 +215,7 @@ PinVi M05의 half-cutover 결함 다섯 — 전부 ADR-50에 근거와 함께 �
 | 항목 | 값 |
 |------|----|
 | GitHub 저장소 이름 | `kor-travel-docker-manager` |
-| Backend 기술 스택 | Python 3.11+, FastAPI, Docker SDK, Pytest, Ruff, Mypy |
+| Backend 기술 스택 | Python 3.12+, FastAPI, Docker SDK, Pytest, Ruff, Mypy |
 | Frontend 기술 스택 | Next.js 14+ (App Router), TypeScript, Tailwind CSS, Shadcn UI, TanStack Query |
 | DB 서비스 정보 | PostgreSQL / PostGIS 5개 — `kor-travel-geo-postgres`:**12500**(`kor_travel_geo`, `kor_travel_geo_dagster`, ADR-45 cutover 완료 전까지는 이 instance가 활성, 완료 후에는 롤백 보관용) · `kor-travel-concierge-postgres`:**12600**(`kor_travel_concierge` — ADR-44 cutover가 2026-09-19/20에 끝나 지금은 **롤백 보관용**이고 앱은 쓰지 않는다) · Map 전용 instance(옛 **12700**)는 ADR-53으로 **퇴역**(`kor_travel_map`·`kor_travel_map_dagster`는 공용 instance로 이전, PGDATA는 롤백용으로 보존) · `pinvi-postgres`:**12800**(`pinvi`, `pinvi_dagster` — ADR-46 이후 **롤백 보관용**이고 앱은 쓰지 않는다) · `kor-travel-shared-postgres`:**11000**(`kor_travel_concierge` — concierge 전용 role, ADR-44 cutover 완료로 **현재 활성**; `kor_travel_geo`/`kor_travel_geo_dagster` — geo 전용 role `kor_travel_geo_app`, ADR-45 cutover 완료 후 활성(instance/role/database는 이미 존재, DSN 전환은 별도 단계); `pinvi`+`pinvi_dagster` — ADR-46, 데이터 보존 없이 fresh 구성으로 이전해 **현재 활성**. 새 프로젝트 합류 절차는 `docs/shared-postgres-onboarding.md`; Map의 두 DB도 ADR-53으로 여기 산다 — Map은 db-init이 없고 재구축이 instance admin으로 fresh bootstrap한다). concierge(ADR-44)·geo(ADR-45)·PinVi(ADR-46)·Map(ADR-53)은 공용 instance(`:11000`)로 이전한다. 다섯 다 loopback 전용. 통합 instance(5432)는 2026-08-17 폐지(ADR-37) — **`5432`를 듣는 것은 없다**. |
 | 파일 스토리지 정보 | RustFS (기본 host 포트: 12101 / 콘솔 host 포트: 12105) |
