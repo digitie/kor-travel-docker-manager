@@ -159,10 +159,10 @@ def plane(image):
         {
             **d,
             "KOR_TRAVEL_DAGSTER_DAEMON_POSTGRES_URL": URL,
-            "KOR_TRAVEL_DAGSTER_WORKSPACE_RELOAD_SECONDS": "60",
+            "KOR_TRAVEL_DAGSTER_WORKSPACE_RELOAD_SECONDS": 60,
             **dict(zip(keep, ("4", "4", "10"), strict=True)),
-            "DAGSTER_GRPC_TIMEOUT_SECONDS": "360",
-            "DAGSTER_DAEMON_HEARTBEAT_TOLERANCE": "300",
+            "DAGSTER_GRPC_TIMEOUT_SECONDS": 360,
+            "DAGSTER_DAEMON_HEARTBEAT_TOLERANCE": 300,
         },
         vols=WS,
     )
@@ -200,7 +200,7 @@ def app(image):
             "--location-name",
             LOC,
         ],
-        {"DAGSTER_GRPC_TIMEOUT_SECONDS": "300", "PYTHONDONTWRITEBYTECODE": "1"},
+        {"DAGSTER_GRPC_TIMEOUT_SECONDS": 300, "PYTHONDONTWRITEBYTECODE": "1"},
         vols=[f"{W}/app:/app:ro"],
     )
 
