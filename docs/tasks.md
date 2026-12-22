@@ -11,9 +11,11 @@
 ## 2026-12-22 — 관리자 비밀번호 변경 기능의 가용 여부
 
 - [x] 원인 확인과 표시: 준비 상태 조회의 503은 기능이 꺼진 기본 상태다. `ktdctl ui-password status`와 운영 화면 "사전 점검"이 앱마다 가용 여부,
-  로그인 방식, 조치를 보인다([prod-deployment.md](prod-deployment.md) "UI 비밀번호 교체").
-- [ ] 소유자: 다섯 앱 중 어디에 켤지 정한다. Weather와 Transport는 PBKDF2 해시로 먼저 바꿔야 한다.
-- [ ] common: 저장소 미설정과 저장소 고장이 같은 `503 UNAVAILABLE`이다. 미설정을 다른 코드로 나눈다.
+  로그인 방식, 조치를 보인다([ui-password.md](ui-password.md)).
+- [x] 여섯 앱 모두 켜기로 결정(소유자, 2026-12-22). 정식 구성, 배포 전 관문, 준비·켜기·백업·복원 명령, 격리 리허설
+- [ ] **운영 담당**: [켜는 순서](ui-password.md#3-켜는-순서)대로 Weather, Transport, Map, Concierge, Geo. Forest는 첫 배포부터
+- [ ] **운영 담당**: 두 호스트에 `ui_password` 백업 cron
+- common: 저장소 미설정과 저장소 고장의 오류 코드를 나누는 일은 common 작업에 전달했다.
 
 ## 2026-12-18 — [향후] 컨테이너 베이스 이미지를 common T-510 권장안으로 통일
 
@@ -152,13 +154,10 @@
   `.env` root 0600). 적용 전 `pg_stat_checkpointer`·`pg_stat_wal` 값과 며칠치 PG 로그 checkpoint 줄을 적어 둔다(초기화하지 않는다). 절차는 onboarding §15.
 - [ ] 적용 24~48시간 뒤: requested checkpoint 비율·하루 WAL 바이트·`wal_fpi` 증가분·`pg_wal` 크기를 ADR-71 "결과"와 journal에.
 
-## 2026-12-04 — Map Valkey 상태 감시(`map_valkey_state`)
+## 2026-12-22 — Map Valkey 내리기
 
-- [x] plane watchdog 규칙: Map Valkey used_memory/maxmemory(0.5 주의·0.8 위험, maxmemory 0 주의)와 orphan 상태 키(> 0 주의), 3회 연속 —
-  registry role `map-valkey` 호스트에서만, `docker exec … valkey-cli -e` 읽기 두 번. 소스·단위 시험·[§3.5](plane-watchdog.md).
-- [ ] **n150 반영**: 이 PR 머지본 Manager를 n150에 다시 설치(backend 재시작). 첫 평가에서 화면 "수집 경보" 점검 항목
-  "Map Valkey 메모리·orphan 상태 키"가 약 84 MB/1024 MB·orphan 0으로 보이는지(Map #1618 sweep 배포 뒤). odroid는 "해당 없음".
-- [ ] Map 감사 스크립트 `scripts/n150/valkey-state-audit.sh`가 머지되면 그 Lua와 `VALKEY_STATE_AUDIT_LUA`가 같은지 대조.
+- [x] `T-MGR-MAP-VALKEY` 종료: 서비스 정의(#750)와 감시 규칙·probe·설정·시험(#753) 제거
+- [ ] **n150(운영 담당)**: 새 Manager 설치 뒤 남은 컨테이너를 멈추고 지운다. 볼륨은 나중에 지운다([절차](docker-management.md) §7.3b)
 
 ## 2026-12-03 — weather 경보 평가·발송 공백 닫기(ADR-70)
 
@@ -280,8 +279,6 @@
 - [x] compose: `PINVI_TELEGRAM_PLANNER_KEY`(pinvi-api·code-server)·`PINVI_NOTIFICATION_PLANNER_API_URL`(code-server, API 포트 파생), 가림 규칙 `PLANNER_KEY`.
 - [ ] **n150 적용(부모)**: root `.env`에 키 → Manager 설치 → compose에서 다시 만드는 경로로 pinvi-api·code-server 회전(`apply-core-candidate`는
   env 보존이라 안 된다) → 두 컨테이너 env에 이름 존재 확인(값 출력 금지) → planner schedule tick이 SKIPPED/run 성공인지.
-- [ ] (리뷰 후속, 기존 결함) `VALKEYCLI_AUTH`(compose Map Valkey, `KOR_TRAVEL_MAP_VALKEY_PASSWORD` 값)가 가림 규칙에 걸리지 않아 inspect
-  env에 원문이 나온다. "민감 원천을 보간하는 env 이름은 민감해야 한다" 결박과 함께 별도 PR.
 - [ ] (리뷰 후속) planner 키 강도 강제(32자 이상) — PinVi staging/production validator가 자연스러운 자리. Manager 쪽 새 게이트는 ADR-50상 보류.
 
 ## 2026-11-24 — 공용 Dagster 런타임 보강(수집 실패 감사 §4 3·4·7·8·16)
@@ -552,8 +549,6 @@ kor-travel-common의 공통화 재조사 계획(`docs/plan/commonization-plan-20
 - [ ] **T-MGR-DAEMON-WORKSPACE — Common44 metadata 갱신 주기 선택**. wholewheel/hashlock/내용tag와 daemon 전용 기본60/명시180을 소비하며 원240초 실패 유예·heartbeat·sensor·CLI/신호를 보존한다. 관련41PASS/Compose8조건/실제 고정SDK 컨텍스트·종료원복 확인. 독립2리뷰·CI·ARM 공식 배포·CPU/RSS/신선도·브라우저 검증은 별도다. [규약](daemon-workspace-refresh-adoption.md).
 
 - [ ] **T-MGR-WEATHER-EXPORT-RUNTIME — Weather 승인 export 운영 경로**. API·code-server의 동일 false-default flag와 공유 RW named volume을 구현한다. 교차 runtime 경로/권한·NVMe Mountpoint 확인, 두 리뷰·CI·운영 배포/활성화와 Map 수용은 별도 검증한다. [규약](docker-management.md#73c-weather-승인-export-파일-저장소).
-
-- [ ] **T-MGR-MAP-VALKEY — Map Valkey 서비스(Map ADR-114 2단계, ADR-59)**. `kor-travel-map-valkey`(loopback `12704`·requirepass·noeviction 1 GB·RDB만·named volume)와 Map API·code-server의 `KOR_TRAVEL_MAP_VALKEY_URL`, 재구축의 target 소유 비-slot 서비스 선기동을 구현했다. 남은 것: PR CI·머지, n150 `.env`에 `KOR_TRAVEL_MAP_VALKEY_PASSWORD`(hex) 추가 → Manager 설치 → 다음 pinned 재구축(같은 pair 수렴)에서 Valkey 기동 확인. Map이 URL을 읽는 것은 Map ADR-114 3단계다.
 
 - [ ] **T-MGR-PINNED-GEO-READINESS**. Map/PinVi pinned rebuild에서 Geo를 로컬 Compose prerequisite로 요구하지 않고, active frozen Map API·Map UI BFF·Dagster code server·PinVi API origin을 각 consumer target의 R2 origin과 대조한다. 서로 다른 consumer host의 정상 origin 차이는 허용하고, `/v1/readyz` probe는 Manager host의 R2 origin으로 보낸다. retired `legacy-dagster` webserver·daemon은 검사 대상에서 제외한다. 전체 요청은 4초, 압축을 거부한 raw JSON 본문은 4 KiB로 제한한다. 독립 리뷰 2인·CI·n150 공식 Manager CLI 반영·공식 pinned rebuild·새 Map/PinVi live UI E2E 및 PR #1340 merge는 미완료다. DB와 기존 runtime은 실패 시 불변이어야 한다.
 

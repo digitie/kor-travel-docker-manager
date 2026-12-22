@@ -213,8 +213,8 @@ def decide(app: RotationApp, observed: Mapping[str, Any], volumes: Collection[st
     if probed is None:
         return status("unknown", "이미지에 변경 기능이 있는지 확인하지 못했다. 컨테이너 실행 여부를 본다.")
     if login == "hash":
-        return status("off", f"켜려면 `ktdctl ui-password prepare {app.app}`부터 한다({_GUIDE}).")
-    return status("needs_hash", f"평문 설정값으로 로그인한다. 켜려면 `ktdctl ui-password prepare {app.app}`이 해시로 바꾼다({_GUIDE}).")
+        return status("off", f"켜려면 ktdctl ui-password prepare {app.app}부터 한다({_GUIDE}).")
+    return status("needs_hash", f"켜려면 ktdctl ui-password prepare {app.app}부터 한다. 평문이 같은 비밀번호의 해시로 바뀐다({_GUIDE}).")
 
 
 def _inspect(container: str) -> Mapping[str, Any] | None:
@@ -269,7 +269,7 @@ def read_statuses(config: Mapping[str, Any] | None = None) -> tuple[RotationStat
         owners = registry.target_hosts(app.target, config)
         if host not in owners:
             rows.append(RotationStatus(app.app, app.title, "unknown", "other_host",
-                                       f"{', '.join(sorted(owners))}에서 `ktdctl ui-password status`로 확인한다."))
+                                       f"{', '.join(sorted(owners))}에서 ktdctl ui-password status로 확인한다."))
             continue
         name = container_name(app, config)
         observed = _inspect(name) if volumes is not None else None

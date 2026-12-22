@@ -519,6 +519,7 @@ function isAppReadiness(value: unknown): value is AppReadiness {
   );
 }
 
+// 그 밖(꺼짐, 다른 서버)은 `outline`이다. 이 앱의 `--color-secondary`는 글자색이라 `secondary` 배지는 읽히지 않는다.
 const APP_BADGE: Record<string, 'success' | 'warning' | 'destructive-tint'> = {
   configured: 'success',
   misconfigured: 'destructive-tint',
@@ -535,7 +536,7 @@ function AppReadinessList({ apps }: { apps: unknown }) {
         <li className="grid gap-x-3 gap-y-1 py-2 sm:grid-cols-[13rem_1fr]" key={row.app}>
           <div className="flex flex-wrap items-center gap-2 self-start">
             <span className="text-sm font-semibold text-strong">{row.title}</span>
-            <Badge variant={APP_BADGE[row.rotation] ?? 'secondary'}>{row.rotation_text}</Badge>
+            <Badge variant={APP_BADGE[row.rotation] ?? 'outline'}>{row.rotation_text}</Badge>
           </div>
           <div className="min-w-0 text-xs text-muted-foreground">
             {row.rotation === 'other_host' ? null : (

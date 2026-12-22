@@ -719,31 +719,34 @@ overlay라 재생성마다 사라지고 root 디스크를 압박했다. 옛 변�
 - **이름.** `name:`/`external`을 두지 않는다 — resolved 이름이 compose project에서 파생되어 격리 스택은 자기
   volume을 갖는다(아래 named volume 규칙).
 
-### 7.3b Map Valkey (Map ADR-114 · ADR-59)
+### 7.3b Map Valkey 내리기
 
-#750에서 Map 전용 서비스와 볼륨 **선언**을 제거한다. Weather와 Transport를 모두 전환한 뒤에만 적용한다.
-기존 컨테이너는 자동 정리되지 않는다. 볼륨·데이터 삭제, orphan 일괄 정리, 빈 대상 up은 금지한다.
+Map은 더 이상 자기 Valkey(`kor-travel-map-valkey`, n150 `127.0.0.1:12704`)를 쓰지 않는다. 서비스와 볼륨 선언은 #750이, 감시는 #753이 지웠다.
+Transport(12304)와 Weather(12204)의 Valkey는 다른 것이다. 건드리지 않는다.
 
-1. #747에서 날씨를 먼저 전환한다(7.3d, 중간 구성 #748). 교통을 쓰는 기존 Map과 해당 Valkey는 유지한다.
-   Odroid Transport의 독립 Valkey(12304), 수집·게시와 gateway를 검증한다. Pinvi 서버에서 승인한 peer와
-   전용 헤더로 기존 export와 교통 12개 경로를 대조한다. 인증 은닉 404와 항목 없음, 기존 ID·가격 이력·최신성,
-   미적재와 빈 결과를 구분한다. 빈 저장소나 단순 health 통과로 진행하지 않는다.
-2. N150에서 구 설정을 보호한 채 승인한 주소 재정의와 토큰을 7.3의 새 이름으로 준비한다. 자동 fallback은 없다.
-   기존 Pinvi API에도 직접 export 환경이 있다. 기존 환경을 보존하는 후보 교체로 직결 앱을 먼저 검증한다.
-   실제 실행 환경에서 새 앱이 읽는 자격과 주소가 일치하고 여행·지도·상세가 Map 교통 없이 동작해야 한다.
-   기존 `PINVI_KOR_TRAVEL_MAP_TRANSPORT_ENABLED`(기본 true)와
-   `PINVI_KOR_TRAVEL_MAP_TRANSPORT_MAX_CONCURRENCY`(기본 16)는 직결 표시·한도 설정이다. 기존 값도 대조한다.
-3. 기존 Map 교통 일정과 센서의 상태를 기록하고 중지·drain한다. 다른 location과 유지 일정은 바꾸지 않는다.
-   두 경유 경로의 소비가 사라진 뒤에만 Map 제거본과 Pinvi 직결본을 #750 pair로 맞춘다. Manager만 먼저 바꾸거나
-   환경 보존형 후보 교체만으로 완료 처리하지 않는다. 새 Manager 기준으로 registry·compose·source pin과
-   격리된 pair 계획을 다시 검증한다. 이전 승인·지문·일정 목록을 재사용하지 않는다.
-4. C6c는 Map 서비스 토큰을 계속 요구한다(7.4). Pinvi 교통 인증의 대리 검사가 아니다. 적용 전 실제 bind 원본
-   (bootstrap 스크립트·공용 Dagster 설정 등)의 존재·권한·동일성, 기존 MOIS 볼륨과 배포별 추가 mount를 대조한다.
-   미존재 경로를 임시 생성하거나 검사를 풀지 않는다. 실행 후 Map API·code-server와 후속 worker에서 옛 교통·날씨·
-   Valkey 자격이 없고 Pinvi API만 Transport 자격을 받는지 값 출력 없이 확인한다. 남은 일정·장소·큐레이션·
-   Prometheus를 대조한다. 기존 Valkey는 사용 종료 확인 뒤 별도 승인으로 정확한 이전 컨테이너만 정지한다.
-5. 불일치 시 다음 단계를 중단한다. 원복은 보존한 이전 Manager 설정·원래 볼륨과 Valkey·Map 공급 경로를
-   먼저 복구·검증하고 구 Pinvi와 원래 활성 일정만 복원한다. Odroid 서비스와 데이터는 건드리지 않는다.
+옛 컨테이너는 저절로 없어지지 않는다. 새 Manager를 설치한 뒤에도 돌고 있을 수 있지만 Manager는 그것을 감시하거나 다시 띄우지 않는다. 멈춘 채 두면
+호스트를 재부팅해도 올라오지 않고, 돌던 채 재부팅하면 Docker가 다시 띄운다(`unless-stopped`).
+
+2026-12-22 읽기 전용 확인: 접속한 클라이언트가 없고, 실행 중인 컨테이너의 환경에 이 저장소를 가리키는 것이 없다. 남은 키 92개는 옛 날씨 상태다.
+**새 Manager를 n150에 설치한 뒤** 다음을 한다.
+
+```bash
+# 접속이 0인지 다시 본다(connected_clients는 이 명령 자신 때문에 1이다). 비밀번호는 컨테이너가 스스로 읽는다.
+docker exec kor-travel-map-valkey valkey-cli -e -p 12704 --no-auth-warning info clients | grep connected_clients
+docker stop kor-travel-map-valkey
+# 하루 뒤 Map·PinVi·Dagster에 새 오류가 없으면
+docker rm kor-travel-map-valkey
+```
+
+문제가 있으면 지우기 전에는 `docker start kor-travel-map-valkey`로 돌아온다. `docker compose down`이나 `--remove-orphans`로 지우지 않는다.
+
+root `.env`의 `KOR_TRAVEL_MAP_VALKEY_PASSWORD`는 컨테이너를 지운 뒤 줄을 지운다. **볼륨은 바로 지우지 않는다.** 옛 Map으로 되돌릴 가능성이 없어진 뒤에
+`docker volume rm kor-travel-docker-manager_kor-travel-map-valkey-data`를 한다.
+
+**옛 Map으로 되돌리기.** Map `720d37752`(#1707, 2026-12-21)보다 앞의 이미지는 교통·날씨 상태에 이 Valkey를 쓴다. 없어도 기동은 하지만 상태 적재
+작업이 실패하고 상태 조회가 503이다(나머지 기능은 그대로). 그보다 먼저 막는 것은 DB다. 같은 병합이 migration `482_retire_transport_operations`를
+더해서, 그 앞의 이미지는 지금 DB의 revision을 알지 못한다. 따라서 **`720d37752`보다 앞으로는 이미지만 바꿔서 되돌릴 수 없다.** 482 이전의 DB
+백업, #750 이전의 Manager, 이 Valkey 컨테이너와 볼륨이 모두 있어야 한다. `720d37752`부터는 Valkey가 필요 없다.
 
 ### 7.3c Weather 승인 export 파일 저장소
 

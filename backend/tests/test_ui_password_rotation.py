@@ -122,7 +122,7 @@ def test_reader_covers_every_app_and_says_where_the_others_run(
     assert states == {"map": "off", "concierge": "off", "geo": "other_host", "weather": "other_host",
                       "transport": "other_host"}
     assert cli.main(["ui-password", "status"]) == 0
-    assert "odroid에서 `ktdctl ui-password status`" in capsys.readouterr().out
+    assert "odroid에서 ktdctl ui-password status" in capsys.readouterr().out
 
     monkeypatch.setattr(rotation, "docker_daemon_reachable", lambda: None)
     assert cli.main(["ui-password", "status", "--json"]) == 2

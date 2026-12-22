@@ -43,7 +43,7 @@ gateway와 `rustfs-init`은 compose 정의에 빈 환경 변수가 하나씩 늘
 2. `dagster_tag_concurrency_limits`의 세 줄은 `config/dagster-shared/dagster.yaml`의 `tag_concurrency_limits`로 옮긴다. location 상한의
    순서와 값은 [dagster-tenant-fairness.md](dagster-tenant-fairness.md) §2에도 적는다. 블록을 지운다.
 3. `standalone_backup.BACKUP_ROLES`, `scripts/run-standalone-backup.sh`의 허용 목록, `BackupHistoryPanel.tsx`의 주기표에 `forest`를 더한다.
-4. 비밀번호 변경 기능을 쓰면 `services/ui_password_rotation.py`의 앱 표와 `deploy/ui-password/`에 forest를 더한다.
+4. 비밀번호 저장소는 따로 할 일이 없다. 앱 표에 이미 있고, 등록을 켜면 점검과 화면에 나타난다.
 5. 파생물을 다시 만든다. 명령은 각 파일 머리말에 있다. 빠뜨리면 CI의 파생 시험이 떨어진다.
    - `config/dagster-shared/workspace.n150.yaml`과 compose의 workspace·instance digest
    - `docs/ports.md`의 forest 행에서 "꺼짐" 표시
@@ -65,10 +65,22 @@ gateway와 `rustfs-init`은 compose 정의에 빈 환경 변수가 하나씩 늘
    ```
 
 3. `rustfs-init`으로 bucket을 만들고, 볼륨 `kor-travel-forest-dagster-state`를 만든다.
-4. forest 저장소의 절차로 `/home/digitie/apps/kor-travel-forest`에 배포 사본과 `.env.prod`를 두고 migration과 첫 기동을 한다. 이미지를
+4. forest 저장소의 절차로 `/home/digitie/apps/kor-travel-forest`에 배포 사본과 `.env.prod`(0600)를 두고 migration을 한다. 이미지를
    불러올 때 속도를 제한한다(2026-12-18에 디스크 부하가 90%를 넘었다).
-5. 3절의 PR이 들어간 Manager를 배포한다. 그 뒤부터 `ktdctl service-release forest …`로 바꾼다.
-6. 확인한다: `ktdctl targets validate --check-coordinates`, `ktdctl ops-monitor provision --target forest`, 공용 Dagster의
+5. **관리 웹을 처음 띄우기 전에** 비밀번호 해시와 저장소를 준비한다. 평문으로 띄우는 단계는 없다. 첫 비밀번호는 터미널에서 묻고, 해시만
+   `.env.prod`의 `FOREST_UI_PASSWORD`에 들어간다. 등록이 꺼져 있어도 이 명령은 돈다.
+
+   ```bash
+   k() { sudo -n /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl "$@"; }
+   k ui-password prepare forest --image <관리 웹 이미지 ID> --confirm
+   k ui-password enable forest --image <같은 이미지 ID> --confirm
+   docker compose --project-name kor-travel-forest --env-file .env.prod -f docker-compose.forest-admin.yml config --format json |
+     k ui-password gate forest --image <같은 이미지 ID>
+   ```
+
+   마지막 명령이 0이 아니면 관리 웹을 띄우지 않는다. 0이면 첫 기동을 하고 로그인과 버전 0을 확인한다([ui-password.md](ui-password.md) §3.7).
+6. 3절의 PR이 들어간 Manager를 배포한다. 그 뒤부터 `ktdctl service-release forest …`로 바꾼다.
+7. 확인한다: `ktdctl targets validate --check-coordinates`, `ktdctl ops-monitor provision --target forest`, 공용 Dagster의
    `kor-travel-forest` 위치, `https://forest-dagster.digitie.mywire.org`에서 실행 요청이 403이 아닌지, 백업 한 번과 복원 시험.
 
 되돌리기: 스케줄을 끄고, 3절의 PR을 되돌린 Manager를 배포한 뒤, 앱 컨테이너를 내린다. 순서를 바꾸면 workspace에 없는 코드 서버가 남는다.
