@@ -70,7 +70,7 @@
 ### 비밀값과 공개 주소
 
 - [ ] 숲·산 제공자 키, 관리자 비밀번호 해시, 서비스 토큰, `KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY`를 n150 `.env`에 둔다. transport의 키를 복사하지 않고 새로 만든다. 값은 소유자가 직접 넣는다.
-- [ ] 소유자: `forest`, `forest-api`, 관리 도메인을 정한다. forest 코드의 기본값은 `forest-public`, `forest-public-api`라 정한 이름에 맞춰야 한다. 그 도메인의 DNS와 HAProxy 연결. 운영 콘솔의 실시간 연결을 위해 API 쪽 `timeout tunnel`을 60초 이상으로 둔다.
+- [ ] 소유자: `forest`, `forest-api`(공개 도메인, 2026-12-22 결정)와 관리 도메인의 DNS와 HAProxy 연결. 운영 콘솔의 실시간 연결을 위해 API 쪽 `timeout tunnel`을 60초 이상으로 둔다.
 
 ### 배포와 확인
 
@@ -93,3 +93,4 @@
 1. **첫 배포 시점**: forest의 숲·산 수집기가 하나 이상 동작한 뒤에 한다. 교통 수집이 남은 빈 앱을 먼저 띄우지 않는다.
 2. **공개 웹**: 산림 화면으로 바뀐 뒤에 공개 도메인을 연결한다. 유가 화면은 공개하지 않는다.
 3. **포트**: `12400-12499`를 쓰고 transport의 끝자리 규칙을 유지한다.
+4. **공개 도메인**: `forest`와 `forest-api`. 지금 코드의 기본값 `forest-public`, `forest-public-api`는 forest PR에서 바꾼다.
