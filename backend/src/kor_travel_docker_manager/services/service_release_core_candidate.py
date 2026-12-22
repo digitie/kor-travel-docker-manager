@@ -460,8 +460,8 @@ class _ProbeInconclusive(ServiceReleaseError):
     """컨테이너가 답하지 못한 것이 아니라 Manager가 답을 끝까지 읽지 못했다."""
 
 
-class _LocationMissing(ServiceReleaseError):
-    """공용 webserver가 대상 위치를 읽지 못했다."""
+class _ActiveWork(ServiceReleaseError):
+    """대상 위치에서 돌고 있는 작업을 실제로 보았다."""
 
 
 def _probe(
@@ -487,16 +487,6 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
            location: str = LOCATION, docker_host: str | None = None,
            transport_post: bool = False) -> frozenset[str]:
     """모든 정지 검사를 통과한 뒤 교체로 추가된 Transport 일정 이름을 반환한다."""
-    added = _paused(runtime, records, config, location, transport_post=transport_post)
-    _no_active_run(records, config, location)
-    probe_options = {} if docker_host is None else {"docker_host": docker_host}
-    if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
-        raise ServiceReleaseError(f"{location} worker가 실행 중입니다")
-    return added
-
-
-def _paused(runtime: dict, records: list[dict], config: dict, location: str, *,
-            transport_post: bool = False) -> frozenset[str]:
     repos = _graphql(
         "{repositoriesOrError{__typename ... on RepositoryConnection{nodes{name location{name} schedules{name scheduleState{status}} sensors{name sensorState{status}}}}}}",
         records,
@@ -504,9 +494,8 @@ def _paused(runtime: dict, records: list[dict], config: dict, location: str, *,
     )["repositoriesOrError"]
     if repos["__typename"] != "RepositoryConnection":
         raise ServiceReleaseError("instigator catalog 조회가 실패했습니다")
-    found = len([r for r in repos["nodes"] if r["location"]["name"] == location])
-    if found != 1:
-        raise (ServiceReleaseError if found else _LocationMissing)(f"{location} repository가 없거나 모호합니다")
+    if len([r for r in repos["nodes"] if r["location"]["name"] == location]) != 1:
+        raise ServiceReleaseError(f"{location} repository가 없거나 모호합니다")
     rows = []
     for repo in repos["nodes"]:
         for kind in ("schedule", "sensor"):
@@ -536,7 +525,15 @@ def _paused(runtime: dict, records: list[dict], config: dict, location: str, *,
                 added |= names
     if observed != expected:
         raise ServiceReleaseError(f"{location}이 pause되지 않았거나 다른 instigator가 변경되었습니다")
+    _no_active_run(records, config, location)
+    probe_options = {} if docker_host is None else {"docker_host": docker_host}
+    _no_worker(cid, lease_fd, location, **probe_options)
     return added
+
+
+def _no_worker(cid: str, lease_fd: int, location: str, **probe_options: Any) -> None:
+    if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
+        raise _ActiveWork(f"{location} worker가 실행 중입니다")
 
 
 def _no_active_run(records: list[dict], config: dict, location: str) -> None:
@@ -556,49 +553,59 @@ def _no_active_run(records: list[dict], config: dict, location: str) -> None:
         verdicts = assess_active_runs(runs, location=location, limit=1000)
     except IncompleteActiveRuns:
         raise ServiceReleaseError("active run 관측이 불완전합니다") from None
+    if "target" in verdicts:
+        raise _ActiveWork("대상 위치의 active run이 있습니다")
     if any(verdict != "other" for verdict in verdicts):
-        raise ServiceReleaseError("대상 위치의 active run 또는 불명확한 run이 있습니다")
+        raise ServiceReleaseError("어느 위치의 것인지 불명확한 active run이 있습니다")
 
 
-def code_server_hold(runtime: dict, record: dict, records: list[dict], observe: Callable[[], list[dict]],
-                     config: dict, lease_fd: int, *, location: str) -> str | None:
-    """되돌릴 때 새 코드 서버를 바꾸면 안 되는 이유. 바꿔도 되면 None이다.
+def code_server_hold(record: dict, records: list[dict], observe: Callable[[], list[dict]],
+                     config: dict, lease_fd: int, *, location: str) -> tuple[str, str] | None:
+    """되돌릴 때 새 코드 서버를 바꾸면 안 되는 까닭과 설명. 바꿔도 되면 None이다.
 
-    죽기를 되풀이하는 코드 서버는 정지 검사에 답하지 못한다. 그것을 작업이 있는 것으로 읽으면 고장 난 이미지에
-    남는다. 그래서 다시 시작한 적이 있으면 답하지 못한 것만 넘기고, 작업이 있다는 답과 확인하지 못한 것은 남긴다.
+    까닭은 ``work``(작업을 보았다)나 ``unverified``(작업이 있는지 확인하지 못했다)다. 일정 목록은 보지 않는다.
+    고장 난 이미지는 정의를 읽지 못해 목록이 비는 일이 흔하고, 되돌리는 데 필요한 것은 죽일 작업이 있는지뿐이다.
     """
+    def latest(found: list[dict]) -> dict | None:
+        return next((row for row in found if row["Id"] == record["Id"]), None)
+
+    def dead(row: dict | None) -> bool:
+        # 컨테이너와 함께 작업도 죽었다. 대기 중인 실행은 시작 전이므로 되돌린 이미지에서 이어진다.
+        return row is None or row["State"].get("Running") is not True or release.restarting(row["State"])
+
     try:
         if release.restarting(record["State"]):
             # 전체 목록을 읽는 사이에 다시 떴을 수 있다. 바꾸기 직전에 한 번 더 본다.
             records = observe()
-            same = [row for row in records if row["Id"] == record["Id"]]
-            if not same:
+            if dead(latest(records)):
                 return None
-            record = same[0]
-        if record["State"].get("Running") is not True or release.restarting(record["State"]):
-            # 컨테이너와 함께 작업도 죽었다. 대기 중인 실행은 시작 전이므로 되돌린 이미지에서 이어진다.
+        elif dead(record):
             return None
-        crashed = bool(record.get("RestartCount"))
-        try:
-            _paused(runtime, records, config, location)
-        except _LocationMissing:
-            if not crashed:
-                raise
         _no_active_run(records, config, location)
         try:
-            workers = _probe(record["Id"], _WORKER_PROBE, lease_fd)
-        except _ProbeInconclusive:
+            _no_worker(record["Id"], lease_fd, location)
+        except (_ActiveWork, _ProbeInconclusive):
             raise
         except ServiceReleaseError:
-            if not crashed:
+            # 죽기를 되풀이하는 컨테이너는 답하지 못한다. 묻는 사이에 죽었을 수도 있어 다시 조회한다.
+            row = latest(observe())
+            if not dead(row) and not row.get("RestartCount"):
                 raise
-            workers = []
-        return None if workers == [] else f"{location} worker가 실행 중입니다"
+        return None
+    except _ActiveWork as exc:
+        return "work", str(exc)
     except ServiceReleaseError as exc:
-        return str(exc)
+        return "unverified", str(exc)
     except Exception as exc:
         # Dagster나 Docker가 답하지 않으면 작업이 없다고 볼 수 없다. API는 되돌릴 수 있게 예외로 끝내지 않는다.
-        return f"정지 여부를 확인하지 못했습니다({type(exc).__name__})"
+        return "unverified", f"작업이 있는지 확인하지 못했습니다({type(exc).__name__})"
+
+
+def failure_message(exc: BaseException, secrets: list[tuple[str, str | None]]) -> str:
+    """배포 결과에 남길 실패 설명. 직접 쓴 문구만 비밀값을 가려 남긴다."""
+    if isinstance(exc, ServiceReleaseError):
+        return frozen._detail(str(exc), secrets)
+    return f"예상하지 못한 오류로 멈췄습니다({type(exc).__name__})"
 
 
 def _fingerprint(cid: str, lease_fd: int, *, docker_host: str | None = None) -> dict:

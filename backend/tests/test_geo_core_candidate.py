@@ -372,45 +372,65 @@ def test_new_cs_worker_defers_cs_rollback_without_termination(geo_case):
     assert s.runs
 
 
-_REPLACED = ["restarting", "restarting-with-stale-run", "between-crashes", "location-missing"]
-_KEPT = ["with-active-run", "with-worker", "schedule-running", "never-restarted", "records-unreadable", "probe-timeout"]
+_REPLACED = [
+    "restarting", "restarting-with-stale-run", "between-crashes", "died-while-asked", "broken-definitions", "schedule-running",
+]
+_KEPT = {
+    "with-active-run": "work", "with-worker": "work",
+    "broken-definitions-with-run": "work", "broken-definitions-with-worker": "work",
+    "never-restarted": "unverified", "unclear-run": "unverified", "records-unreadable": "unverified",
+    "probe-timeout": "unverified",
+}
 
 
-@pytest.mark.parametrize("seen", _REPLACED + _KEPT)
-def test_new_cs_that_keeps_crashing_is_rolled_back(geo_case, monkeypatch, seen):
-    """답하지 못하는 것만으로 고장 난 이미지에 남기지 않는다. 작업이 있거나 확인하지 못하면 남긴다."""
+@pytest.mark.parametrize("seen", [*_REPLACED, *_KEPT])
+def test_new_cs_that_is_broken_is_rolled_back_unless_it_has_work(geo_case, monkeypatch, seen):
+    """답하지 못하거나 정의를 읽지 못하는 것만으로 고장 난 이미지에 남기지 않는다."""
     s = geo_case
 
-    def crash():
+    def broken():
         if len(s.mutations) != 2:
             return
         record = s.records[geo.ROLES["code-server"]]
-        record["RestartCount"] = 0 if seen == "never-restarted" else 3
+        # 정의를 읽지 못하는 코드 서버는 죽지 않고 상태 점검에도 답한다.
+        alive = seen.startswith("broken-definitions") or seen in {"never-restarted", "died-while-asked", "schedule-running"}
+        record["RestartCount"] = 0 if alive else 3
         record["State"]["Health"] = {"Status": "unhealthy"}
         if seen.startswith("restarting"):
             record["State"].update(Status="restarting", Restarting=True)
-        s.workers = {
-            "with-worker": [123], "schedule-running": [], "records-unreadable": [],
-            "probe-timeout": subprocess.TimeoutExpired("docker exec", 60),
-        }.get(seen, ServiceReleaseError("컨테이너가 답하지 못한다"))
-        if seen in {"restarting-with-stale-run", "with-active-run"}:
-            s.runs = [{"runId": "active", "repositoryOrigin": {"repositoryLocationName": geo.LOCATION}, "tags": []}]
-        elif seen == "location-missing":
+        if seen.startswith("broken-definitions"):
             s.live_instigators = [row for row in s.live_instigators if row["location"] != geo.LOCATION]
+        s.workers = {
+            "with-worker": [123], "broken-definitions-with-worker": [123], "broken-definitions": [],
+            "schedule-running": [], "probe-timeout": subprocess.TimeoutExpired("docker exec", 60),
+        }.get(seen, ServiceReleaseError("컨테이너가 답하지 못한다"))
+        if seen in {"restarting-with-stale-run", "with-active-run", "broken-definitions-with-run"}:
+            s.runs = [{"runId": "active", "repositoryOrigin": {"repositoryLocationName": geo.LOCATION}, "tags": []}]
+        elif seen == "unclear-run":
+            s.runs = [{"runId": "active", "repositoryOrigin": None, "tags": []}]
         elif seen == "schedule-running":
             s.live_instigators[0]["status"] = "RUNNING"
         elif seen == "records-unreadable":
             def unreachable(*args):
                 raise urllib.error.URLError("refused")
             monkeypatch.setattr(core, "_graphql", unreachable)
+        elif seen == "died-while-asked":
+            def dies(cid, script, fd, _probe=core._probe):
+                if script == core._WORKER_PROBE and cid == record["Id"]:
+                    record["RestartCount"] = 1
+                return _probe(cid, script, fd)
+            monkeypatch.setattr(core, "_probe", dies)
 
-    s.hooks["after_mutation"] = crash
+    s.hooks["after_mutation"] = broken
     result = apply_geo(s, execute=True)
     api, cs = geo.ROLES["api"], geo.ROLES["code-server"]
     assert not result["success"] and s.records[api]["Image"] == s.before[api]["Image"]
+    assert result["message"]
     if seen in _KEPT:
         assert s.mutations == [[api], [cs], [api]] and s.records[cs]["Image"] == s.normal["images"]["code-server"]
         assert result["rollbackDeferredForQuiet"] and result["rollbackDeferredReason"]
+        assert result["rollbackDeferredCause"] == _KEPT[seen]
+        assert ("자연 종료" in result["rollbackMessage"]) is (_KEPT[seen] == "work")
         assert result["rollbackImagesRestored"] is False
     else:
         assert set(s.mutations[-1]) == geo.RUNTIME and s.records[cs]["Image"] == s.before[cs]["Image"]
@@ -427,14 +447,13 @@ def test_restarting_cs_is_looked_at_again_before_it_is_replaced(monkeypatch, bac
     def active(records, config, location):
         asked.append(records)
         if back == "running-with-work":
-            raise ServiceReleaseError("active run")
+            raise core._ActiveWork("active run")
 
-    monkeypatch.setattr(core, "_paused", lambda *args: frozenset())
     monkeypatch.setattr(core, "_no_active_run", active)
     monkeypatch.setattr(core, "_probe", lambda *args: [])
     fresh = [] if back == "gone" else [now]
-    hold = core.code_server_hold({}, seen, [seen], lambda: fresh, {}, 42, location=geo.LOCATION)
-    assert hold == ("active run" if back == "running-with-work" else None)
+    hold = core.code_server_hold(seen, [seen], lambda: fresh, {}, 42, location=geo.LOCATION)
+    assert hold == (("work", "active run") if back == "running-with-work" else None)
     assert asked == ([fresh] if back.startswith("running") else [])
 
 
@@ -442,11 +461,10 @@ def test_restarting_cs_is_looked_at_again_before_it_is_replaced(monkeypatch, bac
 def test_only_a_code_server_that_cannot_answer_is_replaced(monkeypatch, returncode, interrupted, kept):
     """Manager가 신호를 받아 답을 읽지 못한 것은 코드 서버가 답하지 못한 것이 아니다."""
     record = {"Id": "cs", "RestartCount": 3, "State": {"Running": True}}
-    monkeypatch.setattr(core, "_paused", lambda *args: frozenset())
     monkeypatch.setattr(core, "_no_active_run", lambda *args: None)
     monkeypatch.setattr(core.frozen, "_run_mutation", lambda argv, **kwargs: (
         subprocess.CompletedProcess(argv, returncode, "[123]", ""), interrupted))
-    hold = core.code_server_hold({}, record, [record], list, {}, 42, location=geo.LOCATION)
+    hold = core.code_server_hold(record, [record], list, {}, 42, location=geo.LOCATION)
     assert (hold is not None) is kept
 
 
@@ -493,3 +511,10 @@ def test_geo_h1_capability_gap_refused_before_any_recreate(geo_case, monkeypatch
     assert seen and seen[0][1] == sorted(geo.RUNTIME)
     assert not s.mutations
     assert release.read_current_release("geo", root=s.root) == s.current
+
+
+def test_failure_message_hides_secrets_and_unexpected_details():
+    secrets = [("GEO_API_KEY", "sup3r-secret-value")]
+    shown = core.failure_message(ServiceReleaseError("compose 실패: sup3r-secret-value"), secrets)
+    assert "compose 실패" in shown and "sup3r-secret-value" not in shown
+    assert core.failure_message(ValueError("sup3r-secret-value"), secrets) == "예상하지 못한 오류로 멈췄습니다(ValueError)"
