@@ -2015,7 +2015,7 @@ backend 재기동에서 살아남지 못하지만 컨테이너 안 pg_dump는 �
 
 n150에는 MTA가 없어 cron 출력은 `<root>/<role>.log`에만 남는다 — transport 저장소의 자체 cron이
 2026-09-05 뒤로 아무도 모르게 멈춘 이유가 이것이다. 제품 안의 탐지는 Dashboard "백업 이력" 패널의
-신선도 배지(transport 72 h, 나머지 주기 role 24 h, 1.25배를 넘으면 경고)뿐인데, 배지는 **backend가
+신선도 배지(transport 72 h, 나머지 주기 role 24 h, 1.25배를 넘으면 경고. 손으로만 뜨는 forest에는 없다)뿐인데, 배지는 **backend가
 읽는 root**를 본다. backend는 `.env`의 `KTDM_BACKUP_ROOT`를 쓰고, 없으면 자기 계정의 `~/backups`다.
 
 2026-09-28 n150에서는 그 둘이 갈라져 있다. `/etc/logrotate.d/kor-travel-docker-manager`가 없다

@@ -225,25 +225,28 @@ k service-release verify forest --ui-password-gated --json
 printf '%s\n' "${SHA:?}" | tee .release-sha .forest-admin-release-sha >/dev/null && chmod 600 .release-sha .forest-admin-release-sha
 ```
 
-**9. 확인하고 자동 백업을 건다.** `k targets validate --check-coordinates`와 `k ops-monitor provision --target forest`를 돌린다.
+**9. 확인하고 백업을 시험한다.** `k targets validate --check-coordinates`와 `k ops-monitor provision --target forest`를 돌린다.
 
-백업은 cron과 같은 계정(`digitie`), 같은 명령으로 먼저 한 번씩 돌린다. 둘 다 0이어야 한다. 폴더 권한은 [ui-password.md](ui-password.md) §5를 따른다.
+**forest DB는 자동으로 백업하지 않는다**(소유자 결정 2026-12-23). 원천에서 다시 받을 수 있는 자료다. 아래 명령을 `digitie`로, `sudo` 없이 손으로 돌린다. 첫 수집이
+끝난 뒤 한 번, 그 뒤에는 **DB 구조를 바꾸는 배포 전에 한 번** 뜬다. 두 줄 모두 성공해야 한다.
 
 ```bash
-B=/home/digitie/backups
-b() { KTDM_BACKUP_ROOT="$B" KTDM_HOST=n150 "$KTDM/scripts/run-standalone-backup.sh" "$1" "$2" >>"$B/$1.log" 2>&1; echo "$1 $?"; }
-b forest 7; b ui_password 14
-ls -l "$B/forest" "$B/ui_password"
+f() { KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=n150 "$KTDM/backend/.venv/bin/ktdctl" db-backup "$@"; }
+f create forest && f rehearse-restore forest     # 뜬 것을 임시 DB에 복원해 보고, 그 DB는 스스로 지운다
+f list forest
 ```
 
-그 다음 `digitie`의 crontab(`crontab -e`)에 두 줄을 더한다. 시각은 UTC라 `CRON_TZ=UTC` 줄 아래에 둔다. `ui_password` 줄은 그 서버에 이미 있으면 더하지 않는다.
+`create`는 옛 백업을 지우지 않는다. 손으로 정리할 때만 `f gc forest --keep 3`처럼 남길 개수를 준다. `run-standalone-backup.sh forest <개수>`는 뜬 뒤 그 개수만
+남기고 지우므로 쓰지 않는다. 관리 화면의 백업 이력은 forest가 오래돼도 경고하지 않는다.
+
+비밀번호 저장소(`ui_password`)는 매일 자동으로 백업한다. 폴더 권한은 [ui-password.md](ui-password.md) §5를 따른다. 먼저 cron과 같은 계정과 명령으로 한 번 돌려 0인지 보고,
+`digitie`의 crontab(`crontab -e`)에 `CRON_TZ=UTC` 줄 아래로 더한다. 그 서버에 이미 있으면 더하지 않는다.
 
 ```cron
-5 4 * * * KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=n150 /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh forest 7 >>/home/digitie/backups/forest.log 2>&1
 20 3 * * * KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=n150 /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh ui_password 14 >>/home/digitie/backups/ui_password.log 2>&1
 ```
 
-**다음 날 두 폴더에 새 파일이 생겼는지 본다.** 없으면 같은 이름의 `.log`를 본다. forest 백업은 `db-backup rehearse-restore forest`로 복원까지 한 번 시험한다.
+다음 날 `/home/digitie/backups/ui_password`에 새 파일이 생겼는지 본다. 없으면 같은 이름의 `.log`를 본다.
 
 **첫 수집과 일정.** 일정 3개는 모두 정지 상태로 등록된다. 배포한 날에는 켜지 않고, 배포 담당이 관리 화면의 운영 콘솔에서 작업을 하나씩 손으로 한 번 실행한다. 상태 볼륨에
 실행 로그가 하나도 없으면 다음 배포의 `apply-core-candidate`가 거절하므로 빼지 않는다. 작업 이름과 받는 건수는 forest의 `docs/runbooks/deployment.md` "첫 배포"에 있다.

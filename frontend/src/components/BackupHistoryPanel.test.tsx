@@ -35,13 +35,14 @@ it('백업 이력을 공용 표로 보이고, 신선도는 역할 필터와 무�
   const geo = { role: 'geo', created_at_unix: now - 3600, duration_sec: 1, sha256: 'a'.repeat(64), byte_size: 2048,
     backup_filename: 'geo-1.dump', instance: 'shared', db_size_bytes: 1, toc_entry_count: 1, alembic_head: 'rev1' };
   const pinviOld = { ...geo, role: 'pinvi', created_at_unix: now - 72 * 3600, backup_filename: 'pinvi-old.dump' };
+  const forestOld = { ...geo, role: 'forest', created_at_unix: now - 90 * 24 * 3600, backup_filename: 'forest-old.dump' };
   const broken = { state: 'unreadable', filename: 'broken.json', reason: 'manifest json invalid' };
   vi.mocked(apiJson).mockImplementation(async (path) => {
     if (path.includes('/offbox-sync-status')) return { configured: false, status: null } as never;
     if (path.includes('/backup-engine/')) return { roles: ['geo', 'pinvi'], backups: [] } as never;
     if (path.endsWith('/jobs')) return { job: null } as never;
     if (path.includes('role=geo')) return { roles: ['geo', 'pinvi'], backups: [geo] } as never;
-    return { roles: ['geo', 'pinvi'], backups: [geo, pinviOld, broken] } as never;
+    return { roles: ['geo', 'pinvi', 'forest'], backups: [geo, pinviOld, forestOld, broken] } as never;
   });
   renderWithQueryClient(<BackupHistoryPanel onClose={() => {}} />);
   const table = await screen.findByRole('table', { name: '백업 이력' });
@@ -55,4 +56,6 @@ it('백업 이력을 공용 표로 보이고, 신선도는 역할 필터와 무�
   const freshness = await screen.findByRole('list', { name: '역할별 마지막 백업' });
   expect(freshness.querySelector('[data-role="pinvi"]')).toHaveAttribute('data-stale', 'true');
   expect(freshness.querySelector('[data-role="geo"]')).toBeNull();
+  // forest는 손으로만 뜨므로 오래돼도 경고하지 않는다.
+  expect(freshness.querySelector('[data-role="forest"]')).toBeNull();
 });

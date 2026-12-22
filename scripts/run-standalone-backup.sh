@@ -37,8 +37,8 @@
 # n150에서는 01:32 KST(16:32 UTC)로 예약한다. 예전 12:40 KST에는 공용 PG의
 # 메타데이터 dump와 Map 공간 조회가 같은 디스크에서 겹쳐 조회 503이 발생했다.
 #   32 16 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh dagster_shared 7 >>/absolute/backup/root/dagster_shared.log 2>&1
-# forest(n150)는 작은 DB라 매일 뜬다. dagster_shared와 같은 이유로 설치본 경로로 건다:
-#   5 4 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh forest 7 >>/absolute/backup/root/forest.log 2>&1
+# forest(n150)는 cron에 걸지 않고 손으로 뜬다(소유자 결정 2026-12-23, docs/forest-onboarding.md 4절 9번). 이 스크립트로 뜨면 최신 <keep>개만
+# 남기고 지우므로, 손으로 뜰 때는 지우지 않는 `ktdctl db-backup create forest`를 쓴다.
 # `ui_password`는 켠 앱이 있는 호스트(n150·odroid)마다 매일 건다. 옛 사본을 되살리면 그때의 비밀번호가 살아난다:
 #   20 3 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh ui_password 14 >>/absolute/backup/root/ui_password.log 2>&1
 # **`KTDM_HOST`(#477, ADR-58).** 운영 설치본의 ktdctl은 자기 호스트를 프로세스 env `KTDM_HOST` →
