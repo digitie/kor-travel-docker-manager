@@ -366,20 +366,16 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 
 ## 5. 지표와 경보
 
-앱이 며칠 안정된 뒤 따로 켠다. 대상이 없는데 수집을 켜면 `up == 0` 경보가 울린다.
+중앙 Prometheus가 forest 백엔드의 `/v1/ops/metrics`를 30초마다 읽고 forest의 규칙을 평가한다. 데이터셋이 45일 넘게 갱신되지 않으면
+`KorTravelForestSourceStale`(주의)이 매일 요약에 실린다. 규칙의 정본은 forest 저장소의 `deploy/prometheus/alerts.yml`이고
+`config/prometheus/rules/kor-travel-forest.yml`은 그 사본이다([갱신 절차](weather-alerting.md)).
 
-1. 앱의 `FOREST_METRICS_TOKEN`과 Manager root `.env`에 같은 값을 넣는다. 다른 앱의 토큰과 달라야 한다.
-2. `config/docker-targets.yml`의 `kor-travel-forest-backend`에 아래 네 줄을 넣는다. compose의 Prometheus secret, `config/prometheus/prometheus.yml`,
-   `services/prometheus_stage.py`의 `TARGETS`·`CREDENTIALS`, CI의 가짜 secret 목록에도 forest를 더한다. 빠뜨리면 CI가 떨어진다.
+**이 순서를 지킨다.** 토큰이 없으면 Manager의 compose 검사가 거부하고, 앱이 준비되기 전에 수집을 켜면 `KorTravelForestScrapeDown`(위험)이 울린다.
 
-   ```yaml
-   metrics_enabled: true
-   metrics_path: /v1/ops/metrics
-   metrics_interval: 30s
-   metrics_bearer_secret: kor-travel-forest-metrics-token
-   ```
-
-3. 규칙은 forest 저장소의 `deploy/prometheus/alerts.yml`에서 가져온다. forest에 없는 지표를 보는 규칙은 옮기지 않는다.
+1. 다른 앱과 겹치지 않는 난수를 만들어 forest 환경 파일의 `FOREST_METRICS_TOKEN`에 넣고 `PROMETHEUS_METRICS_ENABLED=true`로 둔다. 값은 화면이나 명령 인자에 남기지 않는다.
+2. 새 규칙이 보는 지표를 내는 forest를 배포한다. 토큰 없이 부르면 401, 토큰을 주면 200이고 `forest_source_last_success_age_seconds`가 나오는지 본다.
+3. 같은 값을 n150의 Manager root `.env`의 `FOREST_METRICS_TOKEN`에 넣는다. odroid에는 넣지 않는다.
+4. 이 구성이 든 Manager를 설치하고 `prometheus`만 다시 만든다([적용 순서](weather-alerting.md)). 새 대상이 `up`이고 forest 경보가 없는지 본다.
 
 plane 감시([plane-watchdog.md](plane-watchdog.md))는 등록된 위치를 스스로 찾으므로 따로 더할 것이 없다. transport 전용 항목
 `analytics_refresh_lag`만 forest에 적용되지 않는다.

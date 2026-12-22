@@ -2936,6 +2936,8 @@ services:
       target: kor-travel-weather-metrics-token
     - source: kor-travel-map-metrics-token
       target: kor-travel-map-metrics-token
+    - source: kor-travel-forest-metrics-token
+      target: kor-travel-forest-metrics-token
     # Transport는 전송 경로와 전용 인증을 검증한 뒤 마운트와 최상위 선언을 함께 활성화한다.
     x-pending-metrics-secrets:
     - source: kor-travel-transport-metrics-token
@@ -3997,6 +3999,8 @@ secrets:
     environment: KOR_TRAVEL_WEATHER_METRICS_TOKEN
   kor-travel-map-metrics-token:
     environment: KOR_TRAVEL_MAP_API_METRICS_TOKEN
+  kor-travel-forest-metrics-token:
+    environment: FOREST_METRICS_TOKEN
 
 # prometheus_targets 모듈의 출력과 맞춰 활성 대상의 선언과 마운트를 함께 secrets로 옮긴다.
 # test_bearer_jobs_read_a_prometheus_compose_secret에서 미사용 선언과 마운트의 일치를 검사한다.
