@@ -6,7 +6,7 @@ forest 등록은 **준비했지만 꺼 뒀다.** 이 문서는 무엇이 준비�
 ## 1. 지금 상태
 
 `config/docker-targets.yml`의 `disabled_registrations`에 `forest` 등록이 있다. 백엔드, 관리 웹, Dagster 코드 서버, 배포 묶음 `core`·`admin`, 운영 콘솔,
-동시 실행 상한이 들어 있고, 숲·산 수집기가 하나 이상 동작한 뒤 첫 배포에서 켠다. 공개 웹과 공개 API는 등록하지 않았다(6절).
+동시 실행 상한이 들어 있고, 첫 배포에서 켠다. 공개 웹과 공개 API는 등록하지 않았다(6절).
 
 활성 절만 읽는 곳에는 forest가 나타나지 않는다. 그래서 `ktdctl` 명령, 관리 화면, 공용 Dagster workspace, 지표 수집, 경보, 백업,
 다음 n150 배포가 지금과 같다. 꺼 둔 블록에 오타가 있어도 다른 앱의 명령은 멈추지 않는다. 블록이 맞는지는 CI의
@@ -17,27 +17,26 @@ forest 등록은 **준비했지만 꺼 뒀다.** 이 문서는 무엇이 준비�
 | 준비한 것 | 위치 | 지금 영향이 없는 이유 |
 |---|---|---|
 | DB와 소유 역할 one-shot | compose `kor-travel-shared-db-init-forest` | profile `forest-init`. 필수 환경 변수가 없다 |
-| RustFS bucket | `KOR_TRAVEL_FOREST_RUSTFS_BUCKET` | 비어 있으면 만들지 않는다 |
 | 백업 좌표 | `standalone_backup._ROLE_CONFIG["forest"]` | `BACKUP_ROLES`에 없다 |
 | 코드 서버 상태 볼륨 정책, 배포 프로필 | `persistent_dagster_state.py`, `core_candidate_profile.py` | `service_releases`에 forest가 없어 부를 수 없다 |
 
-이 변경이 든 Manager를 **설치하는 것만으로 다시 만들어지는 컨테이너는 없다.** `rustfs-init` 정의에 빈 환경 변수가 하나 늘었지만 한 번 돌고 끝나는
-작업이라 다음에 돌릴 때 반영된다.
+이 변경이 든 Manager를 **설치하는 것만으로 다시 만들어지는 컨테이너는 없다.** forest는 RustFS와 Valkey를 쓰지 않는다. 앱이 갖는 볼륨은 코드 서버
+상태와 관리자 비밀번호 둘이다.
 
 ## 2. 켜기 전에 있어야 하는 것
 
-1. forest의 숲·산 수집기가 하나 이상 동작하고, 남은 교통 수집 스케줄은 모두 꺼져 있다. 켜져 있으면 transport와 같은 제공자를 두 번 부른다.
+1. 배포할 forest 커밋이 병합됐고 CI를 통과했다. 수집 일정은 모두 정지 상태로 등록된다. Map이 forest의 자료로 바꾼 뒤에 켠다.
 2. 소유자가 HAProxy 대상을 n150으로 맞췄다: `forest` → 12405, `forest-api` → 12401. Dagster 화면은 기존 공용 화면
    (`KTDM_PROD_URL_DAGSTER`)을 함께 쓰므로 forest 전용 주소가 없다. 맞게 가는지는 4절의 도메인 확인으로 본다.
 3. n150의 12400~12499를 듣는 프로세스가 없다. PinVi의 `PINVI_PROMETHEUS_PORT` 기본값(12401)과 concierge의 `MCP_PORT` 기본값(12402)을 바꿨다.
 4. 접속 예산을 다시 셌다([pg-connection-budget.md](pg-connection-budget.md) §3.3).
-5. amd64 이미지를 개발 PC에서 만들었고 GDAL과 Playwright가 동작한다. 지금까지 이 코드는 arm64로만 운영했다.
+5. 백엔드와 관리 웹의 amd64 이미지를 개발 PC에서 만들었다.
 
 ## 3. 저장소에서 켜기(PR 하나)
 
 1. `disabled_registrations.forest`의 각 키를 **같은 이름의 최상위 절**로 옮긴다: `observed_public_url_envs`, `dependency_order`,
    `containers`, `targets`, `service_releases`, `dagster_compute_log_retention`.
-2. `dagster_tag_concurrency_limits`의 세 줄은 `config/dagster-shared/dagster.yaml`의 `tag_concurrency_limits`로 옮긴다. location 상한의
+2. `dagster_tag_concurrency_limits`의 두 항목은 `config/dagster-shared/dagster.yaml`의 `tag_concurrency_limits`로 옮긴다. location 상한의
    순서와 값은 [dagster-tenant-fairness.md](dagster-tenant-fairness.md) §2에도 적는다. 블록을 지운다.
 3. `standalone_backup.BACKUP_ROLES`, `scripts/run-standalone-backup.sh`의 허용 목록, `BackupHistoryPanel.tsx`의 주기표에 `forest`를 더한다.
 4. 비밀번호 저장소는 따로 할 일이 없다. 앱 표에 이미 있고, 등록을 켜면 점검과 화면에 나타난다.
@@ -62,26 +61,35 @@ APP=/home/digitie/apps/kor-travel-forest
 k() { sudo -n "$KTDM/backend/.venv/bin/ktdctl" "$@"; }
 ```
 
-**1. Manager root `.env`에 값을 넣는다**(0600, root). `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD`, `KOR_TRAVEL_FOREST_RUSTFS_BUCKET`,
-`KTDM_PROD_URL_FOREST`, `KTDM_PROD_URL_FOREST_API`. 다른 앱의 비밀값을 복사하지 않는다.
+**1. Manager root `.env`에 값을 넣는다**(0600, root). `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD`,
+`KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY`, `KTDM_PROD_URL_FOREST`, `KTDM_PROD_URL_FOREST_API`. 다른 앱의 비밀값을 복사하지 않는다.
 
-**2. DB와 역할, bucket을 만든다.** `.env`와 DB 비밀번호 파일은 root만 읽으므로 Manager 폴더에서 sudo로 돌린다. 다시 돌리면 비밀번호가 입력한 값으로 바뀐다.
+**2. DB와 역할, 상태 볼륨을 만든다.** `.env`와 DB 비밀번호 파일은 root만 읽으므로 Manager 폴더에서 sudo로 돌린다. 다시 돌리면 비밀번호가 입력한 값으로 바뀐다.
 
 ```bash
 sudo sh -c "cd $KTDM && sed -n 's/^KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD=//p' .env | tail -n 1 |
   docker compose run --rm --no-deps -T kor-travel-shared-db-init-forest"
-sudo sh -c "cd $KTDM && docker compose run --rm --no-deps -T rustfs-init"
 docker volume create kor-travel-forest-dagster-state
+STATE="$(docker volume inspect -f '{{.Mountpoint}}' kor-travel-forest-dagster-state)"
+sudo install -d -m 755 -o 10001 -g 10001 "$STATE/artifacts" "$STATE/compute_logs"
+sudo sh -c "[ -e '$STATE/.ktdm-state-generation' ] || { openssl rand -hex 16 > '$STATE/.ktdm-state-generation' && chmod 444 '$STATE/.ktdm-state-generation'; }"
 ```
+
+볼륨은 만들기만 하면 비어 있다. 앱은 uid 10001로 돌아 root 소유인 볼륨에 폴더를 만들지 못하므로 두 폴더를 먼저 만든다. 표식 파일
+`.ktdm-state-generation`이 없으면 다음 배포의 `apply-core-candidate`가 거절한다.
 
 **3. 앱 폴더와 이미지를 둔다.**
 
 ```bash
 install -d -m 755 "$APP"
 install -d -m 700 /home/digitie/apps/.kor-travel-forest-build
+sudo install -d -m 750 -o 10001 -g 10001 "$APP/backups"      # 앱이 백업을 쓰는 폴더
 ```
 
-- 배포할 커밋의 `git archive`를 `$APP`에 풀고 `$APP/.env.prod`(0600, `digitie`)를 만든다. 항목은 forest의 `.env.prod.example`에 있다.
+- 배포할 커밋의 `git archive`를 `$APP`에 풀고 `$APP/.env.prod`(0600, `digitie`)를 만든다. 항목과 설명은 forest의 `.env.prod.example`을 따른다.
+  - `KOR_TRAVEL_DAGSTER_SHARED_APP_PASSWORD`는 Manager root `.env`의 같은 이름과 같은 값이다.
+  - `DAGSTER_POSTGRES_URL`과 `DAGSTER_UI_PASSWORD`는 쓰지 않지만 compose가 요구하므로 비우지 않는다.
+  - `FOREST_UI_PASSWORD`는 비워 둔다. 5번이 해시를 작은따옴표로 감싸 넣는다. 손으로 넣을 때도 감싼다. 안 감싸면 compose가 `$` 뒤를 지운다.
 - 개발 PC에서 만든 amd64 이미지를 속도를 제한해 불러온다. 관리 웹 compose에는 이미지 이름이 없으므로 compose가 찾는 이름을 붙인다.
 
 ```bash
@@ -91,6 +99,8 @@ docker tag <백엔드 이미지 ID> "kor-travel-forest-backend:rel-${SHA:0:12}"
 docker tag "$ADMIN" kor-travel-forest-forest-admin-web:latest
 export RELEASE_SHA="$SHA" FOREST_ADMIN_RELEASE_SHA="$SHA" BACKEND_RUNTIME_IMAGE="kor-travel-forest-backend:rel-${SHA:0:12}"
 export KOR_TRAVEL_DAGSTER_SHARED_INSTANCE_CONFIG="$(k dagster-instance-config show --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["path"])')"
+export KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY="$(sudo -n sed -n 's/^KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY=//p' "$KTDM/.env" | tail -n 1)"
+[ -n "$KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY" ] || echo "암호화 키가 비어 있다. 1번을 먼저 한다."
 cd "$APP"
 core() { docker compose --project-name kor-travel-forest --env-file .env.prod -f docker-compose.yml -f docker-compose.shared.yml -f forest.override.yml "$@"; }
 admin() { docker compose --project-name kor-travel-forest --env-file .env.prod -f docker-compose.forest-admin.yml "$@"; }
@@ -100,6 +110,7 @@ admin() { docker compose --project-name kor-travel-forest --env-file .env.prod -
 
 ```bash
 core up -d --no-build --pull never --wait --wait-timeout 1200 backend dagster-code-server
+core exec -T backend alembic current     # 0001_initial (head)
 curl -fsS http://127.0.0.1:12402/health
 ```
 
@@ -139,10 +150,9 @@ k dagster-plane converge --dry-run
 k dagster-plane converge --confirm
 ```
 
-공용 Dagster 화면에 `kor-travel-forest` 위치가 보이는지 확인하고, **남은 교통 스케줄을 모두 끈다.**
+공용 Dagster 화면에 `kor-travel-forest` 위치가 보이고 수집 일정이 모두 정지 상태인지 확인한다.
 
-**8. 지금 도는 이미지를 표식으로 등록한다.** 이 뒤부터 forest의 배포 스크립트와 `service-release`를 쓸 수 있다.
-스크립트는 `ui-password gate forest`를 부르고 `verify`에 `--ui-password-gated`를 붙여야 한다. 그 전의 스크립트는 여기서 막힌다([ui-password.md](ui-password.md) §1).
+**8. 지금 도는 이미지를 표식으로 등록한다.** 이 뒤부터 배포는 4.1절의 방법으로 한다.
 
 ```bash
 MIGRATE="$(docker image inspect -f '{{.Id}}' "$BACKEND_RUNTIME_IMAGE")"
@@ -152,6 +162,7 @@ printf '%s\n' "$SHA" | tee .release-sha .forest-admin-release-sha >/dev/null && 
 ```
 
 **9. 확인한다.** `k targets validate --check-coordinates`, `k ops-monitor provision --target forest`, 백업 한 번과 복원 시험.
+관리 화면에서 수집 작업을 하나씩 한 번 실행한다. 상태 볼륨에 실행 로그가 하나도 없으면 다음 배포의 `apply-core-candidate`가 거절한다.
 
 **10. 도메인을 확인한다.** 두 도메인이 forest의 맞는 포트로 가는지 본다. 도메인으로 받은 값과 n150의 포트에서 바로 받은 값이 같아야 한다.
 개발 PC의 WSL에서 실행한다.
@@ -175,8 +186,26 @@ check "$API" 12401 /health
 
 두 줄이 모두 비어 있으면 확인한 것이 아니다. 앱이 떠 있는지 먼저 본다.
 
-되돌리기: 6번 전이면 앱 컨테이너만 내린다. 6번 뒤면 스케줄을 끄고, 3절의 PR을 되돌린 Manager를 설치하고 7번의 수렴을 다시 한 뒤, 앱 컨테이너를 내린다.
+되돌리기: 6번 전이면 앱 컨테이너만 내린다. 6번 뒤면 켠 일정을 끄고, 3절의 PR을 되돌린 Manager를 설치하고 7번의 수렴을 다시 한 뒤, 앱 컨테이너를 내린다.
 순서를 바꾸면 공용 Dagster가 없는 코드 서버를 기다린다.
+
+### 4.1 그다음 배포
+
+명령의 정본은 forest의 `docs/runbooks/deployment.md` "이후 배포"다. Manager 쪽에서 알아 둘 것만 적는다.
+
+| 바꾸는 것 | 방법 |
+|---|---|
+| 백엔드, 코드 서버 | `ktdctl service-release apply-core-candidate forest`. `--dry-run` 다음 `--confirm`([service-current-release.md](service-current-release.md)) |
+| 관리 웹, API gateway | forest의 `scripts/deploy-forest-admin-prod.sh`를 `DEPLOY_MODE=deploy-prebuilt`로 |
+
+- forest의 `scripts/deploy-prod.sh`는 `DEPLOY_MODE=deploy`를 거절한다. 코드 서버에 상태 볼륨이 붙어 있기 때문이다.
+- `apply-core-candidate`는 migration을 돌리지 않고, DB가 후보의 최신 revision이 아니면 멈춘다. 스키마를 바꾸는 배포는 일정을 멈추고 실행이 끝난 뒤,
+  새 이미지로 `migrate`를 먼저 한 번 돌린다. 3번의 준비를 새 커밋으로 다시 한 셸에서 `core run --rm --no-deps migrate`다.
+- 일정이나 센서가 늘거나 줄어든 배포는 교체 뒤 검사에서 거절된다. 데이터셋을 더하는 배포 전에 Transport처럼 이름을 허용할지 먼저 정한다.
+- 백엔드와 코드 서버의 환경은 도는 컨테이너의 값이 그대로 옮겨 간다. `.env.prod`를 고쳐도 이 명령으로는 반영되지 않는다.
+- `service-release recreate forest --group core`는 쓰지 않는다. Manager root `.env`의 암호화 키를 읽지 않아, 저장한 제공자 키를 풀지 못하게 된다.
+- 관리 웹 스크립트는 `verify forest --ui-password-gated`와 `ui-password gate forest`를 부른다. 둘 중 하나라도 통과하지 못하면 컨테이너를 바꾸지 않는다
+  ([ui-password.md](ui-password.md) §1).
 
 ## 5. 지표와 경보
 

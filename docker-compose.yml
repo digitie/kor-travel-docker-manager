@@ -1350,8 +1350,6 @@ services:
       KRTOUR_MAP_RUSTFS_BUCKET: ${KRTOUR_MAP_RUSTFS_BUCKET:-krtour-map}
       KRTOUR_MAP_OFFLINE_UPLOAD_BUCKET: ${KRTOUR_MAP_OFFLINE_UPLOAD_BUCKET:-krtour-uploads}
       KOR_TRAVEL_TRANSPORT_RUSTFS_BUCKET: ${KOR_TRAVEL_TRANSPORT_RUSTFS_BUCKET:-kor-travel-transport-raw}
-      # 비면 만들지 않는다(등록 전 기본). 켤 때 `kor-travel-forest-raw`를 넣는다(docs/forest-onboarding.md).
-      KOR_TRAVEL_FOREST_RUSTFS_BUCKET: ${KOR_TRAVEL_FOREST_RUSTFS_BUCKET:-}
     volumes:
     - ./scripts/ensure-rustfs-buckets.sh:/opt/kor-travel-docker-manager/ensure-rustfs-buckets.sh:ro
     entrypoint:

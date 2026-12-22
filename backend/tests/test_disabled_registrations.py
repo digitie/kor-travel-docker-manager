@@ -116,7 +116,7 @@ def test_forest_run_limits_stay_below_the_shared_plane() -> None:
     by_key = {(item["key"], item["value"]): item["limit"] for item in limits}
     location = by_key.pop(("dagster/code_location", "kor-travel-forest"))
     assert location < queue["max_concurrent_runs"]
-    assert by_key == {("kortravelforest/run_group", "realtime"): 1, ("kortravelforest/run_group", "reference"): 1}
+    assert by_key == {("kortravelforest/run_group", "reference"): 1}
     active = {(item["key"], str(item.get("value"))) for item in queue["tag_concurrency_limits"]}
     assert not active & {(item["key"], item["value"]) for item in limits}
 
@@ -143,5 +143,4 @@ def test_the_db_one_shot_needs_no_secret_from_other_commands() -> None:
     text = (_REPO / "docker-compose.yml").read_text(encoding="utf-8")
     init = yaml.safe_load(text)["services"]["kor-travel-shared-db-init-forest"]
     assert init["profiles"] == ["forest-init"]
-    assert "${KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD" not in text
-    assert "${KOR_TRAVEL_FOREST_RUSTFS_BUCKET:-}" in text
+    assert "${KOR_TRAVEL_FOREST_" not in text

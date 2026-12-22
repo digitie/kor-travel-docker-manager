@@ -29,4 +29,7 @@
 - 재검토에서 찾은 것을 고쳤다. 멈춘 관리 화면을 `recreate --only`로 다시 만들 수 있다. 전에는 `restore`와 `reset` 뒤의 재생성이 늘 거부됐다. 새로 정하는
   비밀번호에는 화면과 같은 기준을 쓰고, `verify`는 켠 기록이 사라진 앱도 env 파일로 알아본다.
 - Map Valkey는 소유자가 정할 때까지 그대로 둔다. 새 일정이 생긴 Transport는 이전 release로 되돌리지 않고 고친 release를 앞으로 배포한다.
+- forest가 교통 데이터를 모두 지웠다(forest #2). 등록과 문서에서 RustFS bucket, `realtime` 상한, Valkey 자리, 교통 일정과 GDAL·Playwright 확인을 뺐다.
+  첫 배포 뒤의 갱신 방법을 `docs/forest-onboarding.md` §4.1에 적었다. 접속 몫은 18이고 실측 최고 59 기준으로 여유가 없다
+  (`docs/pg-connection-budget.md` §3.3).
 - 다음: 운영에서 앱별로 켜고, `ui_password` 백업 cron을 건다. Map Valkey를 내릴지는 소유자가 정한다.

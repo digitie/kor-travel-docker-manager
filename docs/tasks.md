@@ -1,10 +1,11 @@
 ## 2026-12-22 — [향후] kor-travel-forest 등록과 n150 배포
 
 - [ ] `T-FOREST-20261222` [향후] — 숲·산 데이터를 맡을 새 앱을 대상으로 등록하고 n150에 배포한다. 포트, DB, 공용 Dagster, 비밀값, 백업, 경보와
-  순서는 [제안](proposals/2026-12-22-forest-onboarding.md)에 있다. 선행: forest의 가져오기·정리 PR 병합, 숲·산 수집기 하나 이상 동작.
-  - [x] 등록 준비(꺼 둔 상태): 포트 대역, 대상·배포 묶음, 배포 코드 매개변수화, DB·bucket one-shot, 접속 예산, 백업 좌표, Dagster
+  순서는 [제안](proposals/2026-12-22-forest-onboarding.md)에 있다. 선행: forest의 교통 데이터 삭제 PR(#2) 병합.
+  - [x] 등록 준비(꺼 둔 상태): 포트 대역, 대상·배포 묶음, 배포 코드 매개변수화, DB one-shot, 접속 예산, 백업 좌표, Dagster
     위치·상한. [켜는 방법](forest-onboarding.md)
   - [ ] 다른 저장소의 12400번대 정리: PinVi `PINVI_PROMETHEUS_PORT`, concierge `MCP_PORT`, Map·geo·PinVi 문서의 "Prometheus 12401"
+  - [ ] 접속 여유 만들기: 실측 최고 59 기준으로 여유가 0이다. 방법은 [접속 예산](pg-connection-budget.md) §3.3에서 고른다
   - [ ] 등록 켜기(같은 문서 2~4절)
   - [ ] amd64 이미지 확인, 배포, 지표·경보, 되돌리기 연습
 
