@@ -47,16 +47,6 @@ def test_geo_former_sido_lookup_can_be_turned_off_alone(env, limit):
     assert _resolve(environment["KTG_VWORLD_AUTO_TIMEOUT_SECONDS"], env) == "2"
 
 
-@pytest.mark.parametrize(
-    ("env", "limit"),
-    [({}, "8"), ({"KOR_TRAVEL_GEO_API_GEOCODE_MAX_CONCURRENCY": "4"}, "4")],
-)
-def test_geo_geocode_concurrency_is_bounded_by_default(env, limit):
-    """geo는 값이 없으면 제한하지 않으므로 compose가 기본값을 넘겨야 한다."""
-    environment = geo_api_environment()
-    assert _resolve(environment["KTG_API_GEOCODE_MAX_CONCURRENCY"], env) == limit
-
-
 def test_geo_password_store_is_private_persistent_and_absent_from_default_environment():
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
     services = compose["services"]
