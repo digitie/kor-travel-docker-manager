@@ -228,7 +228,8 @@ def problems(document: Mapping[str, Any], services: Iterable[str], *, docker: Do
 class Host:
     """이 호스트의 앱 하나: 실행 컨테이너, 배포 env 파일, 볼륨 이름."""
 
-    def __init__(self, name: str, *, config: Mapping[str, Any] | None = None, docker: Docker | None = None) -> None:
+    def __init__(self, name: str, *, config: Mapping[str, Any] | None = None, docker: Docker | None = None,
+                 absent_ok: bool = False) -> None:
         try:
             self.app = app = rotation.BY_APP[name]
         except KeyError:
@@ -243,13 +244,13 @@ class Host:
         self.container = rotation.container_name(app, config)
         self.env_file, project = _deployment(app, config)
         self.raw = app.raw_env_file is not None
-        self.volume = app.external_volume or f"{project}_{app.volume_suffix}"
+        self.volume = f"{project}_{app.volume_suffix}"
         self.project = project
         inspected = self.docker.call("container", "inspect", self.container)
         self.live: Mapping[str, Any] | None = None
         if inspected.returncode == 0:
             self.live = json.loads(inspected.stdout)[0]
-        elif not app.required:
+        elif not app.required and not absent_ok:
             raise UiPasswordError(f"컨테이너 {self.container}를 읽지 못했다")
 
     def image(self, chosen: str | None) -> str:
@@ -425,34 +426,39 @@ def prepare(name: str, *, image: str | None = None, module_image: str | None = N
 
 
 def _create_store(host: Host, image: str, module_image: str) -> None:
+    owner = _open_directory(host, image, empty=True)
+    made = host.docker.node(module_image, _INITIALIZE, host.app.store, host.actor, volume=(host.volume, host.app.root),
+                            readonly=False, module=True, user=owner)
+    if made.returncode:
+        raise UiPasswordError("저장소를 만들지 못했다")
+
+
+def _open_directory(host: Host, image: str, *, empty: bool) -> str:
+    """볼륨과 앱 사용자 소유 0700 디렉터리를 만들고 `uid:gid`를 돌려준다. `empty`면 안에 무엇이든 있을 때 멈춘다."""
+
     app, docker = host.app, host.docker
     if not docker.volume_exists(host.volume):
         # compose가 자기 볼륨으로 알아보도록 같은 label을 단다. config-hash는 달지 않는다 — 다르면 compose가 다시 만들자고 묻는다.
-        labels = [] if app.external_volume else [
-            "--label", f"com.docker.compose.project={host.project}", "--label", f"com.docker.compose.volume={app.volume_suffix}"]
-        if docker.call("volume", "create", *labels, host.volume).returncode:
+        if docker.call("volume", "create", "--label", f"com.docker.compose.project={host.project}",
+                       "--label", f"com.docker.compose.volume={app.volume_suffix}", host.volume).returncode:
             raise UiPasswordError(f"볼륨 {host.volume}을 만들지 못했다")
     who = docker.node(image, "console.log(process.getuid()+':'+process.getgid())")
     owner = who.stdout.decode("ascii", "replace").strip() if who.returncode == 0 else ""
     if not re.fullmatch(r"[1-9][0-9]*:[0-9]+", owner):
         raise UiPasswordError("앱 이미지의 실행 사용자를 확인하지 못했거나 root다")
-    mount = (host.volume, app.root)
-    parent = str(PurePosixPath(app.store).parent)
     script = """
-const fs=require("node:fs"),[root,dir,owner]=process.argv.slice(1),[uid,gid]=owner.split(":").map(Number);
+const fs=require("node:fs"),[root,dir,owner,empty]=process.argv.slice(1),[uid,gid]=owner.split(":").map(Number);
 const extra=fs.readdirSync(root).filter((name)=>root+"/"+name!==dir);
-if(extra.length||(fs.existsSync(dir)&&fs.readdirSync(dir).length)) process.exit(4);
+if(empty==="1"&&(extra.length||(fs.existsSync(dir)&&fs.readdirSync(dir).length))) process.exit(4);
 fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.chmodSync(dir,0o700);fs.chownSync(dir,uid,gid);
 """
-    made = docker.node(image, script, app.root, parent, owner, volume=mount, readonly=False, user="0")
+    made = docker.node(image, script, app.root, str(PurePosixPath(app.store).parent), owner, "1" if empty else "0",
+                       volume=(host.volume, app.root), readonly=False, user="0")
     if made.returncode == 4:
         raise UiPasswordError(f"볼륨 {host.volume}이 비어 있지 않다. 무엇이 들어 있는지 확인하고 지우지 않는다")
     if made.returncode:
         raise UiPasswordError("저장소 디렉터리를 만들지 못했다")
-    made = docker.node(module_image, _INITIALIZE, app.store, host.actor, volume=mount, readonly=False, module=True,
-                       user=owner)
-    if made.returncode:
-        raise UiPasswordError("저장소를 만들지 못했다")
+    return owner
 
 
 def enable(name: str, *, image: str | None = None, host: Host | None = None) -> list[str]:
@@ -559,3 +565,33 @@ def _backup_one(app: RotationApp, record: Mapping[str, Any], docker: Docker, roo
         old.with_suffix(".json").unlink(missing_ok=True)
         old.unlink()
     return f"{app.title}: {base.name}.sqlite(버전 {value['version']}, {min(len(kept), keep)}개 보관)"
+
+
+def restore(name: str, source: Path, *, image: str | None = None, host: Host | None = None) -> list[str]:
+    """백업 하나를 저장소로 되돌린다. **그때의 비밀번호가 다시 통한다.** 관리 화면이 멈춰 있을 때만 한다."""
+
+    _require_root()
+    host = host or Host(name, absent_ok=image is not None)
+    if host.live is not None and host.live.get("State", {}).get("Running") is not False:
+        raise UiPasswordError(f"{host.container}가 실행 중이다. 먼저 멈춘다")
+    data = source.read_bytes()
+    try:
+        manifest = json.loads(source.with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise UiPasswordError(f"{source.with_suffix('.json')}을 읽지 못했다") from None
+    if manifest.get("app") != host.app.app or manifest.get("sha256") != hashlib.sha256(data).hexdigest():
+        raise UiPasswordError("다른 앱의 백업이거나 내용이 목록과 다르다")
+    image = host.image(image)
+    owner = _open_directory(host, image, empty=False)
+    script = """
+const fs=require("node:fs"),path=process.argv[1],temporary=path+".restore";
+process.umask(0o077);fs.rmSync(temporary,{force:true});
+const file=fs.openSync(temporary,"wx",0o600);fs.writeFileSync(file,fs.readFileSync(0));fs.fsyncSync(file);fs.closeSync(file);
+for(const suffix of ["-wal","-shm","-journal"]) fs.rmSync(path+suffix,{force:true});
+fs.renameSync(temporary,path);
+"""
+    if host.docker.node(image, script, host.app.store, volume=(host.volume, host.app.root), readonly=False, user=owner,
+                        input=data).returncode:
+        raise UiPasswordError("백업을 저장소에 쓰지 못했다")
+    return [f"볼륨 {host.volume}을 백업 {source.name}(버전 {host.version(image)})으로 되돌렸다",
+            "이 백업을 뜬 때의 비밀번호가 다시 통한다. 그 비밀번호를 폐기했다면 화면을 띄우고 바로 바꾼다"]

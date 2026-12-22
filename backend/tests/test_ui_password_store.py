@@ -18,6 +18,7 @@ from kor_travel_docker_manager import cli
 from kor_travel_docker_manager.services import h1_preflight, registry
 from kor_travel_docker_manager.services import ui_password_rotation as rotation
 from kor_travel_docker_manager.services import ui_password_store as store
+from kor_travel_docker_manager.services.compose_service import get_env_path
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "geteuid"), reason="POSIX 소유권과 권한을 쓴다")
 
@@ -143,7 +144,7 @@ def test_an_empty_plaintext_hash_after_the_first_change_is_allowed(_records: Pat
 
 def test_forest_never_deploys_without_a_store() -> None:
     forest = rotation.BY_APP["forest"]
-    document = _document({forest.store_env: None}, app=forest, volume="kor-travel-forest-ui-auth")
+    document = _document({forest.store_env: None}, app=forest, volume="kor-travel-forest_kor-travel-forest-ui-auth")
     [problem] = _gate(document, _Daemon())
     assert "FOREST_UI_PASSWORD_DB가 없다" in problem
 
@@ -197,6 +198,23 @@ def _host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
         return store.Host(name, docker=store.Docker(runner=daemon))
 
     return build
+
+
+def test_each_app_edits_the_env_file_its_deploy_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = registry.with_registrations(registry.load_targets_config(), "forest")
+    found = {}
+    for name, app in rotation.BY_APP.items():
+        monkeypatch.setenv("KTDM_HOST", "odroid" if name in {"geo", "weather", "transport"} else "n150")
+        found[name] = store._deployment(app, config)
+    manager = (Path(get_env_path()), "kor-travel-docker-manager")
+    assert found == {
+        "map": manager,
+        "concierge": manager,
+        "geo": (Path("/opt/kor-travel-odroid/geo-ui.env"), "kor-travel-odroid"),
+        "weather": (Path("/opt/kor-travel-odroid/.env"), "kor-travel-odroid"),
+        "transport": (Path("/home/digitie/apps/kor-travel-transport/.env.prod"), "kor-travel-transport"),
+        "forest": (Path("/home/digitie/apps/kor-travel-forest/.env.prod"), "kor-travel-forest"),
+    }
 
 
 def _verify(password: str, encoded: str) -> bool:
@@ -286,7 +304,7 @@ def test_forest_is_prepared_before_its_first_deploy(_host: Any) -> None:
     store.prepare("forest", image="sha256:first", host=host, ask=lambda: _PASSWORD)
     assert _verify(_PASSWORD, host.values()["FOREST_UI_PASSWORD"])
     [created] = [call for call in daemon.calls if call[1:3] == ["volume", "create"]]
-    assert created[-1] == "kor-travel-forest-ui-auth" and "--label" not in created
+    assert created[-1] == host.volume and "com.docker.compose.volume=kor-travel-forest-ui-auth" in created
     with pytest.raises(store.UiPasswordError, match="끌 수 없다"):
         store.disable("forest", host=host)
 
@@ -332,3 +350,39 @@ def test_backup_keeps_private_copies_and_reports_each_failure(
     assert (root / "weather-102.sqlite").stat().st_mode & 0o777 == 0o600
     with pytest.raises(store.UiPasswordError, match="백업 실패 — Weather: 볼륨"):
         store.backup(keep=2, docker=store.Docker(runner=_Daemon(volume=False)))
+
+
+def test_restore_needs_a_stopped_app_and_the_matching_backup(_host: Any, tmp_path: Path) -> None:
+    daemon = _Daemon(state={"version": 3}, live={"WEATHER_UI_PASSWORD_HASH": _HASH})
+    host = _host("weather", daemon, "WEATHER_UI_USER=admin\n")
+    source = tmp_path / "weather-1.sqlite"
+    source.write_bytes(b"sqlite")
+    manifest = {"app": "weather", "sha256": hashlib.sha256(b"sqlite").hexdigest()}
+    source.with_suffix(".json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(store.UiPasswordError, match="실행 중"):
+        store.restore("weather", source, host=host)
+    host.live = {**(host.live or {}), "State": {"Running": False}}
+    report = store.restore("weather", source, host=host)
+    assert daemon.inputs == [b"sqlite"] and "버전 3" in report[0] and "다시 통한다" in report[1]
+    for wrong in ({**manifest, "app": "geo"}, {**manifest, "sha256": "0" * 64}):
+        source.with_suffix(".json").write_text(json.dumps(wrong), encoding="utf-8")
+        with pytest.raises(store.UiPasswordError, match="다른 앱의 백업"):
+            store.restore("weather", source, host=host)
+    assert len(daemon.inputs) == 1
+
+
+def test_an_unset_store_path_does_not_break_the_release_checks() -> None:
+    """compose의 값 없는 선언(`KEY:`)은 채워지지 않아도 `docker inspect`의 Env에 `=` 없이 남는다(compose 5.1.4 실측)."""
+
+    from kor_travel_docker_manager.services import (
+        c6c_deployment,
+        service_release_component_candidate,
+    )
+    from kor_travel_docker_manager.services.service_release import ServiceReleaseError
+
+    entries = ["A=1", "WEATHER_UI_PASSWORD_DB", "B="]
+    assert service_release_component_candidate._environment_values(entries) == {"A": "1", "B": ""}
+    assert [item[:2] for item in c6c_deployment._runtime_environment_entries(entries)] == [("A", "1"), ("B", "")]
+    for broken in (["A=1", "A"], ["A", "A=1"], ["=1"], [""]):
+        with pytest.raises(ServiceReleaseError):
+            service_release_component_candidate._environment_values(broken)

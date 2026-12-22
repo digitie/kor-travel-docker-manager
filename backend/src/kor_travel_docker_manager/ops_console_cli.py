@@ -8,7 +8,7 @@
   앱(형제 저장소 compose의 transport, Manager 설치 전 odroid 호스트 compose의 geo·weather)의 배포 env에 붙일 줄이다.
   비밀(bot token·ticket 서명 비밀)은 값을 내지 않고 root `.env` 키와 설정 여부(`set`/`EMPTY`)만 보인다.
 - `ui-password status [--json]`: 앱 관리 화면의 비밀번호 변경 기능이 켜져 있는지와 조치를 앱마다 보인다. 바꾸지 않는다.
-- `ui-password prepare|enable|disable|retire-initial <앱>`·`backup`·`gate`: 저장소를 준비하고 켜고 끄고 뜨고, 배포 전에 본다(docs/ui-password.md).
+- `ui-password prepare|enable|disable|retire-initial|restore <앱>`·`backup`·`gate`: 저장소를 준비하고 켜고 끄고 뜨고, 배포 전에 본다(docs/ui-password.md).
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from kor_travel_docker_manager.services import (
@@ -161,6 +162,8 @@ def _cmd_ui_password_change(args: argparse.Namespace) -> int:
                     report = ui_password_store.enable(args.app, image=args.image)
                 elif action == "disable":
                     report = ui_password_store.disable(args.app)
+                elif action == "restore":
+                    report = ui_password_store.restore(args.app, args.source, image=args.image)
                 else:
                     report = ui_password_store.retire_initial(args.app)
     except (ui_password_store.UiPasswordError, DeploymentContractError, ServiceReleaseError, TargetsConfigError) as exc:
@@ -203,11 +206,14 @@ def add_ops_console_parsers(subparsers: Any) -> None:
         ("enable", "배포 env 파일에 저장소 경로를 넣습니다. 다음 재생성부터 켜집니다."),
         ("disable", "한 번도 바꾸지 않은 앱(버전 0)만 끕니다."),
         ("retire-initial", "첫 변경 뒤 env의 처음 해시를 폐기합니다."),
+        ("restore", "멈춘 앱의 저장소를 백업으로 되돌립니다. 그때의 비밀번호가 다시 통합니다."),
     ):
         child = password_actions.add_parser(action, help=text)
         child.add_argument("app", choices=sorted(ui_password_rotation.BY_APP))
         child.add_argument("--confirm", action="store_true")
-        if action in {"prepare", "enable"}:
+        if action == "restore":
+            child.add_argument("--from", dest="source", type=Path, required=True, help="backup이 만든 .sqlite 파일.")
+        if action in {"prepare", "enable", "restore"}:
             child.add_argument("--image", help="배포할 이미지 ID. 기본은 실행 중인 컨테이너의 이미지입니다.")
         if action == "prepare":
             child.add_argument("--module-image", help="앱 이미지에 공용 모듈이 없을 때(Map) 저장소를 만들 이미지입니다.")

@@ -937,6 +937,8 @@ def test_concierge_ui_uses_canonical_production_command_and_auth_allowlist() -> 
             "${KOR_TRAVEL_CONCIERGE_UI_ADMIN_PASSWORD_HASH:?"
             "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PASSWORD_HASH must be explicitly set}"
         ),
+        # 값 없는 선언. env 파일에 줄이 있을 때만 들어간다(docs/ui-password.md).
+        "KTC_UI_PASSWORD_DB": None,
         "KTC_UI_SESSION_SECRET": (
             "${KOR_TRAVEL_CONCIERGE_UI_SESSION_SECRET:?"
             "KOR_TRAVEL_CONCIERGE_UI_SESSION_SECRET must be explicitly set}"

@@ -127,4 +127,70 @@ describe('SourceStatusPanel — 오류 표시 분기', () => {
 
     expect(screen.getByText('pinvi-pair rebuild-pinned --confirm')).toBeInTheDocument();
   });
+
+  it('비밀번호 변경 기능은 앱마다 상태와 로그인 방식, 할 일을 따로 보인다', async () => {
+    const row = { app: 'map', title: 'Map', login: 'hash', login_text: '해시로 확인' };
+    mockedApiJson.mockImplementation((path: string) => {
+      if (path.includes('/deployment-readiness')) {
+        return Promise.resolve({
+          schema: 'v1',
+          generated_at: '2026-12-22T00:00:00Z',
+          cached: false,
+          cache_age_seconds: 0,
+          summary: { state: 'ok', text: '문제 없습니다', blocking_count: 0, warn_count: 1, unknown_count: 0 },
+          checks: [
+            {
+              id: 'ui_password_rotation',
+              state: 'warn',
+              label_ko: '관리 화면 비밀번호 변경',
+              detail: '앱 꺼짐(기본값) 1, 저장소 미구성 1, 다른 서버 1',
+              source: 'docker_cli',
+              evidence: {
+                apps: [
+                  { ...row, rotation: 'off', rotation_text: '꺼짐(기본값)', action: 'prepare map부터 한다.' },
+                  {
+                    ...row,
+                    app: 'concierge',
+                    title: 'Concierge',
+                    rotation: 'misconfigured',
+                    rotation_text: '저장소 미구성',
+                    login_text: '변경 저장소로 확인',
+                    action: '백업에서 복구한다.',
+                  },
+                  {
+                    ...row,
+                    app: 'weather',
+                    title: 'Weather',
+                    rotation: 'other_host',
+                    rotation_text: '다른 서버',
+                    login_text: '확인 불가',
+                    action: 'odroid에서 확인한다.',
+                  },
+                  { app: '모르는 모양' },
+                ],
+              },
+            },
+          ],
+          unavailable_checks: [],
+        }) as ReturnType<typeof apiJson>;
+      }
+      if (path === '/api/v1/source-status') {
+        return Promise.resolve(SOURCE_STATUS_OK) as ReturnType<typeof apiJson>;
+      }
+      if (path === '/api/v1/runtime-pins') {
+        return Promise.resolve(RUNTIME_PINS_OK) as ReturnType<typeof apiJson>;
+      }
+      return Promise.resolve(REBUILD_PREFLIGHT_OK) as ReturnType<typeof apiJson>;
+    });
+    renderWithQueryClient(<SourceStatusPanel onClose={() => {}} />);
+
+    const concierge = (await screen.findByText('Concierge')).closest('li');
+    expect(concierge).toHaveTextContent('저장소 미구성');
+    expect(concierge).toHaveTextContent('로그인: 변경 저장소로 확인');
+    expect(concierge).toHaveTextContent('백업에서 복구한다.');
+    expect(screen.getByText('Map').closest('li')).toHaveTextContent('로그인: 해시로 확인');
+    // 다른 서버의 앱은 로그인 방식을 모른다. "확인 불가"로 겁주지 않는다.
+    expect(screen.getByText('Weather').closest('li')).not.toHaveTextContent('로그인:');
+    expect(screen.queryByText('모르는 모양')).toBeNull();
+  });
 });

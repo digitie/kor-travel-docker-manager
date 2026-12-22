@@ -7286,8 +7286,10 @@ def _runtime_environment_entries(
             if not isinstance(item, str):
                 raise DeploymentContractError("container returned invalid runtime Env")
             key, separator, env_value = item.partition("=")
-            if not key or not separator:
+            if not key:
                 raise DeploymentContractError("container returned invalid runtime Env")
+            if not separator:
+                continue  # 채워지지 않은 값 없는 선언(`KEY:`). 프로세스에는 이 변수가 없다.
             entries.append((key, env_value, {("Env", str(index))}))
         return entries
     if value is None:

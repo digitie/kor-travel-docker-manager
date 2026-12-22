@@ -43,12 +43,17 @@ def _environment_values(entries: Any) -> dict[str, str]:
     if not isinstance(entries, list):
         raise ServiceReleaseError("선택 UI 환경을 완전하게 읽을 수 없습니다")
     values: dict[str, str] = {}
+    unset: set[str] = set()
     for item in entries:
         if not isinstance(item, str) or "\x00" in item:
             raise ServiceReleaseError("선택 UI 환경 항목이 올바르지 않습니다")
         key, separator, value = item.partition("=")
-        if not separator or not key or key in values:
+        if not key or key in values or key in unset:
             raise ServiceReleaseError("선택 UI 환경 항목이 누락되거나 중복되었습니다")
+        if not separator:
+            # compose의 값 없는 선언(`KEY:`)이 채워지지 않은 것이다. 프로세스에는 이 변수가 없다(docs/ui-password.md).
+            unset.add(key)
+            continue
         values[key] = value
     return values
 

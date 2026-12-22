@@ -74,8 +74,6 @@ class RotationApp:
     blank_key: str | None = None
     #: 처음부터 켜서 배포하는 앱. 저장소 없이는 배포하지 않는다.
     required: bool = False
-    #: compose가 external로 선언한 고정 볼륨 이름. None이면 compose project가 앞에 붙는다.
-    external_volume: str | None = None
     name: str | None = None
     route: str = f"/app/{_NEXT_ROUTE}"
 
@@ -113,8 +111,7 @@ APPS: Final = (
                 group="admin", name="kor-travel-transport-transport-admin-web-1"),
     RotationApp("forest", "Forest", "forest", "forest-admin-web", None, "FOREST_UI_PASSWORD_DB",
                 _store("forest"), "FOREST_UI_USER", ("FOREST_UI_PASSWORD",), "FOREST_UI_PASSWORD",
-                group="admin", required=True, external_volume="kor-travel-forest-ui-auth",
-                name="kor-travel-forest-forest-admin-web-1"),
+                group="admin", required=True, name="kor-travel-forest-forest-admin-web-1"),
 )
 BY_APP: Final = {app.app: app for app in APPS}
 BY_SERVICE: Final = {app.service: app for app in APPS}

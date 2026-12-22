@@ -1,0 +1,31 @@
+--- a/compose.yml
++++ b/compose.yml
+@@ -754,12 +754,19 @@
+       WEATHER_ADMIN_TOKEN: ${KOR_TRAVEL_WEATHER_ADMIN_TOKEN:?set KOR_TRAVEL_WEATHER_ADMIN_TOKEN
+         in .env}
+       WEATHER_UI_USER: ${WEATHER_UI_USER:-admin}
+-      WEATHER_UI_PASSWORD: ${WEATHER_UI_PASSWORD:?set WEATHER_UI_PASSWORD in .env}
++      WEATHER_UI_PASSWORD: ${WEATHER_WEB_UI_PASSWORD-${WEATHER_UI_PASSWORD:?set WEATHER_UI_PASSWORD in .env}}
+       WEATHER_UI_PASSWORD_HASH: ${WEATHER_UI_PASSWORD_HASH:-}
++      WEATHER_UI_PASSWORD_DB:
+       WEATHER_UI_SESSION_SECRET: ${WEATHER_UI_SESSION_SECRET:?set WEATHER_UI_SESSION_SECRET
+         in .env}
+       WEATHER_UI_TRUST_PROXY: ${WEATHER_UI_TRUST_PROXY:-}
+       WEATHER_UI_PUBLIC_ORIGIN: ${WEATHER_UI_PUBLIC_ORIGIN:-}
++    volumes:
++    - type: volume
++      source: kor-travel-weather-ui-auth
++      target: /var/lib/kor-travel/weather-ui
++      volume:
++        nocopy: true
+     ports:
+     - ${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}:${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}
+   kor-travel-dagster-storage-migrate:
+@@ -1057,6 +1064,7 @@
+ volumes:
+   kor-travel-weather-valkey-data: {}
+   kor-travel-weather-export-artifacts: {}
++  kor-travel-weather-ui-auth: {}
+ secrets:
+   kor-travel-shared-postgres-password:
+     environment: KOR_TRAVEL_SHARED_POSTGRES_PASSWORD
