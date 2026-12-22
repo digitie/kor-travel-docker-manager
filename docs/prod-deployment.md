@@ -960,8 +960,9 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
 - BFF `BACKEND_ORIGIN`은 canonical loopback API 주소에 고정하며 public API base는 빈 same-origin BFF다.
 - API와 UI는 raw Compose의 `${KTDM_DOCKER_NETWORK_MODE:-host}` 및 resolved `host` network를 같이 유지한다.
   API는 loopback BFF가 요구하는 `ktc.cli api --host 0.0.0.0 --port 12601`, UI는 auth guard 뒤
-   기본 `build`의 `npm run build && exec npm run start` 또는 명시한 `prebuilt`의 고정
-   `npm run start -- -H 0.0.0.0 -p 12605` 명령을 유지한다. 두 모드 모두 `12605` port다.
+   두 모드 모두 먼저 이미지에 `server.js`가 있는지 본다. 있으면 `exec node server.js`로 띄운다. 없으면(옛 이미지)
+   기본 `build`는 `npm run build && exec npm run start`, `prebuilt`는
+   `npm run start -- -H 0.0.0.0 -p 12605`로 띄운다. 어느 쪽이든 `12605` port다.
 - API와 UI의 `KTC_ADMIN_PROXY_SECRET`은 단 하나의 Manager root source
   `KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET`를 같이 사용한다.
 - UI credential source는 Manager root `.env`의 `KOR_TRAVEL_CONCIERGE_UI_*`와
@@ -1019,11 +1020,11 @@ sudo -n /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl \
 이미 Dockerfile 정상 빌드가 끝난 UI는 root `.env`에
 `KOR_TRAVEL_CONCIERGE_UI_START_MODE=prebuilt`를 명시하고
 `KOR_TRAVEL_CONCIERGE_UI_IMAGE=sha256:<64자리 이미지 ID>`로 선택한다. 기본값은 `build`이며 빈 값·오타·그 외 값은 거부한다.
-공식 projection이 정본의 기존 명령을 확인한 뒤 shell 없이 고정 npm 시작 argv를 렌더링한다.
+공식 projection이 정본의 기존 명령을 확인한 뒤 고정된 `prebuilt` 시작 명령을 렌더링한다.
 C6c는 raw/resolved 양쪽의 모드별 명령·기존 root 인증/allowlist·loopback/host 경계를 그대로 검사한다.
 재생성 전 같은 G 아래에서 선택한 실제 이미지 ID와 OCI source
 `https://github.com/digitie/kor-travel-concierge.git`, 40자리 소문자 revision,
-정상 이미지 기본 `Cmd=["npm","run","start"]`, `WorkingDir=/app`를 확인한다.
+정상 이미지 기본 `Cmd`가 `["node","server.js"]`나 `["npm","run","start"]`인지, `WorkingDir=/app`인지 확인한다.
 태그·일반 Node 이미지·다른 명령/workdir/entrypoint override는 거부한다.
 이 metadata 검사는 `.next` 빌드 성공이나 browser용 공개 입력의 일치를 증명하지 않으므로,
 운영자는 선택 revision의 정상 빌드·BUILD_ID·공개 입력·native 부품 검증을 먼저 마쳐야 한다.

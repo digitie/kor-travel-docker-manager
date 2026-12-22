@@ -547,7 +547,11 @@ def test_project_context_follows_the_release_symlink_without_resolving_it(
 
 # prebuilt는 같은 네 runtime 재생성 경로에서 UI 시작 명령만 바꾼다.
 _PREBUILT_IMAGE = "sha256:" + "a" * 64
-_PREBUILT_COMMAND = ["npm", "run", "start", "--", "-H", "0.0.0.0", "-p", "12605"]
+_PREBUILT_COMMAND = [
+    "sh", "-ec",
+    "if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT=12605; exec node server.js; fi; "
+    "exec npm run start -- -H 0.0.0.0 -p 12605",
+]
 
 
 def _prebuilt_tree(tmp_path: Path) -> Path:
@@ -580,10 +584,12 @@ def _normal_ui_metadata():
     }
 
 
-def test_prebuilt_start_recreates_same_four_roles_without_compile(tmp_path, monkeypatch):
+@pytest.mark.parametrize("image_command", [["npm", "run", "start"], ["node", "server.js"]])
+def test_prebuilt_start_recreates_same_four_roles_without_compile(tmp_path, monkeypatch, image_command):
     root = _prebuilt_tree(tmp_path)
     observed = []
     metadata = _normal_ui_metadata()
+    metadata["Config"]["Cmd"] = image_command
     inspections = []
     def inspect(command, **kwargs):
         inspections.append(command)

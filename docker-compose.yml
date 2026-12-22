@@ -1717,6 +1717,7 @@ services:
       [ -n "$$KTC_ADMIN_PASSWORD_HASH" ] && [ -n "$$KTC_UI_SESSION_SECRET" ] &&
       [ "$${#KTC_UI_SESSION_SECRET}" -ge 32 ] && [ -n "$$KTC_ADMIN_PROXY_SECRET" ] &&
       [ "$${#KTC_ADMIN_PROXY_SECRET}" -ge 32 ] || { echo "FATAL concierge-ui auth env invalid" >&2; exit 1; };
+      if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT=${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}; exec node server.js; fi;
       npm run build && exec npm run start -- -H 0.0.0.0 -p ${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}
     depends_on:
       kor-travel-concierge-api:
@@ -2571,14 +2572,13 @@ services:
     init: true
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
+    # 실행 파일만 담은 이미지는 `server.js`로, 그 전 이미지는 next로 띄운다(되돌리기용).
     command:
-    - npx
-    - next
-    - start
-    - -p
-    - '${PINVI_WEB_PORT:-12805}'
-    - -H
-    - 0.0.0.0
+    - sh
+    - -ec
+    - >-
+      if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT=${PINVI_WEB_PORT:-12805}; exec node server.js; fi;
+      exec npx next start -p ${PINVI_WEB_PORT:-12805} -H 0.0.0.0
     depends_on:
       pinvi-api:
         condition: service_healthy
@@ -3884,15 +3884,13 @@ services:
     # 12205는 OPNsense HAProxy의 weather backend(192.168.1.14:12205)가 가리키는 자리다
     # — 141xx 대역 밖의 의도된 예외(ADR-57, docs/ports.md). npm start 스크립트 자신의
     # `--hostname 127.0.0.1 --port 14105`보다 뒤에 붙은 인자가 이긴다.
+    # 실행 파일만 담은 이미지는 `server.js`로, 그 전 이미지는 npm으로 띄운다(되돌리기용).
     command:
-    - npm
-    - run
-    - start
-    - --
-    - --hostname
-    - 0.0.0.0
-    - --port
-    - ${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}
+    - sh
+    - -ec
+    - >-
+      if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT=${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}; exec node server.js; fi;
+      exec npm run start -- --hostname 0.0.0.0 --port ${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}
     environment:
       # weather 자신의 compose.yaml은 여기서 서비스명 DNS를 썼다(서버사이드
       # fetch라 브라우저가 아니라 web 컨테이너 자신이 부른다) — host 모드엔
