@@ -584,7 +584,13 @@ migration·backup·stamp·DB 쓰기를 실행하지 않는다.
 - normal receipt는 `kind=geo-normal-build`, `version=1`, `mode=NORMAL_BUILD_ONLY`, `normalDockerBuild=true`, `actualApplyAllowed=false`, `deployReady=false`이며 역할은 정확히 `api`와 `code-server`다. 두 이미지의 실제 arm64/Linux ID, OCI source/revision, Geo tree/role/COPY hash label과 loaded artifact를 대조한다.
 - runtime receipt는 같은 release SHA·이미지와 기존 CS CID·schema revision·원래 전체 instigator catalog를 담는다. 같은 문서의 `native`는 `status=PASS`, 같은 SHA/tree/이미지와 역할별 psycopg/psycopg-binary 버전·binary 또는 c 구현을 증명한다. 별도 permit이나 registry는 만들지 않는다.
 - 기존 실제 환경을 바이트 의미 그대로 frozen stdin Compose에 반영한다. mount graph·보호 파일·다른 current·모든 비선택 컨테이너를 반복 검증하고 `--no-deps --no-build --pull never`로 API 다음 CS만 교체한다. health·schema·quiet 확인 뒤 기존 public adopter로 현재 표식을 발행한다.
-- 실패·취소 시 실제 변경된 역할만 캡처한 이전 이미지/환경으로 복구한다. 이미 새 CS에 실행이 생겼으면 그 CS를 죽이지 않고 API만 복구하며 `rollbackDeferredForQuiet=true`와 실패를 반환한다. 외부 운영자가 자연 종료 후 상태를 판단한다. 복구 오류를 성공으로 바꾸지 않으며 취소는 복구 시도 뒤 다시 전달한다.
+- 실패·취소 시 실제 변경된 역할만 캡처한 이전 이미지/환경으로 복구한다. 새 CS를 바꾸면 안 되면 API만 복구하며 `rollbackDeferredForQuiet=true`, 까닭(`rollbackDeferredCause`), 설명(`rollbackDeferredReason`)과 실패를 반환한다. `message`와 `rollbackMessage`에는 비밀값을 가린 실패 설명이 있다. 외부 운영자가 자연 종료 후 상태를 판단한다. 복구 오류를 성공으로 바꾸지 않으며 취소는 복구 시도 뒤 다시 전달한다.
+- 복구할 때 새 CS를 바꿀지는 이렇게 정한다. PinVi도 같다.
+  - 멈췄거나 재시작을 기다리는 중이면 바꾼다. 작업도 컨테이너와 함께 죽었기 때문이다. 바꾸기 직전에 한 번 더 보고, 그사이 다시 떴으면 아래 기준을 따른다. 대기 중인 실행은 시작 전이므로 남기는 이유로 보지 않는다. 되돌린 이미지에서 이어진다.
+  - 떠 있으면 Dagster 기록에 이 위치의 실행이 없고 작업 프로세스도 없을 때만 바꾼다. 일정 목록이 전과 같은지는 보지 않는다. 정의를 읽지 못하는 이미지는 죽지 않고 상태 점검에도 답하지만 목록이 비기 때문이다. 다만 이 위치의 일정이나 센서가 켜진 것으로 보이면 남긴다. 바꾸는 사이에 작업을 시작할 수 있다.
+  - CS가 작업 프로세스 질문에 답하지 못하면 다시 조회한다. 한 번이라도 다시 시작했으면 바꾼다.
+  - 남긴 까닭이 `work`이면 작업을 실제로 보았다. 자연히 끝나기를 기다린다. `unverified`이면 작업이 없다고 볼 수 없다. 일정이나 센서가 켜져 있거나, Dagster 기록을 읽지 못했거나, 답이 시간을 넘겼거나, 다시 시작한 적 없는 CS가 답하지 못한 경우다. 직접 확인한 뒤 되돌린다.
+  - CS가 죽을 때 돌던 실행은 기록에 `STARTED`로 남을 수 있다. CS가 다시 떠 있으면 살아 있는 실행과 구별할 수 없어 새 이미지에 남긴다. 운영자가 그 실행을 정리한 뒤 되돌린다.
 - 성공도 `geoInstigatorsMustRemainPaused=true`다. 외부 운영자의 원상 복원과 기능 수용은 별도이며 SDK가 완료를 꾸며내지 않는다.
 
 ```bash

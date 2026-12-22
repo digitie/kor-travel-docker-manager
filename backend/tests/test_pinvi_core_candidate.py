@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import subprocess
+import urllib.error
 from types import SimpleNamespace
 
 import docker
@@ -25,6 +26,12 @@ from kor_travel_docker_manager.services.registry import (
     pinvi_core_candidate_for_target,
 )
 from kor_travel_docker_manager.services.service_release import ServiceReleaseError
+
+
+def _workers(s):
+    if isinstance(s.workers, Exception):
+        raise s.workers
+    return list(s.workers)
 
 
 @pytest.fixture
@@ -151,7 +158,7 @@ def pinvi_case(core_case, monkeypatch):
 
     def probe(cid, script, fd):
         state.check_lease(fd, s.lease)
-        return list(s.schema) if script == pinvi._SCHEMA_PROBE else list(s.workers)
+        return list(s.schema) if script == pinvi._SCHEMA_PROBE else _workers(s)
     monkeypatch.setattr(core, "_probe", probe)
     s.before = copy.deepcopy(s.records)
     s.mutations = []
@@ -169,7 +176,9 @@ def pinvi_case(core_case, monkeypatch):
             record = s.records[n]
             record["Id"] = f"{2000 + len(s.mutations) + len(n):064x}"
             record["Image"] = document["services"][n]["image"]
-            record["State"].update(Running=True, Status="running", StartedAt="new", Health={"Status": "healthy"})
+            record["State"].update(Running=True, Status="running", Restarting=False, StartedAt="new",
+                                   Health={"Status": "healthy"})
+            record["RestartCount"] = 0
             record["Config"]["Env"] = [k + "=" + v.replace("$$", "$")
                                        for k, v in document["services"][n]["environment"].items()]
         if hook := s.hooks.get("after_mutation"):
@@ -421,6 +430,109 @@ def test_new_cs_worker_defers_cs_rollback_without_termination(pinvi_case):
     assert s.records[pinvi.ROLES["api"]]["Image"] == s.before[pinvi.ROLES["api"]]["Image"]
     assert s.records[pinvi.ROLES["code-server"]]["Image"] == s.normal["images"]["code-server"]
     assert s.runs
+
+
+_REPLACED = [
+    "restarting", "restarting-with-stale-run", "between-crashes", "died-while-asked", "broken-definitions",
+]
+_KEPT = {
+    "with-active-run": "work", "with-worker": "work",
+    "broken-definitions-with-run": "work", "broken-definitions-with-worker": "work",
+    "never-restarted": "unverified", "unclear-run": "unverified", "records-unreadable": "unverified",
+    "probe-timeout": "unverified", "schedule-running": "unverified",
+}
+
+
+@pytest.mark.parametrize("seen", [*_REPLACED, *_KEPT])
+def test_new_cs_that_is_broken_is_rolled_back_unless_it_has_work(pinvi_case, monkeypatch, seen):
+    """답하지 못하거나 정의를 읽지 못하는 것만으로 고장 난 이미지에 남기지 않는다."""
+    s = pinvi_case
+
+    def broken():
+        if len(s.mutations) != 2:
+            return
+        record = s.records[pinvi.ROLES["code-server"]]
+        # 정의를 읽지 못하는 코드 서버는 죽지 않고 상태 점검에도 답한다.
+        alive = seen.startswith("broken-definitions") or seen in {"never-restarted", "died-while-asked", "schedule-running"}
+        record["RestartCount"] = 0 if alive else 3
+        record["State"]["Health"] = {"Status": "unhealthy"}
+        if seen.startswith("restarting"):
+            record["State"].update(Status="restarting", Restarting=True)
+        if seen.startswith("broken-definitions"):
+            s.live_instigators = [row for row in s.live_instigators if row["location"] != pinvi.LOCATION]
+        s.workers = {
+            "with-worker": [123], "broken-definitions-with-worker": [123], "broken-definitions": [],
+            "schedule-running": [], "probe-timeout": subprocess.TimeoutExpired("docker exec", 60),
+        }.get(seen, ServiceReleaseError("컨테이너가 답하지 못한다"))
+        if seen in {"restarting-with-stale-run", "with-active-run", "broken-definitions-with-run"}:
+            s.runs = [{"runId": "active", "repositoryOrigin": {"repositoryLocationName": pinvi.LOCATION}, "tags": []}]
+        elif seen == "unclear-run":
+            s.runs = [{"runId": "active", "repositoryOrigin": None, "tags": []}]
+        elif seen == "schedule-running":
+            s.live_instigators[0]["status"] = "RUNNING"
+        elif seen == "records-unreadable":
+            def unreachable(*args):
+                raise urllib.error.URLError("refused")
+            monkeypatch.setattr(core, "_graphql", unreachable)
+        elif seen == "died-while-asked":
+            def dies(cid, script, fd, _probe=core._probe):
+                if script == core._WORKER_PROBE and cid == record["Id"]:
+                    record["RestartCount"] = 1
+                return _probe(cid, script, fd)
+            monkeypatch.setattr(core, "_probe", dies)
+
+    s.hooks["after_mutation"] = broken
+    result = apply_pinvi(s, execute=True)
+    api, cs = pinvi.ROLES["api"], pinvi.ROLES["code-server"]
+    assert not result["success"] and s.records[api]["Image"] == s.before[api]["Image"]
+    assert result["message"]
+    if seen in _KEPT:
+        assert s.mutations == [[api], [cs], [api]] and s.records[cs]["Image"] == s.normal["images"]["code-server"]
+        assert result["rollbackDeferredForQuiet"] and result["rollbackDeferredReason"]
+        assert result["rollbackDeferredCause"] == _KEPT[seen]
+        assert ("자연 종료" in result["rollbackMessage"]) is (_KEPT[seen] == "work")
+        assert result["rollbackImagesRestored"] is False
+    else:
+        assert set(s.mutations[-1]) == pinvi.RUNTIME and s.records[cs]["Image"] == s.before[cs]["Image"]
+        assert "rollbackDeferredForQuiet" not in result and result["rollbackImagesRestored"] is True
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_failure_details_hide_secrets_and_never_block_the_rollback(pinvi_case, monkeypatch, unreadable):
+    """설명 세 곳 모두 비밀값을 가린다. 가릴 값이 UTF-8이 아니어서 설명을 만들지 못해도 되돌리기는 끝낸다."""
+    s = pinvi_case
+    value = "sup3r-secret-value"
+    secrets = [("PINVI_API_KEY", value), *([("PINVI_TOKEN", "bad\udcff-secret-value")] if unreadable else [])]
+    monkeypatch.setattr(pinvi.frozen, "_secrets", lambda manifests: list(secrets))
+    api, cs = pinvi.ROLES["api"], pinvi.ROLES["code-server"]
+
+    def leak():
+        if len(s.mutations) == 2:
+            # 작업이 있는지 답하지 못하고, 그 오류에도 비밀값이 있다.
+            s.workers = ServiceReleaseError(f"확인 실패: {value}")
+            raise ServiceReleaseError(f"배포 실패: {value}")
+        if len(s.mutations) == 3:
+            raise ServiceReleaseError(f"복구 실패: {value}")
+
+    s.hooks["after_mutation"] = leak
+    result = apply_pinvi(s, execute=True)
+    assert s.mutations == [[api], [cs], [api]] and s.records[api]["Image"] == s.before[api]["Image"]
+    assert value not in json.dumps(result, ensure_ascii=False)
+    for key, text in (("message", "배포 실패"), ("rollbackMessage", "복구 실패"), ("rollbackDeferredReason", "확인 실패")):
+        assert ("UnicodeEncodeError" if unreadable else text) in result[key]
+
+
+def test_original_cs_waiting_for_a_restart_is_recreated(pinvi_case):
+    s = pinvi_case
+    s.fail_at = 1
+
+    def crash():
+        if len(s.mutations) == 1:
+            s.records[pinvi.ROLES["code-server"]]["State"].update(Status="restarting", Restarting=True)
+
+    s.hooks["after_mutation"] = crash
+    result = apply_pinvi(s, execute=True)
+    assert set(s.mutations[-1]) == pinvi.RUNTIME and result["rollbackImagesRestored"] is True
 
 
 def test_cancel_after_partial_api_switch_restores_and_propagates(pinvi_case):
