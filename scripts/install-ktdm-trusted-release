@@ -6,8 +6,7 @@
 # `/opt`(기본), 절대 symlink면 그 대상의 상위 디렉터리(데이터 디스크에 release를 두는 호스트 — prod-deployment §3 "새 호스트"). release는 root 소유 source
 # clone의 `git archive <sha>`, venv는 오프라인 wheelhouse로 만든다. 배포 `.env`는 앞으로
 # 복사하고, 기본 모드는 백엔드를 stop → flip → start 한다. CLI 전용은 서비스를 건드리지 않는다.
-# 직전 release 하나를 남긴다. 그보다 오래된 release도 release 실제 경로로 만든 컨테이너가 쓰고 있으면 남기고 이름을 알린다.
-# 설치 root 경로로 만든 컨테이너는 보호하지 않는다. 다시 만들기 전에는 붙인 폴더가 빌 수 있다(prod-deployment.md §3의 7번).
+# 직전 release 하나를 남긴다. 그보다 오래된 release도 컨테이너가 쓰고 있으면 남기고 이름을 알린다.
 #
 # 복구 상태기계는 없다. revision 표식(`.ktdm-source-revision`)은 마지막에 쓰므로 표식 없는
 # release는 미완이고 처음부터 다시 만든다 — 같은 sha를 다시 돌리는 것이 복구다. flip 전에
@@ -371,12 +370,16 @@ done
 # 라벨(config_files·working_dir·environment_file)이 그 안을 가리킨다. 하나라도 확인하지 못하면 실패한다 — 부르는 쪽은 그때 아무것도
 # 지우지 않는다. 적힌 경로와 symlink를 푼 경로의 상위 디렉터리를 모두 따라가며 장치·inode로 비교한다 — 데이터 디스크의 release
 # root는 bind mount로 붙어 있어 글자로는 같은 디렉터리인지 알 수 없다. inspect 전체에는 비밀값이 있어 필요한 항목만 받는다.
+#
+# 설치 root를 거쳐 붙인 컨테이너의 경로는 지금 풀면 새 release다. 도는 컨테이너가 시작할 때 붙인 release는 커널만 알므로
+# `/proc/<pid>/mountinfo`의 네 번째 칸(그 파일시스템 안의 경로)에서 release 이름을 찾는다. 일반 파일 하나를 붙인 것은 세지 않는다 —
+# 지워도 도는 동안 내용이 남고 다음 시작은 새 release의 파일을 붙이므로, 남기면 옛 release만 쌓인다. 폴더는 지우면 빈다.
 releases_in_use() {
   local ids
   ids="$(timeout 30 docker ps -aq --no-trunc 9>&-)" || return 1
   [[ -n "${ids}" ]] || return 0
   timeout 60 docker inspect --type container --format \
-    '{"name":{{json .Name}},"mounts":{{json .Mounts}},"labels":{{json .Config.Labels}}}' ${ids} 9>&- \
+    '{"name":{{json .Name}},"pid":{{.State.Pid}},"mounts":{{json .Mounts}},"labels":{{json .Config.Labels}}}' ${ids} 9>&- \
     | python3 -I -c '
 import json
 import os
@@ -400,6 +403,17 @@ def identity(path):
     return info.st_dev, info.st_ino
 
 
+def held(pid):
+    with open(f"/proc/{pid}/mountinfo", encoding="utf-8", errors="surrogateescape") as lines:
+        roots = [line.split(" ")[3].removesuffix("//deleted") for line in lines]
+    for release in releases:
+        name = "/" + os.path.basename(release)
+        for root in roots:
+            inside = (root + "/").partition(name + "/")
+            if inside[1] and not os.path.isfile(os.path.join(release, inside[2].rstrip("/"))):
+                yield release
+
+
 releases = {path: identity(path) for path in sys.argv[1:]}
 users = {path: set() for path in releases}
 for line in sys.stdin:
@@ -418,6 +432,9 @@ for line in sys.stdin:
         for release, directory in releases.items():
             if directory in found:
                 users[release].add(container["name"].lstrip("/"))
+    if container["pid"]:
+        for release in held(container["pid"]):
+            users[release].add(container["name"].lstrip("/"))
 for release, names in users.items():
     if names:
         print(release, ", ".join(sorted(names)), sep="\t")

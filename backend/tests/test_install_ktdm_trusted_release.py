@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -878,9 +879,18 @@ class _Host:
         self.app.symlink_to(_NEW if layout == "opt" else self.root / _NEW)
         self.containers: list[dict] = []
 
-    def container(self, name: str, *sources: str | Path, **labels: str | Path) -> None:
+    def container(self, name: str, *sources: str | Path, held: Sequence[str] = (), **labels: str | Path) -> None:
+        """`held`는 도는 컨테이너가 시작할 때 붙인 경로(파일시스템 안의 경로)다. 비우면 멈춘 컨테이너다."""
+        pid = len(self.containers) + 1 if held else 0
+        if held:
+            (self.tmp / "proc" / str(pid)).mkdir(parents=True)
+            (self.tmp / "proc" / str(pid) / "mountinfo").write_text("".join(
+                f"{number} 1 252:0 {path} /inside/{number} ro,relatime - ext4 /dev/disk rw\n"
+                for number, path in enumerate(held, 10)
+            ), encoding="utf-8")
         self.containers.append({
             "name": f"/{name}",
+            "pid": pid,
             "mounts": [{"Type": "bind", "Source": str(source)} for source in sources],
             "labels": {f"com.docker.compose.project.{key}": str(value) for key, value in labels.items()} or None,
         })
@@ -905,7 +915,8 @@ class _Host:
         script = (
             f'set -euo pipefail\nAPP="{self.app}"\nRELEASE_ROOT="{self.root}"\nNAME={_NEW}\nSHA={"a" * 40}\n'
             f'REL="{self.root}/{_NEW}"\nPREV={previous}\nplane_rebind=config/workspace.yaml\n'
-            + _installer_section("release-gc") + finish + "finish_install\n"
+            + _installer_section("release-gc").replace('f"/proc/{pid}/', f'f"{self.tmp}/proc/{{pid}}/')
+            + finish + "finish_install\n"
         )
         return subprocess.run(
             ["bash", "-c", script], capture_output=True, text=True, check=False,
@@ -993,13 +1004,48 @@ def test_a_source_already_missing_inside_an_old_release_keeps_it(host: _Host) ->
     _assert_only_the_used_release_is_kept(host, host.finish())
 
 
+# 도는 컨테이너가 붙잡은 경로는 그 파일시스템 안의 경로라, 데이터 디스크에서는 host의 경로와 앞부분이 다르다.
+@pytest.mark.parametrize("prefix", ["", "/opt", "/data/releases"])
+@pytest.mark.parametrize("inside", ["/config/rules", ""])
+def test_a_folder_a_running_container_still_holds_keeps_its_release(host: _Host, prefix: str, inside: str) -> None:
+    # 설치 root를 거쳐 붙여서 적힌 경로는 새 release로 풀린다. 지우면 폴더가 비고 reload가 규칙을 잃는다.
+    host.container(
+        "prometheus", host.app / "config" / "rules", held=["/", f"{prefix}/{_OLD}{inside}", "/data/tsdb"]
+    )
+    result = host.finish()
+    _assert_only_the_used_release_is_kept(host, result)
+    assert "still used by prometheus — recreate from " in result.stderr
+
+
+def test_a_single_file_a_running_container_holds_does_not_keep_its_release(host: _Host) -> None:
+    (host.root / _OLD / "gateway.conf").write_text("x", encoding="utf-8")
+    gone = f"ktdm-release-{'9' * 40}"
+    host.container("gateway", host.app / "gateway.conf", held=[f"/opt/{_OLD}/gateway.conf"])
+    host.container("replaced", host.app / "gateway.conf", held=[f"/opt/{_OLD}/gateway.conf//deleted"])
+    host.container("already-gone", host.app / "gateway.conf", held=[f"/opt/{gone}/gateway.conf//deleted"])
+    host.container("current", host.app / "config", held=[f"/opt/{_NEW}/config", f"/opt/{_PREVIOUS}/config", "/opt"])
+    host.container("similar-name", "/data", held=[f"/opt/{_OLD}-copy/config", f"/opt/x{_OLD}/config"])
+    result = host.finish()
+    assert result.returncode == 0 and result.stderr == "", result.stderr
+    assert host.left() == {_NEW, _PREVIOUS}
+
+
+def test_nothing_is_removed_when_a_running_container_cannot_be_read(host: _Host) -> None:
+    host.container("exited", "/data", held=["/data"])
+    (host.tmp / "proc" / "1" / "mountinfo").unlink()
+    result = host.finish()
+    assert result.returncode == 0, result.stderr
+    assert host.left() == {_NEW, _PREVIOUS, _OLD, _UNUSED}
+    assert f"kept all of them: {_OLD} {_UNUSED}" in result.stderr
+
+
 @pytest.mark.parametrize("docker", [
     'exit 1',
     '[[ "$1" == ps ]] && { echo 1; exit 1; }; echo "{}"',
     '[[ "$1" == ps ]] && { echo 1; exit 0; }; exit 1',
     # 목록과 inspect 사이에 하나가 사라졌다: 나머지만 나오고 실패로 끝난다.
-    """[[ "$1" == ps ]] && { echo 1; echo 2; exit 0; }; echo '{"name":"/a","mounts":[],"labels":null}'; exit 1""",
-    """[[ "$1" == ps ]] && { echo 1; exit 0; }; echo '{"name":"/a","mounts":['""",
+    """[[ "$1" == ps ]] && { echo 1; echo 2; exit 0; }; echo '{"name":"/a","pid":0,"mounts":[],"labels":null}'; exit 1""",
+    """[[ "$1" == ps ]] && { echo 1; exit 0; }; echo '{"name":"/a","pid":0,"mounts":['""",
 ], ids=["down", "ps-fails-late", "inspect-fails", "container-vanished", "truncated"])
 def test_nothing_is_removed_when_docker_cannot_tell(host: _Host, docker: str) -> None:
     result = host.finish(docker=docker + "\n")
@@ -1025,7 +1071,7 @@ def test_reinstalling_the_active_release_removes_nothing(host: _Host) -> None:
 def _run_release_users(monkeypatch: pytest.MonkeyPatch, release: Path, source: str) -> str:
     """설치기 안의 Python만 이 프로세스에서 돌린다."""
     program = _installer_section("release-gc").split("python3 -I -c '", 1)[1].split("' \"$@\"", 1)[0]
-    line = json.dumps({"name": "/aliased", "mounts": [{"Source": source}], "labels": None})
+    line = json.dumps({"name": "/aliased", "pid": 0, "mounts": [{"Source": source}], "labels": None})
     output = io.StringIO()
     monkeypatch.setattr(sys, "argv", ["-c", str(release)])
     monkeypatch.setattr(sys, "stdin", io.StringIO(line + "\n"))
