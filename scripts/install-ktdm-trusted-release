@@ -6,7 +6,7 @@
 # `/opt`(기본), 절대 symlink면 그 대상의 상위 디렉터리(데이터 디스크에 release를 두는 호스트 — prod-deployment §3 "새 호스트"). release는 root 소유 source
 # clone의 `git archive <sha>`, venv는 오프라인 wheelhouse로 만든다. 배포 `.env`는 앞으로
 # 복사하고, 기본 모드는 백엔드를 stop → flip → start 한다. CLI 전용은 서비스를 건드리지 않는다.
-# 직전 release 하나를 남긴다.
+# 직전 release 하나를 남긴다. 그보다 오래된 release도 컨테이너가 쓰고 있으면 남기고 이름을 알린다.
 #
 # 복구 상태기계는 없다. revision 표식(`.ktdm-source-revision`)은 마지막에 쓰므로 표식 없는
 # release는 미완이고 처음부터 다시 만든다 — 같은 sha를 다시 돌리는 것이 복구다. flip 전에
@@ -365,15 +365,96 @@ for plane_id in ${plane_ids}; do
 done
 # <<< plane-binds
 
+# >>> release-gc
+# 인자로 받은 옛 release 중 컨테이너(멈춘 것 포함)가 쓰는 것을 `경로<TAB>컨테이너 이름들`로 낸다. 쓴다 = 마운트 원본이나 compose
+# 라벨(config_files·working_dir·environment_file)이 그 안을 가리킨다. 하나라도 확인하지 못하면 실패한다 — 부르는 쪽은 그때 아무것도
+# 지우지 않는다. 경로는 적힌 그대로와 symlink를 푼 것을 모두 보고, bind mount로 다른 경로에 붙은 같은 디렉터리(데이터 디스크의
+# release root)는 장치·inode로 알아본다. inspect 전체에는 비밀값이 있어 필요한 항목만 받는다.
+releases_in_use() {
+  local ids
+  ids="$(timeout 30 docker ps -aq --no-trunc 9>&-)" || return 1
+  [[ -n "${ids}" ]] || return 0
+  # shellcheck disable=SC2086 -- 컨테이너 ID 목록을 낱개 인자로 나눈다.
+  timeout 60 docker inspect --type container --format \
+    '{"name":{{json .Name}},"mounts":{{json .Mounts}},"labels":{{json .Config.Labels}}}' ${ids} 9>&- \
+    | python3 -I -c '
+import json
+import os
+import sys
+
+
+def ancestors(path):
+    while True:
+        yield path
+        parent = os.path.dirname(path)
+        if parent == path:
+            return
+        path = parent
+
+
+def identity(path):
+    try:
+        info = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return info.st_dev, info.st_ino
+
+
+releases = {path: ({path, os.path.realpath(path)}, identity(path)) for path in sys.argv[1:]}
+users = {path: set() for path in releases}
+for line in sys.stdin:
+    container = json.loads(line)
+    labels = container["labels"] or {}
+    prefix = "com.docker.compose.project."
+    working_dir = labels.get(prefix + "working_dir", "")
+    sources = [mount.get("Source", "") for mount in container["mounts"] or []] + [working_dir]
+    for key in ("config_files", "environment_file"):
+        sources += [os.path.join(working_dir, item) for item in labels.get(prefix + key, "").split(",") if item]
+    for source in sources:
+        if not source.startswith("/"):
+            continue
+        seen = {node for path in (os.path.normpath(source), os.path.realpath(source)) for node in ancestors(path)}
+        identities = {identity(node) for node in seen} - {None}
+        for release, (paths, inode) in releases.items():
+            if paths & seen or inode in identities:
+                users[release].add(container["name"].lstrip("/"))
+for release, names in users.items():
+    if names:
+        print(release, ", ".join(sorted(names)), sep="\t")
+' "$@" 9>&-
+}
+
+# 새 release와 직전 release를 뺀 나머지를 지운다. 설치는 이미 끝났으므로 못 지운 것은 알리기만 한다 — 다음 설치가 다시 본다.
+prune_releases() {
+  local old names in_use
+  local -a candidates=()
+  local -A used=()
+  for old in "${RELEASE_ROOT}"/ktdm-release-*; do
+    [[ "${old}" == "${REL}" || "${old}" == "${RELEASE_ROOT}/${PREV}" ]] || candidates+=("${old}")
+  done
+  [[ "${#candidates[@]}" -gt 0 ]] || return 0
+  if ! in_use="$(releases_in_use "${candidates[@]}")"; then
+    echo "could not tell which containers use the old releases; kept all of them: ${candidates[*]##*/}" >&2
+    return 0
+  fi
+  while IFS=$'\t' read -r old names; do
+    [[ -z "${old}" ]] || used["${old}"]="${names}"
+  done <<< "${in_use}"
+  for old in "${candidates[@]}"; do
+    if [[ -n "${used["${old}"]:-}" ]]; then
+      echo "kept old release ${old##*/}: still used by ${used["${old}"]} — recreate from ${APP}, then the next install removes it" >&2
+      continue
+    fi
+    # 표식부터 지운다 — 삭제가 중간에 끊겨도 반쪽 트리가 완성 release로 재사용되지 않는다.
+    rm -f -- "${old}/.ktdm-source-revision"
+    rm -rf -- "${old}"
+  done
+}
+# <<< release-gc
+
 finish_install() {
     echo "installed ${SHA} (previous: ${PREV#ktdm-release-})"
-    if [[ "${PREV}" != "${NAME}" ]]; then
-      for old in "${RELEASE_ROOT}"/ktdm-release-*; do
-        # 표식부터 지운다 — 삭제가 중간에 끊겨도 반쪽 트리가 완성 release로 재사용되지 않는다.
-        [[ "${old}" == "${REL}" || "${old}" == "${RELEASE_ROOT}/${PREV}" ]] \
-          || { rm -f -- "${old}/.ktdm-source-revision"; rm -rf -- "${old}"; }
-      done
-    fi
+    [[ "${PREV}" == "${NAME}" ]] || prune_releases
     # 남은 일은 stdout **마지막 줄**로 — 래퍼·운영자가 놓치지 않게.
     [[ -z "${plane_rebind}" ]] || echo "NEXT: the shared Dagster plane still binds ${plane_rebind} (not in this release) — run \`ktdctl dagster-plane converge --dry-run\` then \`--confirm\` now"
 }

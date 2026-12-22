@@ -324,7 +324,10 @@ installer가 하는 일은 이것뿐이다(순서대로).
 6. `ktdm-backend`를 멈추고 symlink를 넘기고 다시 띄운 뒤, **그 유닛의 프로세스**가 `/health` 200을
    내는지 60초 기다린다. 멈춘 뒤 넘기는 이유는 실행 중인 backend가 새 release의 모듈을 섞어 읽지 않게
    하려는 것이다. 프론트엔드는 재기동하지 않는다(§4).
-7. 건강하면 새 release와 직전 release만 남기고 다른 `/opt/ktdm-release-*`를 지운다.
+7. 건강하면 새 release와 직전 release만 남기고 다른 `/opt/ktdm-release-*`를 지운다. 단 컨테이너(멈춘 것 포함)의 마운트
+   원본이나 compose 라벨(`config_files`·`working_dir`·`environment_file`)이 가리키는 release는 지우지 않고 stderr에
+   `kept old release <이름>: still used by <컨테이너>`를 낸다. 그 컨테이너를 설치 root 경로로 다시 만들면 다음 설치가 지운다.
+   Docker에서 확인하지 못하면 아무것도 지우지 않는다. 어느 쪽이든 설치는 성공이다.
 
 ```bash
 SHA=<exact-40-hex-merged-commit>
