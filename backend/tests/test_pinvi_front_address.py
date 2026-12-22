@@ -113,8 +113,14 @@ def test_only_commands_that_create_the_api_are_refused(monkeypatch: pytest.Monke
     (_WITH_FRONT, _FRONT, [_VISITOR], _VISITOR),
     # 방문자가 꾸민 값은 앞단이 덧붙인 주소보다 왼쪽(또는 앞 헤더)에 있어 쓰이지 않는다.
     (_WITH_FRONT, _FRONT, [f"198.51.100.1, {_VISITOR}"], _VISITOR),
-    (_WITH_FRONT, _FRONT, ["198.51.100.1", _VISITOR], _VISITOR),
     (_WITH_FRONT, _FRONT, [f"{_FRONT}, 127.0.0.1, {_VISITOR}"], _VISITOR),
+    # 앞단이 받은 헤더를 두고 새 줄을 맨 뒤에 붙이는 경우. 앞줄에 무엇이 있어도 마지막 줄의 주소를 쓴다.
+    (_WITH_FRONT, _FRONT, ["198.51.100.1", _VISITOR], _VISITOR),
+    (_WITH_FRONT, _FRONT, ["198.51.100.1, 198.51.100.2", _VISITOR], _VISITOR),
+    (_WITH_FRONT, _FRONT, [_FRONT, _VISITOR], _VISITOR),
+    (_WITH_FRONT, _FRONT, [f"{_FRONT}, 127.0.0.1, ::1", _VISITOR], _VISITOR),
+    (_WITH_FRONT, _FRONT, ["198.51.100.1", _FRONT, _VISITOR], _VISITOR),
+    (_WITH_FRONT, _FRONT, ["", _VISITOR], _VISITOR),
     # API에 직접 접속한 쪽의 헤더는 믿지 않는다.
     (_WITH_FRONT, _VISITOR, ["198.51.100.1"], _VISITOR),
     # 같은 서버에서 헤더 없이 부르면 loopback 그대로다.
