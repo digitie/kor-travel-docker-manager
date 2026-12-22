@@ -483,10 +483,8 @@ def _probe(
     return json.loads(completed.stdout)
 
 
-def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd: int, *,
-           location: str = LOCATION, docker_host: str | None = None,
-           transport_post: bool = False) -> frozenset[str]:
-    """모든 정지 검사를 통과한 뒤 교체로 추가된 Transport 일정 이름을 반환한다."""
+def _catalog(records: list[dict], config: dict) -> tuple[list[dict], list[dict]]:
+    """공용 webserver가 지금 읽는 저장소 목록과 일정·센서의 상태."""
     repos = _graphql(
         "{repositoriesOrError{__typename ... on RepositoryConnection{nodes{name location{name} schedules{name scheduleState{status}} sensors{name sensorState{status}}}}}}",
         records,
@@ -494,8 +492,6 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
     )["repositoriesOrError"]
     if repos["__typename"] != "RepositoryConnection":
         raise ServiceReleaseError("instigator catalog 조회가 실패했습니다")
-    if len([r for r in repos["nodes"] if r["location"]["name"] == location]) != 1:
-        raise ServiceReleaseError(f"{location} repository가 없거나 모호합니다")
     rows = []
     for repo in repos["nodes"]:
         for kind in ("schedule", "sensor"):
@@ -509,6 +505,16 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
                 }
                 for item in repo[kind + "s"]
             )
+    return repos["nodes"], rows
+
+
+def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd: int, *,
+           location: str = LOCATION, docker_host: str | None = None,
+           transport_post: bool = False) -> frozenset[str]:
+    """모든 정지 검사를 통과한 뒤 교체로 추가된 Transport 일정 이름을 반환한다."""
+    repositories, rows = _catalog(records, config)
+    if len([r for r in repositories if r["location"]["name"] == location]) != 1:
+        raise ServiceReleaseError(f"{location} repository가 없거나 모호합니다")
     expected = {
         k: "STOPPED" if k[0] == location else v
         for k, v in _instigators(runtime["instigators"], location=location).items()
@@ -559,12 +565,18 @@ def _no_active_run(records: list[dict], config: dict, location: str) -> None:
         raise ServiceReleaseError("어느 위치의 것인지 불명확한 active run이 있습니다")
 
 
+def _no_running_instigator(records: list[dict], config: dict, location: str) -> None:
+    """켜진 일정이 없는지만 본다. 정의를 읽지 못해 목록이 빈 것은 켜진 것이 아니다."""
+    if any(row["location"] == location and row["status"] != "STOPPED" for row in _catalog(records, config)[1]):
+        raise ServiceReleaseError(f"{location}의 일정이나 센서가 켜져 있어 곧 작업을 시작할 수 있습니다")
+
+
 def code_server_hold(record: dict, records: list[dict], observe: Callable[[], list[dict]],
                      config: dict, lease_fd: int, *, location: str) -> tuple[str, str] | None:
     """되돌릴 때 새 코드 서버를 바꾸면 안 되는 까닭과 설명. 바꿔도 되면 None이다.
 
-    까닭은 ``work``(작업을 보았다)나 ``unverified``(작업이 있는지 확인하지 못했다)다. 일정 목록은 보지 않는다.
-    고장 난 이미지는 정의를 읽지 못해 목록이 비는 일이 흔하고, 되돌리는 데 필요한 것은 죽일 작업이 있는지뿐이다.
+    까닭은 ``work``(작업을 보았다)나 ``unverified``(작업이 없다고 볼 수 없다)다. 일정 목록이 전과 같은지는 보지 않는다.
+    고장 난 이미지는 정의를 읽지 못해 목록이 비는 일이 흔하다. 켜진 일정이 보이면 바꾸는 사이에 작업을 시작할 수 있어 남긴다.
     """
     def latest(found: list[dict]) -> dict | None:
         return next((row for row in found if row["Id"] == record["Id"]), None)
@@ -581,6 +593,7 @@ def code_server_hold(record: dict, records: list[dict], observe: Callable[[], li
                 return None
         elif dead(record):
             return None
+        _no_running_instigator(records, config, location)
         _no_active_run(records, config, location)
         try:
             _no_worker(record["Id"], lease_fd, location)
@@ -601,10 +614,18 @@ def code_server_hold(record: dict, records: list[dict], observe: Callable[[], li
         return "unverified", f"작업이 있는지 확인하지 못했습니다({type(exc).__name__})"
 
 
+def redacted(text: str, secrets: list[tuple[str, str | None]]) -> str:
+    """결과에 남길 설명에서 비밀값을 가린다. 설명을 만들지 못해도 되돌리기를 막지 않는다."""
+    try:
+        return frozen._detail(text, secrets)
+    except Exception as exc:
+        return f"설명을 만들지 못했습니다({type(exc).__name__})"
+
+
 def failure_message(exc: BaseException, secrets: list[tuple[str, str | None]]) -> str:
     """배포 결과에 남길 실패 설명. 직접 쓴 문구만 비밀값을 가려 남긴다."""
     if isinstance(exc, ServiceReleaseError):
-        return frozen._detail(str(exc), secrets)
+        return redacted(str(exc), secrets)
     return f"예상하지 못한 오류로 멈췄습니다({type(exc).__name__})"
 
 

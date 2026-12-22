@@ -347,7 +347,7 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
             raise ServiceReleaseError("Pinvi 관측 image와 발행 CURRENT가 다릅니다")
         result.update(success=True, result="healthy", schemaUnchanged=True, nonselectedUnchanged=True)
     except BaseException as exc:
-        result.update(errorType=type(exc).__name__, message=core.failure_message(exc, secrets), rollbackImagesRestored=False)
+        result.update(errorType=type(exc).__name__, rollbackImagesRestored=False)
         try:
             rows = candidate._inventory(client)
             rollback_names = []
@@ -366,7 +366,7 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
                     # 새 worker가 이미 생겼다면 죽이지 않는다. API만 복구하고 외부 drain으로 인계한다.
                     rollback_names.remove(ROLES["code-server"])
                     result.update(rollbackDeferredForQuiet=True, rollbackDeferredCause=hold[0],
-                                  rollbackDeferredReason=frozen._detail(hold[1], secrets))
+                                  rollbackDeferredReason=core.redacted(hold[1], secrets))
             if rollback_names:
                 compose(baseline, rollback_names)
             common()
@@ -392,6 +392,7 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
         except BaseException as rollback:
             result.update(rollbackErrorType=type(rollback).__name__,
                           rollbackMessage=core.failure_message(rollback, secrets))
+        result.update(message=core.failure_message(exc, secrets))
         if not isinstance(exc, Exception):
             raise
     return result

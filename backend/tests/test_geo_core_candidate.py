@@ -373,13 +373,13 @@ def test_new_cs_worker_defers_cs_rollback_without_termination(geo_case):
 
 
 _REPLACED = [
-    "restarting", "restarting-with-stale-run", "between-crashes", "died-while-asked", "broken-definitions", "schedule-running",
+    "restarting", "restarting-with-stale-run", "between-crashes", "died-while-asked", "broken-definitions",
 ]
 _KEPT = {
     "with-active-run": "work", "with-worker": "work",
     "broken-definitions-with-run": "work", "broken-definitions-with-worker": "work",
     "never-restarted": "unverified", "unclear-run": "unverified", "records-unreadable": "unverified",
-    "probe-timeout": "unverified",
+    "probe-timeout": "unverified", "schedule-running": "unverified",
 }
 
 
@@ -449,6 +449,7 @@ def test_restarting_cs_is_looked_at_again_before_it_is_replaced(monkeypatch, bac
         if back == "running-with-work":
             raise core._ActiveWork("active run")
 
+    monkeypatch.setattr(core, "_no_running_instigator", lambda *args: None)
     monkeypatch.setattr(core, "_no_active_run", active)
     monkeypatch.setattr(core, "_probe", lambda *args: [])
     fresh = [] if back == "gone" else [now]
@@ -467,6 +468,7 @@ def test_cs_that_did_not_answer_is_inspected_again(monkeypatch, now):
     def silent(*args):
         raise ServiceReleaseError("답이 없다")
 
+    monkeypatch.setattr(core, "_no_running_instigator", lambda *args: None)
     monkeypatch.setattr(core, "_no_active_run", lambda *args: None)
     monkeypatch.setattr(core, "_probe", silent)
     hold = core.code_server_hold(seen, [seen], lambda: [] if now == "gone" else [fresh], {}, 42, location=geo.LOCATION)
@@ -477,11 +479,37 @@ def test_cs_that_did_not_answer_is_inspected_again(monkeypatch, now):
 def test_only_a_code_server_that_cannot_answer_is_replaced(monkeypatch, returncode, interrupted, kept):
     """Manager가 신호를 받아 답을 읽지 못한 것은 코드 서버가 답하지 못한 것이 아니다."""
     record = {"Id": "cs", "RestartCount": 3, "State": {"Running": True}}
+    monkeypatch.setattr(core, "_no_running_instigator", lambda *args: None)
     monkeypatch.setattr(core, "_no_active_run", lambda *args: None)
     monkeypatch.setattr(core.frozen, "_run_mutation", lambda argv, **kwargs: (
         subprocess.CompletedProcess(argv, returncode, "[123]", ""), interrupted))
     hold = core.code_server_hold(record, [record], list, {}, 42, location=geo.LOCATION)
     assert (hold is not None) is kept
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_failure_details_hide_secrets_and_never_block_the_rollback(geo_case, monkeypatch, unreadable):
+    """설명 세 곳 모두 비밀값을 가린다. 가릴 값이 UTF-8이 아니어서 설명을 만들지 못해도 되돌리기는 끝낸다."""
+    s = geo_case
+    value = "sup3r-secret-value"
+    secrets = [("GEO_API_KEY", value), *([("GEO_TOKEN", "bad\udcff-secret-value")] if unreadable else [])]
+    monkeypatch.setattr(geo.frozen, "_secrets", lambda manifests: list(secrets))
+    api, cs = geo.ROLES["api"], geo.ROLES["code-server"]
+
+    def leak():
+        if len(s.mutations) == 2:
+            # 작업이 있는지 답하지 못하고, 그 오류에도 비밀값이 있다.
+            s.workers = ServiceReleaseError(f"확인 실패: {value}")
+            raise ServiceReleaseError(f"배포 실패: {value}")
+        if len(s.mutations) == 3:
+            raise ServiceReleaseError(f"복구 실패: {value}")
+
+    s.hooks["after_mutation"] = leak
+    result = apply_geo(s, execute=True)
+    assert s.mutations == [[api], [cs], [api]] and s.records[api]["Image"] == s.before[api]["Image"]
+    assert value not in json.dumps(result, ensure_ascii=False)
+    for key, text in (("message", "배포 실패"), ("rollbackMessage", "복구 실패"), ("rollbackDeferredReason", "확인 실패")):
+        assert ("UnicodeEncodeError" if unreadable else text) in result[key]
 
 
 def test_original_cs_waiting_for_a_restart_is_recreated(geo_case):
