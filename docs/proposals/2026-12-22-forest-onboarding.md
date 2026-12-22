@@ -19,18 +19,30 @@
 | PostgreSQL | 공용 `11000`, 18.6 + PostGIS 3.6 | forest의 시험 버전(18)과 맞는다 |
 | DB 연결 | `max_connections` 100 | [접속 예산](../pg-connection-budget.md)에서 이미 과다 약정이다. pool을 작게 시작한다 |
 
-## 포트 제안
+## 포트
 
-forest의 compose는 아직 transport와 같은 포트를 쓴다. 등록 전에 바꿔야 한다. 새 대역 `13000-13099`를 제안한다. 소유자가 조사 결과를 보고 정한다. [포트 정책](../ports.md)의 표에 없고, 조사 시점(2026-12-22)에 n150과 odroid 어느 쪽에서도 듣는 프로세스가 없었다. 여덟 저장소의 설정에서도 이 대역을 운영에 쓰는 곳은 없다. Common의 화면 시험이 개발 PC에서 `13010`을 잠깐 쓸 뿐이다. `12000`대는 배정됐거나 예외로 쓰이는 자리가 많다. forest의 compose 파일들은 아직 transport의 값(`14001`번대와 odroid의 `12301`~`12310`)을 그대로 갖고 있다.
+대역 `12400-12499`를 쓰고, 끝자리는 transport가 odroid에서 쓰는 규칙(`12301`~`12310`)을 그대로 따른다(소유자 결정 2026-12-22).
 
-| 용도 | 포트 | 공개 |
-|---|---:|---|
-| API gateway | `13001` | `forest-api` 도메인 |
-| Backend | `13002` | loopback |
-| Dagster 코드 서버(gRPC) | `13003` | loopback |
-| Valkey(쓸 때만) | `13004` | loopback |
-| 관리 웹 | `13005` | 관리 도메인 |
-| 공개 웹 gateway / 웹 | `13006` / `13007` | `forest` 도메인 / loopback |
+| 끝자리 | 용도 | transport | forest | 공개 |
+|---:|---|---:|---:|---|
+| 1 | API gateway | `12301` | `12401` | `forest-api` 도메인 |
+| 2 | Backend | `12302` | `12402` | 내부 |
+| 3 | 프런트(parking-radar) | `12303` | `12403` | 비워 둔다. forest에는 이 앱이 없다 |
+| 4 | Valkey | `12304` | `12404` | loopback. 쓸 때만 |
+| 5 | 관리 웹 | `12305` | `12405` | 관리 도메인 |
+| 6 | Dagster 코드 서버(gRPC) | `12306` | `12406` | loopback |
+| 7 | 공개 웹 gateway | `12307` | `12407` | `forest` 도메인 |
+| 8 | 공개 웹 | `12308` | `12408` | 내부 |
+| 9, 10 | EV gateway, 웹 | `12309`, `12310` | – | 쓰지 않는다. forest에는 EV가 없다 |
+
+**확인한 것(2026-12-22)**: n150과 odroid에서 `12400`~`12420`을 듣는 프로세스가 없다. concierge의 실행·정리 스크립트는 지금 `12600`번대만 쓰고, n150의 concierge MCP도 `12602`로 듣는다. 이 번호가 남아 있는 곳은 다음과 같다.
+
+| 남은 곳 | 위험 | 할 일 |
+|---|---|---|
+| Manager의 `prom` 대상 `port_band: "12400-12499"`와 `docs/ports.md` | 문서와 등록이 겹친다. Prometheus는 ADR-48 이후 `12102`를 쓴다 | `prom`의 대역을 실제에 맞게 바꾸고 이 대역을 forest로 적는다 |
+| PinVi compose의 `PINVI_PROMETHEUS_PORT` 기본값 `12401` | `observability` 프로필을 켜면 forest gateway와 부딪힌다. 운영에서는 켜지 않는다 | PinVi에서 기본값을 다른 번호로 바꾸거나 프로필을 지운다 |
+| concierge의 `MCP_PORT` 기본값 `12402` | 컨테이너 안에서만 쓴다. host 네트워크에서 값을 빠뜨리면 겹친다 | 기본값을 `12602`로 맞춘다 |
+| Map, geo, PinVi 문서의 "Prometheus 12401" | 잘못된 안내 | 각 저장소에서 `12102`로 고친다 |
 
 ## 할 일
 
@@ -38,7 +50,7 @@ forest의 compose는 아직 transport와 같은 포트를 쓴다. 등록 전에 
 
 - [ ] `docs/ports.md`를 실제와 맞춘다. 표에는 transport가 `14001`~`14005`, weather가 `14101`~`14107`로 적혀 있지만 odroid에서는 transport `12301`~`12310`, weather `12201`~`12206`을 쓴다. 서버별 값을 나눠 적는다.
 
-- [ ] `docs/ports.md`에 대역을 배정하고 forest의 compose 기본값을 맞춘다(forest PR).
+- [ ] `docs/ports.md`에 대역을 배정하고 위 표의 남은 곳을 정리한다. forest의 compose 기본값은 forest PR에서 맞춘다.
 - [ ] `config/docker-targets.yml`에 forest 서비스와 대상, `n150` 묶음을 더한다. 외부 compose 프로젝트 방식과 Manager가 직접 갖는 방식 중 하나를 고른다. transport처럼 **외부 프로젝트로 두고 `service_releases`로 배포하는 쪽을 권한다.** 앱의 compose를 두 저장소에 중복해서 두지 않기 때문이다.
 - [ ] transport 이름으로 고정된 코드를 확인한다. `service_release_core_candidate.py`, `transport_runtime.py`, `transport_core_state.py`, `transport_metrics_admission.py`, `transport_listener.py`가 앱 이름을 직접 다룬다. 이름만 바꿔 복사하지 말고 공통으로 쓸 수 있는 부분은 매개변수로 바꾼다. forest 전용으로 필요한 것만 더한다.
 - [ ] `ktdctl service-release`가 n150에서도 외부 프로젝트를 다룰 수 있는지 확인한다. 지금 transport는 odroid에서만 이 경로를 쓴다.
@@ -51,7 +63,7 @@ forest의 compose는 아직 transport와 같은 포트를 쓴다. 등록 전에 
 
 ### 공용 Dagster
 
-- [ ] workspace에 `kor-travel-forest` 위치(`13003`)를 더하고, 동시 실행 몫과 [대기열 예산](../dagster-queue-budget.md)을 정한다. Map의 산림 수집이 forest로 옮겨 오는 동안 두 곳이 같은 제공자를 동시에 부르지 않게 한다.
+- [ ] workspace에 `kor-travel-forest` 위치(`12406`)를 더하고, 동시 실행 몫과 [대기열 예산](../dagster-queue-budget.md)을 정한다. Map의 산림 수집이 forest로 옮겨 오는 동안 두 곳이 같은 제공자를 동시에 부르지 않게 한다.
 - [ ] plane 감시와 `config/plane-watchdog.yml`에 더한다.
 
 ### 비밀값과 공개 주소
@@ -78,7 +90,4 @@ forest의 compose는 아직 transport와 같은 포트를 쓴다. 등록 전에 
 
 1. **첫 배포 시점**: forest의 숲·산 수집기가 하나 이상 동작한 뒤에 한다. 교통 수집이 남은 빈 앱을 먼저 띄우지 않는다.
 2. **공개 웹**: 산림 화면으로 바뀐 뒤에 공개 도메인을 연결한다. 유가 화면은 공개하지 않는다.
-
-## 아직 정하지 않은 것
-
-- **포트 대역**: `13000-13099`를 제안했다.
+3. **포트**: `12400-12499`를 쓰고 transport의 끝자리 규칙을 유지한다.
