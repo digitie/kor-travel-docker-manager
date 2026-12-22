@@ -50,6 +50,7 @@ const EXPECTED_INTERVAL_HOURS: Partial<Record<string, number>> = {
   pinvi: 24,
   transport: 72,
   dagster_shared: 24,
+  forest: 24,
 };
 
 /** manifest 행을 Common 백업 이력 표 행으로 옮긴다(Common consumers §13 Manager 대응). 읽은 행은 엔진 상태가 없으므로

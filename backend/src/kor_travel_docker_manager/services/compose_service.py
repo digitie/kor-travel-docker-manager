@@ -7155,15 +7155,23 @@ class ComposeService:
 
         # 여러 프로젝트에 걸친 target은 **묶음마다 한 번씩** 돌아야 한다. 평평한
         # 목록으로 한 번에 부르면 남의 프로젝트 서비스 이름이 되어 `no such service`다.
+        # 외부 프로젝트는 `runtime_services`로 묻는다. `services`에는 등록한 compose 파일에 없는 서비스도 들 수 있다
+        # (forest의 관리 웹은 다른 파일에 있다). 그 이름을 넘기면 정상일 때도 `no such service`로 실패한다.
+        runtime = {
+            group.external: group.services
+            for group in service_groups_for_target(target, runtime_only=True)
+            if group.external is not None
+        }
         group_results: list[dict[str, Any]] = []
         for group in groups:
+            names = group.services if group.external is None else runtime.get(group.external, group.services)
             group_result = self.run(
-                ["ps", *group.services],
+                ["ps", *names],
                 capture_output=capture_output,
                 external=group.external,
             )
             group_result["project"] = group.project_label
-            group_result["services"] = list(group.services)
+            group_result["services"] = list(names)
             group_results.append(group_result)
         # `returncode`가 없으면 `cli._emit_process_result`가 `int(result.get(
         # "returncode", 1))`로 **항상 1**을 낸다 — 전부 running이어도 exit 1이다.

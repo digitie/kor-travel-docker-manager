@@ -1,26 +1,21 @@
-# kor-travel-forest 등록을 켜는 방법
+# kor-travel-forest 등록과 첫 배포
 
-forest 등록은 **준비했지만 꺼 뒀다.** 이 문서는 무엇이 준비돼 있고, 배포할 때 무엇을 어떤 순서로 켜는지 적는다. 배경과 소유자 결정은
+이 문서는 forest 등록에 무엇이 들어 있고, n150의 첫 배포를 어떤 순서로 하는지 적는다. 배경과 소유자 결정은
 [제안](proposals/2026-12-22-forest-onboarding.md)에, 포트는 [ports.md](ports.md)에 있다.
 
 ## 1. 지금 상태
 
-`config/docker-targets.yml`의 `disabled_registrations`에 `forest` 등록이 있다. 백엔드, 관리 웹, Dagster 코드 서버, 배포 묶음 `core`·`admin`, 운영 콘솔,
-동시 실행 상한이 들어 있고, 첫 배포에서 켠다. 공개 웹과 공개 API는 등록하지 않았다(6절).
+forest 등록은 저장소에서 **켜져 있다.** 이 등록은 **forest 컨테이너가 n150에서 모두 정상이 된 뒤에만 병합하고 설치한다**(4절 6번). 설치 전의 n150에는 영향이 없다.
 
-활성 절만 읽는 곳에는 forest가 나타나지 않는다. 그래서 `ktdctl` 명령, 관리 화면, 공용 Dagster workspace, 지표 수집, 경보, 백업,
-다음 n150 배포가 지금과 같다. 꺼 둔 블록에 오타가 있어도 다른 앱의 명령은 멈추지 않는다. 블록이 맞는지는 CI의
-`backend/tests/test_disabled_registrations.py`가 켠 모양으로 합쳐서 확인한다.
+| 등록한 것 | 위치 |
+|---|---|
+| 백엔드, 관리 웹, Dagster 코드 서버, 배포 묶음 `core`·`admin`, 운영 콘솔, 실행 기록 보존 | `config/docker-targets.yml`의 각 절 |
+| 공용 Dagster의 위치와 동시 실행 상한 1 | `config/dagster-shared/workspace.n150.yaml`, `config/dagster-shared/dagster.yaml` |
+| DB와 소유 역할 one-shot(profile `forest-init`) | compose `kor-travel-shared-db-init-forest` |
+| 백업 | `standalone_backup.BACKUP_ROLES`, `scripts/run-standalone-backup.sh`, 백업 이력 화면의 주기표 |
+| 코드 서버 상태 볼륨 정책, 배포 프로필 | `persistent_dagster_state.py`, `core_candidate_profile.py` |
 
-함께 준비한 것과, 꺼져 있다는 근거는 다음과 같다.
-
-| 준비한 것 | 위치 | 지금 영향이 없는 이유 |
-|---|---|---|
-| DB와 소유 역할 one-shot | compose `kor-travel-shared-db-init-forest` | profile `forest-init`. 필수 환경 변수가 없다 |
-| 백업 좌표 | `standalone_backup._ROLE_CONFIG["forest"]` | `BACKUP_ROLES`에 없다 |
-| 코드 서버 상태 볼륨 정책, 배포 프로필 | `persistent_dagster_state.py`, `core_candidate_profile.py` | `service_releases`에 forest가 없어 부를 수 없다 |
-
-이 변경이 든 Manager를 **설치하는 것만으로 다시 만들어지는 컨테이너는 없다.** forest는 RustFS와 Valkey를 쓰지 않는다. 앱이 갖는 볼륨은 코드 서버
+지표 수집은 꺼져 있다(5절). 공개 웹과 공개 API는 등록하지 않았다(6절). forest는 RustFS와 Valkey를 쓰지 않는다. 앱이 갖는 볼륨은 코드 서버
 상태와 관리자 비밀번호 둘이다.
 
 ## 2. 켜기 전에 있어야 하는 것
@@ -32,27 +27,58 @@ forest 등록은 **준비했지만 꺼 뒀다.** 이 문서는 무엇이 준비�
 3. n150의 12400~12499를 듣는 프로세스가 없다. PinVi의 `PINVI_PROMETHEUS_PORT` 기본값(12401)과 concierge의 `MCP_PORT` 기본값(12402)을 바꿨다.
 4. 공용 PostgreSQL의 접속 최고를 다시 쟀고 62 이하다([pg-connection-budget.md](pg-connection-budget.md) §3.3).
 5. 백엔드와 관리 웹의 amd64 이미지를 개발 PC에서 만들었다.
+6. API gateway가 쓰는 nginx 이미지가 n150에 있다. 첫 기동은 `--pull never`라 없으면 5번에서 멈춘다. 이름과 digest는 forest의
+   `docker-compose.forest-admin.yml`에 있다. `docker image inspect <이름@digest>`로 보고, 없으면 미리 받는다.
+7. 설치할 Manager가 쓰는 공용 Dagster 이미지 `kor-travel-dagster-host:<태그>`가 n150에 있다. n150에서는 이 이미지를 빌드하지 않으므로, 없으면
+   7번의 `converge`가 아무것도 바꾸지 않고 멈춘다. 설치할 커밋의 Manager 폴더에서, 개발 PC의 WSL로 만들어 옮긴다.
 
-## 3. 저장소에서 켜기(PR 하나)
+   ```bash
+   TAG="$(python3 scripts/dagster_host_image.py tag | python3 -c 'import json,sys; print(json.load(sys.stdin)["compose_tag"])')"
+   ssh n150 docker image inspect -f '{{.Id}}' "kor-travel-dagster-host:${TAG:?}"      # 나오면 아래 두 줄은 건너뛴다
+   python3 scripts/dagster_host_image.py build --platform linux/amd64 --output-dir ~/ktdm-dagster-host-dist
+   python3 scripts/dagster_host_image.py load --ssh n150 ~/ktdm-dagster-host-dist/"kor-travel-dagster-host_${TAG:?}_amd64.tar"
+   ```
 
-1. `disabled_registrations.forest`의 각 키를 **같은 이름의 최상위 절**로 옮긴다: `observed_public_url_envs`, `dependency_order`,
-   `containers`, `targets`, `service_releases`, `dagster_compute_log_retention`.
-2. `dagster_tag_concurrency_limits`의 두 항목은 `config/dagster-shared/dagster.yaml`의 `tag_concurrency_limits`로 옮긴다. location 상한의
-   순서와 값은 [dagster-tenant-fairness.md](dagster-tenant-fairness.md) §2에도 적는다. 블록을 지운다.
-3. `standalone_backup.BACKUP_ROLES`, `scripts/run-standalone-backup.sh`의 허용 목록, `BackupHistoryPanel.tsx`의 주기표에 `forest`를 더한다.
-4. 비밀번호 저장소는 따로 할 일이 없다. 앱 표에 이미 있고, 등록을 켜면 점검과 화면에 나타난다.
-5. 파생물을 다시 만든다. 명령은 각 파일 머리말에 있다. 빠뜨리면 CI의 파생 시험이 떨어진다.
-   - `config/dagster-shared/workspace.n150.yaml`과 compose의 workspace·instance digest
-   - `docs/ports.md`의 forest 행에서 "꺼짐" 표시
-6. 시험을 고친다. `test_disabled_registrations.py`에서 forest 시험은 활성 설정을 읽도록 바꾸고, 백업 role 집합을 고정한 시험에 forest를 더한다.
+## 3. 설치할 때 바뀌는 것
 
-지표 수집은 이 PR에 넣지 않는다(5절).
+설치만으로 다시 만들어지는 컨테이너는 없다. 공용 Dagster는 4절 7번의 `converge`나 다음 `rebuild-pinned`에서 forest를 기다리기 시작한다.
+
+위치 상한을 더하면서 공용 설정 파일 `dagster.yaml`의 digest도 바뀐다. 이 파일은 두 서버가 함께 쓴다.
+
+- **n150**: Map, PinVi, Concierge의 코드 서버는 지금 그대로 돌다가 다음에 각자 배포할 때 다시 만들어질 수 있다. 상한 값은 그대로라 동작은 같다.
+- **odroid**: 이 Manager를 odroid에도 설치하면 같은 이유로 다음 `converge`나 배포 때 공용 Dagster와 코드 서버가 다시 만들어진다. forest는 odroid의
+  위치 목록에 없으므로 odroid의 Dagster가 forest를 기다리지는 않는다.
+
+forest가 없거나 멈춰 있을 때 다른 앱에 생기는 일은 다음과 같다. 공용 Dagster 줄을 뺀 나머지는 `backend/tests/test_forest_registration.py`가 확인한다.
+**공용 Dagster 줄은 시험이 아니라 연습에서 본 것이다.** 2026-12-22에 격리한 Docker에서 이 문서의 순서대로 띄우고, 다른 세 앱의 코드 서버는 1분마다 도는 일정 하나를
+가진 것으로 흉내 냈다. forest 코드 서버를 멈추자 약 8분 뒤 daemon과 webserver가 `unhealthy`가 됐고, 13분 동안 세 앱의 실행은 계속 성공했다. forest를 다시
+띄우자 둘 다 스스로 `healthy`로 돌아왔다. 실제 앱의 일정으로는 확인하지 않았다.
+
+| 보는 곳 | forest가 없거나 멈춤 | 다른 앱 |
+|---|---|---|
+| 관리 화면의 상태 | 백엔드는 줄이 남아 `not_created`나 `exited`로 보인다. **코드 서버, 관리 웹, gateway는 도는 동안에만 보이고, 멈추면 줄이 사라진다** | 그대로다 |
+| `ktdctl status forest` | 백엔드만 묻는다. 멈췄으면 줄 없이 종료 코드 0이고, 앱 폴더가 없으면 1이다. 나머지 셋은 `docker ps -a`로 본다 | 그대로다. `all`과 다른 대상의 명령은 forest를 띄우지 않는다 |
+| 수집 경보(plane watchdog) | 한 번도 돌지 않았으면 조용하다. 돌다가 멈추면 forest의 tick 정지 경보만 난다 | 그대로다 |
+| 공용 Dagster(`converge` 뒤) | daemon과 webserver가 `unhealthy`가 된다. 둘의 상태 확인이 등록된 코드 서버를 모두 기다린다 | 일정과 실행은 계속된다. 다만 공용 Dagster가 정상인지 먼저 보는 배포 점검이 멈춘다 |
+| `ops-monitor provision`·`verify` | DB가 없으면 forest만 `absent`이고 종료 코드가 1이다 | 나머지 앱은 끝까지 처리한다 |
+| `targets validate --check-coordinates` | 앱 폴더가 없으면 실패한다 | 이 옵션을 뺀 `targets validate`는 통과한다 |
+| 서버 밖 백업 | 백업이 아직 없으면 forest 줄만 실패다 | 나머지는 그대로 옮긴다 |
+
+공용 Dagster 줄은 forest만의 일이 아니다. 등록된 앱의 코드 서버가 하나라도 멈추면 똑같이 된다(`docker-compose.yml`의 두 상태 확인). 점검 간격 때문에
+**빠르면 6분 뒤** `unhealthy`가 되고, 코드 서버가 돌아오면 다음 점검에서(webserver는 약 90초, daemon은 약 6분 안에) 풀린다. 자동으로 다시 시작하는 것은 없다.
+그동안 n150의 `~/preflight.sh`가 실패해 Map·PinVi 재구축을 시작할 수 없고, `dagster-plane converge --confirm`은 종료 코드 2로 끝난다.
+
+그래서 forest 컨테이너가 모두 정상일 때 설치하고, 7번까지 이어서 끝낸다. 설치하면 디스크의 위치 목록과 설정은 새것이 되지만, 도는 공용 Dagster는 옛 digest로
+만들어진 그대로다. 그 사이에 서버나 두 컨테이너가 다시 시작되면 새 파일과 옛 digest가 달라 `unhealthy`가 된다. 이때도 7번의 `converge`로 고친다.
 
 ## 4. n150에서 켜기
 
 forest의 배포 스크립트는 첫 배포에 쓸 수 없다. 스크립트는 시작할 때 Manager에 등록된 주소와 release 표식(`service-release verify forest`)을
 요구하는데, 둘 다 앱이 한 번 떠 있어야 생긴다. 그래서 **첫 기동만 손으로 하고, Manager 설치 → 공용 Dagster 수렴 → 표식 등록** 순서로 간다.
 앱을 먼저 띄우므로 첫 기동이 실패해도 다른 앱과 다음 n150 배포에는 영향이 없다.
+
+등록 PR(#759)은 5번이 끝난 뒤에 병합한다. 먼저 병합하면 다른 일로 하는 Manager 설치에 등록이 딸려 가 공용 Dagster가 없는 forest를 기다린다. 1~5번은 등록이
+없는 지금의 `main`으로 돌아가고, 등록이 필요한 것은 6번부터다(`converge`, `service-release`, `ops-monitor`, forest 백업).
 
 아래 명령은 n150의 `digitie` 셸에서 같은 셸로 이어서 돌린다. `${이름:?}`는 값이 비어 있으면 그 명령을 돌리지 않고 멈춘다. 멈추면 그 값을 정한
 단계부터 다시 한다.
@@ -64,7 +90,14 @@ k() { sudo -n "$KTDM/backend/.venv/bin/ktdctl" "$@"; }
 ```
 
 **1. Manager root `.env`에 값을 넣는다**(0600, root). `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD`,
-`KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY`, `KTDM_PROD_URL_FOREST`, `KTDM_PROD_URL_FOREST_API`. 다른 앱의 비밀값을 복사하지 않는다.
+`KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY`, `KT_OPS_LIVE_TICKET_SECRET_FOREST`, `KTDM_PROD_URL_FOREST`,
+`KTDM_PROD_URL_FOREST_API`. 다른 앱의 비밀값을 복사하지 않는다. 뒤의 둘은 공개 주소이고 앞의 셋은 새로 만든다. 만든 값은 화면에 띄우지 않는다.
+
+| 이름 | 형식 | 만드는 법 |
+|---|---|---|
+| `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD` | 영문, 숫자, `. _ ~ -`만. DB 주소에 그대로 들어간다. 다른 글자가 있으면 2번이 멈춘다 | `openssl rand -hex 32` |
+| `KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY` | Fernet 키(44자). 키를 저장한 뒤에는 바꾸거나 지우지 않는다 | [`.env.example`](../.env.example)의 같은 이름 위 설명 |
+| `KT_OPS_LIVE_TICKET_SECRET_FOREST` | 32바이트 이상 | [ops-console-prerequisites.md](ops-console-prerequisites.md) §4.3 |
 
 **2. DB와 역할, 상태 볼륨을 만든다.** `.env`와 DB 비밀번호 파일은 root만 읽으므로 Manager 폴더에서 sudo로 돌린다. 다시 돌리면 비밀번호가 입력한 값으로 바뀐다.
 
@@ -90,11 +123,26 @@ sudo install -d -m 750 -o 10001 -g 10001 "${APP:?}/backups"      # 앱이 백업
 ```
 
 - 배포할 커밋의 `git archive`를 `$APP`에 풀고 `$APP/.env.prod`(0600, `digitie`)를 만든다. 항목과 설명은 forest의 `.env.prod.example`을 따른다.
+  - `DATABASE_URL`의 비밀번호는 1번의 `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD`와 같은 값이다.
   - `KOR_TRAVEL_DAGSTER_SHARED_APP_PASSWORD`는 Manager root `.env`의 같은 이름과 같은 값이다.
+  - `FOREST_ADMIN_WRITE_TOKEN`은 반드시 새로 만들어 넣는다(`openssl rand -hex 32`). 비우면 앱은 뜨지만 관리 화면의 조회와 실행이 모두 막힌다.
   - `FOREST_UI_TRUST_PROXY=true`를 넣는다. 로그인 시도를 클라이언트 주소마다 제한한다. 앞단 프록시(HAProxy)가 `X-Forwarded-For`를 다시 쓰는 것을
     설정에서 확인한 뒤에 켜고, 띄운 뒤 10번에서 한 번 더 본다. 확인 전에는 `false`로 둔다. 그때는 전체를 합쳐 제한한다.
   - `FOREST_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID`는 비워 둔다. 나중에 넣는 방법은 4.1절에 있다.
   - `FOREST_UI_PASSWORD`는 비워 둔다. 5번이 해시를 작은따옴표로 감싸 넣는다. 손으로 넣을 때도 감싼다. 안 감싸면 compose가 `$` 뒤를 지운다.
+  - 운영 콘솔 값은 아래 표대로 넣는다. 넣지 않아도 앱은 뜨지만 운영 화면의 지표와 실시간 표시가 비어 있다.
+
+| 운영 콘솔 변수 | 값 |
+|---|---|
+| `OPS_TELEMETRY_ENABLED`, `OPS_BRIDGE_ENABLED` | `true` |
+| `KT_OPS_LIVE_TICKET_SECRET` | Manager root `.env`의 `KT_OPS_LIVE_TICKET_SECRET_FOREST`와 같은 값. 32바이트 이상으로 새로 만들고, 관리 토큰(`FOREST_ADMIN_WRITE_TOKEN`)이나 다른 앱의 값과 달라야 한다 |
+| `KT_OPS_LIVE_ALLOWED_ORIGINS` | 관리 웹의 공개 주소. `FOREST_UI_PUBLIC_ORIGIN`과 같다 |
+| `FOREST_OPS_LIVE_URL` | `wss://<forest-api 도메인>/v1/ops/live` |
+| `KT_OPS_PROMETHEUS_URL` | n150의 다른 앱과 같다. 등록 전이라 `k ops-console env map`이 보여 주는 값을 옮긴다 |
+| `KT_OPS_TELEGRAM_BOT_TOKEN`, `KT_OPS_TELEGRAM_CHAT_ID` | Manager root `.env`의 같은 이름과 같은 값 |
+
+6번 뒤에는 `k ops-console env forest`로 이 앱의 값을 다시 대조한다. 고치면 백엔드와 관리 웹을 다시 만들어야 반영된다.
+
 - 개발 PC에서 만든 amd64 이미지를 속도를 제한해 불러온다. 관리 웹 compose에는 이미지 이름이 없으므로 compose가 찾는 이름을 붙인다.
 
 ```bash
@@ -131,7 +179,7 @@ python3 scripts/seed-admin-password.py <원본 앱>@<원본 ssh 이름> <대상 
   로그, 셸 기록에 남지 않는다.
 - 값이 이미 있거나, 파일이 없거나, 권한이 600이 아니면 바꾸지 않고 멈춘다.
 
-그 다음 n150에서 저장소를 준비하고 띄운다. 해시가 이미 있으면 비밀번호를 묻지 않는다. 등록이 꺼져 있어도 이 명령은 돈다.
+그 다음 n150에서 저장소를 준비하고 띄운다. 해시가 이미 있으면 비밀번호를 묻지 않는다. 이때 설치돼 있는 Manager에는 등록이 아직 없지만 이 명령은 돈다.
 
 ```bash
 k ui-password prepare forest --image "$ADMIN" --confirm
@@ -142,8 +190,15 @@ admin config --format json | k ui-password gate forest --image "$ADMIN" &&
 
 관문이 0이 아니면 띄우지 않는다. 뜬 뒤 로그인과 버전 0을 확인한다([ui-password.md](ui-password.md) §3.7).
 
-**6. 3절의 PR이 들어간 Manager를 설치한다**([prod-deployment.md](prod-deployment.md) §2). 설치만으로는 공용 Dagster가 바뀌지 않는다.
-이 뒤로 7번까지 다른 배포를 끼우지 않는다. `rebuild-pinned`도 공용 Dagster를 수렴시키기 때문이다.
+**6. 등록 PR을 병합하고 그 커밋의 Manager를 설치한다**([prod-deployment.md](prod-deployment.md) §2). 먼저 네 컨테이너가 모두 `healthy`인지 본다. 하나라도 아니면
+병합도 설치도 하지 않는다.
+
+```bash
+docker inspect -f '{{.Name}} {{.State.Health.Status}}' kor-travel-forest-{backend,dagster-code-server,forest-api-gateway,forest-admin-web}-1
+```
+
+설치만으로는 공용 Dagster가 바뀌지 않는다.
+병합부터 7번까지 다른 배포나 다른 Manager 설치를 끼우지 않는다. `rebuild-pinned`도 공용 Dagster를 수렴시키기 때문이다.
 
 **7. 공용 Dagster에 연결한다**([prod-deployment.md](prod-deployment.md) §8.2). 먼저 3번의
 `KOR_TRAVEL_DAGSTER_SHARED_INSTANCE_CONFIG` 줄을 다시 돌리고 코드 서버를 새 설정으로 한 번 다시 만든다.
@@ -154,6 +209,7 @@ k dagster-plane converge --dry-run
 k dagster-plane converge --confirm
 ```
 
+첫 줄이 실패하면 코드 서버가 정상이 아닌 것이다. 고칠 때까지 `converge`를 돌리지 않는다. `--dry-run`의 `images`가 모두 `ready`인지 보고 `--confirm`을 돌린다. 아니면 2절 7번의 이미지를 먼저 옮긴다.
 코드 서버가 뜨면 암호화 키를 셸에서 지운다. 그 뒤에 `core`를 다시 쓰려면 3번의 키 줄부터 다시 돌린다.
 
 공용 Dagster 화면에 `kor-travel-forest` 위치가 보이는지 확인한다. 일정 3개와 센서 `forest_collection_rerun`은 정지, 나머지 센서 4개
@@ -169,8 +225,35 @@ k service-release verify forest --ui-password-gated --json
 printf '%s\n' "${SHA:?}" | tee .release-sha .forest-admin-release-sha >/dev/null && chmod 600 .release-sha .forest-admin-release-sha
 ```
 
-**9. 확인한다.** `k targets validate --check-coordinates`, `k ops-monitor provision --target forest`, 백업 한 번과 복원 시험.
-관리 화면에서 수집 작업을 하나씩 한 번 실행한다. 상태 볼륨에 실행 로그가 하나도 없으면 다음 배포의 `apply-core-candidate`가 거절한다.
+**9. 확인하고 자동 백업을 건다.** `k targets validate --check-coordinates`와 `k ops-monitor provision --target forest`를 돌린다.
+
+백업은 cron과 같은 계정(`digitie`), 같은 명령으로 먼저 한 번씩 돌린다. 둘 다 0이어야 한다. 폴더 권한은 [ui-password.md](ui-password.md) §5를 따른다.
+
+```bash
+B=/home/digitie/backups
+b() { KTDM_BACKUP_ROOT="$B" KTDM_HOST=n150 "$KTDM/scripts/run-standalone-backup.sh" "$1" "$2" >>"$B/$1.log" 2>&1; echo "$1 $?"; }
+b forest 7; b ui_password 14
+ls -l "$B/forest" "$B/ui_password"
+```
+
+그 다음 `digitie`의 crontab(`crontab -e`)에 두 줄을 더한다. 시각은 UTC라 `CRON_TZ=UTC` 줄 아래에 둔다. `ui_password` 줄은 그 서버에 이미 있으면 더하지 않는다.
+
+```cron
+5 4 * * * KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=n150 /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh forest 7 >>/home/digitie/backups/forest.log 2>&1
+20 3 * * * KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=n150 /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh ui_password 14 >>/home/digitie/backups/ui_password.log 2>&1
+```
+
+**다음 날 두 폴더에 새 파일이 생겼는지 본다.** 없으면 같은 이름의 `.log`를 본다. forest 백업은 `db-backup rehearse-restore forest`로 복원까지 한 번 시험한다.
+
+**첫 수집과 일정.** 일정 3개는 모두 정지 상태로 등록된다. 배포한 날에는 켜지 않고, 배포 담당이 관리 화면의 운영 콘솔에서 작업을 하나씩 손으로 한 번 실행한다. 상태 볼륨에
+실행 로그가 하나도 없으면 다음 배포의 `apply-core-candidate`가 거절하므로 빼지 않는다. 작업 이름과 받는 건수는 forest의 `docs/runbooks/deployment.md` "첫 배포"에 있다.
+
+1. 휴양림을 실행한다. 끝나면 실행 상태가 성공인지, 화면의 건수가 문서의 건수와 비슷한지, 목록과 지도가 보이는지 확인한다.
+2. 숲길 코스, 숲길 지점을 같은 방법으로 차례로 실행한다. 앞의 것이 성공한 뒤에 다음을 실행한다. 지점이 제공자의 504로 실패하면 같은 날 다시 실행한다. 받은 페이지부터 이어받는다.
+3. 공용 Dagster에서 세 실행의 위치가 `kor-travel-forest`인지, 다른 앱의 일정이 그대로 도는지 본다.
+
+일정은 **Map이 그 원천의 직접 수집을 끄고 forest의 자료로 바꾼 것을 확인한 뒤**, 배포 담당이 관리 화면의 운영 콘솔에서 켠다. 휴양림(매월 4일), 숲길 지점(15일), 숲길 코스(16일)
+순서로 하나씩 켜고, 켠 일정이 예약한 날에 성공한 뒤 다음을 켠다. 첫 일정을 켤 때 센서 `forest_collection_rerun`도 켠다.
 
 **첫 수집 전에 백엔드를 고쳐야 하면** 위 이유로 `apply-core-candidate`를 쓸 수 없다. 새 커밋과 새 백엔드 이미지로 3번과 4번을 다시 하고(`ADMIN`은 지금 도는
 관리 웹 이미지 그대로), 아래처럼 바뀐 이미지를 등록한다. `--replace-current`가 없으면 전에 등록한 이미지와 다르다고 거절한다. 끝나면 암호화 키를 셸에서 지운다.
@@ -216,7 +299,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 관리 화면의 설정 > 로그인 기록에서 방금 남은 실패의 "클라이언트"를 본다. 그 PC의 실제 바깥 주소면 맞다. 넣은 주소가 그대로면 프록시 설정이
 다르다. n150에서 `.env.prod`의 값을 `false`로 바꾸고 `admin up -d --no-build --pull never --no-deps forest-admin-web`으로 관리 웹을 다시 만든 뒤 프록시 설정을 고친다.
 
-되돌리기: 6번 전이면 앱 컨테이너만 내린다. 6번 뒤면 켠 일정과 센서를 끄고, 3절의 PR을 되돌린 Manager를 설치하고 7번의 수렴을 다시 한 뒤, 앱 컨테이너를 내린다.
+되돌리기: 6번 전이면 앱 컨테이너만 내린다. 6번 뒤면 켠 일정과 센서를 끄고, forest 등록을 되돌린 Manager를 설치하고 7번의 수렴을 다시 한 뒤, 앱 컨테이너를 내린다.
 순서를 바꾸면 공용 Dagster가 없는 코드 서버를 기다린다.
 
 ### 4.1 그다음 배포
@@ -228,6 +311,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 | 백엔드, 코드 서버 | `ktdctl service-release apply-core-candidate forest`. `--dry-run` 다음 `--confirm`([service-current-release.md](service-current-release.md)) |
 | 관리 웹, API gateway | forest의 `scripts/deploy-forest-admin-prod.sh`. 이미지 ID 두 개(`PREBUILT_ADMIN_WEB_IMAGE_ID`, `PREBUILT_GATEWAY_IMAGE_ID`)를 꼭 넘긴다. 기본값이 미리 만든 이미지로 바꾸는 방식이라 `DEPLOY_MODE`는 적지 않는다 |
 
+- 코드 서버를 바꾸는 배포는 6분 안에 코드 서버가 `healthy`로 돌아와야 한다. 넘기면 공용 Dagster가 `unhealthy`로 보이고 Map·PinVi 재구축이 막힌다(3절).
+  다른 앱의 배포와 겹치지 않게 하고, 오래 걸리면 이전 이미지로 되돌린다.
 - 위 방법은 수집을 한 번이라도 돌린 뒤에 쓴다. 그 전에 백엔드를 고칠 때는 9번의 "첫 수집 전에"를 따른다.
 - forest의 `scripts/deploy-prod.sh`는 `DEPLOY_MODE=deploy`를 거절한다. 코드 서버에 상태 볼륨이 붙어 있기 때문이다.
 - `apply-core-candidate`는 migration을 돌리지 않고, DB가 후보의 최신 revision이 아니면 멈춘다. 스키마를 바꾸는 배포는 일정을 멈추고 실행이 끝난 뒤,
@@ -284,7 +369,16 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 앱이 며칠 안정된 뒤 따로 켠다. 대상이 없는데 수집을 켜면 `up == 0` 경보가 울린다.
 
 1. 앱의 `FOREST_METRICS_TOKEN`과 Manager root `.env`에 같은 값을 넣는다. 다른 앱의 토큰과 달라야 한다.
-2. `services/prometheus_stage.py`의 `TARGETS`·`CREDENTIALS`와 CI의 가짜 secret 목록에 forest를 더하고, 컨테이너의 `metrics_enabled`를 켠다.
+2. `config/docker-targets.yml`의 `kor-travel-forest-backend`에 아래 네 줄을 넣는다. compose의 Prometheus secret, `config/prometheus/prometheus.yml`,
+   `services/prometheus_stage.py`의 `TARGETS`·`CREDENTIALS`, CI의 가짜 secret 목록에도 forest를 더한다. 빠뜨리면 CI가 떨어진다.
+
+   ```yaml
+   metrics_enabled: true
+   metrics_path: /v1/ops/metrics
+   metrics_interval: 30s
+   metrics_bearer_secret: kor-travel-forest-metrics-token
+   ```
+
 3. 규칙은 forest 저장소의 `deploy/prometheus/alerts.yml`에서 가져온다. forest에 없는 지표를 보는 규칙은 옮기지 않는다.
 
 plane 감시([plane-watchdog.md](plane-watchdog.md))는 등록된 위치를 스스로 찾으므로 따로 더할 것이 없다. transport 전용 항목

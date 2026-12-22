@@ -128,7 +128,7 @@ ADR-51 잃는 보장 G-3에서 닫힌 어휘가 없어졌다. preflight는 어�
 - **사실**: daemon·webserver가 기대하는 `workspace.yaml` sha256[:16]
 - **정본**: 설치된 `config/dagster-shared/workspace.<host>.yaml`의 내용
 - **사본**: compose `KOR_TRAVEL_DAGSTER_WORKSPACE_DIGEST: ${KTDM_DAGSTER_WORKSPACE_DIGEST:-<n150 파일 digest>}`의 기본값
-  (오늘은 리터럴 `4461abc13cce9c4f` — 2026-10-15 geo·weather·transport가 빠진 n150 파일(concierge·map·pinvi), `docker-compose.yml:829,899`), odroid는 root `.env` 값
+  (오늘은 리터럴 `fb539720de5702b3` — 2026-12-22 forest가 들어간 n150 파일(concierge·map·pinvi·forest)), odroid는 root `.env` 값
 - **사본이 필요한 이유**: healthcheck가 마운트 파일과 env를 대조해 낡은 컨테이너를 exit시키는 기제 자체가 이 사본이다
   (`:847,911`); installer에 계산 로직을 더하지 않는다(ADR-51)
 - **결박**: 기본값 == `workspace.n150.yaml` sha256[:16] — 기존 `test_dagster_shared_config` 확장(T-MGR-02); odroid 값은

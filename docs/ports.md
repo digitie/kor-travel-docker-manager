@@ -40,7 +40,7 @@
 | `gra` | `12200-12299` | Web UI `12104`(ADR-48로 `storage` 대역 안으로 재배치, 아래 참고). 이 대역은 이제 **weather**가 쓴다(아래 서버별 표) | Grafana |
 | `cadv` | `12300-12399` | Exporter `12103`(ADR-48로 `storage` 대역 안으로 재배치, 아래 참고). 이 대역은 이제 **transport**가 쓴다(아래 서버별 표) | cAdvisor |
 | `prom` | `12100-12199` | HTTP `12102`(ADR-48), 질의 gateway `12107`. 옛 대역 `12400-12499`는 forest에 넘겼다 | Prometheus |
-| `forest`(**꺼짐**) | `12400-12499` | 배정만 했다. 지금 듣는 프로세스는 없다(아래 서버별 표). [켜는 방법](forest-onboarding.md) | `kor-travel-forest` (외부 프로젝트, n150) |
+| `forest` | `12400-12499` | API gateway `12401`, 백엔드 `12402`, 관리 웹 `12405`, Dagster code-server(gRPC) `12406`(loopback)(DB는 공용 `11000`의 `kor_travel_forest`). [첫 배포](forest-onboarding.md) | `kor-travel-forest` (외부 프로젝트, n150) |
 | `geo` | `12500-12599` | API `12501`, Dagster `12502`, Web UI `12505` (DB는 공용 `11000`) | `kor-travel-geo` |
 | `conc` | `12600-12699` | API `12601`, MCP `12602`, Dagster code-server gRPC `12603`(loopback, ADR-55), Web UI `12605` (DB는 공용 `11000`) | `kor-travel-concierge` |
 | `map` | `12700-12799` | API `12701`, Dagster `12702`, Dagster code-server(gRPC) `12703`(loopback), Map Valkey `12704`(주소 조회 캐시로 다시 쓸 자리, 재사용 금지), Web UI `12705`(`12700`은 퇴역한 전용 PostgreSQL의 자리, ADR-53) | `kor-travel-map` |
@@ -56,7 +56,7 @@
 
 2026-12-22에 두 서버의 수신 포트를 읽어 확인했다. forest는 transport의 끝자리 규칙을 그대로 따른다(소유자 결정 2026-12-22).
 
-| 끝자리 | 용도 | transport(odroid) | forest(n150, 꺼짐) |
+| 끝자리 | 용도 | transport(odroid) | forest(n150) |
 |---:|---|---:|---:|
 | 1 | API gateway | `12301` | `12401` |
 | 2 | 백엔드 | `12302` | `12402` |

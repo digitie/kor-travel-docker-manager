@@ -1299,7 +1299,7 @@ def test_external_targets_declare_a_shape_the_manager_derives() -> None:
 
     compose, targets = _documents()
     externals = _external_dagster_targets()
-    assert externals == ["transport"], externals
+    assert externals == ["transport", "forest"], externals
     locations = external_dagster_locations(targets)
     owners = installed_location_owners()
     internal_locations = {
