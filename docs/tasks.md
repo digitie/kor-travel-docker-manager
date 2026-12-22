@@ -1,3 +1,9 @@
+## 2026-12-23 — [향후] runtime pin 기록의 시각 검증 강화
+
+- [ ] `T-PIN-TIME-20261223` [향후] — pin 요청·pin registry·실행 registry가 시각을 자릿수로만 검사해 `99:99:99` 같은 없는 시각도 통과한다.
+  `runtime_pin_request.py`, `runtime_pin_registry.py`, `runtime_execution_registry.py`의 `_TIMESTAMP`를 쓰는 검사가 실제 날짜와 시각인지도 보게 한다.
+  Python 버전과 무관한 기존 문제다. 고칠 때 두 호스트의 기존 파일이 계속 읽히는지 먼저 확인한다. 선행: 24시를 거부하는 공용 함수를 넣는 #758 병합.
+
 ## 2026-12-22 — [향후] kor-travel-forest 등록과 n150 배포
 
 - [ ] `T-FOREST-20261222` [향후] — 숲·산 데이터를 맡을 새 앱을 대상으로 등록하고 n150에 배포한다. 포트, DB, 공용 Dagster, 비밀값, 백업, 경보와
