@@ -2573,6 +2573,7 @@ services:
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
     # 실행 파일만 담은 이미지는 `server.js`로, 그 전 이미지는 next로 띄운다(되돌리기용).
+    # PinVi는 모노레포라 standalone의 `server.js`가 `apps/web` 아래에 생긴다. 이미지의 WORKDIR이 그 폴더여야 한다.
     command:
     - sh
     - -ec

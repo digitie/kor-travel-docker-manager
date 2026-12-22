@@ -1,0 +1,22 @@
+--- a/compose.yml
++++ b/compose.yml
+@@ -734,14 +734,11 @@
+       kor-travel-weather-api:
+         condition: service_healthy
+     command:
+-    - npm
+-    - run
+-    - start
+-    - --
+-    - --hostname
+-    - 0.0.0.0
+-    - --port
+-    - ${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}
++    - sh
++    - -ec
++    - >-
++      if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT=${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}; exec node server.js; fi;
++      exec npm run start -- --hostname 0.0.0.0 --port ${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}
+     environment:
+       KT_OPS_APP: "${WEATHER_DEPLOY_OPS_KT_OPS_APP:?KT_OPS_APP is required}"
+       KT_OPS_LIVE_ALLOWED_ORIGINS: "${WEATHER_DEPLOY_OPS_KT_OPS_LIVE_ALLOWED_ORIGINS:?KT_OPS_LIVE_ALLOWED_ORIGINS is required}"

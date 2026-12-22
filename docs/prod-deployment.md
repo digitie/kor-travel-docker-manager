@@ -951,6 +951,8 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:12905/   # 200
 dev 모드는 원격/리버스 프록시 접속에서 HMR WebSocket 실패와 hydration 정지를 만들 수 있어 운영 경계에서
 허용하지 않는다. 컨테이너 시작은 password hash·session secret·proxy secret이 비었거나 secret 길이가 짧으면
 fail-close하고, 기본 `build` 모드는 통과할 때만 build 뒤 `next start`로 전환한다.
+이미지에 `server.js`가 있으면(실행 파일만 담은 이미지) `build` 모드도 다시 빌드하지 않는다. 이때 실행 env로 준
+`NEXT_PUBLIC_API_BASE_URL`은 무시되므로, 바꾸려면 이미지를 새로 빌드한다.
 공식 재생성 경로에서만 아래의 `prebuilt` 모드를 명시해 이미지에 들어 있는 정상 빌드를 재사용할 수 있다.
 
 Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제한다.
@@ -1033,6 +1035,32 @@ C6c는 raw/resolved 양쪽의 모드별 명령·기존 root 인증/allowlist·lo
 API/MCP/Dagster 이미지 선택은 그대로 유지할 수 있지만 재생성 범위는 여전히 네 runtime 전체다.
 별도 override·UI 단독 적용·자동 이미지 생성/retag는 없고, `build`로 되돌리면 기존 시작 동작을 쓴다.
 이 옵션을 사용하려면 해당 SDK 소스가 포함된 trusted Manager를 먼저 설치한다.
+
+### 7.1 실행 파일만 담은 웹 이미지로 바꾸는 순서
+
+앱이 웹 이미지에서 개발 도구를 빼면 `next`와 `npm run start`를 쓸 수 없다. 시작 명령이 두 이미지를 모두 받게 된 뒤에만 이미지를 바꾼다.
+
+| 앱 | 시작 명령이 있는 곳 | 이미지를 바꾸기 전에 할 일 |
+|---|---|---|
+| Concierge, PinVi | Manager의 `docker-compose.yml` | 새 Manager 설치 |
+| Weather | 운영 호스트에 따로 둔 Compose | 아래 patch 적용 |
+| Transport의 웹 세 개 | Transport 저장소의 Compose와 그 배포 사본 | 세 웹의 Compose를 모두 새 명령으로 바꾸기(Transport 배포 문서) |
+| Map, Geo | 이미지의 기본 명령 | 없음 |
+
+Weather는 Manager를 설치한 뒤 `deploy/web-start/odroid-host-compose.weather.patch`를 [ui-password.md §3.1](ui-password.md#31-weather-odroid)과 같은
+방법으로 적용한다(백업, `--dry-run`, 적용). 백업 이름은 `compose.yml.before-web-start`로 한다. 그 다음 옛 이미지 그대로 다시 만들어 새 명령부터 확인한다.
+
+```bash
+k service-release resolve weather --group main --only kor-travel-weather-web --json
+k service-release recreate weather --group main --only kor-travel-weather-web --confirm --wait-timeout 180 --json
+docker inspect -f '{{.State.Status}} {{.RestartCount}} {{json .Config.Cmd}}' kor-travel-weather-web-latest   # running 0 ["sh","-ec",…]
+```
+
+`k`는 [ui-password.md](ui-password.md)에서와 같다. `--dry-run`이 어긋나면 `compose.yml`이 바뀐 것이니 멈추고 patch를 다시 만든다.
+`resolve`가 막히면 `compose.yml.before-web-start`로 되돌린다. 로그인 화면까지 확인한 뒤에 새 이미지를 배포한다.
+
+**되돌릴 때는 거꾸로 한다.** 앱 이미지를 먼저 옛 이미지로 되돌리고, 그 다음에 Compose나 Manager를 되돌린다. 순서를 바꾸면 옛 명령이 줄인
+이미지에서 `next`를 찾지 못해 컨테이너가 재시작을 되풀이한다.
 
 수동 `docker compose`·일반 `ensure`로 대체하지 않는다. 성공 뒤 실제 공개 브라우저에서 Concierge 로그인→BFF 동작→로그아웃을 검증한다. 이 재생성은 기본 runtime인 Dagster code server를 사용한다(옛 APScheduler `legacy-scheduler` profile은 2026-11-02에 지웠다). backend 전환은 먼저 기존 실행자를 중지·drain하고 Concierge의 `docs/dagster-adoption.md`에 있는 generation CLI로 수행한다.
 
