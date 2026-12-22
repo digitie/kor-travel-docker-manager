@@ -589,6 +589,10 @@ def _apply(client, root, source, args, config, fd, guard):
         )
         require(not proc.returncode and not signals)
 
+    def unchanged(final):
+        last = check()
+        require((last["Id"], last["RestartCount"]) == (final["Id"], final["RestartCount"]))
+
     mutate(
         [
             *cmd,
@@ -610,8 +614,9 @@ def _apply(client, root, source, args, config, fd, guard):
         _existing(root, paths)
     mutate([*prefix, "start", created["Id"]])
     deadline = time.monotonic() + 180
-    while not all(x["result"] == "healthy" for x in frozen._verify(manifests, client).values()):
-        require(time.monotonic() < deadline)
+    watch = release.RestartWatch()
+    while not all(x["result"] == "healthy" for x in frozen._verify(manifests, client, watch=watch).values()):
+        require(not watch.changed and time.monotonic() < deadline)
         time.sleep(1)
     final = check()
     require(final["Id"] == created["Id"] and not final["RestartCount"])
@@ -620,7 +625,7 @@ def _apply(client, root, source, args, config, fd, guard):
     if gateway:
         _mounted(final, after)
         guard_net.listener_gateway(final["Id"], after[TEMPLATE], values)
-        require(check()["Id"] == final["Id"])
+        unchanged(final)
     else:
         guard_net.listener_owned(final["Id"], 12302)
         if not recovery:
@@ -628,7 +633,7 @@ def _apply(client, root, source, args, config, fd, guard):
                 guard_net.listener_command(final["Id"], "exec", "python", "-I", "-c", _PING).strip()
                 == b"true"
             )
-        require(check()["Id"] == final["Id"])
+        unchanged(final)
     return dict(report, result="healthy", success=True, cid=final["Id"], current_unchanged=True)
 
 

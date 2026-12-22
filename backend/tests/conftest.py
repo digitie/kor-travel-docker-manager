@@ -67,11 +67,32 @@ def _no_real_telegram_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _no_real_restart_watch_delay(monkeypatch: pytest.MonkeyPatch) -> None:
-    """상태 점검이 없는 컨테이너를 두 번 보는 간격(5초)을 시험에서 실제로 기다리지 않는다."""
+def restart_watch_seconds(monkeypatch: pytest.MonkeyPatch) -> float:
+    """컨테이너를 다시 볼 때까지의 간격을 시험에서 실제로 기다리지 않는다. 원래 값을 돌려준다."""
     from kor_travel_docker_manager.services import service_release as module
 
+    original = module._RESTART_WATCH_SECONDS
     monkeypatch.setattr(module, "_RESTART_WATCH_SECONDS", 0.0)
+    return original
+
+
+@pytest.fixture
+def restart_watch(monkeypatch: pytest.MonkeyPatch, restart_watch_seconds: float) -> Any:
+    """실제 간격을 가짜 시계로 돌린다. ``waits``에 기다린 시간이 쌓이고 ``during``은 기다리는 동안 불린다."""
+    from types import SimpleNamespace
+
+    from kor_travel_docker_manager.services import service_release as module
+
+    watch = SimpleNamespace(now=0.0, waits=[], during=lambda: None)
+
+    def sleep(seconds: float) -> None:
+        watch.waits.append(seconds)
+        watch.now += seconds
+        watch.during()
+
+    monkeypatch.setattr(module, "_RESTART_WATCH_SECONDS", restart_watch_seconds)
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: watch.now, sleep=sleep))
+    return watch
 
 
 @pytest.fixture(autouse=True)

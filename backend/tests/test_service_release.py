@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from kor_travel_docker_manager.services import service_release as release
+from kor_travel_docker_manager.services import service_release_compose as compose
 
 A = "sha256:" + "a" * 64
 B = "sha256:" + "b" * 64
@@ -269,43 +270,76 @@ def test_a_container_waiting_to_restart_is_not_healthy(setup, state, probed):
     assert (report["result"], report["issues"]) == ("drift", ["api: 컨테이너가 재시작을 되풀이합니다"])
 
 
-@pytest.mark.parametrize("field", ["RestartCount", "StartedAt", "Id"])
-def test_without_a_healthcheck_a_restart_between_two_looks_is_not_healthy(setup, monkeypatch, field):
-    container = setup[2].records["api"][0]
-    container["Config"]["Healthcheck"] = None
-    container["RestartCount"] = 10
-    adopt(setup)
-    waits = []
+_CHANGED = ["api: 컨테이너가 확인 중 다시 시작되었거나 바뀌었습니다"]
 
-    def restart(seconds):
-        waits.append(seconds)
+
+def _restart(container, field):
+    if field == "stopped":
+        container["State"].update(Running=False, Status="exited")
+    else:
         target = container["State"] if field == "StartedAt" else container
         target[field] = 11 if field == "RestartCount" else "changed"
 
-    monkeypatch.setattr(release.time, "sleep", restart)
-    assert verify(setup)["issues"] == ["api: 컨테이너가 재시작을 되풀이합니다"]
-    assert waits == [release._RESTART_WATCH_SECONDS]
+
+def test_the_second_look_comes_late_enough_to_see_a_quick_crash(restart_watch_seconds):
+    assert restart_watch_seconds >= 5
 
 
-def test_an_old_restart_count_alone_is_healthy_and_a_healthcheck_skips_the_wait(setup, monkeypatch):
-    waits = []
-    monkeypatch.setattr(release.time, "sleep", waits.append)
+@pytest.mark.parametrize("field", ["RestartCount", "StartedAt", "Id", "stopped"])
+def test_without_a_healthcheck_a_restart_between_two_looks_is_not_healthy(setup, restart_watch, field):
+    container = setup[2].records["api"][0]
+    container["Config"]["Healthcheck"] = None
+    container["RestartCount"] = 10
+    adopt(setup)
+    restart_watch.waits.clear()
+    restart_watch.during = lambda: _restart(container, field)
+    report = verify(setup)
+    assert report["result"] == "drift" and restart_watch.waits == [5.0]
+    assert report["issues"] == (["api: 컨테이너가 running/healthy 조건을 만족하지 않습니다"] if field == "stopped" else _CHANGED)
+
+
+def test_an_old_restart_count_alone_is_healthy_and_a_healthcheck_skips_the_wait(setup, restart_watch):
     container = setup[2].records["api"][0]
     container["RestartCount"] = 10
     adopt(setup)
-    assert (verify(setup)["result"], waits) == ("healthy", [])
+    restart_watch.waits.clear()
+    assert (verify(setup)["result"], restart_watch.waits) == ("healthy", [])
     container["Config"]["Healthcheck"] = None
-    assert (verify(setup)["result"], len(waits)) == ("healthy", 1)
+    assert (verify(setup)["result"], restart_watch.waits) == ("healthy", [5.0])
 
 
-def test_adopt_refuses_a_container_that_restarts_between_two_looks(setup, monkeypatch):
+@pytest.mark.parametrize("probed", [True, False])
+@pytest.mark.parametrize("registered", [True, False], ids=["same-image-again", "first"])
+def test_adopt_refuses_a_container_that_restarts_between_two_looks(setup, restart_watch, probed, registered):
     container = setup[2].records["api"][0]
-    container["Config"]["Healthcheck"] = None
+    if not probed:
+        container["Config"]["Healthcheck"] = None
     container["RestartCount"] = 0
-    monkeypatch.setattr(release.time, "sleep", lambda _: container.update(RestartCount=1))
+    if registered:
+        adopt(setup)
+    restart_watch.waits.clear()
+    restart_watch.during = lambda: container.update(RestartCount=1)
     with pytest.raises(release.ServiceReleaseError, match="관측 도중"):
         adopt(setup)
-    assert not (setup[0] / "current" / "sample").exists()
+    assert restart_watch.waits == [5.0]
+    assert (setup[0] / "current" / "sample").exists() is registered
+
+
+def test_a_watch_keeps_the_first_look_and_waits_only_once(setup, restart_watch):
+    """healthy로 보이는 순간마다 다시 봐도, 처음 본 실행이 아니면 정상이 아니다."""
+    adopt(setup)
+    setup[2].containers.list = setup[2].list
+    manifest = {"sample": read(setup)}
+    container = setup[2].records["api"][0]
+    watch = release.RestartWatch()
+    restart_watch.waits.clear()
+    assert compose._verify(manifest, setup[2], watch=watch)["sample"]["result"] == "healthy"
+    assert compose._verify(manifest, setup[2], watch=watch)["sample"]["result"] == "healthy"
+    assert restart_watch.waits == [5.0] and not watch.changed
+    container["RestartCount"] = 1
+    for _ in range(2):
+        assert compose._verify(manifest, setup[2], watch=watch)["sample"]["issues"] == _CHANGED
+    assert restart_watch.waits == [5.0] and watch.changed == _CHANGED
 
 
 def test_stopped_container_and_missing_oneshot_image_rejected(setup):

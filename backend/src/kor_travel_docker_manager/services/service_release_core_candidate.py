@@ -1219,10 +1219,13 @@ def _apply(
         # start는 이미 만든 컨테이너만 시작한다. up 재호출로 state를 다시 지우지 않는다.
         compose(["start", *sorted(selection)])
         deadline = time.monotonic() + wait
-        while any(v.get("result") != "healthy" for v in frozen._verify({**manifests, service: candidate_manifest}, client).values()):
+        watch = release.RestartWatch()
+        while issues := frozen._unhealthy(frozen._verify({**manifests, service: candidate_manifest}, client, watch=watch)):
+            if watch.changed:
+                raise ServiceReleaseError("; ".join(watch.changed))
             common()
             if time.monotonic() >= deadline:
-                raise ServiceReleaseError("선택 core 시작 뒤 health 대기 시간이 초과되었습니다")
+                raise ServiceReleaseError("선택 core 시작 뒤 health 대기 시간이 초과되었습니다: " + issues)
             time.sleep(1)
 
         schedules_added = None
@@ -1236,7 +1239,7 @@ def _apply(
                 for k in selection
             ):
                 raise ServiceReleaseError("시작 뒤 선택 CID 또는 mount가 변경되었습니다")
-            verified = frozen._verify({**manifests, service: candidate_manifest}, client)
+            verified = frozen._verify({**manifests, service: candidate_manifest}, client, watch=watch)
             if any(v.get("result") != "healthy" for v in verified.values()):
                 raise ServiceReleaseError("선택 core가 healthy current 후보가 아닙니다")
             if (

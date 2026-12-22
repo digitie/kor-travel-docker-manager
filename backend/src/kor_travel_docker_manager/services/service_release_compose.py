@@ -64,11 +64,25 @@ def _detail(text: str | bytes | None, secrets: list[tuple[str, str | None]] | No
     return redact_secret_text(text or "", secrets)[:4000]
 
 
-def _verify(manifests: dict[str, dict[str, Any]], client: Any, *, stopped: str | None = None) -> dict[str, Any]:
-    allowed = {} if stopped is None else {"stopped": stopped}
-    return {name: service_release.verify_release_manifest(manifest, client=client, **allowed)
-            for name, manifest in manifests.items()}
+def _verify(manifests: dict[str, dict[str, Any]], client: Any, *, stopped: str | None = None,
+            watch: service_release.RestartWatch | None = None) -> dict[str, Any]:
+    """``watch``를 받으면 모두 정상일 때 한 번 기다렸다 다시 본다. 이미 충분히 지켜봤으면 기다리지 않는다."""
+    options = {key: value for key, value in (("stopped", stopped), ("watch", watch)) if value is not None}
 
+    def look() -> dict[str, Any]:
+        return {name: service_release.verify_release_manifest(manifest, client=client, **options)
+                for name, manifest in manifests.items()}
+
+    verified = look()
+    if watch is not None and not _unhealthy(verified) and watch.settle():
+        verified = look()
+    return verified
+
+
+def _unhealthy(verified: dict[str, Any]) -> str:
+    """정상이 아닌 서비스와 이유. 모두 정상이면 빈 문자열이다."""
+    return "; ".join(name + ": " + "; ".join(value.get("issues", []))
+                     for name, value in verified.items() if value.get("result") != "healthy")
 
 
 def _mutation_lock_fd() -> int:
@@ -189,9 +203,7 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
         environment = net.local_environment()
         argv = [*prefix, *argv[1:]]
     before = _verify(manifests, client, stopped=only)
-    if any(value.get("result") != "healthy" for value in before.values()):
-        issues = '; '.join(name + ': ' + '; '.join(value.get('issues', []))
-                           for name, value in before.items() if value.get('result') != 'healthy')
+    if issues := _unhealthy(before):
         raise ServiceReleaseError("현재 release가 healthy여야 재생성할 수 있습니다: " + issues)
     try:
         secrets = _secrets(manifests)
@@ -257,7 +269,7 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
             result["stderr"] = _detail(completed.stderr, secrets)
     except OSError as exc:
         result.update(error_type=type(exc).__name__, stderr=_detail(str(exc), secrets))
-    after = _verify(manifests, client)
+    after = _verify(manifests, client, watch=service_release.RestartWatch())
     result["post_verification"] = after
     if result.get("returncode") == 0:
         healthy = all(value.get("result") == "healthy" for value in after.values())
