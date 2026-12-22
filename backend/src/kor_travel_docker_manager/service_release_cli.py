@@ -175,6 +175,45 @@ def _wait_seconds(value: str) -> int:
     return seconds
 
 
+def _recreate(service: str, group: str, *, only: str | None, root: Path, config: dict[str, Any], execute: bool,
+              wait_timeout: int = 120) -> dict[str, Any]:
+    from kor_travel_docker_manager.services.service_release_compose import recreate_current
+
+    if os.geteuid() != 0:
+        raise ServiceReleaseError('release 구성 확인·재생성은 root로 실행해야 합니다')
+    with manager_mutation_lock():
+        plan, manifests = _compose_plan(service, group, root=root, config=config)
+        if service == 'transport':
+            from kor_travel_docker_manager.services.transport_runtime import local_client
+            client = local_client()
+        else:
+            client = docker.from_env(timeout=10)
+        try:
+            return recreate_current(plan, manifests, client=client, execute=execute, wait_timeout=wait_timeout, only=only)
+        finally:
+            client.close()
+
+
+def assert_recreatable(service: str, runtime_service: str, *, root: Path = DEFAULT_RELEASE_ROOT) -> None:
+    """`resolve`와 같은 검사. release로 관리하지 않는 서비스(Concierge)는 재생성 명령이 스스로 확인하므로 지나간다."""
+
+    config = load_targets_config()
+    groups = (config.get('service_releases') or {}).get(service, {}).get('groups', {})
+    group = next((name for name, item in groups.items() if runtime_service in item['runtime_services']), None)
+    if group is None:
+        return
+    try:
+        payload = _recreate(service, group, only=runtime_service, root=root, config=config, execute=False)
+        reason = '' if payload.get('success') else payload.get('stderr') or payload.get('error_type') or '구성을 해석하지 못했습니다'
+    except (ServiceReleaseError, DeploymentContractError) as exc:
+        reason = str(exc)
+    except docker.errors.DockerException as exc:
+        reason = f'Docker 조회에 실패했습니다({type(exc).__name__})'
+    if reason:
+        raise ServiceReleaseError(f'지금은 {runtime_service}를 다시 만들 수 없어 아무것도 바꾸지 않았습니다. 먼저 '
+                                  f'service-release resolve {service} --group {group}이 통과해야 합니다: {reason}')
+
+
 def _run(args: argparse.Namespace) -> int:
     if args.release_action in {'adopt', 'recreate'} and not args.confirm:
         print(json.dumps({'success': False, 'message': '변경하려면 --confirm이 필요합니다'}, ensure_ascii=False))
@@ -268,24 +307,8 @@ def _run(args: argparse.Namespace) -> int:
         elif args.release_action == 'compose-args':
             payload = compose_arguments(args.service, args.group, root=root, config=config)
         elif args.release_action in {'resolve', 'recreate'}:
-            from kor_travel_docker_manager.services.service_release_compose import recreate_current
-
-            if os.geteuid() != 0:
-                raise ServiceReleaseError('release 구성 확인·재생성은 root로 실행해야 합니다')
-            with manager_mutation_lock():
-                plan, manifests = _compose_plan(args.service, args.group, root=root, config=config)
-                if args.service == 'transport':
-                    from kor_travel_docker_manager.services.transport_runtime import local_client
-                    client = local_client()
-                else:
-                    client = docker.from_env(timeout=10)
-                try:
-                    payload = recreate_current(plan, manifests, client=client,
-                                               execute=args.release_action == 'recreate',
-                                               wait_timeout=getattr(args, 'wait_timeout', 120),
-                                               only=args.only)
-                finally:
-                    client.close()
+            payload = _recreate(args.service, args.group, only=args.only, root=root, config=config,
+                                execute=args.release_action == 'recreate', wait_timeout=getattr(args, 'wait_timeout', 120))
         elif args.release_action == 'adopt':
             if os.geteuid() != 0:
                 raise ServiceReleaseError('release 등록은 root로 실행해야 합니다')

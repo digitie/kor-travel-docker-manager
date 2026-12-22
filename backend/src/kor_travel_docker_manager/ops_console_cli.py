@@ -8,7 +8,7 @@
   앱(형제 저장소 compose의 transport, Manager 설치 전 odroid 호스트 compose의 geo·weather)의 배포 env에 붙일 줄이다.
   비밀(bot token·ticket 서명 비밀)은 값을 내지 않고 root `.env` 키와 설정 여부(`set`/`EMPTY`)만 보인다.
 - `ui-password status [--json]`: 앱 관리 화면의 비밀번호 변경 기능이 켜져 있는지와 조치를 앱마다 보인다. 바꾸지 않는다.
-- `ui-password prepare|enable|disable|retire-initial|restore <앱>`·`backup`·`gate`: 저장소를 준비하고 켜고 끄고 뜨고, 배포 전에 본다(docs/ui-password.md).
+- `ui-password prepare|enable|disable|retire-initial|restore|reset <앱>`·`backup`·`gate`: 저장소를 준비하고 켜고 끄고 뜨고, 배포 전에 본다(docs/ui-password.md).
 """
 
 from __future__ import annotations
@@ -145,7 +145,7 @@ def _cmd_ui_password_status(args: argparse.Namespace) -> int:
 
 
 def _cmd_ui_password_change(args: argparse.Namespace) -> int:
-    """비밀번호 자체는 바꾸지 않는다. 저장소를 준비하고 켜고 끄고 뜬다. 실패 문구에도 값을 싣지 않는다."""
+    """`reset`만 비밀번호를 새로 정한다. 나머지는 저장소를 준비하고 켜고 끄고 뜬다. 실패 문구에도 값을 싣지 않는다."""
 
     action = args.ui_password_action
     try:
@@ -164,6 +164,8 @@ def _cmd_ui_password_change(args: argparse.Namespace) -> int:
                     report = ui_password_store.disable(args.app)
                 elif action == "restore":
                     report = ui_password_store.restore(args.app, args.source, image=args.image)
+                elif action == "reset":
+                    report = ui_password_store.reset(args.app, image=args.image, module_image=args.module_image)
                 else:
                     report = ui_password_store.retire_initial(args.app)
     except (ui_password_store.UiPasswordError, DeploymentContractError, ServiceReleaseError, TargetsConfigError) as exc:
@@ -198,7 +200,7 @@ def _cmd_ui_password_gate(args: argparse.Namespace) -> int:
 
 def add_ops_console_parsers(subparsers: Any) -> None:
     password = subparsers.add_parser(
-        "ui-password", help="앱 관리 화면의 비밀번호 변경 기능을 보고 준비하고 켭니다(비밀번호는 바꾸지 않음, docs/ui-password.md)."
+        "ui-password", help="앱 관리 화면의 비밀번호 변경 기능을 보고 준비하고 켭니다(docs/ui-password.md)."
     )
     password_actions = password.add_subparsers(dest="ui_password_action", required=True)
     for action, text in (
@@ -207,15 +209,16 @@ def add_ops_console_parsers(subparsers: Any) -> None:
         ("disable", "한 번도 바꾸지 않은 앱(버전 0)만 끕니다."),
         ("retire-initial", "첫 변경 뒤 env의 처음 해시를 폐기합니다."),
         ("restore", "멈춘 앱의 저장소를 백업으로 되돌립니다. 그때의 비밀번호가 다시 통합니다."),
+        ("reset", "멈춘 앱의 비밀번호를 새로 정하고 저장소를 버전 0으로 새로 만듭니다."),
     ):
         child = password_actions.add_parser(action, help=text)
         child.add_argument("app", choices=sorted(ui_password_rotation.BY_APP))
         child.add_argument("--confirm", action="store_true")
         if action == "restore":
             child.add_argument("--from", dest="source", type=Path, required=True, help="backup이 만든 .sqlite 파일.")
-        if action in {"prepare", "enable", "restore"}:
+        if action in {"prepare", "enable", "restore", "reset"}:
             child.add_argument("--image", help="배포할 이미지 ID. 기본은 실행 중인 컨테이너의 이미지입니다.")
-        if action == "prepare":
+        if action in {"prepare", "reset"}:
             child.add_argument("--module-image", help="앱 이미지에 공용 모듈이 없을 때(Map) 저장소를 만들 이미지입니다.")
         child.set_defaults(func=_cmd_ui_password_change)
     password_gate = password_actions.add_parser(

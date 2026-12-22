@@ -5,8 +5,8 @@
 판정한다.** 둘을 한 값으로 묶으면 정상인 앱이 고장으로 보이거나, 꺼진 기능이 정상으로 보인다.
 
 보는 것은 컨테이너 설정(환경 변수가 있는지, 해시 형태인지, 볼륨이 붙었는지)과, 컨테이너 안에서 이미지에 기능이 있는지·저장소
-파일이 있고 쓸 수 있는지다. 환경 변수 값은 읽는 자리에서 참·거짓으로 바꾸고 버린다. 저장소 파일은 열지 않는다 — 버전은
-로그인한 관리자가 앱 화면에서 본다.
+파일이 있고 쓸 수 있는지다. 환경 변수 값은 읽는 자리에서 참·거짓으로 바꾸고 버린다. 켠 앱의 저장소 파일은 열지 않는다 — 버전은
+로그인한 관리자가 앱 화면에서 본다. 꺼진 앱에 저장소가 남아 있을 때만 비밀번호가 이미 바뀌었는지를 읽는다.
 
 미지원과 꺼짐은 고장이 아니라 경고하지 않는다. 경고는 켜다 만 상태와, 켰던 저장소가 재생성으로 떨어져 나간 상태(이전 비밀번호가 되살아날
 수 있다)만 낸다. 아무것도 막지 않는다.
@@ -37,11 +37,17 @@ RotationState = Literal["configured", "off", "needs_hash", "unsupported", "misco
 LoginState = Literal["rotation_store", "hash", "plain", "none", "unknown"]
 
 _NEXT_ROUTE: Final = ".next/server/app/api/auth/password/route.js"
-#: `docker exec <컨테이너> sh -c … probe <route> <저장소>`. 이름표만 출력하고 파일을 열지 않는다. `-w`는 읽기 전용 mount면 거짓이다.
+#: `docker exec <컨테이너> sh -c … probe <route> <저장소 변수의 값> <앱의 저장소 자리>`. 이름표만 출력하고 파일을 열지 않는다. `-w`는 읽기 전용 mount면 거짓이다.
 #: SQLite 저널을 만들어야 하므로 디렉터리도 쓸 수 있어야 하고, 앱은 group·other 권한이 있는 파일을 거부한다.
 _PROBE: Final = """
 [ -f "$1" ] && echo route
-[ -n "$2" ] || exit 0
+if [ -z "$2" ]; then
+  [ -s "$3" ] || exit 0
+  node -e 'const {DatabaseSync}=require("node:sqlite");
+    const row=new DatabaseSync(process.argv[1],{readOnly:true,timeout:3000}).prepare("SELECT version FROM credential").get();
+    if(row.version>0) console.log("store-left-changed")' "$3" 2>/dev/null || echo store-left-unread
+  exit 0
+fi
 [ -f "$2" ] && [ -s "$2" ] || { echo store-missing; exit 0; }
 [ -w "$2" ] && [ -w "$(dirname "$2")" ] || { echo store-readonly; exit 0; }
 [ -z "$(find "$2" -maxdepth 0 -perm /077)" ] || { echo store-mode; exit 0; }
@@ -200,6 +206,9 @@ def decide(app: RotationApp, observed: Mapping[str, Any], volumes: Collection[st
         for tag, text in broken.items():
             if tag in probed:
                 return status("misconfigured", text, by="rotation_store")
+        if not enabled:
+            return status("misconfigured", f"저장소 경로는 있는데 켠 기록이 없다. 끄는 중이면 다시 만들고, 아니면 ktdctl ui-password enable "
+                          f"{app.app}을 다시 한다.", by="rotation_store")
         action = "저장소 상태와 버전은 로그인한 뒤 앱의 비밀번호 화면에서 확인한다."
         if login != "hash":
             # 첫 변경 뒤에는 해시를 지우는 것이 절차다. 변경 전이라면 앱이 비교할 해시가 없어 로그인이 막힌다.
@@ -208,6 +217,11 @@ def decide(app: RotationApp, observed: Mapping[str, Any], volumes: Collection[st
     if enabled:
         return status("misconfigured", f"켠 앱인데 컨테이너에 {app.store_env}가 없다. 이전 비밀번호가 다시 통할 수 있다. 저장소 "
                       f"설정을 넣어 다시 배포한다({_GUIDE}).")
+    if probed is not None and "store-left-changed" in probed:
+        return status("misconfigured", "저장소의 비밀번호는 이미 바뀌었는데 컨테이너는 처음 비밀번호를 받는다. ktdctl ui-password enable "
+                      f"{app.app}을 다시 하고 바로 다시 만든다({_GUIDE}).")
+    if probed is not None and "store-left-unread" in probed:
+        return status("unknown", "남아 있는 저장소의 버전을 읽지 못했다. 이미 바꾼 비밀번호가 있는지 확인하기 전에는 다시 만들지 않는다.")
     left = [name for name in volumes if name == app.volume_suffix or name.endswith(f"_{app.volume_suffix}")]
     if left and not any(item.get("Name") in left for item in mounts):
         return status("misconfigured", f"저장소 볼륨({', '.join(sorted(left))})이 있는데 컨테이너에 붙어 있지 않다. 켜는 "
@@ -234,7 +248,7 @@ def _inspect(container: str) -> Mapping[str, Any] | None:
 
 def _probe(app: RotationApp, container: str, observed: Mapping[str, Any]) -> tuple[str, ...] | None:
     store = _env_map(observed).get(app.store_env, "")
-    text = _read_only_text(["docker", "exec", container, "sh", "-c", _PROBE, "probe", app.route, store],
+    text = _read_only_text(["docker", "exec", container, "sh", "-c", _PROBE, "probe", app.route, store, app.store],
                            timeout=_DOCKER_TIMEOUT_SECONDS)
     return None if text is None else tuple(text.split())
 
@@ -250,6 +264,15 @@ def enabled_record(app: RotationApp) -> Mapping[str, Any] | None:
     if not isinstance(value, Mapping) or value.get("app") != app.app or not isinstance(value.get("volume"), str):
         raise ValueError(f"켠 기록이 올바르지 않다: {path}")
     return value
+
+
+def store_path_set(app: RotationApp, inspected: bytes | str) -> bool:
+    """`docker container inspect` 출력의 컨테이너에 저장소 경로가 있는가(값 없는 이름만 있는 것은 꺼짐이다)."""
+
+    try:
+        return any(app.store_env in _env_map(item.get("Config") or {}) for item in json.loads(inspected))
+    except (ValueError, AttributeError, TypeError):
+        raise ValueError("컨테이너 설정을 읽지 못했다") from None
 
 
 def container_name(app: RotationApp, config: Mapping[str, Any]) -> str:

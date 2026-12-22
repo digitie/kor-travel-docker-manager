@@ -29,7 +29,7 @@ def _mount(rw: bool = True) -> dict[str, Any]:
 
 @pytest.mark.parametrize(("env", "mounts", "volumes", "expected"), [
     ({"WEATHER_UI_PASSWORD_HASH": _HASH}, [], [], ("off", "hash")),
-    # 2026-12-22 운영 관측과 같은 모양: 해시가 비고 평문만 있다.
+    # 해시가 비고 평문만 있는 모양.
     ({"WEATHER_UI_PASSWORD_HASH": "", "WEATHER_UI_PASSWORD": "plain-secret"}, [], [], ("needs_hash", "plain")),
     ({}, [], [], ("needs_hash", "none")),
     ({"WEATHER_UI_PASSWORD_DB": _STORE}, [_mount()], [_VOLUME], ("configured", "rotation_store")),
@@ -46,7 +46,8 @@ def _mount(rw: bool = True) -> dict[str, Any]:
 def test_rotation_and_login_are_judged_separately(
     env: dict[str, str], mounts: list[dict[str, Any]], volumes: list[str], expected: tuple[str, str]
 ) -> None:
-    row = rotation.decide(_BY_APP["weather"], _observed(env, *mounts), volumes, _READY)
+    row = rotation.decide(_BY_APP["weather"], _observed(env, *mounts), volumes, _READY,
+                          enabled=expected[0] == "configured")
     assert (row.rotation, row.login) == expected
     assert row.action
     rendered = json.dumps(rotation.payload([row]), ensure_ascii=False) + row.text
@@ -56,9 +57,9 @@ def test_rotation_and_login_are_judged_separately(
 
 def test_a_configured_store_without_a_hash_names_the_lockout() -> None:
     env = {"WEATHER_UI_PASSWORD_DB": _STORE}
-    without = rotation.decide(_BY_APP["weather"], _observed(env, _mount()), [], _READY)
+    without = rotation.decide(_BY_APP["weather"], _observed(env, _mount()), [], _READY, enabled=True)
     with_hash = rotation.decide(
-        _BY_APP["weather"], _observed({**env, "WEATHER_UI_PASSWORD_HASH": _HASH}, _mount()), [], _READY)
+        _BY_APP["weather"], _observed({**env, "WEATHER_UI_PASSWORD_HASH": _HASH}, _mount()), [], _READY, enabled=True)
     assert "로그인할 수 없다" in without.action and "로그인할 수 없다" not in with_hash.action
 
 
@@ -81,6 +82,11 @@ def test_only_a_broken_setup_is_a_warning() -> None:
     ({"WEATHER_UI_PASSWORD_HASH": _HASH}, None, False, "unknown"),
     # 켠 기록이 있는데 경로가 빠졌다: 볼륨이 붙어 있어도 이전 비밀번호가 다시 통한다.
     ({"WEATHER_UI_PASSWORD_HASH": _HASH}, ("route",), True, "misconfigured"),
+    # 경로는 있는데 기록이 없다: 백업과 관문이 이 앱을 켠 앱으로 보지 못한다.
+    ({"WEATHER_UI_PASSWORD_DB": _STORE}, _READY, False, "misconfigured"),
+    # 끈 뒤 다시 만들기 전에 비밀번호를 바꿨다: 처음 비밀번호가 되살아난 상태다.
+    ({"WEATHER_UI_PASSWORD_HASH": _HASH}, ("route", "store-left-changed"), False, "misconfigured"),
+    ({"WEATHER_UI_PASSWORD_HASH": _HASH}, ("route", "store-left-unread"), False, "unknown"),
 ])
 def test_unsupported_off_and_broken_stores_are_told_apart(
     env: dict[str, str], probed: tuple[str, ...] | None, enabled: bool, expected: str
