@@ -34,7 +34,12 @@ results = []
 
 def sh(*a, check=True, **k):
     r = sp.run(
-        [str(x) for x in a], capture_output=True, text=True, timeout=k.pop("timeout", 300), **k
+        [str(x) for x in a],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=k.pop("timeout", 300),
+        **k,
     )
     if check and r.returncode:
         raise SystemExit(f"실패 {a[:6]}: {r.stdout[-1500:]} {r.stderr[-2500:]}")
@@ -55,7 +60,7 @@ def until(fn, seconds, every=2):
     while time.time() < end:
         try:
             last = fn()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - 아직 안 뜬 상태의 모든 실패를 다시 물어본다
             last, err = None, e
         if last:
             return last
@@ -217,6 +222,7 @@ def gql(q, v=None):
     code = "import json,sys,urllib.request as u;b=sys.stdin.buffer.read();print(u.urlopen(u.Request('http://127.0.0.1:11002/graphql',data=b,headers={'Content-Type':'application/json'}),timeout=60).read().decode())"
     r = sp.run(
         ["docker", "exec", "-i", P + "web", "python", "-I", "-c", code],
+        check=False,
         input=json.dumps({"query": q, "variables": v or {}}),
         capture_output=True,
         text=True,
@@ -272,8 +278,8 @@ def ticks(kind, after):
         f"query($s:{t}!){{{f}{{ticks(limit:20){{timestamp status runIds}}}}}}}}}}",
         {"s": {"repositoryLocationName": LOC, "repositoryName": "__repository__", **n}},
     )
-    st = list(d.values())[0]
-    return [x for x in list(st.values())[0]["ticks"] if x["timestamp"] > after]
+    st = next(iter(d.values()))
+    return [x for x in next(iter(st.values()))["ticks"] if x["timestamp"] > after]
 
 
 def healthy(tag):
@@ -491,9 +497,8 @@ try:
     ok("옛 host에 새 앱을 붙이면 상태 점검이 막는다", r, str(r)[:300])
 finally:
     for c in ("daemon", "web", "app"):
-        (W / f"{c}.log").write_text(
-            (lambda o: o.stdout + o.stderr)(sh("docker", "logs", P + c, check=False))
-        )
+        o = sh("docker", "logs", P + c, check=False)
+        (W / f"{c}.log").write_text(o.stdout + o.stderr)
     if not os.environ.get("KEEP"):
         rm("web", "daemon", "app", "migrate", "pg")
     bad = [n for n, k in results if not k]
