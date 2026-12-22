@@ -29,10 +29,25 @@ forest 등록은 저장소에서 **켜져 있다.** 이 등록이 든 Manager는
 5. 백엔드와 관리 웹의 amd64 이미지를 개발 PC에서 만들었다.
 6. API gateway가 쓰는 nginx 이미지가 n150에 있다. 첫 기동은 `--pull never`라 없으면 5번에서 멈춘다. 이름과 digest는 forest의
    `docker-compose.forest-admin.yml`에 있다. `docker image inspect <이름@digest>`로 보고, 없으면 미리 받는다.
+7. 설치할 Manager가 쓰는 공용 Dagster 이미지 `kor-travel-dagster-host:<태그>`가 n150에 있다. n150에서는 이 이미지를 빌드하지 않으므로, 없으면
+   7번의 `converge`가 아무것도 바꾸지 않고 멈춘다. 설치할 커밋의 Manager 폴더에서, 개발 PC의 WSL로 만들어 옮긴다.
+
+   ```bash
+   TAG="$(python3 scripts/dagster_host_image.py tag | python3 -c 'import json,sys; print(json.load(sys.stdin)["compose_tag"])')"
+   ssh n150 docker image inspect -f '{{.Id}}' "kor-travel-dagster-host:${TAG:?}"      # 나오면 아래 두 줄은 건너뛴다
+   python3 scripts/dagster_host_image.py build --platform linux/amd64 --output-dir ~/ktdm-dagster-host-dist
+   python3 scripts/dagster_host_image.py load --ssh n150 ~/ktdm-dagster-host-dist/"kor-travel-dagster-host_${TAG:?}_amd64.tar"
+   ```
 
 ## 3. 설치할 때 바뀌는 것
 
 설치만으로 다시 만들어지는 컨테이너는 없다. 공용 Dagster는 4절 7번의 `converge`나 다음 `rebuild-pinned`에서 forest를 기다리기 시작한다.
+
+위치 상한을 더하면서 공용 설정 파일 `dagster.yaml`의 digest도 바뀐다. 이 파일은 두 서버가 함께 쓴다.
+
+- **n150**: Map, PinVi, Concierge의 코드 서버는 지금 그대로 돌다가 다음에 각자 배포할 때 다시 만들어질 수 있다. 상한 값은 그대로라 동작은 같다.
+- **odroid**: 이 Manager를 odroid에도 설치하면 같은 이유로 다음 `converge`나 배포 때 공용 Dagster와 코드 서버가 다시 만들어진다. forest는 odroid의
+  위치 목록에 없으므로 odroid의 Dagster가 forest를 기다리지는 않는다.
 
 forest가 없거나 멈춰 있을 때 다른 앱에 생기는 일은 다음과 같다(`backend/tests/test_forest_registration.py`).
 
@@ -45,7 +60,8 @@ forest가 없거나 멈춰 있을 때 다른 앱에 생기는 일은 다음과 �
 | `targets validate --check-coordinates` | 앱 폴더가 없으면 실패한다 | 이 옵션을 뺀 `targets validate`는 통과한다 |
 | 서버 밖 백업 | 백업이 아직 없으면 forest 줄만 실패다 | 나머지는 그대로 옮긴다 |
 
-그래서 forest 컨테이너가 모두 정상일 때 설치하고, 7번까지 이어서 끝낸다.
+그래서 forest 컨테이너가 모두 정상일 때 설치하고, 7번까지 이어서 끝낸다. 설치하면 디스크의 위치 목록과 설정은 새것이 되지만, 도는 공용 Dagster는 옛 digest로
+만들어진 그대로다. 그 사이에 서버나 두 컨테이너가 다시 시작되면 새 파일과 옛 digest가 달라 `unhealthy`가 된다. 이때도 7번의 `converge`로 고친다.
 
 ## 4. n150에서 켜기
 
@@ -64,7 +80,13 @@ k() { sudo -n "$KTDM/backend/.venv/bin/ktdctl" "$@"; }
 
 **1. Manager root `.env`에 값을 넣는다**(0600, root). `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD`,
 `KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY`, `KT_OPS_LIVE_TICKET_SECRET_FOREST`, `KTDM_PROD_URL_FOREST`,
-`KTDM_PROD_URL_FOREST_API`. 다른 앱의 비밀값을 복사하지 않는다.
+`KTDM_PROD_URL_FOREST_API`. 다른 앱의 비밀값을 복사하지 않는다. 뒤의 둘은 공개 주소이고 앞의 셋은 새로 만든다. 만든 값은 화면에 띄우지 않는다.
+
+| 이름 | 형식 | 만드는 법 |
+|---|---|---|
+| `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD` | 영문, 숫자, `. _ ~ -`만. DB 주소에 그대로 들어간다. 다른 글자가 있으면 2번이 멈춘다 | `openssl rand -hex 32` |
+| `KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY` | Fernet 키(44자). 키를 저장한 뒤에는 바꾸거나 지우지 않는다 | [`.env.example`](../.env.example)의 같은 이름 위 설명 |
+| `KT_OPS_LIVE_TICKET_SECRET_FOREST` | 32바이트 이상 | [ops-console-prerequisites.md](ops-console-prerequisites.md) §4.3 |
 
 **2. DB와 역할, 상태 볼륨을 만든다.** `.env`와 DB 비밀번호 파일은 root만 읽으므로 Manager 폴더에서 sudo로 돌린다. 다시 돌리면 비밀번호가 입력한 값으로 바뀐다.
 
@@ -90,7 +112,9 @@ sudo install -d -m 750 -o 10001 -g 10001 "${APP:?}/backups"      # 앱이 백업
 ```
 
 - 배포할 커밋의 `git archive`를 `$APP`에 풀고 `$APP/.env.prod`(0600, `digitie`)를 만든다. 항목과 설명은 forest의 `.env.prod.example`을 따른다.
+  - `DATABASE_URL`의 비밀번호는 1번의 `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD`와 같은 값이다.
   - `KOR_TRAVEL_DAGSTER_SHARED_APP_PASSWORD`는 Manager root `.env`의 같은 이름과 같은 값이다.
+  - `FOREST_ADMIN_WRITE_TOKEN`은 반드시 새로 만들어 넣는다(`openssl rand -hex 32`). 비우면 앱은 뜨지만 관리 화면의 조회와 실행이 모두 막힌다.
   - `FOREST_UI_TRUST_PROXY=true`를 넣는다. 로그인 시도를 클라이언트 주소마다 제한한다. 앞단 프록시(HAProxy)가 `X-Forwarded-For`를 다시 쓰는 것을
     설정에서 확인한 뒤에 켜고, 띄운 뒤 10번에서 한 번 더 본다. 확인 전에는 `false`로 둔다. 그때는 전체를 합쳐 제한한다.
   - `FOREST_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID`는 비워 둔다. 나중에 넣는 방법은 4.1절에 있다.
@@ -167,6 +191,7 @@ k dagster-plane converge --dry-run
 k dagster-plane converge --confirm
 ```
 
+`--dry-run`의 `images`가 모두 `ready`인지 보고 `--confirm`을 돌린다. 아니면 2절 7번의 이미지를 먼저 옮긴다.
 코드 서버가 뜨면 암호화 키를 셸에서 지운다. 그 뒤에 `core`를 다시 쓰려면 3번의 키 줄부터 다시 돌린다.
 
 공용 Dagster 화면에 `kor-travel-forest` 위치가 보이는지 확인한다. 일정 3개와 센서 `forest_collection_rerun`은 정지, 나머지 센서 4개
@@ -182,7 +207,26 @@ k service-release verify forest --ui-password-gated --json
 printf '%s\n' "${SHA:?}" | tee .release-sha .forest-admin-release-sha >/dev/null && chmod 600 .release-sha .forest-admin-release-sha
 ```
 
-**9. 확인한다.** `k targets validate --check-coordinates`, `k ops-monitor provision --target forest`, 백업 한 번과 복원 시험.
+**9. 확인하고 자동 백업을 건다.** `k targets validate --check-coordinates`와 `k ops-monitor provision --target forest`를 돌린다.
+
+백업은 cron과 같은 계정(`digitie`), 같은 명령으로 먼저 한 번씩 돌린다. 둘 다 0이어야 한다. 폴더 권한은 [ui-password.md](ui-password.md) §5를 따른다.
+
+```bash
+B=/home/digitie/backups
+b() { KTDM_BACKUP_ROOT="$B" KTDM_HOST=n150 "$KTDM/scripts/run-standalone-backup.sh" "$1" "$2" >>"$B/$1.log" 2>&1; echo "$1 $?"; }
+b forest 7; b ui_password 14
+ls -l "$B/forest" "$B/ui_password"
+```
+
+그 다음 `digitie`의 crontab(`crontab -e`)에 두 줄을 더한다. 시각은 UTC라 `CRON_TZ=UTC` 줄 아래에 둔다. `ui_password` 줄은 그 서버에 이미 있으면 더하지 않는다.
+
+```cron
+5 4 * * * KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=n150 /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh forest 7 >>/home/digitie/backups/forest.log 2>&1
+20 3 * * * KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=n150 /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh ui_password 14 >>/home/digitie/backups/ui_password.log 2>&1
+```
+
+**다음 날 두 폴더에 새 파일이 생겼는지 본다.** 없으면 같은 이름의 `.log`를 본다. forest 백업은 `db-backup rehearse-restore forest`로 복원까지 한 번 시험한다.
+
 관리 화면에서 수집 작업을 하나씩 한 번 실행한다. 상태 볼륨에 실행 로그가 하나도 없으면 다음 배포의 `apply-core-candidate`가 거절한다.
 
 **첫 수집 전에 백엔드를 고쳐야 하면** 위 이유로 `apply-core-candidate`를 쓸 수 없다. 새 커밋과 새 백엔드 이미지로 3번과 4번을 다시 하고(`ADMIN`은 지금 도는
