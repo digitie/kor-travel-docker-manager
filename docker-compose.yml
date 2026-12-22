@@ -1215,7 +1215,6 @@ services:
   #
   # `DAGSTER_FRAME_ANCESTORS`: Dagster UI를 iframe으로 여는 프로젝트 UI의 origin(geo admin).
   # 공백으로 여럿을 줄 수 있다. `DAGSTER_PUBLIC_ORIGIN`: 브라우저가 POST에 싣는 공개 origin.
-  # `DAGSTER_EXTRA_PUBLIC_ORIGINS`: 그 밖의 공개 origin(공백으로 여럿, 기본은 없음).
   kor-travel-dagster-gateway:
     image: nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     container_name: ${KOR_TRAVEL_DAGSTER_GATEWAY_CONTAINER:-kor-travel-dagster-gateway}
@@ -1232,8 +1231,6 @@ services:
       DAGSTER_GATEWAY_PORT: ${KOR_TRAVEL_DAGSTER_GATEWAY_PORT:-11001}
       DAGSTER_WEBSERVER_PORT: ${KOR_TRAVEL_DAGSTER_WEBSERVER_PORT:-11002}
       DAGSTER_PUBLIC_ORIGIN: ${KTDM_PROD_URL_DAGSTER:-}
-      # 같은 gateway로 오는 앱별 공개 host(예: https://forest-dagster.digitie.mywire.org). 빠지면 화면은 열리고 실행 요청만 403이다.
-      DAGSTER_EXTRA_PUBLIC_ORIGINS: ${KOR_TRAVEL_DAGSTER_EXTRA_PUBLIC_ORIGINS:-}
       DAGSTER_FRAME_ANCESTORS: ${KOR_TRAVEL_DAGSTER_FRAME_ANCESTORS:-${KTDM_PROD_URL_GEO:-}}
       DAGSTER_UI_USER: ${KOR_TRAVEL_DAGSTER_UI_USER:-admin}
       # 붙인 `gateway.conf`의 내용 digest — 설치본 symlink를 거친 bind라 내용만 바뀌면 재생성되지 않는다
@@ -1270,7 +1267,7 @@ services:
       '*) fail "KOR_TRAVEL_DAGSTER_UI_PASSWORD must be a single line" ;; esac
       printf '%s:{PLAIN}%s\n' "$$user" "$$password" > /tmp/nginx/htpasswd
       : > /tmp/nginx/allowed-origins.map
-      for origin in "$$DAGSTER_PUBLIC_ORIGIN" $$DAGSTER_EXTRA_PUBLIC_ORIGINS "http://127.0.0.1:$$DAGSTER_GATEWAY_PORT" "http://localhost:$$DAGSTER_GATEWAY_PORT"; do
+      for origin in "$$DAGSTER_PUBLIC_ORIGIN" "http://127.0.0.1:$$DAGSTER_GATEWAY_PORT" "http://localhost:$$DAGSTER_GATEWAY_PORT"; do
         origin="$${origin%/}"
         [ -n "$$origin" ] || continue
         origin_ok "$$origin" || fail "not an origin: '$$origin'"

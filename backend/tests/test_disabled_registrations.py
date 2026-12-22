@@ -85,10 +85,10 @@ def test_forest_uses_its_own_port_band() -> None:
     merged = with_registrations(_document(), *_disabled())
     bands = {name: spec.get("port_band") for name, spec in merged["targets"].items()}
     assert bands["prom"] == "12100-12199"
-    assert {name for name, band in bands.items() if band == "12400-12499"} == {"forest", "forest-public"}
+    assert {name for name, band in bands.items() if band == "12400-12499"} == {"forest"}
     external = merged["targets"]["forest"]["dagster"]["external"]
-    ports = [*_ports(merged, "forest"), *_ports(merged, "forest-public"), external["port"]]
-    assert sorted(ports) == [12402, 12406, 12407, 12408]
+    ports = [*_ports(merged, "forest"), external["port"]]
+    assert sorted(ports) == [12402, 12406]
     others = {port for name in merged["targets"] if not name.startswith("forest")
               and not merged["targets"][name].get("include") for port in _ports(merged, name)}
     assert not others & set(_BAND)
