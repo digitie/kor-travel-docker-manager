@@ -74,6 +74,14 @@ class RunRecord:
 
 
 @dataclass(frozen=True)
+class ScheduleHistory:
+    """schedule 하나의 job을 따로 읽은 최근 종료 run. ``covered_from`` 뒤에 만든 run은 빠짐없이 들어 있다."""
+
+    runs: tuple[RunRecord, ...]
+    covered_from: float
+
+
+@dataclass(frozen=True)
 class TaggedRun:
     """종료 run 하나와 그 run에 붙은 태그 하나의 값(없으면 ``None``)."""
 
@@ -185,7 +193,7 @@ SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (
 # 붙은 run만 보면 11-16 수동 성공이 있는 MCST job을 "3주기 성공 없음"으로 잘못 울린다(2026-11-24 실측).
 _SCHEDULE_RUNS_SQL = f"""
 SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (
-  SELECT s.location AS want_location, s.schedule AS want_schedule, picked.*
+  SELECT s.location AS want_location, s.schedule AS want_schedule, h.*
   FROM json_to_recordset(:'schedules'::json) AS s(location text, schedule text)
   CROSS JOIN LATERAL (
     SELECT c.pipeline_name FROM (
@@ -201,17 +209,17 @@ SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (
     LIMIT 1
   ) j
   CROSS JOIN LATERAL (
-    SELECT c.* FROM (
+    SELECT count(*) AS scanned, min(c.created) AS scanned_from,
+           coalesce(jsonb_agg(to_jsonb(c)) FILTER (WHERE c.location = s.location), '[]'::jsonb) AS runs
+    FROM (
       SELECT {_RUN_COLUMNS}
       FROM runs r
       WHERE r.pipeline_name = j.pipeline_name
         AND r.status IN ('SUCCESS', 'FAILURE', 'CANCELED')
       ORDER BY r.id DESC
-      LIMIT 30
+      LIMIT :limit
     ) c
-    WHERE c.location = s.location
-    LIMIT :limit
-  ) picked
+  ) h
 ) x;
 """
 # location 거르기를 EXISTS 대신 바깥에서 한다. odroid에서 EXISTS가 location tag 1.5만 행의 semi-join으로
@@ -556,19 +564,27 @@ class StorageClient:
 
     def schedule_runs(
         self, schedules: Sequence[tuple[str, str]], *, limit: int
-    ) -> dict[tuple[str, str], list[RunRecord]]:
-        """(location, schedule)마다 그 schedule의 job이 같은 location에서 남긴 최근 종료 run."""
+    ) -> dict[tuple[str, str], ScheduleHistory]:
+        """(location, schedule)마다 그 schedule의 job이 같은 location에서 남긴 최근 종료 run과, 어디까지 읽었는지.
 
-        result: dict[tuple[str, str], list[RunRecord]] = {key: [] for key in schedules}
+        그 schedule이 띄운 run을 찾지 못하면 결과에 없다. 읽은 행이 ``limit``보다 적으면 그 job의 기록을 다 읽은 것이다.
+        """
+
         if not schedules:
-            return result
+            return {}
+        result: dict[tuple[str, str], ScheduleHistory] = {}
         payload = json.dumps([{"location": loc, "schedule": name} for loc, name in schedules])
         rows = self.query_json(_SCHEDULE_RUNS_SQL, {"schedules": payload, "limit": str(int(limit))})
         for row in _rows(rows, lambda row: row):
             key = (str(row.get("want_location")), str(row.get("want_schedule")))
-            record = _rows([row], run_from_row)[0]
-            if key in result and record.location == key[0]:
-                result[key].append(record)
+            if key not in schedules:
+                continue
+            runs = tuple(record for record in _rows(row.get("runs"), run_from_row) if record.location == key[0])
+            try:
+                covered_from = float(row["scanned_from"]) if int(row["scanned"]) >= limit else 0.0
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ProbeError(f"schedule run 질의 결과의 모양이 예상과 다릅니다: {type(exc).__name__}") from exc
+            result[key] = ScheduleHistory(runs, covered_from)
         return result
 
     def role_connections(self) -> RoleConnections:
@@ -958,6 +974,7 @@ __all__ = [
     "PrometheusAlerts",
     "PsqlSession",
     "RunRecord",
+    "ScheduleHistory",
     "SessionLost",
     "StorageClient",
     "TaggedRun",

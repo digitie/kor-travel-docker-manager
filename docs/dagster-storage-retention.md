@@ -167,7 +167,7 @@ SUCCESS run은 나이와 무관하게 남긴다(§1 "지우지 않는 run"). 30�
 `jit`이 on이므로 정리 job의 트랜잭션에 `SET LOCAL jit = off`를 넣었다(n150은 ADR-72로 서버 전체 off). 시험: 실제 Dagster 1.13.24 storage
 통합 시험(`KTDM_REQUIRE_DOCKER_INTEGRATION=1`)에 월 1회 job 사례를 더해 통과, 보호를 빼면 `eligible 10 == 9`로 실패함을 확인했다.
 
-- **plane watchdog `schedule_no_success`**(`plane_watchdog.py`, 창 = cycles 3 × cron 최대 간격 + grace — 월 1회면 약 93일): 이번 달 run이
+- **plane watchdog `schedule_no_success`**(`plane_watchdog.py`, 창 = cycles 3 × 최대 간격 + grace, 간격은 cron과 `schedule_overrides` 중 긴 쪽 — 월 1회면 약 93일): 이번 달 run이
   한 번 실패하면 창 안 성공이 30일 넘은 지난달 run뿐인데 그것이 지워져 **한 번의 실패로 critical**이 났다(적대 리뷰 재현 —
   transport `public_parking_reference_job`). 보호 뒤 지난달 성공이 남아 창 안에 있다. 세 번 연속 실패하면 최신 성공이 93일 밖이라 그때는 정상적으로 경보한다.
 - **Map MOIS 연속 degraded 판정**(`_degraded_full_run_since_last_complete`): 최신부터 직전 "완료" 전체 run까지 거슬러 본다. 직전 완료 run이

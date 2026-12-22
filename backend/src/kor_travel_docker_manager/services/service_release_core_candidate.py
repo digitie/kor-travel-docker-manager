@@ -66,8 +66,12 @@ _MOBILITY_SCHEDULES = frozenset(
     for slug in ("parking", "parking_live", "shelters", "ev", "ferry", "specs", "forecast")
 )
 # 교체로 추가되어도 되는 Transport 일정. 묶음마다 전부 없거나 전부 STOPPED로 생긴 경우만 받는다.
-# 둘째는 Transport #455 전용이다.
-_ADDED_SCHEDULES = (_MOBILITY_SCHEDULES, frozenset({"kric_route_collection_job_schedule"}))
+# 둘째는 Transport #455, 셋째는 #473 전용이다.
+_ADDED_SCHEDULES = (
+    _MOBILITY_SCHEDULES,
+    frozenset({"kric_route_collection_job_schedule"}),
+    frozenset({"rail_amenity_collection_job_schedule"}),
+)
 _ACTIVE = ["NOT_STARTED", "QUEUED", "STARTING", "STARTED", "CANCELING"]
 _SCHEMA_PROBE = r"""
 import asyncio,json,os

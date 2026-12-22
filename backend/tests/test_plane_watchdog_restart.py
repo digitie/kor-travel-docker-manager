@@ -56,7 +56,7 @@ class Probes:
         return [pr.RunRecord(f"r{i}", "job", LOCATION, None, "FAILURE", self.now - 900 + i, self.now - 800 + i, True)
                 for i in range(5)]
 
-    def schedule_runs(self, schedules): return {key: [] for key in schedules}
+    def schedule_runs(self, schedules): return {}
     def tagged_job_runs(self, location, job, tag_key, since, limit): return []
     def disks(self, paths): return [pr.DiskObservation("/", 100, 10, 90)], []
     def io_pressure(self): return None
@@ -113,7 +113,7 @@ def test_repository_config_limits_auto_restart_to_n150(config):
 ])
 def test_auto_restart_config_is_validated(config, key, value, message):
     document = json.loads(json.dumps({
-        "version": 1, "interval_seconds": 120, "storage": dict(config.storage),
+        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "storage": dict(config.storage),
         "rules": {name: dict(item) for name, item in config.rules.items()},
         "diagnostics": dict(config.diagnostics),
         "notifiers": {name: dict(item) for name, item in config.notifiers.items()},
