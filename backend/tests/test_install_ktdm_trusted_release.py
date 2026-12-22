@@ -895,7 +895,7 @@ class _Host:
         fake.write_text("#!/bin/bash\n" + (docker or (
             'case "$1" in\n'
             f'  ps) [[ "$2" == -aq ]] && seq {len(self.containers)}; exit 0 ;;\n'
-            f'  inspect) cat "{lines}" ;;\n'
+            f'  inspect) [[ "$#" -gt 5 ]] || exit 1; cat "{lines}" ;;\n'  # ID가 없으면 실제처럼 실패한다.
             "  *) exit 97 ;;\n"
             "esac\n"
         )), encoding="utf-8")
@@ -973,9 +973,10 @@ def test_a_relative_compose_file_is_read_from_the_working_directory(host: _Host)
     _assert_only_the_used_release_is_kept(host, host.finish())
 
 
-def test_a_symlink_to_an_old_release_is_resolved(host: _Host) -> None:
-    (host.tmp / "pinned").symlink_to(host.root / _OLD)
-    host.container("through-link", host.tmp / "pinned" / "config")
+@pytest.mark.parametrize("target", [".", "config"])
+def test_a_symlink_into_an_old_release_is_resolved(host: _Host, target: str) -> None:
+    (host.tmp / "pinned").symlink_to(host.root / _OLD / target)
+    host.container("through-link", host.tmp / "pinned" / "rules")
     _assert_only_the_used_release_is_kept(host, host.finish())
 
 
@@ -1006,6 +1007,13 @@ def test_nothing_is_removed_when_docker_cannot_tell(host: _Host, docker: str) ->
     assert host.left() == {_NEW, _PREVIOUS, _OLD, _UNUSED}
     assert f"kept all of them: {_OLD} {_UNUSED}" in result.stderr
     assert result.stdout.splitlines()[-1].startswith("NEXT: ")
+
+
+def test_the_release_check_cannot_hang_or_hide_a_failed_inspect() -> None:
+    calls = [line for line in _installer_section("release-gc").splitlines() if re.search(r"\bdocker (ps|inspect)\b", line)]
+    assert len(calls) == 2 and all(re.search(r"\btimeout \d+ docker ", line) for line in calls)
+    # inspect의 실패는 파이프 앞쪽이라 pipefail이 있어야 보인다.
+    assert "\nset -euo pipefail\n" in _INSTALLER.read_text(encoding="utf-8")
 
 
 def test_reinstalling_the_active_release_removes_nothing(host: _Host) -> None:
