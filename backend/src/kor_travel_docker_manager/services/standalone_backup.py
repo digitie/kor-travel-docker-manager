@@ -58,8 +58,7 @@ BackupRole = Literal[
     "forest",
 ]
 
-#: 켜진 role. CLI·화면·off-box 동기화가 이 목록만 본다. `forest`는 아래 `_ROLE_CONFIG`에 좌표만 있고 아직 꺼 뒀다 — 등록을
-#: 켤 때 여기에 더한다(docs/forest-onboarding.md).
+#: 켜진 role. CLI·화면·off-box 동기화가 이 목록만 본다. 꺼 둔 등록의 role은 아래 `_ROLE_CONFIG`에 좌표만 둔다.
 BACKUP_ROLES: tuple[BackupRole, ...] = (
     "geo",
     "concierge",
@@ -68,6 +67,7 @@ BACKUP_ROLES: tuple[BackupRole, ...] = (
     "transport",
     "weather",
     "dagster_shared",
+    "forest",
 )
 
 _CONTAINER_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")

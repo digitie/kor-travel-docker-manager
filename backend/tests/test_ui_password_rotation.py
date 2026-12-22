@@ -101,8 +101,6 @@ def test_table_matches_the_registry() -> None:
     """앱 표는 registry에 묶인다 — 한쪽만 이름을 바꾸면 조용히 '꺼짐'이 된다."""
 
     config = registry.load_targets_config()
-    assert "forest" not in config["targets"]  # 등록을 켜기 전이라 상태 목록에도 나오지 않는다.
-    config = registry.with_registrations(config, "forest")
     for app in rotation.APPS:
         assert app.target in config["targets"]
         if app.container_id:
@@ -126,7 +124,7 @@ def test_reader_covers_every_app_and_says_where_the_others_run(
 
     states = {row.app: row.rotation for row in rotation.read_statuses()}
     assert states == {"map": "off", "concierge": "off", "geo": "other_host", "weather": "other_host",
-                      "transport": "other_host"}
+                      "transport": "other_host", "forest": "off"}
     assert cli.main(["ui-password", "status"]) == 0
     assert "odroid에서 ktdctl ui-password status" in capsys.readouterr().out
 

@@ -132,7 +132,7 @@ def test_a_leftover_temporary_file_is_named(bed: _Bed) -> None:
 
 def test_the_app_table_matches_the_manager(monkeypatch: pytest.MonkeyPatch) -> None:
     module = runpy.run_path(str(_SCRIPT))
-    config = registry.with_registrations(registry.load_targets_config(), "forest")
+    config = registry.load_targets_config()
     assert module["SOURCES"] == {
         app.app: (rotation.container_name(app, config), app.store_env, app.user_env, app.login_envs) for app in rotation.APPS}
     for name, (path, key) in module["TARGETS"].items():

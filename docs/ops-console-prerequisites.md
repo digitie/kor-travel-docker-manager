@@ -202,11 +202,12 @@ common ADR-022 결정 2: 관리자 세션을 가진 쪽이 30초 1회용 `kt1.` 
 | geo | `kor-travel-geo-ui`(BFF) | `kor-travel-geo-api` | `KT_OPS_LIVE_TICKET_SECRET_GEO`(odroid) |
 | weather | `kor-travel-weather-web`(BFF) | `kor-travel-weather-api` | `KT_OPS_LIVE_TICKET_SECRET_WEATHER`(odroid) |
 | transport | `frontend`(BFF, 형제 compose) | `backend`(형제 compose) | `KT_OPS_LIVE_TICKET_SECRET_TRANSPORT`(odroid) |
+| forest | `forest-admin-web`(BFF, 형제 compose) | `backend`(형제 compose) | `KT_OPS_LIVE_TICKET_SECRET_FOREST`(n150) |
 
-- **컨테이너 env 이름은 여섯 앱 모두 `KT_OPS_LIVE_TICKET_SECRET`이다** — 이 플랫폼의 **Manager 정본 이름**이다. common ADR-022 결정 8은 비밀을
+- **컨테이너 env 이름은 일곱 앱 모두 `KT_OPS_LIVE_TICKET_SECRET`이다** — 이 플랫폼의 **Manager 정본 이름**이다. common ADR-022 결정 8은 비밀을
   앱 소유로 두고 이름을 정하지 않는다. 그래서 각 앱 채택 PR이 이 이름을 읽는 것이 채택 항목이다(아래 "앱 채택 요건"). compose는 발급자·검증자에만
   `KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_<APP>:-}`를 싣는다(`ops_console.ticket_environment`, 시험이 다른 서비스로 새는 것을 막는다).
-  compose 밖 앱(transport, Manager 설치 전 odroid 호스트 compose의 geo·weather)은 `ktdctl ops-console env <target>`가 발급자·검증자 이름과 키
+  compose 밖 앱(transport, forest, Manager 설치 전 odroid 호스트 compose의 geo·weather)은 `ktdctl ops-console env <target>`가 발급자·검증자 이름과 키
   설정 여부(`set`/`EMPTY`)만 보인다 — 값은 root `.env`에서 직접 옮긴다.
 - **concierge 이전**: #694 배포 뒤 정본 root 키 `KT_OPS_LIVE_TICKET_SECRET_CONCIERGE` 하나를 API·UI의
   `KT_OPS_LIVE_TICKET_SECRET`에 주입한다. 옛 root 키 `KOR_TRAVEL_CONCIERGE_OPS_LIVE_TICKET_SECRET`을 지운다.
