@@ -49,7 +49,7 @@ def test_the_registry_with_ops_console_blocks_loads() -> None:
     config = _registry()
     registry._validate_targets_config(config, label="test")
     assert {item.app for item in ops_console.apps(config)} == {
-        "map", "pinvi", "geo", "weather", "transport", "concierge"}
+        "map", "pinvi", "geo", "weather", "transport", "concierge", "forest"}
 
 
 def test_every_app_api_carries_exactly_the_derived_ops_env() -> None:
@@ -362,6 +362,7 @@ def test_every_ops_console_app_declares_ticket_issuers_and_verifiers() -> None:
         "weather": (("kor-travel-weather-web",), ("kor-travel-weather-api",)),
         "transport": (("frontend",), ("backend",)),
         "concierge": (("kor-travel-concierge-ui",), ("kor-travel-concierge-api",)),
+        "forest": (("forest-admin-web",), ("backend",)),
     }
     assert by_app["pinvi"].ticket_services == ("pinvi-api",)
 

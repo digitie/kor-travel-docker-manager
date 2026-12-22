@@ -36,11 +36,11 @@ def test_all_committed_hosts_are_derived(documents):
         path = ROOT / "config/dagster-shared" / f"workspace.{host}.yaml"
         assert yaml.safe_load(path.read_bytes()) == derived
         names = topology.workspace_location_names(derived)
-        assert len(names) == 3
+        assert len(names) == {"n150": 4, "odroid": 3}[host]
         assert all(set(entry["grpc_server"]) == {"host", "port", "location_name"} for entry in derived["load_from"])
         seen.append(set(names))
     assert not seen[0] & seen[1]
-    assert len(set.union(*seen)) == 6
+    assert len(set.union(*seen)) == 7
     # 옛 별칭 `workspace.yaml`은 없다(NH-4) — 호스트 파일만 정본이다.
     assert not (ROOT / "config/dagster-shared/workspace.yaml").exists()
     assert documents == documents_before
@@ -113,7 +113,7 @@ def test_unknown_host_rejected(documents):
 def test_instance_bytes_match_reviewed_queue_budget():
     """큐 정책·공용 INFO 진행을 검토한 원문 snapshot — host 파생이 instance를 다시 쓰면 실패한다."""
 
-    assert hashlib.sha256((ROOT / "config/dagster-shared/dagster.yaml").read_bytes()).hexdigest() == "940edcead46d0ccbdfa0f9de016608d4d0db17e0036c7631ff5724329b13718a"
+    assert hashlib.sha256((ROOT / "config/dagster-shared/dagster.yaml").read_bytes()).hexdigest() == "73e739a6d3094885be037b9e6897cf654e94e0350ca0a5fa16e30b5ba69eaa8b"
 
 
 @pytest.fixture
