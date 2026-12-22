@@ -15,7 +15,7 @@ forest 등록은 저장소에서 **켜져 있다.** 이 등록은 **forest 컨�
 | 백업 | `standalone_backup.BACKUP_ROLES`, `scripts/run-standalone-backup.sh`, 백업 이력 화면의 주기표 |
 | 코드 서버 상태 볼륨 정책, 배포 프로필 | `persistent_dagster_state.py`, `core_candidate_profile.py` |
 
-지표 수집은 꺼져 있다(5절). 공개 웹과 공개 API는 등록하지 않았다(6절). forest는 RustFS와 Valkey를 쓰지 않는다. 앱이 갖는 볼륨은 코드 서버
+지표 수집은 꺼져 있다(5절). 공개 지도는 앱과 따로 등록했다(6절). forest는 RustFS와 Valkey를 쓰지 않는다. 앱이 갖는 볼륨은 코드 서버
 상태와 관리자 비밀번호 둘이다.
 
 ## 2. 켜기 전에 있어야 하는 것
@@ -317,7 +317,9 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 - forest의 `scripts/deploy-prod.sh`는 `DEPLOY_MODE=deploy`를 거절한다. 코드 서버에 상태 볼륨이 붙어 있기 때문이다.
 - `apply-core-candidate`는 migration을 돌리지 않고, DB가 후보의 최신 revision이 아니면 멈춘다. 스키마를 바꾸는 배포는 일정을 멈추고 실행이 끝난 뒤,
   새 이미지로 `migrate`를 먼저 한 번 돌린다. 3번의 준비를 새 커밋으로 다시 한 셸에서 `core run --rm --no-deps migrate`다. 끝나면 암호화 키를 셸에서 지운다.
-- 일정이나 센서가 늘거나 줄어든 배포는 교체 뒤 검사에서 거절된다. 데이터셋을 더하는 배포 전에 Transport처럼 이름을 허용할지 먼저 정한다.
+- 일정이나 센서가 늘거나 줄어든 배포는 교체 뒤 검사에서 거절된다. 이름을 코드(`service_release_core_candidate.py`)에 적은 것만 받는다. 지금 받는 것은
+  숲·산 이전(forest #36)의 작업 12개뿐이다. 일정은 정지로, 재시도 센서는 켜진 채로 24개가 한꺼번에 생겨야 한다. 배포한 뒤 forest의 것은 32개(일정 15, 센서 17)다.
+- 그 배포 뒤에는 24개가 없는 이전 이미지로 `apply-core-candidate`를 쓸 수 없다. 스키마도 바뀌어 이전 이미지는 뜨지 않는다. 고친 이미지로 나아간다.
 - 백엔드와 코드 서버의 환경은 도는 컨테이너의 값이 그대로 옮겨 간다. `.env.prod`를 고쳐도 이 명령으로는 반영되지 않는다.
 - `FOREST_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID`를 나중에 넣으면 센서가 하나 늘어 위 명령으로는 바꿀 수 없다. forest의 일정과 센서를 멈추고
   도는 실행이 끝난 뒤 `.env.prod`를 고치고, 3번의 준비를 한 셸에서 7번의 `core up … dagster-code-server`로 코드 서버를 손수 다시 만든다. 다음 배포부터
@@ -357,7 +359,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 ```
 
 - `schema_revisions`는 배포할 커밋의 최신 revision이다. DB도 같아야 한다.
-- `instigators`에는 forest만이 아니라 공용 Dagster의 **모든 위치**의 일정과 센서를 지금 상태로 적는다. forest의 것은 8개(일정 3, 센서 5)이고
+- `instigators`에는 forest만이 아니라 공용 Dagster의 **모든 위치**의 일정과 센서를 지금 상태로 적는다. forest의 것은 8개(일정 3, 센서 5. 숲·산 이전을 배포한 뒤에는 32개)이고
   배포할 때 모두 `STOPPED`여야 한다. 켜져 있는 센서 4개도 멈춘다. 멈추고, 실행이 끝나기를 기다리고, 배포 뒤 되돌리는 도구는 forest의
   `scripts/dagster-forest-quiesce.py`다. 멈추기 전에 저장하는
   `snapshot`의 `instigators`를 그대로 옮겨도 된다. Manager는 forest의 것을 적힌 상태와 상관없이 `STOPPED`로 기대한다.
@@ -384,7 +386,68 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 plane 감시([plane-watchdog.md](plane-watchdog.md))는 등록된 위치를 스스로 찾으므로 따로 더할 것이 없다. transport 전용 항목
 `analytics_refresh_lag`만 forest에 적용되지 않는다.
 
-## 6. 공개 웹과 공개 API
+## 6. 공개 지도
 
-숲·산 공개 지도를 구현할 때까지 **띄우지도, 시험하지도, 등록하지도 않는다**(소유자 결정 2026-12-22). `12407`, `12408`은 [ports.md](ports.md)에 예약만 했다.
-상태 확인, 감시, 경보, 배포 대상, 비밀번호 준비 어디에도 들어 있지 않다. `fr`, `fr-api` 도메인은 공개 지도를 구현한 뒤에 확인한다.
+`12407`(읽기 전용 API)과 `12408`(지도)을 컨테이너 하나(`forest-public`)가 맡는다. 앱과 다른 Compose project(`kor-travel-forest-public`)라 따로 켜고 끈다.
+이미지 만들기, 설정값의 뜻, 공개하기 전에 볼 것의 정본은 forest의
+[배포 런북 "공개 지도"](https://github.com/digitie/kor-travel-forest/blob/main/docs/runbooks/deployment.md#공개-지도)다. 여기에는 서버에서 하는 순서만 적는다.
+
+**있어야 하는 것**
+
+1. 공개 조회(`/v1/public/`)가 있는 백엔드가 떠 있고, 공개하는 자료의 첫 수집이 모두 끝났다.
+2. Map 번호를 이어받았다(forest 런북 "장소 번호").
+3. 공개 도메인으로 제한한 VWorld 브라우저 키로 만든 이미지가 있다. 키는 소유자가 발급한다.
+4. HAProxy가 `fr` → 12408, `fr-api` → 12407로 보낸다. 컨테이너가 없으면 두 도메인은 503이다.
+
+**띄우기.** n150의 `digitie` 셸에서 한다. `SHA`는 이미지를 만든 forest 커밋이다.
+
+```bash
+PUB=/home/digitie/apps/kor-travel-forest-public
+install -d -m 755 "${PUB:?}"
+install -m 644 <그 커밋의 docker-compose.forest-public.yml> "${PUB:?}/docker-compose.forest-public.yml"
+install -m 600 /dev/null "${PUB:?}/.env"      # 아래 네 줄을 적는다
+cd "${PUB:?}"
+docker compose --env-file .env -f docker-compose.forest-public.yml up -d --no-build --pull never --wait --wait-timeout 120
+```
+
+| `.env` | 값 |
+|---|---|
+| `FOREST_MAP_IMAGE` | `kor-travel-forest-public:rel-<커밋 앞 12자>` |
+| `FOREST_MAP_WEB_ORIGIN`, `FOREST_MAP_API_ORIGIN` | 두 공개 주소. 끝에 `/`를 붙이지 않는다 |
+| `FOREST_MAP_TRUSTED_PROXY` | HAProxy가 n150에 접속할 때의 주소. 도메인으로 한 번 접속한 뒤 `docker logs kor-travel-forest-forest-api-gateway-1`의 마지막 줄에서 본다 |
+
+`.env`에는 비밀값이 없다. 관리 토큰, DB 주소, 지도 키를 넣지 않는다. 지도 키는 이미지에 들어 있다.
+
+**확인.** 도메인 확인은 개발 PC에서 한다.
+
+```bash
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:12408/                        # 200
+curl -fsS http://127.0.0.1:12407/v1/public/sources | head -c 200                          # 자료 목록
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:12407/v1/admin/me               # 404
+curl -fsS -o /dev/null -w '%{http_code}\n' https://<fr 도메인>/                            # 200
+curl -fsS -o /dev/null -w '%{http_code}\n' https://<fr-api 도메인>/v1/public/sources       # 200
+docker logs --tail 3 kor-travel-forest-public-forest-public-1                             # n150. 맨 앞 주소가 접속한 사람의 주소인가
+```
+
+- 마지막 줄의 주소가 모두 같으면 `FOREST_MAP_TRUSTED_PROXY`가 틀린 것이다. 모든 사람이 속도 제한을 함께 쓰므로 고치고 다시 띄운다.
+- n150의 포트는 되는데 도메인이 503이면 HAProxy가 다른 서버나 포트를 가리키는 것이다. 소유자가 고친다.
+- 휴대전화로 `fr`을 열어 지도 타일이 보이는지 본다. 타일만 비면 VWorld 키에 그 도메인이 등록되지 않은 것이다.
+
+**등록.** Manager root `.env`에 `KTDM_PROD_URL_FOREST_MAP`을 넣고 표식을 만든다.
+
+```bash
+k service-release adopt forest-public --confirm
+k service-release verify forest-public --json
+```
+
+**감시.** 관리 화면에 한 줄로 보인다. 등록했으므로 멈추거나 없어도 줄이 남는다. 컨테이너의 상태 확인은 지도와 API gateway가 응답하는지만 본다. 자료를 읽지 못하는 것은
+백엔드의 문제라 `/v1/public/sources`의 응답(503)으로 본다. 자동 알림은 없다. 알림은 5절의 지표 수집을 켤 때 함께 더한다.
+
+**바꾸기와 되돌리기.** DB와 수집에는 영향이 없다.
+
+| 하려는 것 | 방법 |
+|---|---|
+| 새 이미지로 | `.env`의 `FOREST_MAP_IMAGE`를 바꾸고 같은 `up` 명령. 그 뒤 `k service-release adopt forest-public --confirm --replace-current` |
+| 직전 이미지로 | `FOREST_MAP_IMAGE`를 직전 태그로 되돌리고 같은 `up` 명령. 직전 이미지는 다음 배포가 안정될 때까지 지우지 않는다 |
+| 공개를 멈추기 | `docker compose --env-file .env -f docker-compose.forest-public.yml down`. 두 도메인은 503이 된다 |
+| 앱의 백엔드를 되돌리기 | 먼저 공개를 멈춘다. 이전 백엔드에는 공개 조회가 없어 지도가 비어 보인다 |

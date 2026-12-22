@@ -355,7 +355,8 @@ CS writable layer다. 따라서 기존 mount 보존만으로 local artifact/comp
    frozen health 선언에서 파생한다. health/current 후보 이미지·ENV·mount·schema·state·
    instigator/worker·비선택 보존을 확인한 뒤 기존 publisher로 current를 한 번 교체한다.
 
-**새 일정이 생기는 Transport release.** 교체 뒤 검사는 코드에 이름을 적어 둔 일정(`_ADDED_SCHEDULES`)만, 그것도 `STOPPED`일 때만 받는다.
+**새 일정이 생기는 release.** 교체 뒤 검사는 코드에 이름을 적어 둔 일정(Transport는 `_ADDED_SCHEDULES`, Forest는 `_FOREST_ADDED`)만, 그것도 `STOPPED`일 때만 받는다.
+Forest의 재시도 센서는 켜진 채로 생겨야 받는다. 그 작업이 실패했을 때만 실행을 만들므로 교체하는 사이에 일을 시작하지 않는다.
 `start`부터 이 검사까지 한 명령으로 이어지므로 그 사이에 운영자가 새 일정을 멈출 수 없다. 그래서 새 일정은 앱 코드의
 `default_status`가 `STOPPED`여야 한다. `RUNNING`이면 컨테이너는 바뀌었는데 current는 발행되지 않은 채 실패한다. 발행에 성공한 뒤
 기존 일정을 복원하고 새 일정을 하나씩 시작한다.
