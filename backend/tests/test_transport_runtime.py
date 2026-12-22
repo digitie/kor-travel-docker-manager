@@ -345,18 +345,18 @@ def test_a_restart_while_waiting_for_health_stops_at_once(target, monkeypatch):
 def test_a_restart_after_health_is_not_a_success(target, monkeypatch):
     target.args.confirm = target.apply()["approval"]
     target.args.dry_run = False
-    restarted = []
 
     def restart(*_):
-        if target.rows[0]["State"]["StartedAt"] == "later":
+        # 시작한 뒤의 마지막 확인이 도는 동안 다시 시작한다.
+        if any("start" in call for call in target.calls):
             target.rows[0]["RestartCount"] = 1
-            restarted.append(True)
+        return b"true"
 
     monkeypatch.setattr(
-        tr.guard_net, "listener_gateway" if target.args.mode == "gateway" else "listener_owned", restart)
+        tr.guard_net, "listener_gateway" if target.args.mode == "gateway" else "listener_command", restart)
     with pytest.raises(ValueError):
         target.apply()
-    assert len(restarted) == 1
+    assert target.rows[0]["RestartCount"] == 1
 
 
 @pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
