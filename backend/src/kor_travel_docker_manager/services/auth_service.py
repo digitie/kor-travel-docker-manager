@@ -489,11 +489,11 @@ def _user_agent_hash(request: Request) -> str | None:
 
 def _client_ip(request: Request) -> str | None:
     if _request_from_trusted_proxy(request):
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
-            forwarded_parts = [part.strip() for part in forwarded.split(",") if part.strip()]
-            if forwarded_parts:
-                return forwarded_parts[-1][:128]
+        # 같은 이름의 헤더가 여러 줄이면 온 순서대로 이어 붙인 한 줄과 같다(RFC 9110 §5.3). 프록시가 붙인 값은 맨 끝에 있다.
+        forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
+        for part in reversed(forwarded.split(",")):
+            if part.strip():
+                return part.strip()[:128]
         real_ip = request.headers.get("x-real-ip")
         if real_ip:
             return real_ip.strip()[:128]
