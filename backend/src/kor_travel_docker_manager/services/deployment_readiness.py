@@ -30,7 +30,7 @@ from typing import Any, Final, Literal
 
 from dotenv import dotenv_values
 
-from kor_travel_docker_manager.services import postgres_connect_posture
+from kor_travel_docker_manager.services import postgres_connect_posture, ui_password_rotation
 from kor_travel_docker_manager.services.c6c_deployment import (
     DeploymentContractError,
     effective_environment,
@@ -103,6 +103,7 @@ _CHECK_LABELS: Final = {
     "login_rate_limit_proxy": "로그인 rate limit 프록시 신뢰 경계",
     "postgres_hba_posture": "살아있는 PostgreSQL pg_hba의 TCP trust 부재",
     "postgres_public_connect": "PUBLIC에게 CONNECT를 주는 database 부재",
+    "ui_password_rotation": "앱 관리 화면의 비밀번호 변경 기능",
 }
 
 _CHECK_ORDER: Final = (
@@ -116,6 +117,7 @@ _CHECK_ORDER: Final = (
     "login_rate_limit_proxy",
     "postgres_hba_posture",
     "postgres_public_connect",
+    "ui_password_rotation",
 )
 
 _UNAVAILABLE_CHECKS: Final = (
@@ -951,6 +953,20 @@ def _check_postgres_public_connect() -> ReadinessCheck:
     )
 
 
+def _check_ui_password_rotation() -> ReadinessCheck:
+    """앱별 비밀번호 변경 기능의 가용 여부와 조치. 로그인 방식과 따로 적고, 재구축을 막지 않는다."""
+
+    rows = ui_password_rotation.read_statuses()
+    return ReadinessCheck(
+        id="ui_password_rotation",
+        state=ui_password_rotation.overall(rows),
+        label_ko=_CHECK_LABELS["ui_password_rotation"],
+        detail=ui_password_rotation.summary(rows),
+        source="docker_cli",
+        evidence={"apps": ui_password_rotation.payload(rows)},
+    )
+
+
 def _probe_deployment_readiness() -> dict[str, Any]:
     values = _effective_values()
     checks = [
@@ -961,6 +977,7 @@ def _probe_deployment_readiness() -> dict[str, Any]:
         _check_login_rate_limit_proxy(values),
         _check_postgres_hba_posture(),
         _check_postgres_public_connect(),
+        _check_ui_password_rotation(),
     ]
     return {
         "schema": DEPLOYMENT_READINESS_SCHEMA,

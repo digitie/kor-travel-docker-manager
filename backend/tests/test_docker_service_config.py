@@ -937,6 +937,8 @@ def test_concierge_ui_uses_canonical_production_command_and_auth_allowlist() -> 
             "${KOR_TRAVEL_CONCIERGE_UI_ADMIN_PASSWORD_HASH:?"
             "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PASSWORD_HASH must be explicitly set}"
         ),
+        # 값 없는 선언. env 파일에 줄이 있을 때만 들어간다(docs/ui-password.md).
+        "KTC_UI_PASSWORD_DB": None,
         "KTC_UI_SESSION_SECRET": (
             "${KOR_TRAVEL_CONCIERGE_UI_SESSION_SECRET:?"
             "KOR_TRAVEL_CONCIERGE_UI_SESSION_SECRET must be explicitly set}"
@@ -1347,6 +1349,27 @@ def test_c6c_env_example_separates_runtime_and_manager_only_credentials() -> Non
         for service in compose["services"].values()
         for name in manager_only_names
     )
+
+
+def test_map_ui_trust_proxy_headers_is_forwarded_with_a_fail_closed_default() -> None:
+    """root `.env`의 `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`가 Map UI 컨테이너까지 간다.
+
+    root `.env`에 없으면 `0`이다. `:?`로 막으면 키가 없는 기존 `.env`의 compose가 깨진다.
+    """
+
+    key = "KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS"
+    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert compose["services"][_MAP_UI_SERVICE]["environment"][key] == f"${{{key}:-0}}"
+    # Map UI 전용 설정이다 — 다른 서비스로 새지 않는다.
+    assert {
+        service_name
+        for service_name, service in compose["services"].items()
+        if key in service.get("environment", {})
+    } == {_MAP_UI_SERVICE}
+    # 빌드 인자로 굽지 않는다(런타임 설정, 이미지 재빌드 없이 바꾼다).
+    assert key not in compose["services"][_MAP_UI_SERVICE]["build"]["args"]
+    env_example_lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert [line for line in env_example_lines if line.startswith(f"{key}=")] == [f"{key}=0"]
 
 
 def test_update_container_config_recreates_with_compose_and_preserves_host_network(

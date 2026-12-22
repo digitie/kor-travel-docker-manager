@@ -308,7 +308,9 @@ def _metadata(client: Any, image_id: str) -> dict[str, Any]:
     return _ObservedImage(id=image_id, source_sha=revision, image_created_at=created)
 
 
-def _observe(profile: dict[str, Any], client: Any) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+def _observe(profile: dict[str, Any], client: Any, *,
+             stopped: str | None = None) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
+    """``stopped``는 멈춰 있어도 되는 서비스 하나다. 떠 있으면 다른 서비스와 같이 healthy여야 한다."""
     images: dict[str, Any] = {}
     snapshot: dict[str, Any] = {}
     issues: list[str] = []
@@ -334,6 +336,8 @@ def _observe(profile: dict[str, Any], client: Any) -> tuple[dict[str, Any], dict
                     raise ServiceReleaseError("컨테이너 식별자 또는 시작 시각이 없습니다")
                 images[name] = {"id": image_id, "source_sha": None, "image_created_at": None}
                 images[name] = _metadata(client, image_id)
+                if name == stopped and state.get("Running") is False and state.get("Status") in {"exited", "created"}:
+                    continue
                 if state.get("Running") is not True or (enabled and health != "healthy"):
                     raise ServiceReleaseError("컨테이너가 running/healthy 조건을 만족하지 않습니다")
             except ServiceReleaseError as exc:
@@ -357,10 +361,10 @@ def verify_release(service: str, *, root: Path, client: Any) -> dict[str, Any]:
     return verify_release_manifest(read_current_release(service, root=root), client=client)
 
 
-def verify_release_manifest(manifest: dict[str, Any], *, client: Any) -> dict[str, Any]:
-    """검증된 reader가 고정한 manifest를 다시 pointer 조회 없이 관측한다."""
+def verify_release_manifest(manifest: dict[str, Any], *, client: Any, stopped: str | None = None) -> dict[str, Any]:
+    """검증된 reader가 고정한 manifest를 다시 pointer 조회 없이 관측한다. ``stopped``는 다시 만들려고 멈춰 둔 서비스다."""
     service = manifest['service']
-    actual, _, issues = _observe(manifest, client)
+    actual, _, issues = _observe(manifest, client, stopped=stopped)
     images = {name: {"expected": image["id"], "actual": actual.get(name, {}).get("id")}
               for name, image in manifest["images"].items()}
     for name, ids in images.items():

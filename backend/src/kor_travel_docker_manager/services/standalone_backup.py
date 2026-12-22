@@ -55,8 +55,11 @@ BackupRole = Literal[
     "transport",
     "weather",
     "dagster_shared",
+    "forest",
 ]
 
+#: 켜진 role. CLI·화면·off-box 동기화가 이 목록만 본다. `forest`는 아래 `_ROLE_CONFIG`에 좌표만 있고 아직 꺼 뒀다 — 등록을
+#: 켤 때 여기에 더한다(docs/forest-onboarding.md).
 BACKUP_ROLES: tuple[BackupRole, ...] = (
     "geo",
     "concierge",
@@ -130,6 +133,11 @@ _ROLE_CONFIG: dict[BackupRole, tuple[str | None, str, str]] = {
         "KOR_TRAVEL_SHARED_POSTGRES_CONTAINER",
         "kor-travel-shared-postgres",
         "dagster_shared",
+    ),
+    "forest": (
+        "KOR_TRAVEL_SHARED_POSTGRES_CONTAINER",
+        "kor-travel-shared-postgres",
+        "kor_travel_forest",
     ),
 }
 

@@ -24,6 +24,7 @@ from test_c6c_cancel_probe_resume import _rehearsal_environment
 from kor_travel_docker_manager.services import c6c_deployment as c6c_deployment_module
 from kor_travel_docker_manager.services import compose_service as compose_service_module
 from kor_travel_docker_manager.services import registry as registry_module
+from kor_travel_docker_manager.services import ui_password_rotation
 from kor_travel_docker_manager.services.c6c_deployment import (
     _CANDIDATE_ALLOWED_SYSTEM_BINDS,
     C6cBuildProvenance,
@@ -626,7 +627,7 @@ def _carry_referenced_named_volumes(fragment: dict[str, object]) -> None:
     """fragment의 service가 참조하는 정본 top-level named volume 정의를 함께 옮긴다.
 
     빼면 정본 compose에서는 선언된 volume이 fragment에서는 "undeclared"가 되어 validator가 정본을
-    거부한다. 이름 목록을 박지 않고 mount source에서 유도한다(short syntax `source:target[:mode]`).
+    거부한다. 이름 목록을 박지 않고 mount source에서 유도한다(short·long syntax 모두).
     service를 fragment에 나중에 더하는 테스트도 이것을 다시 부른다.
     """
 
@@ -636,11 +637,11 @@ def _carry_referenced_named_volumes(fragment: dict[str, object]) -> None:
     assert isinstance(source_volumes, dict)
     referenced = sorted(
         {
-            str(mount).split(":", 1)[0]
+            str(mount["source"] if isinstance(mount, dict) else mount).split(":", 1)[0]
             for service in services.values()
             if isinstance(service, dict)
             for mount in service.get("volumes") or []
-            if isinstance(mount, str)
+            if isinstance(mount, str) or "source" in mount
         }
         & set(source_volumes)
     )
@@ -1872,6 +1873,7 @@ def _concierge_env_file_candidate(
         existing = services.get(name)
         if existing is None or existing == {"image": "alpine:3.20"}:
             services[name] = service
+    _carry_referenced_named_volumes(candidate)
     for name in (
         "NEXT_PUBLIC_VWORLD_API_KEY",
         "KOR_TRAVEL_GEO_VWORLD_API_KEY",
@@ -6261,46 +6263,30 @@ def test_map_metadata_user_is_not_a_map_principal_or_the_instance_admin(
             c6c_deployment_module._validate_map_database_dsn_identities(environment)
 
 
-@pytest.mark.parametrize(
-    ("app", "service", "key"),
-    [
-        ("map", "kor-travel-map-ui", "KOR_TRAVEL_MAP_UI_PASSWORD_DB"),
-        ("weather", "kor-travel-weather-web", "WEATHER_UI_PASSWORD_DB"),
-        ("concierge", "kor-travel-concierge-ui", "KTC_UI_PASSWORD_DB"),
-        ("transport", "transport-admin-web", "TRANSPORT_UI_PASSWORD_DB"),
-    ],
-)
-def test_ui_password_storage_requires_the_app_override(app: str, service: str, key: str) -> None:
-    services = _source_compose()["services"]
-    assert key not in _COMPOSE_PATH.read_text()
-    override = yaml.safe_load(
-        (_COMPOSE_PATH.parent / "deploy" / "ui-password" / f"{app}.yml").read_text()
-    )
-    assert list(override["services"]) == [service]
-    ui = override["services"][service]
-    assert set(ui) == {"environment", "volumes"}
-    root = f"/var/lib/kor-travel/{app}-ui"
-    expected = {key: f"{root}/auth/password.sqlite"}
-    if app == "weather":
-        expected["WEATHER_UI_PASSWORD"] = ""
-    assert ui["environment"] == expected
+@pytest.mark.parametrize("name", ["map", "weather", "concierge"])
+def test_ui_password_storage_is_part_of_the_base_compose_and_off_by_default(name: str) -> None:
+    """볼륨은 늘 붙이고 경로는 값 없이 선언한다 — root `.env`에 줄이 없으면 컨테이너에 변수가 없다(빈 값은 로그인을 막는다)."""
+
+    app = ui_password_rotation.BY_APP[name]
+    source = _source_compose()
+    services = source["services"]
+    ui = services[app.service]
+    assert app.store_env in ui["environment"] and ui["environment"][app.store_env] is None
     mount, = _candidate_volume_mounts(ui["volumes"], environment={})
     assert mount.kind == "volume" and not mount.read_only
-    assert mount.source == f"kor-travel-{app}-ui-auth" and mount.target == root
-    assert override["volumes"] == {mount.source: {}}
-    assert ui["volumes"][0]["volume"]["nocopy"] is True
-    if app == "concierge":
-        services[service]["environment"].update(ui["environment"])
-        services[service]["volumes"] = ui["volumes"]
+    assert (mount.source, mount.target) == (app.volume_suffix, app.root)
+    assert ui["volumes"][0]["volume"] == {"nocopy": True}
+    assert source["volumes"][app.volume_suffix] == {}
+    if name == "concierge":
         validate = c6c_deployment_module._validate_concierge_ui_canonical_contract
-        validate(services, _compose_contract_environment(), resolved=False)
-        services[service]["volumes"] = []
-        with pytest.raises(ComposeCandidateContractError, match="password store"):
-            validate(services, _compose_contract_environment(), resolved=False)
-        services[service]["volumes"] = ui["volumes"]
-        services[service]["environment"][key] = ""
-        with pytest.raises(ComposeCandidateContractError, match="password store"):
-            validate(services, _compose_contract_environment(), resolved=False)
+        environment = _compose_contract_environment()
+        validate(services, environment, resolved=False)
+        ui["environment"][app.store_env] = app.store
+        validate(services, environment, resolved=False)
+        for broken in ({"environment": {**ui["environment"], app.store_env: ""}}, {"volumes": []}):
+            services[app.service] = {**ui, **broken}
+            with pytest.raises(ComposeCandidateContractError, match="password store"):
+                validate(services, environment, resolved=False)
 
 
 @pytest.mark.parametrize("change", [

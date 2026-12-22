@@ -1,6 +1,0 @@
-ktm:state:v1:transport.fuel_stations
-6
-2
-ktm:state:v1:weather.kma
-1
-0

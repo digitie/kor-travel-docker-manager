@@ -37,6 +37,8 @@
 # n150에서는 01:32 KST(16:32 UTC)로 예약한다. 예전 12:40 KST에는 공용 PG의
 # 메타데이터 dump와 Map 공간 조회가 같은 디스크에서 겹쳐 조회 503이 발생했다.
 #   32 16 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh dagster_shared 7 >>/absolute/backup/root/dagster_shared.log 2>&1
+# `ui_password`는 켠 앱이 있는 호스트(n150·odroid)마다 매일 건다. 옛 사본을 되살리면 그때의 비밀번호가 살아난다:
+#   20 3 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh ui_password 14 >>/absolute/backup/root/ui_password.log 2>&1
 # **`KTDM_HOST`(#477, ADR-58).** 운영 설치본의 ktdctl은 자기 호스트를 프로세스 env `KTDM_HOST` →
 # root `.env`의 `KTDM_HOST` 순으로 정한다. root `.env`는 root:root 0600이라 **비-root cron 계정은 그
 # 파일을 읽지 못한다** — 그래서 호스트마다 crontab의 CRON_TZ 아래 환경 줄로 `KTDM_HOST=<host>`를 넣는다
@@ -53,7 +55,7 @@ PROJECT_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 KTDCTL="${KTDCTL:-$PROJECT_ROOT/backend/.venv/bin/ktdctl}"
 
 case "$ROLE" in
-  concierge|pinvi|transport|dagster_shared) ;;
+  concierge|pinvi|transport|dagster_shared|ui_password) ;;
   *)
     printf 'periodic standalone backup is not enabled for role: %s\n' "$ROLE" >&2
     exit 2
@@ -89,6 +91,14 @@ fi
 log() {
   printf '[%s] [standalone-backup:%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ROLE" "$*"
 }
+
+# 관리 화면 비밀번호 저장소(docs/ui-password.md)는 PostgreSQL이 아니라 작은 SQLite 파일이다. 이 호스트에서 켠 앱을 모두 뜬다.
+if [ "$ROLE" = ui_password ]; then
+  log "creating backup (keep=$KEEP)"
+  "$KTDCTL" ui-password backup --keep "$KEEP"
+  log "done"
+  exit 0
+fi
 
 log "creating backup"
 "$KTDCTL" db-backup create "$ROLE"

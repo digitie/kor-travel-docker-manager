@@ -27,7 +27,7 @@ import httpx
 import yaml
 from dotenv import dotenv_values
 
-from kor_travel_docker_manager.services import h1_preflight
+from kor_travel_docker_manager.services import h1_preflight, ui_password_store
 from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
 )
@@ -5634,6 +5634,14 @@ class ComposeService:
             # plane을 다시 만들 것이면 그 이미지가 이 호스트에 받아져 있어야 한다(ADR-67 — 운영 박스는 빌드하지 않는다).
             # 아래 두 경로 모두 slot을 멈추거나 올린 **뒤에** plane을 수렴하므로, 거부는 여기서 무엇도 바꾸기 전에 한다.
             self._require_shared_plane_images_ready(topology, runtime_transaction)
+            # 비밀번호 저장소가 준비되지 않은 관리 화면은 `up`에서도 막히지만, 그때는 이미 slot을 멈춘 뒤다.
+            store_problems = ui_password_store.problems(
+                runtime_transaction.resolved, (*topology.runtime_services, *companions)
+            )
+            if store_problems:
+                raise DeploymentContractError(
+                    "UI password store is not ready (docs/ui-password.md): " + "; ".join(store_problems)
+                )
 
             if (
                 not explicit
@@ -5646,7 +5654,7 @@ class ComposeService:
                 and self._observe_deployed_databases(runtimes) == dict(previous.databases)
                 and self._observe_schema_heads(runtimes) == dict(previous.schema_heads)
             ):
-                # target이 소유한 비-slot 서비스(Map Valkey, ADR-59) — 아래 전체 경로의 같은 자리 주석.
+                # target이 소유한 비-slot 서비스(지금은 없다 — 옛 Map Valkey, ADR-59) — 아래 전체 경로의 같은 자리 주석.
                 self._up_pinned_infrastructure(
                     runtime_transaction=runtime_transaction,
                     topology=topology,
@@ -5710,7 +5718,7 @@ class ComposeService:
                     environment=runtime_transaction.environment.effective,
                 )
 
-            # target이 소유한 비-slot 서비스(Map Valkey, ADR-59)는 읽기 전용 거부 판정이 **모두 끝난 뒤**, 무엇도 멈추거나
+            # target이 소유한 비-slot 서비스(지금은 없다 — 옛 Map Valkey, ADR-59)는 읽기 전용 거부 판정이 **모두 끝난 뒤**, 무엇도 멈추거나
             # `in_progress`를 쓰기 **전에** 올린다. 실패하면 떠 있던 Map·PinVi와 deploy-status.json을 건드리지 않은 채
             # 끝난다 — 전체 경로의 실패 정리(`stop`)는 아래 `_deploy_forward`의 try 안에만 있다.
             self._up_pinned_infrastructure(

@@ -495,7 +495,7 @@ def test_recreate_local_daemon(monkeypatch, outcome):
     live = dict(row(role, **{tr.URL: tr.LOCAL, tr.PASSWORD: PW}), Id="a" * 64)
     monkeypatch.setattr(tr.candidate, "_inventory", lambda _: [live])
     monkeypatch.setattr(tr, "_cache_peer", lambda *_: None)
-    monkeypatch.setattr(tr.frozen, "_verify", lambda *_: {"transport": {"result": "healthy"}})
+    monkeypatch.setattr(tr.frozen, "_verify", lambda *_, stopped=None: {"transport": {"result": "healthy"}})
     monkeypatch.setattr(tr.frozen, "_secrets", lambda *_: [])
 
     def factory(**kw):

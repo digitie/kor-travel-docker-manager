@@ -45,7 +45,7 @@ def clone(tmp_path, monkeypatch):
     git(source, "init", "-q")
     git(source, "config", "user.name", "Fixture")
     git(source, "config", "user.email", "fixture@example.invalid")
-    monkeypatch.setattr(core, "_warm_secrets", lambda root: [("PASSWORD", SECRET)])
+    monkeypatch.setattr(core, "_warm_secrets", lambda root, *_: [("PASSWORD", SECRET)])
 
     def commit(body):
         (source / core.WARM_SCRIPT).write_text(body)
@@ -136,7 +136,7 @@ def test_missing_script_at_approved_sha_is_unavailable(clone):
 
 def test_unreadable_env_withholds_output_but_keeps_warning_count(clone, monkeypatch):
     source, commit = clone
-    monkeypatch.setattr(core, "_warm_secrets", lambda root: None)
+    monkeypatch.setattr(core, "_warm_secrets", lambda root, *_: None)
     sha = commit(f"echo 'post-deploy-warm: WARN {SECRET}' >&2\n")
     result = _warm(source, sha)
     assert result["warning_count"] == 1 and result["warnings"] == []
@@ -241,7 +241,7 @@ def test_cli_rejects_skip_flag_for_other_services(cli, capsys):
     args = _args("--confirm", "--skip-post-deploy-warm")
     args.service = "weather"
     assert entry._run(args) == 2
-    assert "transport에만" in capsys.readouterr().out
+    assert "transport·forest에만" in capsys.readouterr().out
 
 
 def test_cli_operator_can_skip_warm(cli, capsys):

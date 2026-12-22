@@ -1,5 +1,6 @@
 'use client';
 
+import { Badge } from '@kor-travel/ui/badge';
 import { Button } from '@kor-travel/ui/button';
 import { RefreshButton } from '@kor-travel/ui/refresh-button';
 
@@ -501,6 +502,54 @@ function SourceRecovery({ model }: { model: SourceStatusPanelModel }) {
 }
 
 
+type AppReadiness = {
+  app: string;
+  title: string;
+  rotation: string;
+  rotation_text: string;
+  login_text: string;
+  action: string;
+};
+
+function isAppReadiness(value: unknown): value is AppReadiness {
+  if (typeof value !== 'object' || value === null) return false;
+  const row = value as Record<string, unknown>;
+  return ['app', 'title', 'rotation', 'rotation_text', 'login_text', 'action'].every(
+    (key) => typeof row[key] === 'string'
+  );
+}
+
+// 그 밖(꺼짐, 다른 서버)은 `outline`이다. 이 앱의 `--color-secondary`는 글자색이라 `secondary` 배지는 읽히지 않는다.
+const APP_BADGE: Record<string, 'success' | 'warning' | 'destructive-tint'> = {
+  configured: 'success',
+  misconfigured: 'destructive-tint',
+  unknown: 'warning',
+};
+
+/** 여러 앱을 함께 보는 점검(비밀번호 변경 기능)의 앱별 상태. 로그인 방식과 변경 기능은 따로 적는다. */
+function AppReadinessList({ apps }: { apps: unknown }) {
+  const rows = Array.isArray(apps) ? apps.filter(isAppReadiness) : [];
+  if (rows.length === 0) return null;
+  return (
+    <ul className="mt-2 divide-y divide-line border-t border-line">
+      {rows.map((row) => (
+        <li className="grid gap-x-3 gap-y-1 py-2 sm:grid-cols-[13rem_1fr]" key={row.app}>
+          <div className="flex flex-wrap items-center gap-2 self-start">
+            <span className="text-sm font-semibold text-strong">{row.title}</span>
+            <Badge variant={APP_BADGE[row.rotation] ?? 'outline'}>{row.rotation_text}</Badge>
+          </div>
+          <div className="min-w-0 text-xs text-muted-foreground">
+            {row.rotation === 'other_host' ? null : (
+              <p className="text-foreground">로그인: {row.login_text}</p>
+            )}
+            <p className="break-words">{row.action}</p>
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function ReadinessResults({ model }: { model: SourceStatusPanelModel }) {
   const {
     readiness,
@@ -538,7 +587,12 @@ function ReadinessResults({ model }: { model: SourceStatusPanelModel }) {
                         next_action: '',
                       },
                     }}
-                    extra={<p className="text-xs text-muted-foreground mt-1">{check.detail}</p>}
+                    extra={
+                      <>
+                        <p className="text-xs text-muted-foreground mt-1">{check.detail}</p>
+                        <AppReadinessList apps={check.evidence.apps} />
+                      </>
+                    }
                   />
                 ))}
               </ul>

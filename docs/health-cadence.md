@@ -44,7 +44,6 @@ n150의 fork다. odroid 몫은 아래 호스트 compose 단계다. 판정 창(�
 | 서비스 | 간격 | retries | 판정 창 |
 |---|---|---|---|
 | kor-travel-concierge-api | 10s → 30s | 12 → 4 | 120초 그대로(`start_interval: 5s` 추가) |
-| kor-travel-map-valkey (#750 이전) | 10s → 30s | 6 → 3 | 60초 → 90초 |
 | kor-travel-map-api | 10s → 30s | 20 → 7 | 200초 → 210초 |
 | kor-travel-map-ui | 10s → 30s | 20 → 7 | 200초 → 210초 |
 | cadvisor | 10s → 30s | 12 → 4 | 120초 그대로(`start_interval: 5s` 추가) |

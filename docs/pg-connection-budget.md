@@ -68,6 +68,8 @@ n150에는 옛 DB `kor_travel_geo_dagster`·`kor_travel_map_dagster`·`pinvi_dag
 | Manager(superuser) | 수집 경보 1 + 손 조회 | 2 | 2 |
 | **합** | | **140**(운영 콘솔 포함 170) / 97 | 27 |
 
+forest를 켜면 이 표에 아래 몫이 더해진다(§3.3).
+
 ### 3.2 odroid(자리 97)
 
 | 몫 | 구성(지금) | 최악(지금) | 지금 |
@@ -82,6 +84,20 @@ n150에는 옛 DB `kor_travel_geo_dagster`·`kor_travel_map_dagster`·`pinvi_dag
 
 weather run worker의 80은 엔진 한 개 상한을 그대로 곱한 값이라 과장이다 — 그래도 상한이 코드에 고정돼 있어(env로 줄일 수 없다) run 하나가 병렬 질의를 늘리면
 그만큼 열 수 있다는 뜻이다. 실측 최고 56은 이 몫이 실제로는 작다는 것을 보여 준다.
+
+### 3.3 forest를 켤 때 n150에 더해지는 몫(2026-12-22 추정, 아직 0)
+
+| 몫 | 구성 | 최악 |
+|---|---|---|
+| forest | 백엔드 10(업무 3+2, 운영 콘솔 2+2, 단독 실행 잠금 1) · 수집 run 1 × 3 = 3 · 회수 센서 2 | **15** |
+| 공용 Dagster role | 전역 상한이 그대로라 run worker 몫은 늘지 않는다 | +0 |
+
+pool 크기는 forest의 `docs/runbooks/deployment.md` "DB 접속 예산"을 따른다. 실행해서 잰 값이 아니다. 수집 run은 location 상한 1이라 하나다
+([dagster-tenant-fairness.md](dagster-tenant-fairness.md) §2). §4의 기준은 "실측 최고 + 새 몫의 최악 ≤ 77"이고, 77은 비-superuser 자리 97의 80%다.
+§2의 최고 59에 15를 더하면 **74로 기준 안이며 여유는 3이다.**
+
+켜기 직전에 §7로 최고를 다시 잰다. **62를 넘으면 먼저 여유를 만든다.** 후보는 §4.2의 PinVi API 5+5(최악 5 감소)와 Concierge MCP 2+2(최악 11
+감소)이다. 둘 다 최악을 낮추는 일이라, 쉬는 연결이 실제로 많은 쪽을 먼저 줄여야 실측 최고도 내려간다.
 
 ## 4. 권장 pool 크기와 예산
 

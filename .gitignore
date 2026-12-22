@@ -48,6 +48,7 @@ yarn-error.log*
 .env.development
 .env.production
 .env.staging
+.env.*.tmp
 
 # AI agent local indexes & backups
 .codegraph/
