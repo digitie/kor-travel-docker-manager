@@ -40,7 +40,7 @@ from typing import Any
 
 import pytest
 import yaml
-from _compose_test_residue import sweep_dead_runs
+from _compose_test_residue import stamp_run, sweep_dead_runs
 from test_compose_readiness_integration import _unavailable_docker_fixture
 from test_shared_postgres_runtime_contract import compose_default
 from test_shared_postgres_runtime_integration import (
@@ -249,7 +249,7 @@ def isolated_plane(tmp_path: Path) -> Iterator[_Plane]:
         "secrets": {secret: canonical["secrets"][secret] for secret in used_secrets},
     }
     compose_path = tmp_path / "compose.yml"
-    compose_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    compose_path.write_text(yaml.safe_dump(stamp_run(document), sort_keys=False), encoding="utf-8")
     compose = ("docker", "compose", "--file", str(compose_path), "--project-name", project)
     environment = services[_DB_INIT]["environment"]
     built = False

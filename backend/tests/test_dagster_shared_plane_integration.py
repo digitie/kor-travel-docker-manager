@@ -31,7 +31,7 @@ from typing import Any
 
 import pytest
 import yaml
-from _compose_test_residue import sweep_dead_runs
+from _compose_test_residue import stamp_run, sweep_dead_runs
 from test_compose_readiness_integration import _unavailable_docker_fixture
 from test_dagster_shared_storage_integration import _canonical, _sql_in
 from test_dagster_shared_workspace_is_derived import _resolve
@@ -302,7 +302,7 @@ def _isolated(tmp_path: Path, *, build_host_image: bool) -> Iterator[_Plane]:
         document["services"][name] = carried
     document["secrets"] = {secret: canonical["secrets"][secret] for secret in used_secrets}
     compose_path = tmp_path / "compose.yml"
-    compose_path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    compose_path.write_text(yaml.safe_dump(stamp_run(document), sort_keys=False), encoding="utf-8")
     compose = ("docker", "compose", "--file", str(compose_path), "--project-name", project)
     built = False
     try:

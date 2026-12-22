@@ -36,7 +36,7 @@ from typing import Any
 import docker
 import pytest
 import yaml
-from _compose_test_residue import sweep_dead_runs
+from _compose_test_residue import stamp_run, sweep_dead_runs
 from test_compose_readiness_integration import _unavailable_docker_fixture
 from test_shared_postgres_runtime_contract import (
     _COMPOSE,
@@ -148,7 +148,7 @@ def isolated_shared_postgres(tmp_path: Path) -> Iterator[str]:
 
     compose_path = tmp_path / "compose.yml"
     compose_path.write_text(
-        yaml.safe_dump({"services": {"pg": service}}, sort_keys=False), encoding="utf-8"
+        yaml.safe_dump(stamp_run({"services": {"pg": service}}), sort_keys=False), encoding="utf-8"
     )
     sweep_dead_runs(_PROJECT_PREFIX)  # 죽은 이전 실행의 잔재(`_compose_test_residue` docstring)
     project = f"{_PROJECT_PREFIX}{os.getpid()}-{tmp_path.name[-8:]}".lower()
