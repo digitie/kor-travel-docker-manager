@@ -297,13 +297,25 @@ _CONCIERGE_API_CANONICAL_RESOLVED_COMMAND = (
     "--port",
     "12601",
 )
+#: 실행 파일만 담은 이미지(Next standalone)는 `server.js`로, 그 전 이미지는 npm으로 띄운다. 되돌릴 때 옛 이미지도 그대로 뜬다.
+_CONCIERGE_UI_STANDALONE = (
+    "if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT={port}; exec node server.js; fi; "
+)
+_CONCIERGE_UI_PREBUILT_COMMAND = (
+    "sh",
+    "-ec",
+    _CONCIERGE_UI_STANDALONE.format(port="12605") + "exec npm run start -- -H 0.0.0.0 -p 12605",
+)
+#: `prebuilt`로 받아들이는 정상 이미지의 기본 명령. 다른 값은 거부한다.
+_CONCIERGE_UI_IMAGE_COMMANDS = (["npm", "run", "start"], ["node", "server.js"])
 _CONCIERGE_UI_CANONICAL_RAW_COMMAND = (
     "sh",
     "-ec",
     '[ -n "$$KTC_ADMIN_PASSWORD_HASH" ] && [ -n "$$KTC_UI_SESSION_SECRET" ] && '
     '[ "$${#KTC_UI_SESSION_SECRET}" -ge 32 ] && [ -n "$$KTC_ADMIN_PROXY_SECRET" ] && '
     '[ "$${#KTC_ADMIN_PROXY_SECRET}" -ge 32 ] || { echo "FATAL concierge-ui auth env invalid" >&2; exit 1; }; '
-    "npm run build && exec npm run start -- -H 0.0.0.0 -p ${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}",
+    + _CONCIERGE_UI_STANDALONE.format(port="${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}")
+    + "npm run build && exec npm run start -- -H 0.0.0.0 -p ${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}",
 )
 _FORBIDDEN_MAP_API_PROVIDER_ENV_NAMES = frozenset(
     {
@@ -3706,7 +3718,7 @@ def _concierge_ui_expected_command(
     environment: Mapping[str, str], *, resolved: bool
 ) -> tuple[str, ...]:
     if concierge_ui_start_mode(environment) == "prebuilt":
-        return ("npm", "run", "start", "--", "-H", "0.0.0.0", "-p", "12605")
+        return _CONCIERGE_UI_PREBUILT_COMMAND
     if not resolved:
         return _CONCIERGE_UI_CANONICAL_RAW_COMMAND
     return (
@@ -7202,7 +7214,7 @@ def validate_concierge_prebuilt_ui_image(
         not isinstance(labels, Mapping)
         or metadata.get("Id") != image_id
         or labels.get("org.opencontainers.image.source") != "https://github.com/digitie/kor-travel-concierge.git"
-        or config.get("Cmd") != ["npm", "run", "start"]
+        or config.get("Cmd") not in _CONCIERGE_UI_IMAGE_COMMANDS
         or config.get("WorkingDir") != "/app"
     ):
         raise DeploymentContractError("Concierge prebuilt UI requires the normal Concierge image source, command and workdir")
