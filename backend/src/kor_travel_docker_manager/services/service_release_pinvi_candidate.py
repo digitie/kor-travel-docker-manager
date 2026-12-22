@@ -260,8 +260,7 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
             if spec["env_file"]:
                 protected.add(Path(spec["env_file"]))
     for record in selected.values():
-        protected.update(Path(m["Source"]) for m in record["Mounts"]
-                         if m["Type"] == "bind" and Path(m["Source"]).is_file())
+        protected.update(core._bind_files(record))
     protected.add(paired_baseline[0])
     files = core._protected(protected)
     wait = _compose_wait_timeout_seconds({n: materialized["services"][n] for n in RUNTIME})

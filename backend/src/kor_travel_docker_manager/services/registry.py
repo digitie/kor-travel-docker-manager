@@ -436,7 +436,8 @@ def _root_env_file_value(name: str, *, root: Path, trusted: bool, operating: boo
     except FileNotFoundError:
         return ""
     except OSError as exc:
-        if operating and path.exists():
+        # 여기 온 것은 "없음"이 아니다. 상위 폴더 권한 때문에 존재를 확인하지 못해도 알린다.
+        if operating and not isinstance(exc, NotADirectoryError):
             raise RootEnvUnreadableError(
                 f"Manager root .env is unreadable by this user ({path}); "
                 f"set {name} in the process environment"
