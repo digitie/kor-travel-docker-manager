@@ -55,6 +55,13 @@ def test_rotation_and_login_are_judged_separately(
         assert value not in rendered
 
 
+def test_a_configured_store_without_a_hash_names_the_lockout() -> None:
+    env = {"WEATHER_UI_PASSWORD_DB": _STORE}
+    without = rotation.decide(_BY_APP["weather"], _observed(env, _mount()), [])
+    with_hash = rotation.decide(_BY_APP["weather"], _observed({**env, "WEATHER_UI_PASSWORD_HASH": _HASH}, _mount()), [])
+    assert "로그인할 수 없다" in without.action and "로그인할 수 없다" not in with_hash.action
+
+
 def test_only_a_broken_setup_is_a_warning() -> None:
     def row(state: rotation.RotationState) -> rotation.RotationStatus:
         return rotation.RotationStatus("map", "Map", "hash", state, "x")

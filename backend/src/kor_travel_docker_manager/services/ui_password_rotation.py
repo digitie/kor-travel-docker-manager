@@ -126,8 +126,11 @@ def decide(app: RotationApp, observed: Mapping[str, Any], volumes: Collection[st
         if not all(item.get("RW") is True for item in holders):
             return status("misconfigured", "저장소 볼륨이 읽기 전용이라 변경을 저장하지 못한다. 쓰기 가능으로 붙인다.",
                           by="rotation_store")
-        return status("configured", "저장소 상태와 버전은 로그인한 뒤 앱의 비밀번호 화면에서 확인한다.",
-                      by="rotation_store")
+        action = "저장소 상태와 버전은 로그인한 뒤 앱의 비밀번호 화면에서 확인한다."
+        if login != "hash":
+            # 첫 변경 뒤에는 해시를 지우는 것이 절차다. 변경 전이라면 앱이 비교할 해시가 없어 로그인이 막힌다.
+            action += f" {app.login_envs[0]}에 해시가 없으므로 아직 한 번도 바꾸지 않았다면 로그인할 수 없다."
+        return status("configured", action, by="rotation_store")
     left = [name for name in volumes if name == app.volume_suffix or name.endswith(f"_{app.volume_suffix}")]
     if left and not any(item.get("Name") in left for item in mounts):
         return status("misconfigured", f"저장소 볼륨({', '.join(sorted(left))})이 있는데 컨테이너에 붙어 있지 않다. 이미 "
