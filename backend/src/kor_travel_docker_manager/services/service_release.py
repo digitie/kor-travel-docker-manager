@@ -11,6 +11,8 @@ import os
 import posixpath
 import re
 import stat
+import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -308,6 +310,38 @@ def _metadata(client: Any, image_id: str) -> dict[str, Any]:
     return _ObservedImage(id=image_id, source_sha=revision, image_created_at=created)
 
 
+#: 상태 점검이 없는 컨테이너를 두 번 보는 간격(초). 막 띄운 컨테이너가 바로 죽으면 이 안에 다시 시작한다.
+_RESTART_WATCH_SECONDS = 5.0
+
+
+@dataclass(frozen=True)
+class _Runtime:
+    """컨테이너 하나를 한 번 본 값. 두 번 본 값이 다르면 그 사이에 바뀐 것이다."""
+
+    identity: Any
+    image: str
+    started_at: Any
+    running: Any
+    restarts: Any
+    health: str | None
+    probed: bool
+
+
+def _restarted(first: dict[str, Any], second: dict[str, Any]) -> list[str]:
+    return [f"{name}: 컨테이너가 재시작을 되풀이합니다" for name, before in first.items()
+            if isinstance(before, _Runtime) and isinstance(after := second.get(name), _Runtime)
+            and (before.identity, before.started_at, before.restarts)
+            != (after.identity, after.started_at, after.restarts)]
+
+
+def _wait_if_unprobed(snapshot: dict[str, Any]) -> bool:
+    """상태 점검이 없는 컨테이너가 있으면 잠시 기다린다. 한 번 본 ``Running``만으로는 재시작을 되풀이하는지 알 수 없다."""
+    if not any(isinstance(item, _Runtime) and item.running is True and not item.probed for item in snapshot.values()):
+        return False
+    time.sleep(_RESTART_WATCH_SECONDS)
+    return True
+
+
 def _observe(profile: dict[str, Any], client: Any, *,
              stopped: str | None = None) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     """``stopped``는 멈춰 있어도 되는 서비스 하나다. 떠 있으면 다른 서비스와 같이 healthy여야 한다."""
@@ -331,13 +365,17 @@ def _observe(profile: dict[str, Any], client: Any, *,
                 enabled = bool(check) and test != ["NONE"]
                 health = (state.get("Health") or {}).get("Status") if enabled else None
                 identity, started = attrs.get("Id"), state.get("StartedAt")
-                snapshot[name] = (identity, image_id, started, state.get("Running"), health)
+                snapshot[name] = _Runtime(identity, image_id, started, state.get("Running"),
+                                          attrs.get("RestartCount"), health, enabled)
                 if not isinstance(identity, str) or not identity or not isinstance(started, str) or not started:
                     raise ServiceReleaseError("컨테이너 식별자 또는 시작 시각이 없습니다")
                 images[name] = {"id": image_id, "source_sha": None, "image_created_at": None}
                 images[name] = _metadata(client, image_id)
                 if name == stopped and state.get("Running") is False and state.get("Status") in {"exited", "created"}:
                     continue
+                # 재시작을 기다리는 동안에도 Docker는 Running을 true로 둔다.
+                if state.get("Restarting") is True or state.get("Status") == "restarting":
+                    raise ServiceReleaseError("컨테이너가 재시작을 되풀이합니다")
                 if state.get("Running") is not True or (enabled and health != "healthy"):
                     raise ServiceReleaseError("컨테이너가 running/healthy 조건을 만족하지 않습니다")
             except ServiceReleaseError as exc:
@@ -364,7 +402,10 @@ def verify_release(service: str, *, root: Path, client: Any) -> dict[str, Any]:
 def verify_release_manifest(manifest: dict[str, Any], *, client: Any, stopped: str | None = None) -> dict[str, Any]:
     """검증된 reader가 고정한 manifest를 다시 pointer 조회 없이 관측한다. ``stopped``는 다시 만들려고 멈춰 둔 서비스다."""
     service = manifest['service']
-    actual, _, issues = _observe(manifest, client, stopped=stopped)
+    actual, first, issues = _observe(manifest, client, stopped=stopped)
+    if not issues and _wait_if_unprobed(first):
+        actual, second, issues = _observe(manifest, client, stopped=stopped)
+        issues = issues or _restarted(first, second)
     images = {name: {"expected": image["id"], "actual": actual.get(name, {}).get("id")}
               for name, image in manifest["images"].items()}
     for name, ids in images.items():
@@ -426,6 +467,7 @@ def adopt_release(profile: dict[str, Any], *, root: Path, client: Any,
             if issues:
                 raise ServiceReleaseError("; ".join(issues))
             if current is not None and current["images"] == images and current["groups"] == profile["groups"]:
+                _wait_if_unprobed(snapshot)
                 second_images, second, issues = _observe(profile, client)
                 if issues or second != snapshot or second_images != images:
                     raise ServiceReleaseError("관측 도중 runtime이 변경되어 등록하지 않았습니다")
@@ -444,6 +486,7 @@ def adopt_release(profile: dict[str, Any], *, root: Path, client: Any,
             overlay = {"services": {name: {"image": image["id"]} for name, image in images.items()}}
             atomic_write_bytes(leaf / "images.yml", yaml.safe_dump(overlay, sort_keys=True).encode(), mode=0o644)
             atomic_write_json(leaf / "manifest.json", manifest, mode=0o644)
+            _wait_if_unprobed(snapshot)
             second_images, second, issues = _observe(profile, client)
             if issues or second != snapshot or second_images != images:
                 raise ServiceReleaseError("관측 도중 runtime이 변경되어 등록하지 않았습니다")

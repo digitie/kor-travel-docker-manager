@@ -256,6 +256,58 @@ def test_no_healthcheck_or_explicit_none_requires_only_running(setup, check):
     assert adopt(setup)["health"]["result"] == "healthy"
 
 
+@pytest.mark.parametrize("state", [{"Restarting": True}, {"Status": "restarting"}])
+@pytest.mark.parametrize("probed", [True, False])
+def test_a_container_waiting_to_restart_is_not_healthy(setup, state, probed):
+    adopt(setup)
+    container = setup[2].records["api"][0]
+    if not probed:
+        container["Config"]["Healthcheck"] = None
+    # 재시작 간격이 길어지면 RestartCount가 그대로여도 Docker는 Running을 true로 보고한다.
+    container["State"].update(state, Running=True)
+    report = verify(setup)
+    assert (report["result"], report["issues"]) == ("drift", ["api: 컨테이너가 재시작을 되풀이합니다"])
+
+
+@pytest.mark.parametrize("field", ["RestartCount", "StartedAt", "Id"])
+def test_without_a_healthcheck_a_restart_between_two_looks_is_not_healthy(setup, monkeypatch, field):
+    container = setup[2].records["api"][0]
+    container["Config"]["Healthcheck"] = None
+    container["RestartCount"] = 10
+    adopt(setup)
+    waits = []
+
+    def restart(seconds):
+        waits.append(seconds)
+        target = container["State"] if field == "StartedAt" else container
+        target[field] = 11 if field == "RestartCount" else "changed"
+
+    monkeypatch.setattr(release.time, "sleep", restart)
+    assert verify(setup)["issues"] == ["api: 컨테이너가 재시작을 되풀이합니다"]
+    assert waits == [release._RESTART_WATCH_SECONDS]
+
+
+def test_an_old_restart_count_alone_is_healthy_and_a_healthcheck_skips_the_wait(setup, monkeypatch):
+    waits = []
+    monkeypatch.setattr(release.time, "sleep", waits.append)
+    container = setup[2].records["api"][0]
+    container["RestartCount"] = 10
+    adopt(setup)
+    assert (verify(setup)["result"], waits) == ("healthy", [])
+    container["Config"]["Healthcheck"] = None
+    assert (verify(setup)["result"], len(waits)) == ("healthy", 1)
+
+
+def test_adopt_refuses_a_container_that_restarts_between_two_looks(setup, monkeypatch):
+    container = setup[2].records["api"][0]
+    container["Config"]["Healthcheck"] = None
+    container["RestartCount"] = 0
+    monkeypatch.setattr(release.time, "sleep", lambda _: container.update(RestartCount=1))
+    with pytest.raises(release.ServiceReleaseError, match="관측 도중"):
+        adopt(setup)
+    assert not (setup[0] / "current" / "sample").exists()
+
+
 def test_stopped_container_and_missing_oneshot_image_rejected(setup):
     client = setup[2]
     client.records["api"][0]["State"]["Running"] = False

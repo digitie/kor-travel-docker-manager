@@ -1061,8 +1061,9 @@ docker inspect -f '{{.State.Status}} {{.RestartCount}} {{json .Config.Cmd}}' kor
 `k`는 [ui-password.md](ui-password.md)에서와 같다. `--dry-run`이 어긋나면 `compose.yml`이 바뀐 것이니 멈추고 patch를 다시 만든다.
 `resolve`가 막히면 `compose.yml.before-web-start`로 되돌린다. 로그인 화면까지 확인한 뒤에 새 이미지를 배포한다.
 
-**새 이미지를 올린 뒤에도 같은 것을 본다.** Weather와 Concierge 웹에는 상태 점검이 없다. `service-release`는 `Running`만 보므로, 켜졌다 죽기를
-되풀이하는 컨테이너도 정상으로 기록할 수 있다. 위 `docker inspect`를 몇 초 간격으로 두 번 돌려 `RestartCount`가 계속 0인지 보고, 로그인 화면을 연다.
+**새 이미지를 올린 뒤에도 같은 것을 본다.** patch는 Weather 웹에 상태 점검도 넣으므로 `docker inspect -f '{{.State.Health.Status}}'`가 `healthy`인지
+보고 로그인 화면을 연다. `service-release`는 상태 점검이 없는 컨테이너를 5초 간격으로 두 번 보고, 그 사이 다시 시작했거나 재시작을 기다리는 중이면
+실패로 기록한다. Concierge 재생성은 `healthy`를 기다리지 않으므로 직접 확인한다.
 
 **되돌릴 때는 거꾸로 한다.** 앱 이미지를 먼저 옛 이미지로 되돌리고, 그 다음에 Compose나 Manager를 되돌린다. 순서를 바꾸면 옛 명령이 줄인
 이미지에서 `next`를 찾지 못해 컨테이너가 재시작을 되풀이한다.

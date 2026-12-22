@@ -1708,6 +1708,23 @@ services:
     restart: unless-stopped
     logging: *default-logging
     network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
+    init: true
+    # 지금 이미지에는 curl이 없어 pinvi-web처럼 전환형으로 둔다. curl 이미지로 바뀌면 exec 형식으로 줄인다.
+    # `build` 시작 모드는 컨테이너 안에서 먼저 빌드하므로 기동 창을 600초로 둔다.
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - >-
+        if command -v curl >/dev/null 2>&1;
+        then exec curl -q --silent --fail --location --max-redirs 0 --max-time 4 --max-filesize 1048576
+        --noproxy '*' --output /dev/null http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}/login;
+        else exec node -e "fetch('http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}/login', {redirect: 'manual',
+        signal: AbortSignal.timeout(4000)}).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"; fi
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 600s
+      start_interval: 5s
     # single-file boundary에서는 legacy override의 전체 Concierge .env를 UI에
     # 주입하지 않는다. UI가 필요한 server-only auth 값만 명시적으로 전달한다.
     command:
@@ -3879,6 +3896,14 @@ services:
     depends_on:
       kor-travel-weather-api:
         condition: service_healthy
+    init: true
+    healthcheck:
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "4", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${KOR_TRAVEL_WEATHER_WEB_PORT:-12205}/login"]
+      interval: 90s
+      timeout: 5s
+      retries: 3
+      start_period: 300s
+      start_interval: 5s
     # 이미지 CMD(weather deploy/Dockerfile.web)는 `--port 14105`를 굽는다. host 모드에서는
     # `ports:`가 버려지므로 listen 포트는 프로세스 인자로만 바꿀 수 있다 — 그래서 CMD를
     # 같은 모양으로 덮어 포트만 `KOR_TRAVEL_WEATHER_WEB_PORT`(기본 `12205`)로 바꾼다.

@@ -67,6 +67,14 @@ def _no_real_telegram_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_restart_watch_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """상태 점검이 없는 컨테이너를 두 번 보는 간격(5초)을 시험에서 실제로 기다리지 않는다."""
+    from kor_travel_docker_manager.services import service_release as module
+
+    monkeypatch.setattr(module, "_RESTART_WATCH_SECONDS", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def _default_admin_session_roles(monkeypatch: pytest.MonkeyPatch) -> None:
     """세션 역할은 기본(변수 없음 = `admin`)에서 시작한다.
 
