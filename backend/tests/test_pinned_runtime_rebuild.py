@@ -1620,6 +1620,10 @@ def _forward_harness(
             "pinvi-admin-bootstrap": {"image": image_ids["pinvi_api"]},
         }
     )
+    resolved_services["pinvi-api"] = {
+        **cast(dict[str, object], resolved_services["pinvi-api"]),
+        "environment": {"PINVI_MCP_JWT_SECRET": "m" * 32},
+    }
     resolved_services.update(plane_resolved)
     # compose가 빌드하는 네 slot은 render에 build 절이 있다(보간이 풀린 args) — 재사용 판정이 그것을 본다.
     for slot in COMPOSE_BUILT_RUNTIME_SLOTS:
@@ -2451,6 +2455,20 @@ def test_external_prerequisites_are_checked_before_sources_are_materialized(
         harness.service.rebuild_pinned_runtime()
 
     assert compose_service_module.rebuild_failure_stage(captured.value) == "external_prerequisites"
+    harness.mocks.materialize.assert_not_called()
+    assert harness.operations == []
+
+
+def test_a_missing_pinvi_token_secret_is_refused_before_sources_are_materialized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _forward_harness(monkeypatch, tmp_path)
+    harness.transaction.resolved["services"]["pinvi-api"]["environment"] = {"PINVI_MCP_JWT_SECRET": ""}
+
+    with pytest.raises(DeploymentContractError, match="PINVI_MCP_JWT_SECRET must be set") as captured:
+        harness.service.rebuild_pinned_runtime()
+
+    assert compose_service_module.rebuild_failure_stage(captured.value) == "prebuild_snapshot"
     harness.mocks.materialize.assert_not_called()
     assert harness.operations == []
 

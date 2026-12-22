@@ -149,11 +149,11 @@
   `.env` root 0600). 적용 전 `pg_stat_checkpointer`·`pg_stat_wal` 값과 며칠치 PG 로그 checkpoint 줄을 적어 둔다(초기화하지 않는다). 절차는 onboarding §15.
 - [ ] 적용 24~48시간 뒤: requested checkpoint 비율·하루 WAL 바이트·`wal_fpi` 증가분·`pg_wal` 크기를 ADR-71 "결과"와 journal에.
 
-## 2026-12-22 — Map Valkey 내리기
+## 2026-12-22 — Map Valkey
 
 - [x] `T-MGR-MAP-VALKEY` 종료: 서비스 정의(#750)와 감시 규칙·probe·설정·시험(#753) 제거
-- [ ] **소유자**: 남은 컨테이너를 내릴지 정한다. 정하기 전에는 그대로 둔다
-- [ ] **n150(운영 담당)**: 내리기로 정하면 새 Manager 설치 뒤 컨테이너를 멈추고 지운다. 볼륨은 나중에 지운다([절차](docker-management.md) §7.3b)
+- [x] 소유자 결정(2026-12-22): Map의 주소 조회 캐시로 다시 쓴다. Map 코드가 준비될 때까지 컨테이너를 그대로 둔다([지금 상태](docker-management.md) §7.3b)
+- [ ] Map 쪽 요구가 나오면 서비스 정의, 환경 변수, 감시를 다시 더한다
 
 ## 2026-12-03 — weather 경보 평가·발송 공백 닫기(ADR-70)
 

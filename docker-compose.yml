@@ -982,7 +982,7 @@ services:
   # (ADR-67) — 개발 장비(WSL)에서 `scripts/dagster_host_image.py build`로 만들어 `... load --ssh <host>`로 옮긴다. plane 수렴은
   # 받은 이미지(내용 label·arch)만 쓴다. `build:`는 개발 환경의 `ensure dagster --build`용이다. env override는 두지 않는다(정본이 둘이 된다).
   kor-travel-dagster-storage-migrate:
-    image: kor-travel-dagster-host:34068f25e989c144
+    image: kor-travel-dagster-host:6f2884aec906ae2a
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_STORAGE_MIGRATE_CONTAINER:-kor-travel-dagster-storage-migrate}
@@ -1021,7 +1021,7 @@ services:
   # 둘 다 code-server에 `depends_on`하지 않는다 — 어느 code-server가 합류했는지는 workspace가
   # 말하고, 합류한 location이 떴는지는 두 probe가 본다(아래).
   kor-travel-dagster-daemon:
-    image: kor-travel-dagster-host:34068f25e989c144
+    image: kor-travel-dagster-host:6f2884aec906ae2a
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_DAEMON_CONTAINER:-kor-travel-dagster-daemon}
@@ -1125,7 +1125,7 @@ services:
   # - gRPC를 부르지 않는다 — `locationOrLoadError`·`dagsterLibraryVersions`는 webserver가 이미 들고 있는
   #   location 상태를 읽을 뿐 code-server에 닿지 않는다. 느린 code-server가 probe를 붙잡지 못한다.
   kor-travel-dagster-webserver:
-    image: kor-travel-dagster-host:34068f25e989c144
+    image: kor-travel-dagster-host:6f2884aec906ae2a
     build:
       context: ./docker/dagster-host
     container_name: ${KOR_TRAVEL_DAGSTER_WEBSERVER_CONTAINER:-kor-travel-dagster-webserver}
@@ -2396,6 +2396,9 @@ services:
       PINVI_RATE_LIMIT_USER_LIMIT_OVERRIDES: '${PINVI_RATE_LIMIT_USER_LIMIT_OVERRIDES:-{}}'
       PINVI_DATABASE_URL: postgresql+asyncpg://${PINVI_APP_DB_USER:?PINVI_APP_DB_USER must be explicitly set}:${PINVI_APP_DB_PASSWORD:?PINVI_APP_DB_PASSWORD must be explicitly set}@127.0.0.1:${KOR_TRAVEL_SHARED_DB_PORT:-11000}/${PINVI_POSTGRES_DB:-pinvi}
       PINVI_JWT_SECRET_KEY: ${PINVI_JWT_SECRET_KEY:-pinvi-local-jwt-secret-32-bytes-minimum}
+      # MCP 토큰 서명 키. 32자 이상이고 접속 토큰 키와 달라야 한다. `:?`를 쓰지 않는다 — 다른 앱의 명령까지 멈춘다.
+      # 이 서비스를 만들 때만 Manager가 검사한다(`services/pinvi_token_secrets.py`). 빈 값이면 PinVi도 시작하지 않는다.
+      PINVI_MCP_JWT_SECRET: ${PINVI_MCP_JWT_SECRET:-}
       PINVI_RESEND_API_KEY: ${PINVI_RESEND_API_KEY:-}
       # 메일 발신 주소(PinVi #720). 비우면 PinVi가 개발용 기본값 `Pinvi <noreply@send.pinvi.local>`을 쓰고 Resend가 403으로
       # 거절한다(빈 값 = 기본값은 PinVi `config.py` validator). root `.env`에 Resend에서 verified인 도메인 주소를 둔다. 비밀 아님.
@@ -2481,6 +2484,8 @@ services:
       # 공용 Dagster webserver(ADR-54, loopback 전용). admin_etl은 `repositoryOrError`·`runsOrError`를
       # `pinvi_dagster_location_name`(= `pinvi.etl.definitions`)으로 좁혀 부른다.
       PINVI_DAGSTER_BASE_URL: http://127.0.0.1:${KOR_TRAVEL_DAGSTER_WEBSERVER_PORT:-11002}
+      # 관리자 Grafana 화면의 상태 확인(`GET /admin/grafana/health`). 같은 호스트의 공용 Grafana를 부른다.
+      PINVI_GRAFANA_HEALTH_URL: http://127.0.0.1:${GRAFANA_PORT:-12104}
       # 여행 날씨(feature 단건·trip view·Admin weather-values)가 부르는 weather API(ADR-58 S17). 없으면 앱 기본값
       # `localhost:14101`(n150의 옛 weather)로 가서 weather가 odroid로 옮긴 뒤 조용히 빈다. ETL code-server와 같은
       # 원천·기본값이다(`backend/tests/test_consumer_origin_defaults.py`).

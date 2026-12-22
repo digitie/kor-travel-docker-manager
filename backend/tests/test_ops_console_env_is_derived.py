@@ -475,7 +475,7 @@ def test_neighbour_secrets_are_every_secret_ref_in_the_compose() -> None:
     services = _compose()["services"]
     names = ops_console.neighbour_secret_names(services)
     assert {"KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET", "KOR_TRAVEL_MAP_UI_SESSION_SECRET", "KT_OPS_TELEGRAM_BOT_TOKEN",
-            "KOR_TRAVEL_CONCIERGE_API_KEYS", "PINVI_JWT_SECRET_KEY"} <= set(names)
+            "KOR_TRAVEL_CONCIERGE_API_KEYS", "PINVI_JWT_SECRET_KEY", "PINVI_MCP_JWT_SECRET"} <= set(names)
     assert not any(name.startswith(ops_console.ENV_TICKET_SECRET) for name in names)
     assert "KTDM_PROD_URL_MAP" not in names and "KT_OPS_APP" not in names
 

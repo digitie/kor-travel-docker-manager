@@ -43,7 +43,7 @@
 | `forest`(**꺼짐**) | `12400-12499` | 배정만 했다. 지금 듣는 프로세스는 없다(아래 서버별 표). [켜는 방법](forest-onboarding.md) | `kor-travel-forest` (외부 프로젝트, n150) |
 | `geo` | `12500-12599` | API `12501`, Dagster `12502`, Web UI `12505` (DB는 공용 `11000`) | `kor-travel-geo` |
 | `conc` | `12600-12699` | API `12601`, MCP `12602`, Dagster code-server gRPC `12603`(loopback, ADR-55), Web UI `12605` (DB는 공용 `11000`) | `kor-travel-concierge` |
-| `map` | `12700-12799` | API `12701`, Dagster `12702`, Dagster code-server(gRPC) `12703`(loopback), 옛 Map Valkey `12704`(n150에서 컨테이너를 지울 때까지 재사용 금지), Web UI `12705`(`12700`은 퇴역한 전용 PostgreSQL의 자리, ADR-53) | `kor-travel-map` |
+| `map` | `12700-12799` | API `12701`, Dagster `12702`, Dagster code-server(gRPC) `12703`(loopback), Map Valkey `12704`(주소 조회 캐시로 다시 쓸 자리, 재사용 금지), Web UI `12705`(`12700`은 퇴역한 전용 PostgreSQL의 자리, ADR-53) | `kor-travel-map` |
 | `pinvi` | `12800-12899` | API `12801`, Dagster webserver `12802`, Dagster code-server(gRPC, PinVi ADR-069) `12803`, Web UI `12805` (DB는 공용 `11000`) | PinVi |
 | `kor-travel-docker-manager` | `12900-12999` | Backend `12901`, Dashboard `12905` | Manager |
 | `weather` | `14100-14199` | API `14101`, Dagster 게이트웨이 `14102`(Basic Auth, Dagster webserver 자체는 내부 전용 `14107`), Dagster code-server metrics `14103`(`prometheus_client`, `docker-compose.yml:2874` — 2026-10-13 이 표에 등록, 포트 자체는 종전부터 듣고 있었다), ~~Prometheus `14104`~~(없음 — ADR-70 중앙 Prometheus, T-MGR-06p에서 registry·compose에서도 지움), **Web `12205`**(대역 예외 — 아래 참고, ADR-57) | `kor-travel-weather` (Manager 내부 target, ADR-47 — 2026-09-20까지 외부 프로젝트였다) |
@@ -180,7 +180,7 @@ gRPC로 접속하고, 외부에는 열지 않는다. weather의 Dagster code-ser
 (`14107`, ADR-47로 재배치)도 같은 이유로 loopback 전용이다 — gateway(`14102`)만 외부에 연다.
 Map Dagster code-server(`12703`, #397)도 `-h 127.0.0.1` loopback 전용이다. Geo Dagster
 code-server는 `12503`이다.
-Map Valkey(`12704`)는 더 띄우지 않는다. 남은 컨테이너를 내리는 절차는 [docker-management.md](docker-management.md) §7.3b에 있다.
+Map Valkey(`12704`)는 Map의 주소 조회 캐시로 다시 쓴다. Map 코드가 준비될 때까지 컨테이너를 그대로 둔다([docker-management.md](docker-management.md) §7.3b).
 
 ## PostgreSQL instance 경계
 

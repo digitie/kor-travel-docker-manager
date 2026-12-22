@@ -1,3 +1,12 @@
+# Common Python py-v1.10.0
+
+- Common dae61aeb842829ba0107a42c097574122fa2cfeb, 패키지 트리 c12279ef645847d2da117220698f60f7e0135835
+- wheel SHA-256 ea21864e2b446c450a15e82f6165ab69993e0eef2c50d5b8636f4733f66a3631, sdist SHA-256 ee5043d3d70d66a9668c8d30805d5bef10dfaf28e79b3c0ae7474c53717ac728
+- 패키지 파일 182개, RECORD 해시 188개, 호스트 입력 태그 6f2884aec906ae2a.
+- 두 backend 사본을 같은 wheel과 대조했다. 이미지 빌드와 배포는 별도 작업이다.
+
+## 이전 기록
+
 # Common Python py-v1.9.2
 
 - Common 83dbe7af6904a31036fdcffad8e2b9b2ec825bf3, 패키지 트리 f8f90ce96054bc987381013d20140b10cf64f47a

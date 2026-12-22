@@ -395,6 +395,7 @@ def test_concierge_env_file_allows_only_what_every_loader_or_the_ui_alone_receiv
         "KOR_TRAVEL_MAP_SERVICE_PASSWORD",
         "PINVI_APP_DB_PASSWORD",
         "PINVI_JWT_SECRET_KEY",
+        "PINVI_MCP_JWT_SECRET",
         "KOR_TRAVEL_SHARED_POSTGRES_PASSWORD",
     ):
         assert c6c_name in leaks[_CONCIERGE_ENV_FILE], c6c_name

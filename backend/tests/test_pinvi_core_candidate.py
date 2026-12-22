@@ -13,6 +13,7 @@ import test_service_release_candidate as paired
 from test_transport_core_candidate import core_case, scenario  # noqa: F401
 
 from kor_travel_docker_manager import service_release_cli as entry
+from kor_travel_docker_manager.services import h1_preflight, ui_password_store
 from kor_travel_docker_manager.services import service_release as release
 from kor_travel_docker_manager.services import service_release_core_candidate as core
 from kor_travel_docker_manager.services import service_release_pinvi_candidate as pinvi
@@ -49,7 +50,8 @@ def pinvi_case(core_case, monkeypatch):
                                      "com.docker.compose.service": name}
         record["Config"]["Env"] = ["PINVI_DATABASE_URL=postgresql+asyncpg://fixture@localhost/test",
                                    "PINVI_SOURCE_REVISION=" + "0" * 40,
-                                   "PASSWORD=fixture$secret", "LITERAL=a$$b"]
+                                   "PASSWORD=fixture$secret", "LITERAL=a$$b",
+                                   "PINVI_MCP_JWT_SECRET=" + "m" * 32]
         s.records[name] = record
     paired.git(s.source, "remote", "set-url", "origin", pinvi.URL)
     versions = s.source / "apps/api/alembic/versions"
@@ -640,5 +642,21 @@ def test_pinvi_h1_capability_gap_refused_before_any_recreate(pinvi_case, monkeyp
     with pytest.raises(ServiceReleaseError, match="H1"):
         apply_pinvi(s, execute=execute)
     assert seen and seen[0][1] == sorted(pinvi.RUNTIME)
+    assert not s.mutations
+    assert release.read_current_release("pinvi", root=s.root) == s.current
+
+
+@pytest.mark.real_h1_preflight
+@pytest.mark.parametrize("execute", [False, True])
+def test_pinvi_token_secret_gap_refused_before_any_recreate(pinvi_case, monkeypatch, execute):
+    """후보는 도는 컨테이너의 환경을 옮긴다. 키 없이 뜬 컨테이너면 아무것도 바꾸기 전에 멈춘다."""
+    s = pinvi_case
+    monkeypatch.setattr(h1_preflight.Preflight, "missing", lambda *a, **k: [])
+    monkeypatch.setattr(ui_password_store, "problems", lambda *a, **k: [])
+    assert apply_pinvi(s, execute=False)["result"] == "planned"
+    env = s.records[pinvi.ROLES["api"]]["Config"]["Env"]
+    env[:] = [row for row in env if not row.startswith("PINVI_MCP_JWT_SECRET=")]
+    with pytest.raises(ServiceReleaseError, match="PINVI_MCP_JWT_SECRET must be set"):
+        apply_pinvi(s, execute=execute)
     assert not s.mutations
     assert release.read_current_release("pinvi", root=s.root) == s.current

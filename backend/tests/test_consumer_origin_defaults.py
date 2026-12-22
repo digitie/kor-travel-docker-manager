@@ -71,6 +71,13 @@ def test_every_consumer_default_is_the_registry_origin() -> None:
     assert consumer_origins.default_violations(compose, targets) == []
 
 
+def test_pinvi_api_checks_the_shared_grafana_port() -> None:
+    compose, _targets = _documents()
+    services = compose["services"]
+    port = services["grafana"]["environment"]["GF_SERVER_HTTP_PORT"]
+    assert services["pinvi-api"]["environment"]["PINVI_GRAFANA_HEALTH_URL"] == f"http://127.0.0.1:{port}"
+
+
 def test_scan_ports_are_exactly_what_the_registry_declares() -> None:
     # 포트 표는 테스트에 없다: 형제의 `consumer_origin` 포트와 `retired_consumer_ports`만 스캔 대상이다.
     _compose, targets = _documents()

@@ -7,7 +7,7 @@
 
 backend는 kor-travel-common 패키지에 의존하지 않는다(test_application_stack_install). 대신 원본
 파일을 그대로 옮겨 두고 SHA-256으로 고정한다. 원본은
-kor-travel-common@83dbe7af6904a31036fdcffad8e2b9b2ec825bf3(py-v1.9.2)의
+kor-travel-common@dae61aeb842829ba0107a42c097574122fa2cfeb(py-v1.10.0)의
 packages/py/kor-travel-common/src/kortravelcommon/ 아래 파일이다. `context.py`·`request_id.py`는
 원본의 `ops/` 아래에 있다 — `request_id.py`의 `from .context import`가 그대로 풀리도록 같은
 디렉터리에 둔다. 나머지는 같은 이름의 최상위 파일이다. `yaml_strict.py`는 PyYAML을, `validation.py`는 pydantic-core를 쓴다(둘 다 기존 의존성).
