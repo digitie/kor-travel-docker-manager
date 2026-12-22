@@ -62,6 +62,10 @@ forest를 다시 띄우면 둘 다 스스로 `healthy`로 돌아왔다.
 | `targets validate --check-coordinates` | 앱 폴더가 없으면 실패한다 | 이 옵션을 뺀 `targets validate`는 통과한다 |
 | 서버 밖 백업 | 백업이 아직 없으면 forest 줄만 실패다 | 나머지는 그대로 옮긴다 |
 
+공용 Dagster 줄은 forest만의 일이 아니다. 등록된 앱의 코드 서버가 하나라도 멈추면 똑같이 된다(`docker-compose.yml`의 두 상태 확인). 점검 간격 때문에
+**빠르면 6분 뒤** `unhealthy`가 되고, 코드 서버가 돌아오면 다음 점검에서(webserver는 약 90초, daemon은 약 6분 안에) 풀린다. 자동으로 다시 시작하는 것은 없다.
+그동안 n150의 `~/preflight.sh`가 실패해 Map·PinVi 재구축을 시작할 수 없고, `dagster-plane converge --confirm`은 종료 코드 2로 끝난다.
+
 그래서 forest 컨테이너가 모두 정상일 때 설치하고, 7번까지 이어서 끝낸다. 설치하면 디스크의 위치 목록과 설정은 새것이 되지만, 도는 공용 Dagster는 옛 digest로
 만들어진 그대로다. 그 사이에 서버나 두 컨테이너가 다시 시작되면 새 파일과 옛 digest가 달라 `unhealthy`가 된다. 이때도 7번의 `converge`로 고친다.
 
@@ -181,7 +185,13 @@ admin config --format json | k ui-password gate forest --image "$ADMIN" &&
 
 관문이 0이 아니면 띄우지 않는다. 뜬 뒤 로그인과 버전 0을 확인한다([ui-password.md](ui-password.md) §3.7).
 
-**6. forest 등록이 든 Manager를 설치한다**([prod-deployment.md](prod-deployment.md) §2). 설치만으로는 공용 Dagster가 바뀌지 않는다.
+**6. forest 등록이 든 Manager를 설치한다**([prod-deployment.md](prod-deployment.md) §2). 먼저 네 컨테이너가 모두 `healthy`인지 본다. 하나라도 아니면 설치하지 않는다.
+
+```bash
+docker inspect -f '{{.Name}} {{.State.Health.Status}}' kor-travel-forest-{backend,dagster-code-server,forest-api-gateway,forest-admin-web}-1
+```
+
+설치만으로는 공용 Dagster가 바뀌지 않는다.
 이 뒤로 7번까지 다른 배포를 끼우지 않는다. `rebuild-pinned`도 공용 Dagster를 수렴시키기 때문이다.
 
 **7. 공용 Dagster에 연결한다**([prod-deployment.md](prod-deployment.md) §8.2). 먼저 3번의
@@ -193,7 +203,7 @@ k dagster-plane converge --dry-run
 k dagster-plane converge --confirm
 ```
 
-`--dry-run`의 `images`가 모두 `ready`인지 보고 `--confirm`을 돌린다. 아니면 2절 7번의 이미지를 먼저 옮긴다.
+첫 줄이 실패하면 코드 서버가 정상이 아닌 것이다. 고칠 때까지 `converge`를 돌리지 않는다. `--dry-run`의 `images`가 모두 `ready`인지 보고 `--confirm`을 돌린다. 아니면 2절 7번의 이미지를 먼저 옮긴다.
 코드 서버가 뜨면 암호화 키를 셸에서 지운다. 그 뒤에 `core`를 다시 쓰려면 3번의 키 줄부터 다시 돌린다.
 
 공용 Dagster 화면에 `kor-travel-forest` 위치가 보이는지 확인한다. 일정 3개와 센서 `forest_collection_rerun`은 정지, 나머지 센서 4개
@@ -287,6 +297,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 | 백엔드, 코드 서버 | `ktdctl service-release apply-core-candidate forest`. `--dry-run` 다음 `--confirm`([service-current-release.md](service-current-release.md)) |
 | 관리 웹, API gateway | forest의 `scripts/deploy-forest-admin-prod.sh`. 이미지 ID 두 개(`PREBUILT_ADMIN_WEB_IMAGE_ID`, `PREBUILT_GATEWAY_IMAGE_ID`)를 꼭 넘긴다. 기본값이 미리 만든 이미지로 바꾸는 방식이라 `DEPLOY_MODE`는 적지 않는다 |
 
+- 코드 서버를 바꾸는 배포는 6분 안에 코드 서버가 `healthy`로 돌아와야 한다. 넘기면 공용 Dagster가 `unhealthy`로 보이고 Map·PinVi 재구축이 막힌다(3절).
+  다른 앱의 배포와 겹치지 않게 하고, 오래 걸리면 이전 이미지로 되돌린다.
 - 위 방법은 수집을 한 번이라도 돌린 뒤에 쓴다. 그 전에 백엔드를 고칠 때는 9번의 "첫 수집 전에"를 따른다.
 - forest의 `scripts/deploy-prod.sh`는 `DEPLOY_MODE=deploy`를 거절한다. 코드 서버에 상태 볼륨이 붙어 있기 때문이다.
 - `apply-core-candidate`는 migration을 돌리지 않고, DB가 후보의 최신 revision이 아니면 멈춘다. 스키마를 바꾸는 배포는 일정을 멈추고 실행이 끝난 뒤,
