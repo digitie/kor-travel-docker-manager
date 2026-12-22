@@ -32,7 +32,19 @@ forest 등록은 저장소에서 **켜져 있다.** 이 등록이 든 Manager는
 
 ## 3. 설치할 때 바뀌는 것
 
-등록이 든 Manager를 설치했는데 forest가 없거나 멈춰 있을 때 다른 앱에 생기는 일을 시험으로 확인해 여기에 적는다.
+설치만으로 다시 만들어지는 컨테이너는 없다. 공용 Dagster는 4절 7번의 `converge`나 다음 `rebuild-pinned`에서 forest를 기다리기 시작한다.
+
+forest가 없거나 멈춰 있을 때 다른 앱에 생기는 일은 다음과 같다(`backend/tests/test_forest_registration.py`).
+
+| 보는 곳 | forest가 없거나 멈춤 | 다른 앱 |
+|---|---|---|
+| 관리 화면과 `ktdctl`의 상태 | forest 백엔드 한 줄만 `not_created`나 `exited` | 그대로다. `all`과 다른 대상의 명령은 forest를 띄우지 않는다 |
+| 수집 경보(plane watchdog) | 한 번도 돌지 않았으면 조용하다. 돌다가 멈추면 forest의 tick 정지 경보만 난다 | 그대로다 |
+| 공용 Dagster(`converge` 뒤) | daemon과 webserver가 `unhealthy`가 된다. 둘의 상태 확인이 등록된 코드 서버를 모두 기다린다 | 일정과 실행은 계속된다. 다만 공용 Dagster가 정상인지 먼저 보는 배포 점검이 멈춘다 |
+| `ops-monitor provision`·`verify` | DB가 없으면 forest만 `absent`이고 종료 코드가 1이다 | 나머지 앱은 끝까지 처리한다 |
+| 서버 밖 백업 | 백업이 아직 없으면 forest 줄만 실패다 | 나머지는 그대로 옮긴다 |
+
+그래서 forest 컨테이너가 모두 정상일 때 설치하고, 7번까지 이어서 끝낸다.
 
 ## 4. n150에서 켜기
 

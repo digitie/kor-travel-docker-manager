@@ -2,18 +2,28 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
 import yaml
+from docker.errors import NotFound
 
 from kor_travel_docker_manager.services import (
     core_candidate_profile,
+    docker_service,
+    offbox_backup_sync,
     ops_console,
+    ops_monitor,
+    plane_watchdog,
     registry,
+    runtime_topology,
     standalone_backup,
 )
 from kor_travel_docker_manager.services import persistent_dagster_state as dagster_state
+from kor_travel_docker_manager.services.plane_watchdog_probe import Instigator
 
 _REPO = Path(__file__).resolve().parents[2]
 _BAND = range(12400, 12500)
@@ -76,3 +86,122 @@ def test_the_db_one_shot_needs_no_secret_from_other_commands() -> None:
     init = yaml.safe_load(text)["services"]["kor-travel-shared-db-init-forest"]
     assert init["profiles"] == ["forest-init"]
     assert "${KOR_TRAVEL_FOREST_" not in text
+
+
+# ── 등록이 켜졌는데 forest가 없거나 멈춰 있을 때 ────────────────────────────────
+
+
+def _without_forest(config: dict[str, Any]) -> dict[str, Any]:
+    """등록 전의 문서. 다른 앱의 결과가 등록 전과 같은지 견줄 때 쓴다."""
+
+    before = deepcopy(config)
+    del before["targets"]["forest"], before["containers"]["kor-travel-forest-backend"]
+    before["dependency_order"].remove("forest")
+    return before
+
+
+@pytest.mark.parametrize("state", [None, "exited"])
+def test_only_the_forest_row_changes_when_forest_is_absent_or_stopped(
+    monkeypatch: pytest.MonkeyPatch, state: str | None
+) -> None:
+    config = registry.load_targets_config()
+    monkeypatch.setenv("KTDM_HOST", "n150")
+    monkeypatch.setattr(docker_service, "get_compose_config", dict)
+    monkeypatch.setattr(docker_service, "probe_remote_connections", lambda _: {})
+    monkeypatch.setattr(docker_service.DockerService, "_backup_default_config", lambda self: None)
+    forest = config["containers"]["kor-travel-forest-backend"]["name"]
+
+    def get(name: str) -> Any:
+        if name == forest and state is None:
+            raise NotFound("missing")
+        status = state if name == forest else "running"
+        return SimpleNamespace(name=name, status=status, attrs={
+            "Id": name, "State": {"Status": status}, "Config": {"Image": "example:v1", "Labels": {}}})
+
+    client = SimpleNamespace(containers=SimpleNamespace(list=lambda **kwargs: [], get=get))
+
+    def rows(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        monkeypatch.setattr(registry, "load_targets_config", lambda: document)
+        service = docker_service.DockerService()
+        monkeypatch.setattr(service, "_get_client", lambda: client)
+        return {row["id"]: row for row in service._collect_containers_status()}
+
+    before, after = rows(_without_forest(config)), rows(config)
+    row = after.pop("kor-travel-forest-backend")
+    assert row["status"] == (state or "not_created")
+    assert after == before
+
+
+def test_all_still_starts_nothing_of_forest() -> None:
+    config = registry.load_targets_config()
+    assert "forest" not in registry.target_sequence_for_target("all")
+    for name in config["targets"]:
+        if name != "forest":
+            assert "forest" not in registry.target_sequence_for_target(name)
+
+
+def _instigator(location: str, last_tick: float | None, status: str = "RUNNING") -> Instigator:
+    return Instigator(selector=location, type="SENSOR", status=status, name="s", location=location,
+                      cron=None, min_interval=60.0, last_tick=last_tick)
+
+
+def test_the_watchdog_speaks_only_about_forest_and_only_after_it_has_run() -> None:
+    rule = plane_watchdog.load_config(_REPO / "config" / "plane-watchdog.yml").rule("location_tick_stall")
+    now = 1_000_000.0
+    others = [_instigator("pinvi.etl.definitions", now - 60), _instigator("kortravelmap.dagster.definitions", now - 60)]
+
+    def stalled(*forest: Instigator) -> list[str]:
+        return [item.subject for item in plane_watchdog.evaluate_location_stalls([*others, *forest], now, rule)[0]]
+
+    assert stalled() == []  # 한 번도 연결되지 않았다. 공용 Dagster에 기록이 없다.
+    assert stalled(_instigator("kor-travel-forest", None)) == []
+    assert stalled(_instigator("kor-travel-forest", now - 60)) == []
+    assert stalled(_instigator("kor-travel-forest", now - 3600)) == ["kor-travel-forest"]  # 돌다가 멈췄다
+
+
+def test_the_plane_waits_for_forest_but_keeps_every_other_location() -> None:
+    """workspace에는 forest 한 줄만 더해진다. 그 줄 때문에 forest가 없으면 공용 Dagster의 health가 나빠진다."""
+
+    config = registry.load_targets_config()
+    compose = yaml.safe_load((_REPO / "docker-compose.yml").read_text(encoding="utf-8"))
+    after = runtime_topology.derive_host_workspace(compose, config, "n150")["load_from"]
+    before = runtime_topology.derive_host_workspace(compose, _without_forest(config), "n150")["load_from"]
+    assert after == [*before, {"grpc_server": {
+        "host": "127.0.0.1", "port": 12406, "location_name": "kor-travel-forest"}}]
+    odroid = [runtime_topology.derive_host_workspace(compose, item, "odroid") for item in (config, _without_forest(config))]
+    assert odroid[0] == odroid[1]
+    for name in ("kor-travel-dagster-daemon", "kor-travel-dagster-webserver"):
+        assert "workspace.yaml" in " ".join(compose["services"][name]["healthcheck"]["test"])
+
+
+def test_a_missing_forest_database_does_not_stop_the_other_consoles(monkeypatch: pytest.MonkeyPatch) -> None:
+    apps = list(ops_console.apps_on_host("n150", registry.load_targets_config()))
+    names = [item.app for item in apps]
+    assert "forest" in names and len(names) > 1
+    apps.sort(key=lambda item: item.app != "forest")  # 없는 DB를 맨 앞에 둔다
+    done: list[str] = []
+
+    def psql(instance: Any, database: str, sql: str, **kwargs: Any) -> tuple[int, str, str]:
+        done.append(database)
+        return 0, "", ""
+
+    monkeypatch.setattr(ops_monitor, "run_psql", psql)
+    monkeypatch.setattr(ops_monitor, "_database_exists", lambda instance, name: name != "kor_travel_forest")
+    ok, results = ops_monitor.provision(
+        apps, ops_monitor.Instance(container="pg", admin_role="admin", port="11000", bootstrap_db="postgres"))
+    assert not ok  # 종료 코드는 실패다. 어느 앱 때문인지는 결과에 나온다.
+    assert {item.app for item in results if item.state == "absent"} == {"forest"}
+    assert {item.database for item in apps if item.app != "forest"} <= set(done)
+
+
+def test_a_missing_forest_backup_fails_only_its_own_row(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(offbox_backup_sync, "_offbox_destination", lambda: SimpleNamespace(host="backup.example"))
+    monkeypatch.setattr(offbox_backup_sync, "_sync_directory", lambda local, destination, *, label, **kwargs:
+                        offbox_backup_sync.OffboxSyncTargetResult(label, True, True, ""))
+    for role in standalone_backup.BACKUP_ROLES:
+        if role != "forest":
+            (tmp_path / role).mkdir()
+    outcome = offbox_backup_sync.sync_backups_offbox(backup_root=tmp_path, include_pin_registry=False)
+    failed = [item for item in outcome.targets if not item.verified]
+    assert len(failed) == 1 and "local directory missing" in failed[0].detail
+    assert len(outcome.targets) == len(standalone_backup.BACKUP_ROLES)

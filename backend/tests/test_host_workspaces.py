@@ -36,11 +36,11 @@ def test_all_committed_hosts_are_derived(documents):
         path = ROOT / "config/dagster-shared" / f"workspace.{host}.yaml"
         assert yaml.safe_load(path.read_bytes()) == derived
         names = topology.workspace_location_names(derived)
-        assert len(names) == 3
+        assert len(names) == {"n150": 4, "odroid": 3}[host]
         assert all(set(entry["grpc_server"]) == {"host", "port", "location_name"} for entry in derived["load_from"])
         seen.append(set(names))
     assert not seen[0] & seen[1]
-    assert len(set.union(*seen)) == 6
+    assert len(set.union(*seen)) == 7
     # 옛 별칭 `workspace.yaml`은 없다(NH-4) — 호스트 파일만 정본이다.
     assert not (ROOT / "config/dagster-shared/workspace.yaml").exists()
     assert documents == documents_before
