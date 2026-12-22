@@ -1155,6 +1155,8 @@ old image, old manifest를 candidate authority로 쓰지 않는다. source는
    비교한다. `committed`이고 같은 pair·같은 image·같은 DB identity·같은 head면 빌드·migration·정지 없이
    떠 있어야 할 것만 맞추고 끝난다(`outcome: converged`). 지난 배포가 본 DB identity와 지금 DB가 다르면
    아무것도 바꾸기 전에 거부한다 — `--adopt-live-databases` 또는 `--restart`로만 넘어간다.
+   DB 버전이 후보 이미지의 마이그레이션 기록에 없으면(옛 이미지로 되돌리는데 DB가 이미 앞선 경우)
+   이때도 멈추기 전에 거부한다. 그 버전을 담은 이미지로 배포해야 한다.
 4. **전진** — `deploy-status.json`을 `in_progress`로 쓰고 runtime과 one-shot writer를 멈춘다.
    `--restart`면 여기서 세 DB를 지운다. 없는 DB만 만들고, Map application schema one-shot·Dagster storage
    migration·PinVi admin bootstrap을 멱등으로 돌린 뒤 각 head를 Manager가 DB에서 직접 읽어 candidate

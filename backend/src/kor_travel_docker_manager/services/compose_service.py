@@ -2585,6 +2585,46 @@ def _run_pinned_runtime_static_command(
     return completed.stdout
 
 
+#: 후보 이미지 안에서 그 이미지의 Alembic 기록이 인자로 받은 버전을 담는지 답한다. DB에는 접속하지 않는다.
+_CANDIDATE_KNOWS_REVISION_CODE: Final = (
+    "import sys\n"
+    "from alembic.config import Config\n"
+    "from alembic.script import ScriptDirectory\n"
+    "history = ScriptDirectory.from_config(Config('alembic.ini')).walk_revisions()\n"
+    "print('known' if sys.argv[1] in {item.revision for item in history} else 'unknown')\n"
+)
+
+
+def _require_candidate_knows_live_schemas(
+    runtimes: Sequence[DatabaseRuntime],
+    candidate: PinnedRuntimeGeneration,
+) -> None:
+    """DB가 이미 후보보다 앞서 있으면 런타임을 멈추기 **전에** 거부한다.
+
+    배포는 앞으로만 간다. 옛 이미지는 자기가 모르는 버전의 DB를 올리지 못하는데, 그것을 migration 단계에서 알면
+    런타임이 내려간 채 끝나고 다시 돌려도 같다. DB가 없거나 한 번도 migration되지 않았으면 볼 것이 없다.
+    """
+
+    heads = candidate.schema_heads
+    for runtime, slot in zip(runtimes, ("map_api", "pinvi_api"), strict=True):
+        if read_database_identity(runtime) is None or not schema_revision_table_exists(runtime):
+            continue
+        live = read_database_schema_revision(runtime)
+        if live == heads[runtime.role]:
+            continue
+        answer = _run_pinned_runtime_static_command(
+            candidate.image_ids[slot],
+            ("-I", "-c", _CANDIDATE_KNOWS_REVISION_CODE, live),
+            label=f"{runtime.role} schema history",
+            entrypoint="/usr/local/bin/python",
+        ).strip()
+        if answer != "known":
+            raise DeploymentContractError(
+                f"{runtime.role} database is at {live}, which the candidate image does not contain; "
+                "deploy an image that contains this revision (nothing was stopped or changed)"
+            )
+
+
 def _build_map_application_300_images(
     *,
     sources: PinnedRuntimeSourceMaterialization,
@@ -5706,6 +5746,8 @@ class ComposeService:
 
             # 전체 경로가 DB 앞에서 거부할 상태라면 런타임을 멈추기 **전에** 읽기만으로 거부한다.
             # 결박은 각 단계 안의 같은 판정이다 — 여기서는 멈춘 뒤의 거부를 앞당길 뿐이다.
+            if restart is None:
+                _require_candidate_knows_live_schemas(runtimes, candidate)
             if restart is not None:
                 # `--restart`의 R2(이름·허용 소유자·Map 소유자 배타성). 리셋 뒤에는 Map fresh
                 # bootstrap이 instance admin으로 돈다(S1).
