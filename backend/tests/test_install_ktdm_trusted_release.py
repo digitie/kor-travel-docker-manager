@@ -930,11 +930,9 @@ def test_pip_pin_extraction_reads_backreference() -> None:
     assert out == "26.3"
 
 
-def _run_host_python(tmp_path: Path, declared: str, host: str) -> subprocess.CompletedProcess[str]:
+def _run_host_python(tmp_path: Path, project: str, host: str) -> subprocess.CompletedProcess[str]:
     """실제 블록을 가짜 git·python3로 돌린다."""
-    (tmp_path / "pyproject.toml").write_text(
-        f'[tool.poetry.dependencies]\npython = "{declared}"\nfastapi = "==0.165.0"\n', encoding="utf-8"
-    )
+    (tmp_path / "pyproject.toml").write_text(project, encoding="utf-8")
     stub = f"""set -euo pipefail
 die() {{ echo "$1" >&2; exit 126; }}
 git_src() {{ [[ "$*" == "show abc:backend/pyproject.toml" ]] && cat '{tmp_path}/pyproject.toml'; }}
@@ -947,29 +945,50 @@ SHA=abc
     )
 
 
+def _project(python_line: str) -> str:
+    return f'[tool.poetry.dependencies]\n{python_line}\nfastapi = "==0.165.0"\npython-dotenv = "==1.2.4"\n'
+
+
 @pytest.mark.parametrize("host", ["3.12", "3.15"])
 def test_a_host_python_the_release_was_not_tested_on_is_refused(tmp_path: Path, host: str) -> None:
-    result = _run_host_python(tmp_path, "~3.14", host)
+    result = _run_host_python(tmp_path, _project('python = "~3.14"'), host)
     assert result.returncode == 126
     assert f"host python3 is {host}" in result.stderr and "3.14 only" in result.stderr
 
 
 @pytest.mark.parametrize(("declared", "host"), [("~3.14", "3.14"), ("^3.11", "3.14"), ("^3.12", "3.15")])
 def test_the_pinned_python_and_older_revisions_are_not_blocked(tmp_path: Path, declared: str, host: str) -> None:
-    result = _run_host_python(tmp_path, declared, host)
+    result = _run_host_python(tmp_path, _project(f'python = "{declared}"'), host)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "continued"
 
 
-def test_the_host_python_check_runs_before_the_release_is_deleted() -> None:
+@pytest.mark.parametrize("line", [
+    'python = "~3.14" # 운영과 같은 버전', "python = '~3.14'", 'python = "~3.14.0"', 'python = ">=3.14,<3.15"',
+    'python = "~3.14"\npython = "~3.14"', "# python 없음",
+])
+def test_an_unreadable_python_pin_stops_the_install(tmp_path: Path, line: str) -> None:
+    """표기가 바뀌어 읽지 못하면 확인이 조용히 꺼지지 않고 멈춘다."""
+    result = _run_host_python(tmp_path, _project(line), "3.14")
+    assert result.returncode == 126
+    assert "cannot read the python version" in result.stderr
+
+
+def test_the_host_python_check_also_covers_an_already_built_release() -> None:
     text = _INSTALLER.read_text(encoding="utf-8")
-    assert text.index("# <<< host-python") < text.index('rm -rf -- "${REL}"')
+    end = text.index("# <<< host-python")
+    assert end < text.index('if [[ "$(cat "${REL}/.ktdm-source-revision"') < text.index('rm -rf -- "${REL}"')
 
 
-def test_ci_and_the_installer_use_the_same_python_pin() -> None:
+def test_ci_and_the_installer_use_the_same_python_pin(tmp_path: Path) -> None:
     root = _INSTALLER.parents[1]
-    project = tomllib.loads((root / "backend/pyproject.toml").read_text(encoding="utf-8"))
+    source = (root / "backend/pyproject.toml").read_text(encoding="utf-8")
+    project = tomllib.loads(source)
     pin = project["tool"]["poetry"]["dependencies"]["python"].removeprefix("~")
     workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert set(re.findall(r'python-version: "([^"]+)"', workflow)) == {pin}
     assert project["tool"]["ruff"]["target-version"] == "py" + pin.replace(".", "")
+    # 설치 프로그램이 실제 파일에서 같은 값을 읽는지 본다.
+    assert _run_host_python(tmp_path, source, pin).returncode == 0
+    refused = _run_host_python(tmp_path, source, "3.0")
+    assert refused.returncode == 126 and f"tested on {pin} only" in refused.stderr
