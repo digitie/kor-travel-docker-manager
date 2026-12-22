@@ -5,3 +5,4 @@
 - 보안 수정 버전으로 sharp, cross-spawn과 Dagster 호스트 이미지의 certifi·filelock을 올렸다. 호스트 이미지 태그가 바뀌어 배포 전에 새로 빌드해야 한다.
 - 공용 UI·토큰·토스트를 1.7.4로, Common Python 사본과 호스트 이미지의 wheel을 1.10.0으로, 공용 정책 기준을 #303 카탈로그 커밋으로 맞췄다. 1.10.0은 `feature` 모듈만 더했고 Manager가 쓰는 파일의 해시는 그대로다.
 - PinVi API에 `PINVI_GRAFANA_HEALTH_URL`(같은 호스트의 공용 Grafana)을 넘긴다. PinVi가 Grafana 상태 확인을 웹에서 API로 옮겼다.
+- PinVi API에 MCP 토큰 서명 키(`PINVI_MCP_JWT_SECRET`)를 넘긴다. 값이 없으면 compose가 멈추고, 32자보다 짧거나 접속 토큰 키와 같으면 배포 환경을 읽을 때 멈춘다. 이 버전을 설치하기 전에 root `.env`에 값을 넣는다.

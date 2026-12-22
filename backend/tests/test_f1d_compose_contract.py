@@ -585,6 +585,7 @@ def _compose_contract_environment() -> dict[str, str]:
         "PINVI_POSTGRES_DB": "pinvi",
         "PINVI_APP_DB_USER": "pinvi_contract_app",
         "PINVI_APP_DB_PASSWORD": "pinvi-contract-app-password",
+        "PINVI_MCP_JWT_SECRET": "pinvi-contract-mcp-secret-32-bytes-minimum",
         "PINVI_ENVIRONMENT": "production",
         # ADR-46 — PinVi 앱/Dagster DSN이 실제로 접속하는 공용 instance의 cluster
         # 관리자 비밀번호. `kor-travel-shared-db-init-pinvi`가 이 secret을 참조한다.
