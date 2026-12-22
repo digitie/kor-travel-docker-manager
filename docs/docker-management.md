@@ -949,9 +949,10 @@ PinVi 예약 Telegram 알림은 code-server의 매분 schedule이 PinVi API의 �
   방식(`X-Forwarded-Proto`)을 믿을 앞단 주소를 쉼표로 적는다. 기본값 `127.0.0.1,::1`은 uvicorn 기본값과 같다. 앞단이 다른
   기기면 앞단 주소만 두는 편이 안전하다. 같은 서버의 다른 프로그램이 보낸 헤더를 믿지 않게 된다. `*`, 대역, 호스트 이름, `0.0.0.0`,
   `::ffff:` 표기처럼 한 상대의 주소가 아닌 값이나 `UVICORN_FORWARDED_ALLOW_IPS`·`--forwarded-allow-ips`가 있으면 `pinvi-api`를
-  만드는 명령만 멈춘다. 앞단은 접속한 쪽의 주소를 `X-Forwarded-For` 끝에
+  만드는 명령만 멈춘다. `pinvi-pair` 재구축은 컨테이너를 바꾸기 전에 멈추므로 같은 묶음인 Map 재구축도 함께 막힌다. 앞단은 접속한 쪽의 주소를 `X-Forwarded-For` 끝에
   덧붙이거나 새로 써야 한다. 받은 값을 그대로 넘기는 앞단은 넣지 않는다. 위 ⚠️와 같이 compose에서 `pinvi-api`를 다시 만들어야
-  적용된다. 되돌리려면 값을 지우고 다시 만든다. 켠 뒤에는 앱이 보는 접속 주소가 앞단이 아니라 방문자가 되므로, PinVi의
+  적용된다. `apply-core-candidate`로는 이 값을 넣는 것도 지우는 것도 적용되지 않으므로, 다시 만든 뒤 컨테이너의
+  `FORWARDED_ALLOW_IPS`를 확인한다. 되돌리려면 값을 지우고 다시 만든다. 켠 뒤에는 앱이 보는 접속 주소가 앞단이 아니라 방문자가 되므로, PinVi의
   `PINVI_GEOFENCE_TRUSTED_PROXY_CIDRS`에 앞단 주소를 넣는 방법은 함께 쓸 수 없다.
 - 결박: `backend/tests/test_pinvi_etl_env_wiring.py`(두 서비스 수신·빈 값·URL == `--port`·registry `connection`·`.env`
   재정의 무시), `backend/tests/test_secret_scrub.py`(compose `*KEY` 이름 전부가 가림 규칙에 걸리는지).

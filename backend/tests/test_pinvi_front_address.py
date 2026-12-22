@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from kor_travel_docker_manager.services import (
     h1_preflight,
     pinvi_front_address,
     pinvi_token_secrets,
+    service_release_component_candidate,
     ui_password_store,
 )
 
@@ -158,6 +160,27 @@ def test_only_commands_that_create_the_api_are_refused(monkeypatch: pytest.Monke
     h1_preflight.assert_render_capabilities(create, _document(_WITH_FRONT))
     for other in (["up", "-d", "--no-deps", "other-app"], ["stop", _API], ["ps"]):
         h1_preflight.assert_render_capabilities([*prefix, *other], _document("*"))
+
+
+@pytest.mark.parametrize("current", [None, _WITH_FRONT])
+def test_replacing_only_the_image_keeps_the_running_value(current: str | None) -> None:
+    """이미지만 바꾸는 경로는 도는 컨테이너의 값을 그대로 옮긴다. 없던 이름을 넣지도, 있던 이름을 빼지도 않는다."""
+
+    environment = ["OTHER=1", *([] if current is None else [f"{_ENV}={current}"])]
+    record = {"Id": "api", "Image": "sha256:" + "1" * 64, "Config": {
+        "Labels": {"com.docker.compose.project": "test", "com.docker.compose.service": _API},
+        "Env": environment,
+    }}
+    client = SimpleNamespace(
+        containers=SimpleNamespace(list=lambda **_k: [SimpleNamespace(attrs=record)]),
+        images=SimpleNamespace(get=lambda _id: SimpleNamespace(attrs={"Config": {"Env": []}})),
+    )
+    bind, _, _ = service_release_component_candidate._preserve_environment(
+        client, "test", _API, "sha256:" + "2" * 64
+    )
+    document = _document(_DEFAULT)
+    bind(document)
+    assert document["services"][_API]["environment"].get(_ENV) == current
 
 
 @pytest.mark.parametrize(("trusted", "peer", "forwarded", "expected"), [
