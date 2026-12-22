@@ -27,6 +27,7 @@ from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
 )
 from kor_travel_docker_manager.services.c6c_deployment import manager_mutation_lock
+from kor_travel_docker_manager.services.iso_datetime import parse_iso_datetime
 
 _OWNER_UID = 0
 _MAX_BYTES = 1024 * 1024
@@ -156,7 +157,7 @@ def _read_file(path: Path) -> bytes:
 def _timestamp(value: Any) -> None:
     if not isinstance(value, str):
         raise ServiceReleaseError("UTC 시각이 필요합니다")
-    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    parsed = parse_iso_datetime(value.replace("Z", "+00:00"))
     if parsed.tzinfo is None or parsed.utcoffset() != UTC.utcoffset(parsed):
         raise ServiceReleaseError("UTC 시각이 필요합니다")
 
@@ -244,9 +245,8 @@ def read_current_release(service: str, *, root: Path) -> dict[str, Any]:
         raise ServiceReleaseError("현재 release를 안전하게 읽을 수 없습니다") from exc
 
 
-# Python 3.14의 fromisoformat은 24:00:00을 다음 날 0시로 받아들이므로 시각 범위를 여기서 막는다.
 _DOCKER_TIME = re.compile(
-    r"([0-9]{4}-[0-9]{2}-[0-9]{2}[Tt](?:[01][0-9]|2[0-3]):[0-9]{2}:[0-9]{2})"
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2})"
     r"(\.[0-9]+)?([Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
 )
 
@@ -263,7 +263,7 @@ def _docker_created(value: Any) -> str | None:
     seconds, fraction, zone = match.groups()
     # datetime은 마이크로초까지만 보존하므로 소수부는 파싱하지 않는다.
     try:
-        instant = datetime.fromisoformat(seconds + zone.upper())
+        instant = parse_iso_datetime(seconds + zone.upper())
         if zone in {"Z", "+00:00", "-00:00"}:
             return value
         utc = instant.astimezone(UTC).replace(tzinfo=None)

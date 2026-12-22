@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from kor_travel_docker_manager.services.c6c_deployment import DeploymentContractError
+from kor_travel_docker_manager.services.iso_datetime import parse_iso_datetime
 from kor_travel_docker_manager.services.runtime_topology import RuntimeSlot
 
 DeploymentEnvironment = Literal["local", "rehearsal", "production"]
@@ -302,7 +303,7 @@ class MapApplication300CandidateEvidence:
 
 def _parse_utc_timestamp(value: str, label: str) -> datetime:
     try:
-        parsed = datetime.fromisoformat(value)
+        parsed = parse_iso_datetime(value)
     except ValueError as exc:
         raise DeploymentContractError(f"{label} is invalid") from exc
     if parsed.tzinfo is None or parsed.utcoffset() != UTC.utcoffset(parsed):

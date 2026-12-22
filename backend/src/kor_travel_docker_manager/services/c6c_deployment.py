@@ -56,6 +56,7 @@ from kor_travel_docker_manager.services.errors import (
     DeploymentContractError,
     ManagerMutationActiveError,
 )
+from kor_travel_docker_manager.services.iso_datetime import parse_iso_datetime
 from kor_travel_docker_manager.services.loopback_readiness import (
     LOOPBACK_HTTP_READINESS_ATTEMPTS,
     LOOPBACK_HTTP_READINESS_RETRY_SECONDS,
@@ -6543,7 +6544,7 @@ def _parse_iso8601_datetime(value: Any) -> datetime | None:
     if not isinstance(value, str) or not _ISO8601_DATETIME_WITH_OFFSET.fullmatch(value):
         return None
     try:
-        parsed = datetime.fromisoformat(
+        parsed = parse_iso_datetime(
             value.replace("Z", "+00:00").replace("z", "+00:00")
         )
     except ValueError:

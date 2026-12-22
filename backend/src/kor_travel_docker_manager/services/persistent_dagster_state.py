@@ -7,7 +7,6 @@ import posixpath
 import re
 import stat
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +14,7 @@ import docker
 
 from kor_travel_docker_manager.services import service_release as release
 from kor_travel_docker_manager.services import transport_core_state as archive
+from kor_travel_docker_manager.services.iso_datetime import parse_iso_datetime
 from kor_travel_docker_manager.services.service_release import ServiceReleaseError
 
 GENERATION_FILE = ".ktdm-state-generation"
@@ -62,7 +62,7 @@ def validate_volume_proof(policy: VolumePolicy, proof: dict) -> None:
             or proof["driver"] != "local"
             or proof["scope"] != "local"
             or not re.fullmatch(r"[0-9a-f]{32}", proof["generation"])
-            or datetime.fromisoformat(proof["createdAt"]).utcoffset() is None
+            or parse_iso_datetime(proof["createdAt"]).utcoffset() is None
         ):
             raise ValueError
         path = Path(proof["mountpoint"])
