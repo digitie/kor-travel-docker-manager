@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ import yaml
 from docker.errors import NotFound
 
 from kor_travel_docker_manager.services import (
+    compose_service,
     core_candidate_profile,
     docker_service,
     offbox_backup_sync,
@@ -130,6 +132,69 @@ def test_only_the_forest_row_changes_when_forest_is_absent_or_stopped(
     row = after.pop("kor-travel-forest-backend")
     assert row["status"] == (state or "not_created")
     assert after == before
+
+
+def test_stopped_forest_containers_without_a_registered_row_disappear(monkeypatch: pytest.MonkeyPatch) -> None:
+    """등록된 줄은 백엔드뿐이다. 나머지 셋은 도는 동안에만 보이고, 멈추면 "멈춤"이 아니라 줄이 사라진다."""
+
+    config = registry.load_targets_config()
+    monkeypatch.setenv("KTDM_HOST", "n150")
+    monkeypatch.setattr(docker_service, "get_compose_config", dict)
+    monkeypatch.setattr(docker_service, "probe_remote_connections", lambda _: {})
+    monkeypatch.setattr(docker_service.DockerService, "_backup_default_config", lambda self: None)
+    rest = {f"kor-travel-forest-{name}-1" for name in ("dagster-code-server", "forest-api-gateway", "forest-admin-web")}
+    backend = config["containers"]["kor-travel-forest-backend"]["name"]
+
+    def container(name: str, status: str) -> Any:
+        labels = {"com.docker.compose.project": "kor-travel-forest",
+                  "com.docker.compose.service": name.removeprefix("kor-travel-forest-").removesuffix("-1")}
+        return SimpleNamespace(name=name, status=status, labels=labels, attrs={
+            "Id": name, "State": {"Status": status}, "Config": {"Image": "example:v1", "Labels": labels}})
+
+    def names(rest_status: str) -> set[str]:
+        items = {backend: container(backend, "running"), **{name: container(name, rest_status) for name in rest}}
+
+        def get(name: str) -> Any:
+            if name not in items:
+                raise NotFound("missing")
+            return items[name]
+
+        def listed(all: bool = False, **kwargs: Any) -> list[Any]:  # noqa: A002 - docker SDK의 이름
+            return [item for item in items.values() if all or item.status == "running"]
+
+        service = docker_service.DockerService()
+        client = SimpleNamespace(containers=SimpleNamespace(list=listed, get=get))
+        monkeypatch.setattr(service, "_get_client", lambda: client)
+        return {row["name"] for row in service._collect_containers_status()
+                if row["name"].startswith("kor-travel-forest-")}
+
+    assert names("running") == {backend, *rest}
+    assert names("exited") == {backend}
+
+
+@pytest.mark.parametrize(("target", "services"), [
+    ("forest", ["backend"]),
+    ("transport", ["backend", "frontend"]),
+    ("fuel", ["fuel-api-gateway", "fuel-web"]),
+    ("node", ["node-exporter"]),
+])
+def test_status_asks_only_for_services_in_the_registered_compose_files(
+    monkeypatch: pytest.MonkeyPatch, target: str, services: list[str]
+) -> None:
+    """등록한 파일에 없는 이름을 주면 compose가 `no such service`로 끝나 정상이어도 실패로 보인다."""
+
+    calls: list[list[str]] = []
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(list(command))
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(compose_service.subprocess, "run", run)
+    result = compose_service.ComposeService().status_target(target)
+    assert result["returncode"] == 0
+    assert [group["services"] for group in result["groups"]] == [services]
+    (command,) = calls
+    assert command[command.index("ps"):] == ["ps", *services]
 
 
 def test_all_still_starts_nothing_of_forest() -> None:

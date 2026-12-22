@@ -49,13 +49,15 @@ forest 등록은 저장소에서 **켜져 있다.** 이 등록은 **forest 컨�
 - **odroid**: 이 Manager를 odroid에도 설치하면 같은 이유로 다음 `converge`나 배포 때 공용 Dagster와 코드 서버가 다시 만들어진다. forest는 odroid의
   위치 목록에 없으므로 odroid의 Dagster가 forest를 기다리지는 않는다.
 
-forest가 없거나 멈춰 있을 때 다른 앱에 생기는 일은 다음과 같다. 시험은 `backend/tests/test_forest_registration.py`다. 2026-12-22에 격리한 Docker에서 이 문서의
-순서대로 띄워 공용 Dagster 줄을 다시 확인했다. forest 코드 서버를 멈추자 약 8분 뒤 daemon과 webserver가 `unhealthy`가 됐고, 다른 앱의 일정은 계속 성공했다.
-forest를 다시 띄우면 둘 다 스스로 `healthy`로 돌아왔다.
+forest가 없거나 멈춰 있을 때 다른 앱에 생기는 일은 다음과 같다. 공용 Dagster 줄을 뺀 나머지는 `backend/tests/test_forest_registration.py`가 확인한다.
+**공용 Dagster 줄은 시험이 아니라 연습에서 본 것이다.** 2026-12-22에 격리한 Docker에서 이 문서의 순서대로 띄우고, 다른 세 앱의 코드 서버는 1분마다 도는 일정 하나를
+가진 것으로 흉내 냈다. forest 코드 서버를 멈추자 약 8분 뒤 daemon과 webserver가 `unhealthy`가 됐고, 13분 동안 세 앱의 실행은 계속 성공했다. forest를 다시
+띄우자 둘 다 스스로 `healthy`로 돌아왔다. 실제 앱의 일정으로는 확인하지 않았다.
 
 | 보는 곳 | forest가 없거나 멈춤 | 다른 앱 |
 |---|---|---|
-| 관리 화면과 `ktdctl`의 상태 | forest 백엔드 한 줄만 `not_created`나 `exited` | 그대로다. `all`과 다른 대상의 명령은 forest를 띄우지 않는다 |
+| 관리 화면의 상태 | 백엔드는 줄이 남아 `not_created`나 `exited`로 보인다. **코드 서버, 관리 웹, gateway는 도는 동안에만 보이고, 멈추면 줄이 사라진다** | 그대로다 |
+| `ktdctl status forest` | 백엔드만 묻는다. 멈췄으면 줄 없이 종료 코드 0이고, 앱 폴더가 없으면 1이다. 나머지 셋은 `docker ps -a`로 본다 | 그대로다. `all`과 다른 대상의 명령은 forest를 띄우지 않는다 |
 | 수집 경보(plane watchdog) | 한 번도 돌지 않았으면 조용하다. 돌다가 멈추면 forest의 tick 정지 경보만 난다 | 그대로다 |
 | 공용 Dagster(`converge` 뒤) | daemon과 webserver가 `unhealthy`가 된다. 둘의 상태 확인이 등록된 코드 서버를 모두 기다린다 | 일정과 실행은 계속된다. 다만 공용 Dagster가 정상인지 먼저 보는 배포 점검이 멈춘다 |
 | `ops-monitor provision`·`verify` | DB가 없으면 forest만 `absent`이고 종료 코드가 1이다 | 나머지 앱은 끝까지 처리한다 |
@@ -243,7 +245,15 @@ ls -l "$B/forest" "$B/ui_password"
 
 **다음 날 두 폴더에 새 파일이 생겼는지 본다.** 없으면 같은 이름의 `.log`를 본다. forest 백업은 `db-backup rehearse-restore forest`로 복원까지 한 번 시험한다.
 
-관리 화면에서 수집 작업을 하나씩 한 번 실행한다. 상태 볼륨에 실행 로그가 하나도 없으면 다음 배포의 `apply-core-candidate`가 거절한다.
+**첫 수집과 일정.** 일정 3개는 모두 정지 상태로 등록된다. 배포한 날에는 켜지 않고, 배포 담당이 관리 화면의 운영 콘솔에서 작업을 하나씩 손으로 한 번 실행한다. 상태 볼륨에
+실행 로그가 하나도 없으면 다음 배포의 `apply-core-candidate`가 거절하므로 빼지 않는다. 작업 이름과 받는 건수는 forest의 `docs/runbooks/deployment.md` "첫 배포"에 있다.
+
+1. 휴양림을 실행한다. 끝나면 실행 상태가 성공인지, 화면의 건수가 문서의 건수와 비슷한지, 목록과 지도가 보이는지 확인한다.
+2. 숲길 코스, 숲길 지점을 같은 방법으로 차례로 실행한다. 앞의 것이 성공한 뒤에 다음을 실행한다. 지점이 제공자의 504로 실패하면 같은 날 다시 실행한다. 받은 페이지부터 이어받는다.
+3. 공용 Dagster에서 세 실행의 위치가 `kor-travel-forest`인지, 다른 앱의 일정이 그대로 도는지 본다.
+
+일정은 **Map이 그 원천의 직접 수집을 끄고 forest의 자료로 바꾼 것을 확인한 뒤**, 배포 담당이 관리 화면의 운영 콘솔에서 켠다. 휴양림(매월 4일), 숲길 지점(15일), 숲길 코스(16일)
+순서로 하나씩 켜고, 켠 일정이 예약한 날에 성공한 뒤 다음을 켠다. 첫 일정을 켤 때 센서 `forest_collection_rerun`도 켠다.
 
 **첫 수집 전에 백엔드를 고쳐야 하면** 위 이유로 `apply-core-candidate`를 쓸 수 없다. 새 커밋과 새 백엔드 이미지로 3번과 4번을 다시 하고(`ADMIN`은 지금 도는
 관리 웹 이미지 그대로), 아래처럼 바뀐 이미지를 등록한다. `--replace-current`가 없으면 전에 등록한 이미지와 다르다고 거절한다. 끝나면 암호화 키를 셸에서 지운다.
