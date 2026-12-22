@@ -1988,6 +1988,12 @@ keep 4/7/7). geo application은 앱 레벨
 백업이 정본이고 Map application/Dagster 주기화는 kor-travel-map #148 정책이므로
 이 wrapper에 넣지 않았다.
 
+2026-12-23부터 Map application DB는 n150의 별도 스크립트가 매달 2일 02:17 KST에 뜬다(소유자 결정).
+덤프가 커서 우선순위를 낮추고 천천히 쓰며, 배포나 다른 백업과 겹치면 미룬다. cron은 `17 17 1-4 * *`(UTC)이고,
+2일에 마쳤으면 3~5일(KST)에는 아무것도 하지 않는다. 5일까지 못 하면 Telegram으로 알리고 다음 달로 넘긴다.
+이 스크립트가 만든 것만 최신 7개를 남기고 지운다. 기간으로는 지우지 않으므로 다음 백업이 늦어도 마지막 백업은 남는다.
+관리 화면의 신선도 표에는 Map이 없다. 못 하거나 실패한 날은 스크립트가 바로 알린다.
+
 2026-09-28부터 wrapper가 `transport`·`transport_dagster`도 받는다. 권장 주기(UTC):
 `transport_dagster`는 매일 16:50(01:50 KST, keep 7), `transport`는 3일마다 17:15(`*/3`, 02:15 KST,
 keep 3 — dump 약 1 GB라 세 벌 약 3 GB). **transport 자신의 Dagster job을 피한 자리다**
