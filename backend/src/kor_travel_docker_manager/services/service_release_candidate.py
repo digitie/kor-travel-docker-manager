@@ -556,9 +556,11 @@ def _apply_current(plan: dict[str, Any], manifests: dict[str, Any], image_id: st
     command = ["docker", "compose", "--project-name", project, "--project-directory", working_dir,
                "--env-file", "/dev/null", "-f", "-", "up", "-d", "--no-deps", "--no-build",
                "--pull", "never", "--force-recreate", "--wait", "--wait-timeout", str(wait), runtime]
+    watch = release.RestartWatch()
+
     def observe_after():
         try:
-            result["post_verification"] = frozen._verify({**manifests, service: candidate}, client)
+            result["post_verification"] = frozen._verify({**manifests, service: candidate}, client, watch=watch)
         except Exception as exc:
             result["post_verification"] = {"observed": False, "error_type": type(exc).__name__}
         for key, check in conditions:
@@ -592,7 +594,7 @@ def _apply_current(plan: dict[str, Any], manifests: dict[str, Any], image_id: st
     def healthy():
         admission()
         expected = {**manifests, service: candidate}
-        verified = frozen._verify(expected, client)
+        verified = frozen._verify(expected, client, watch=watch)
         result["post_verification"] = verified
         if any(value.get("result") != "healthy" for value in verified.values()):
             raise ServiceReleaseError("UI 후보가 healthy 또는 immutable ID 조건을 만족하지 않습니다")

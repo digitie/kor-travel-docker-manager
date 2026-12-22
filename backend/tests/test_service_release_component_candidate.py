@@ -160,6 +160,28 @@ def test_unhealthy_ui_prevents_publication(component_scenario):
     assert release.read_current_release(s.service, root=s.root) == s.current
 
 
+@pytest.mark.parametrize("when", ["watching", "publishing"])
+def test_a_healthy_ui_that_keeps_restarting_is_not_published(component_scenario, monkeypatch, restart_watch, when):
+    s = component_scenario
+
+    def restart():
+        s.records[s.runtime]["RestartCount"] += 1
+
+    if when == "watching":
+        restart_watch.during = lambda: restart() if s.records[s.runtime]["Image"] == paired.NEW else None
+    else:
+        publish = component.candidate._publish
+        monkeypatch.setattr(component.candidate, "_publish", lambda *a, **k: (restart(), publish(*a, **k))[1])
+    result = apply(s)
+    assert result["success"] is False
+    assert release.read_current_release(s.service, root=s.root) == s.current
+
+
+def test_a_steady_ui_is_watched_once_before_publication(component_scenario, restart_watch):
+    assert apply(component_scenario)["success"] is True
+    assert restart_watch.waits == [5.0]
+
+
 def test_wrong_candidate_source_prevents_mutation(component_scenario):
     s = component_scenario
     s.metadata[paired.NEW]["Config"]["Labels"]["org.opencontainers.image.source"] = "https://github.com/other/wrong.git"

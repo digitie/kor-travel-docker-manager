@@ -156,3 +156,14 @@ Manager 밖 렌더(odroid 호스트 compose 등)를 손으로 바꿀 때는 같�
 - 주기·timeout·retries·start_period는 지금 값을 그대로 둔다. `kor-travel-shared-postgres`·`kor-travel-rustfs`·`kor-travel-weather-valkey`
   10초 → 30초(`start_period`·`start_interval` 유지)는 같은 파일의 별도 drift 정리다.
 - 반영은 그 서비스만 `docker compose -p kor-travel-odroid up -d --no-deps <서비스>`(Manager release 경로를 쓰면 위 게이트가 자동으로 막는다).
+
+## 2026-12-23 — Weather·Concierge 웹 상태 점검
+
+두 웹에는 상태 점검이 없어 서버가 응답하지 않아도 `running`으로 보였다. `/login`이 200인지 보는 점검과 `init: true`를 넣었다.
+
+| 서비스 | 방식 | 간격 | 기동 창 |
+|---|---|---|---|
+| kor-travel-weather-web | curl exec | 90초(Weather API와 같음) | 300초 |
+| kor-travel-concierge-ui | curl이 있으면 curl, 없으면 Node | 30초 | 600초(`build` 모드가 먼저 빌드한다) |
+
+운영 Weather 웹은 따로 둔 Compose로 뜬다. `deploy/web-start`의 patch를 적용해야 점검이 붙는다(`docs/prod-deployment.md` §7.1).

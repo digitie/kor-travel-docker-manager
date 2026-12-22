@@ -565,13 +565,16 @@ def test_pinvi_catalog_refuses_scope_widening_before_execution(change):
         pinvi_core_candidate_for_target("pinvi", cfg)
 
 
-@pytest.mark.parametrize("change", ["health", "image"])
+@pytest.mark.parametrize("change", ["health", "image", "restart"])
 def test_publication_reobserves_selected_runtime_after_health_before_pointer(pinvi_case, monkeypatch, change):
     s = pinvi_case
     publish = pinvi.candidate._publish
     def change_at_publish(*args, **kwargs):
         if change == "health":
             s.records[pinvi.ROLES["code-server"]]["State"]["Health"] = {"Status": "unhealthy"}
+        elif change == "restart":
+            if s.records[pinvi.ROLES["api"]]["Image"] != s.before[pinvi.ROLES["api"]]["Image"]:
+                s.records[pinvi.ROLES["api"]]["RestartCount"] = 1
         else:
             s.records[pinvi.ROLES["api"]]["Image"] = s.before[pinvi.ROLES["api"]]["Image"]
         return publish(*args, **kwargs)
