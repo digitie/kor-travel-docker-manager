@@ -921,6 +921,8 @@ def test_concierge_ui_uses_canonical_production_command_and_auth_allowlist() -> 
             '[ -n "$$KTC_ADMIN_PASSWORD_HASH" ] && [ -n "$$KTC_UI_SESSION_SECRET" ] && '
             '[ "$${#KTC_UI_SESSION_SECRET}" -ge 32 ] && [ -n "$$KTC_ADMIN_PROXY_SECRET" ] && '
             '[ "$${#KTC_ADMIN_PROXY_SECRET}" -ge 32 ] || { echo "FATAL concierge-ui auth env invalid" >&2; exit 1; }; '
+            "if [ -f server.js ]; then export HOSTNAME=0.0.0.0 PORT=${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}; "
+            "exec node server.js; fi; "
             "npm run build && exec npm run start -- -H 0.0.0.0 -p "
             "${KOR_TRAVEL_CONCIERGE_UI_PORT:-12605}"
         ),
