@@ -24,4 +24,6 @@
 - forest는 기존 Dagster 주소를 함께 쓰고, 공개 웹과 공개 API는 공개 지도를 구현할 때까지 등록하지 않는다(소유자 결정). 넣었던 gateway 추가 origin 설정과
   `forest-public` 등록을 뺐다. 확인할 도메인은 `forest`, `forest-api` 둘이다.
 - forest의 배포 스크립트는 등록과 표식을 먼저 요구해 첫 배포에 쓸 수 없다. 첫 기동만 손으로 하고 설치, 수렴, 등록으로 잇는 순서를 `docs/forest-onboarding.md` §4에 적었다.
+- Transport 교체로 추가될 수 있는 일정에 `kric_route_collection_job_schedule` 하나를 더했다(Transport #455). 정지 조건은 그대로다. 교체와 검사 사이에
+  멈출 틈이 없어, 새 일정은 앱 코드의 기본값이 `STOPPED`여야 한다(`docs/service-current-release.md`).
 - 다음: 운영에서 앱별로 켜고, `ui_password` 백업 cron을 걸고, Map Valkey 컨테이너를 내린다.

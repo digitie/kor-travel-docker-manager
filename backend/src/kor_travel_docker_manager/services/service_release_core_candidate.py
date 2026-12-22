@@ -63,6 +63,9 @@ _MOBILITY_SCHEDULES = frozenset(
     f"mobility_{slug}_collection_job_schedule"
     for slug in ("parking", "parking_live", "shelters", "ev", "ferry", "specs", "forecast")
 )
+# 교체로 추가되어도 되는 Transport 일정. 묶음마다 전부 없거나 전부 STOPPED로 생긴 경우만 받는다.
+# 둘째는 Transport #455 전용이다.
+_ADDED_SCHEDULES = (_MOBILITY_SCHEDULES, frozenset({"kric_route_collection_job_schedule"}))
 _ACTIVE = ["NOT_STARTED", "QUEUED", "STARTING", "STARTED", "CANCELING"]
 _SCHEMA_PROBE = r"""
 import asyncio,json,os
@@ -470,8 +473,8 @@ def _probe(
 
 def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd: int, *,
            location: str = LOCATION, docker_host: str | None = None,
-           transport_post: bool = False) -> bool:
-    """모든 정지 검사를 통과한 뒤 Transport #430 추가 여부를 반환한다."""
+           transport_post: bool = False) -> frozenset[str]:
+    """모든 정지 검사를 통과한 뒤 교체로 추가된 Transport 일정 이름을 반환한다."""
     try:
         from ._common.dagster_deploy_runs import IncompleteActiveRuns, assess_active_runs
     except (ImportError, OSError):
@@ -504,13 +507,15 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
         for k, v in _instigators(runtime["instigators"], location=location).items()
     }
     observed = _instigators(rows, location=location)
-    expanded = observed != expected
-    if expanded and transport_post and location == LOCATION:
+    added: frozenset[str] = frozenset()
+    if observed != expected and transport_post and location == LOCATION:
         # 원본 증빙은 보존한다. 이미 일부가 있거나 역방향으로 사라지면 거부한다.
         repository = next(k[1] for k in expected if k[0] == LOCATION)
-        additions = {(LOCATION, repository, "schedule", name): "STOPPED" for name in _MOBILITY_SCHEDULES}
-        if additions.keys().isdisjoint(expected):
-            expected.update(additions)
+        for names in _ADDED_SCHEDULES:
+            additions = {(LOCATION, repository, "schedule", name): "STOPPED" for name in names}
+            if additions.keys().isdisjoint(expected) and additions.keys() <= observed.keys():
+                expected.update(additions)
+                added |= names
     if observed != expected:
         raise ServiceReleaseError(f"{location}이 pause되지 않았거나 다른 instigator가 변경되었습니다")
     runs = _graphql(
@@ -529,7 +534,7 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
     probe_options = {} if docker_host is None else {"docker_host": docker_host}
     if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
         raise ServiceReleaseError(f"{location} worker가 실행 중입니다")
-    return expanded
+    return added
 
 
 def _fingerprint(cid: str, lease_fd: int, *, docker_host: str | None = None) -> dict:
@@ -1220,10 +1225,10 @@ def _apply(
                 raise ServiceReleaseError("선택 core 시작 뒤 health 대기 시간이 초과되었습니다")
             time.sleep(1)
 
-        mobility_added = None
+        schedules_added = None
 
         def healthy():
-            nonlocal mobility_added
+            nonlocal schedules_added
             records = common()
             actual = _selected(records, project, selection)
             if any(
@@ -1245,13 +1250,13 @@ def _apply(
                     raise ServiceReleaseError("시작 뒤 state 의미가 보존되지 않았습니다")
             else:
                 verify_volume(records, actual["dagster-code-server"], running=True)
-            expanded = _quiet(
+            added = _quiet(
                 runtime, new_cs, candidate._inventory(client), config, lease_fd,
                 location=profile.location, docker_host=docker_host, transport_post=True,
             )
-            if mobility_added is not None and mobility_added != expanded:
+            if schedules_added is not None and schedules_added != added:
                 raise ServiceReleaseError(f"발행 검사 중 {profile.title} 예약 목록이 변경되었습니다")
-            mobility_added = expanded
+            schedules_added = added
             _images(client, normal, runtime, sha, tree, url, profile)
             if metrics_gate is not None:
                 script = metrics.probe_script(

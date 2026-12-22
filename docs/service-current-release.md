@@ -355,6 +355,11 @@ CS writable layer다. 따라서 기존 mount 보존만으로 local artifact/comp
    frozen health 선언에서 파생한다. health/current 후보 이미지·ENV·mount·schema·state·
    instigator/worker·비선택 보존을 확인한 뒤 기존 publisher로 current를 한 번 교체한다.
 
+**새 일정이 생기는 Transport release.** 교체 뒤 검사는 코드에 이름을 적어 둔 일정(`_ADDED_SCHEDULES`)만, 그것도 `STOPPED`일 때만 받는다.
+`start`부터 이 검사까지 한 명령으로 이어지므로 그 사이에 운영자가 새 일정을 멈출 수 없다. 그래서 새 일정은 앱 코드의
+`default_status`가 `STOPPED`여야 한다. `RUNNING`이면 컨테이너는 바뀌었는데 current는 발행되지 않은 채 실패한다. 발행에 성공한 뒤
+기존 일정을 복원하고 새 일정을 하나씩 시작한다.
+
 G 다음에 잡는 project lease는 `targets.transport.core_candidate.project_lease`에
 선언하며 승인 M의 기존 deploy-prod-remote.sh literal과 같아야 한다. 새 lock 경로나
 대체 lease를 만들지 않는다. state 전송 자식과 Compose 자식 모두 G와 lease FD를
