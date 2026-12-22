@@ -131,8 +131,8 @@ installer를 쓴다. 다른 점은 셋이다: (1) wheelhouse는 n150 사본을 �
 
 ### 남은 Map Valkey 컨테이너
 
-n150에 옛 `kor-travel-map-valkey`가 남아 있으면 그대로 둔다. 계속 쓸지는 소유자가 정한다. **소유자가 내리기로 정한 뒤에**, 새 Manager를 설치하고
-[docker-management.md](docker-management.md) §7.3b대로 멈추고 지운다. 볼륨은 그때 지우지 않는다.
+n150에 옛 `kor-travel-map-valkey`가 남아 있으면 제거한다. 캐시로도 쓰지 않는다(소유자 결정 2026-12-22). 새 Manager를 설치하고
+[docker-management.md](docker-management.md) §7.3b대로 멈춘 뒤 4시간 지켜보고 컨테이너와 데이터를 지운다.
 
 ### 2.1 runtime pin registry는 배포 트리 밖에 둔다 (설치 전 필수 준비)
 
