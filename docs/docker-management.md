@@ -945,6 +945,12 @@ PinVi 예약 Telegram 알림은 code-server의 매분 schedule이 PinVi API의 �
   404 실패가 난다 — 두 서비스를 함께 다시 만든다. 값 비교가 필요하면 두 컨테이너 키의 sha256만 비교한다.
 - **키 강도**: PinVi는 빈 값이 아닌 어떤 키든 받고, `/internal/telegram/*`는 공개 API origin에도 걸린다. 키는 `openssl rand -hex 32`
   같은 32바이트 이상 무작위 값(`$` 없음 — compose 보간)으로 만든다. 강도를 강제하는 검증은 아직 없다(PinVi 쪽 validator가 자연스러운 자리).
+- **앞단 주소** `PINVI_API_FORWARDED_ALLOW_IPS` — planner와 별개다. PinVi API가 방문자 주소(`X-Forwarded-For`)와 접속
+  방식(`X-Forwarded-Proto`)을 믿을 앞단 주소를 쉼표로 적는다. 기본값 `127.0.0.1,::1`은 uvicorn 기본값과 같다. 값을 바꿀 때도 이 둘은
+  남긴다. `*`, 대역, 호스트 이름이 있으면 `pinvi-api`를 만드는 명령만 멈춘다. 앞단은 접속한 쪽의 주소를 `X-Forwarded-For` 끝에
+  덧붙이거나 새로 써야 한다. 받은 값을 그대로 넘기는 앞단은 넣지 않는다. 위 ⚠️와 같이 compose에서 `pinvi-api`를 다시 만들어야
+  적용된다. 되돌리려면 값을 지우고 다시 만든다. 켠 뒤에는 앱이 보는 접속 주소가 앞단이 아니라 방문자가 되므로, PinVi의
+  `PINVI_GEOFENCE_TRUSTED_PROXY_CIDRS`에 앞단 주소를 넣는 방법은 함께 쓸 수 없다.
 - 결박: `backend/tests/test_pinvi_etl_env_wiring.py`(두 서비스 수신·빈 값·URL == `--port`·registry `connection`·`.env`
   재정의 무시), `backend/tests/test_secret_scrub.py`(compose `*KEY` 이름 전부가 가림 규칙에 걸리는지).
 

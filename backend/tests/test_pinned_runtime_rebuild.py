@@ -2473,6 +2473,20 @@ def test_a_missing_pinvi_token_secret_is_refused_before_sources_are_materialized
     assert harness.operations == []
 
 
+def test_a_wildcard_pinvi_front_address_is_refused_before_sources_are_materialized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _forward_harness(monkeypatch, tmp_path)
+    harness.transaction.resolved["services"]["pinvi-api"]["environment"]["FORWARDED_ALLOW_IPS"] = "*"
+
+    with pytest.raises(DeploymentContractError, match="PINVI_API_FORWARDED_ALLOW_IPS") as captured:
+        harness.service.rebuild_pinned_runtime()
+
+    assert compose_service_module.rebuild_failure_stage(captured.value) == "prebuild_snapshot"
+    harness.mocks.materialize.assert_not_called()
+    assert harness.operations == []
+
+
 def test_remote_geo_readiness_is_checked_before_sources_are_materialized(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

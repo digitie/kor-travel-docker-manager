@@ -450,9 +450,14 @@ def assert_render_capabilities(
     services = creating_services(args, document)
     if not services:
         return []
-    # `pinvi-api`를 만들 때만 그 토큰 키를 본다. 다른 서비스를 만드는 명령은 값이 없어도 지나간다.
-    from kor_travel_docker_manager.services import pinvi_token_secrets
+    # `pinvi-api`를 만들 때만 그 앞단 주소와 토큰 키를 본다. 다른 서비스를 만드는 명령은 값이 없어도 지나간다.
+    from kor_travel_docker_manager.services import pinvi_front_address, pinvi_token_secrets
 
+    problems = pinvi_front_address.problems(document, services)
+    if problems:
+        raise H1PreflightError(
+            "PinVi 앞단 주소 점검 실패 — compose를 바꾸기 전에 멈춘다(root `.env`): " + "; ".join(problems)
+        )
     problems = pinvi_token_secrets.problems(document, services)
     if problems:
         raise H1PreflightError(

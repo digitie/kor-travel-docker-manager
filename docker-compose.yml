@@ -2415,6 +2415,9 @@ services:
       PINVI_ENVIRONMENT: ${PINVI_ENVIRONMENT:?PINVI_ENVIRONMENT must be explicitly set}
       PINVI_API_WORKERS: ${PINVI_API_WORKERS:-1}
       PINVI_RATE_LIMIT_USER_LIMIT_OVERRIDES: '${PINVI_RATE_LIMIT_USER_LIMIT_OVERRIDES:-{}}'
+      # uvicorn이 `X-Forwarded-For`·`X-Forwarded-Proto`를 믿을 앞단 주소(쉼표로 구분). 기본값은 uvicorn 기본값과 같다. 이 서비스를
+      # 만들 때만 Manager가 형식을 본다(`services/pinvi_front_address.py`). 실제 앞단 주소는 root `.env`에만 둔다.
+      FORWARDED_ALLOW_IPS: ${PINVI_API_FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
       PINVI_DATABASE_URL: postgresql+asyncpg://${PINVI_APP_DB_USER:?PINVI_APP_DB_USER must be explicitly set}:${PINVI_APP_DB_PASSWORD:?PINVI_APP_DB_PASSWORD must be explicitly set}@127.0.0.1:${KOR_TRAVEL_SHARED_DB_PORT:-11000}/${PINVI_POSTGRES_DB:-pinvi}
       PINVI_JWT_SECRET_KEY: ${PINVI_JWT_SECRET_KEY:-pinvi-local-jwt-secret-32-bytes-minimum}
       # MCP 토큰 서명 키. 32자 이상이고 접속 토큰 키와 달라야 한다. `:?`를 쓰지 않는다 — 다른 앱의 명령까지 멈춘다.
