@@ -298,11 +298,13 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
                         != component._environment_values(selected[name]["Config"]["Env"])):
                     rollback_names.append(name)
             live_cs = [r for r in rows if candidate._selected(r, project, ROLES["code-server"])]
-            if (ROLES["code-server"] in rollback_names and len(live_cs) == 1
-                    and not core.may_replace_code_server(runtime, live_cs[0], rows, config, fd, location=LOCATION)):
-                # 새 worker가 이미 생겼다면 죽이지 않는다. API만 복구하고 외부 drain으로 인계한다.
-                rollback_names.remove(ROLES["code-server"])
-                result["rollbackDeferredForQuiet"] = True
+            if ROLES["code-server"] in rollback_names and len(live_cs) == 1:
+                hold = core.code_server_hold(runtime, live_cs[0], rows, lambda: candidate._inventory(client),
+                                             config, fd, location=LOCATION)
+                if hold is not None:
+                    # 새 worker가 이미 생겼다면 죽이지 않는다. API만 복구하고 외부 drain으로 인계한다.
+                    rollback_names.remove(ROLES["code-server"])
+                    result.update(rollbackDeferredForQuiet=True, rollbackDeferredReason=hold)
             if rollback_names:
                 compose(baseline, rollback_names)
             common()

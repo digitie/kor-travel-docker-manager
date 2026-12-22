@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -454,6 +455,14 @@ def _docker_args(docker_host: str | None) -> list[str]:
     return ["docker", "--host", docker_host] if docker_host is not None else ["docker"]
 
 
+class _ProbeInconclusive(ServiceReleaseError):
+    """컨테이너가 답하지 못한 것이 아니라 Manager가 답을 끝까지 읽지 못했다."""
+
+
+class _LocationMissing(ServiceReleaseError):
+    """공용 webserver가 대상 위치를 읽지 못했다."""
+
+
 def _probe(
     cid: str, script: str, lease_fd: int, *, timeout: int = 60, docker_host: str | None = None
 ) -> Any:
@@ -466,7 +475,9 @@ def _probe(
         timeout=timeout,
         env=frozen._environment(),
     )
-    if completed.returncode or interrupted or len(completed.stdout) > 32 * 1024 * 1024:
+    if interrupted or len(completed.stdout) > 32 * 1024 * 1024:
+        raise _ProbeInconclusive("컨테이너 읽기 전용 probe를 끝내지 못했습니다")
+    if completed.returncode:
         raise ServiceReleaseError("컨테이너 읽기 전용 probe가 실패했습니다")
     return json.loads(completed.stdout)
 
@@ -475,6 +486,16 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
            location: str = LOCATION, docker_host: str | None = None,
            transport_post: bool = False) -> frozenset[str]:
     """모든 정지 검사를 통과한 뒤 교체로 추가된 Transport 일정 이름을 반환한다."""
+    added = _paused(runtime, records, config, location, transport_post=transport_post)
+    _no_active_run(records, config, location)
+    probe_options = {} if docker_host is None else {"docker_host": docker_host}
+    if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
+        raise ServiceReleaseError(f"{location} worker가 실행 중입니다")
+    return added
+
+
+def _paused(runtime: dict, records: list[dict], config: dict, location: str, *,
+            transport_post: bool = False) -> frozenset[str]:
     repos = _graphql(
         "{repositoriesOrError{__typename ... on RepositoryConnection{nodes{name location{name} schedules{name scheduleState{status}} sensors{name sensorState{status}}}}}}",
         records,
@@ -482,8 +503,9 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
     )["repositoriesOrError"]
     if repos["__typename"] != "RepositoryConnection":
         raise ServiceReleaseError("instigator catalog 조회가 실패했습니다")
-    if len([r for r in repos["nodes"] if r["location"]["name"] == location]) != 1:
-        raise ServiceReleaseError(f"{location} repository가 없거나 모호합니다")
+    found = len([r for r in repos["nodes"] if r["location"]["name"] == location])
+    if found != 1:
+        raise (ServiceReleaseError if found else _LocationMissing)(f"{location} repository가 없거나 모호합니다")
     rows = []
     for repo in repos["nodes"]:
         for kind in ("schedule", "sensor"):
@@ -513,10 +535,6 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
                 added |= names
     if observed != expected:
         raise ServiceReleaseError(f"{location}이 pause되지 않았거나 다른 instigator가 변경되었습니다")
-    _no_active_run(records, config, location)
-    probe_options = {} if docker_host is None else {"docker_host": docker_host}
-    if _probe(cid, _WORKER_PROBE, lease_fd, **probe_options) != []:
-        raise ServiceReleaseError(f"{location} worker가 실행 중입니다")
     return added
 
 
@@ -541,27 +559,45 @@ def _no_active_run(records: list[dict], config: dict, location: str) -> None:
         raise ServiceReleaseError("대상 위치의 active run 또는 불명확한 run이 있습니다")
 
 
-def may_replace_code_server(runtime: dict, record: dict, records: list[dict], config: dict, lease_fd: int, *,
-                            location: str) -> bool:
-    """되돌릴 때 새 코드 서버를 바꿔도 실행 중인 작업을 죽이지 않는가.
+def code_server_hold(runtime: dict, record: dict, records: list[dict], observe: Callable[[], list[dict]],
+                     config: dict, lease_fd: int, *, location: str) -> str | None:
+    """되돌릴 때 새 코드 서버를 바꾸면 안 되는 이유. 바꿔도 되면 None이다.
 
-    죽기를 되풀이하는 코드 서버는 정지 검사에 답하지 못한다. 그것을 작업이 있는 것으로 읽으면 고장 난 이미지에 남는다.
+    죽기를 되풀이하는 코드 서버는 정지 검사에 답하지 못한다. 그것을 작업이 있는 것으로 읽으면 고장 난 이미지에
+    남는다. 그래서 다시 시작한 적이 있으면 답하지 못한 것만 넘기고, 작업이 있다는 답과 확인하지 못한 것은 남긴다.
     """
-    state = record["State"]
-    if state.get("Running") is not True or release.restarting(state):
-        return True
     try:
-        _quiet(runtime, record["Id"], records, config, lease_fd, location=location)
-        return True
-    except ServiceReleaseError:
-        if not record.get("RestartCount"):
-            return False
-    # 새로 만든 컨테이너가 이미 다시 시작했다. 실행 기록에 남은 작업이 없으면 바꾼다.
-    try:
+        if release.restarting(record["State"]):
+            # 전체 목록을 읽는 사이에 다시 떴을 수 있다. 바꾸기 직전에 한 번 더 본다.
+            records = observe()
+            same = [row for row in records if row["Id"] == record["Id"]]
+            if not same:
+                return None
+            record = same[0]
+        if record["State"].get("Running") is not True or release.restarting(record["State"]):
+            # 컨테이너와 함께 작업도 죽었다. 대기 중인 실행은 시작 전이므로 되돌린 이미지에서 이어진다.
+            return None
+        crashed = bool(record.get("RestartCount"))
+        try:
+            _paused(runtime, records, config, location)
+        except _LocationMissing:
+            if not crashed:
+                raise
         _no_active_run(records, config, location)
-        return True
-    except ServiceReleaseError:
-        return False
+        try:
+            workers = _probe(record["Id"], _WORKER_PROBE, lease_fd)
+        except _ProbeInconclusive:
+            raise
+        except ServiceReleaseError:
+            if not crashed:
+                raise
+            workers = []
+        return None if workers == [] else f"{location} worker가 실행 중입니다"
+    except ServiceReleaseError as exc:
+        return str(exc)
+    except Exception as exc:
+        # Dagster나 Docker가 답하지 않으면 작업이 없다고 볼 수 없다. API는 되돌릴 수 있게 예외로 끝내지 않는다.
+        return f"정지 여부를 확인하지 못했습니다({type(exc).__name__})"
 
 
 def _fingerprint(cid: str, lease_fd: int, *, docker_host: str | None = None) -> dict:

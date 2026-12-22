@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import subprocess
+import urllib.error
 from types import SimpleNamespace
 
 import docker
@@ -25,6 +26,12 @@ from kor_travel_docker_manager.services.registry import (
     pinvi_core_candidate_for_target,
 )
 from kor_travel_docker_manager.services.service_release import ServiceReleaseError
+
+
+def _workers(s):
+    if isinstance(s.workers, Exception):
+        raise s.workers
+    return list(s.workers)
 
 
 @pytest.fixture
@@ -151,7 +158,7 @@ def pinvi_case(core_case, monkeypatch):
 
     def probe(cid, script, fd):
         state.check_lease(fd, s.lease)
-        return list(s.schema) if script == pinvi._SCHEMA_PROBE else list(s.workers)
+        return list(s.schema) if script == pinvi._SCHEMA_PROBE else _workers(s)
     monkeypatch.setattr(core, "_probe", probe)
     s.before = copy.deepcopy(s.records)
     s.mutations = []
@@ -169,7 +176,9 @@ def pinvi_case(core_case, monkeypatch):
             record = s.records[n]
             record["Id"] = f"{2000 + len(s.mutations) + len(n):064x}"
             record["Image"] = document["services"][n]["image"]
-            record["State"].update(Running=True, Status="running", StartedAt="new", Health={"Status": "healthy"})
+            record["State"].update(Running=True, Status="running", Restarting=False, StartedAt="new",
+                                   Health={"Status": "healthy"})
+            record["RestartCount"] = 0
             record["Config"]["Env"] = [k + "=" + v.replace("$$", "$")
                                        for k, v in document["services"][n]["environment"].items()]
         if hook := s.hooks.get("after_mutation"):
@@ -423,9 +432,13 @@ def test_new_cs_worker_defers_cs_rollback_without_termination(pinvi_case):
     assert s.runs
 
 
-@pytest.mark.parametrize("seen", ["restarting", "restarting-with-stale-run", "between-crashes", "with-active-run", "never-restarted"])
-def test_new_cs_that_keeps_crashing_is_rolled_back(pinvi_case, seen):
-    """죽기를 되풀이하는 코드 서버는 정지 검사에 답하지 못한다. 그것만으로 고장 난 이미지에 남기지 않는다."""
+_REPLACED = ["restarting", "restarting-with-stale-run", "between-crashes", "location-missing"]
+_KEPT = ["with-active-run", "with-worker", "schedule-running", "never-restarted", "records-unreadable", "probe-timeout"]
+
+
+@pytest.mark.parametrize("seen", _REPLACED + _KEPT)
+def test_new_cs_that_keeps_crashing_is_rolled_back(pinvi_case, monkeypatch, seen):
+    """답하지 못하는 것만으로 고장 난 이미지에 남기지 않는다. 작업이 있거나 확인하지 못하면 남긴다."""
     s = pinvi_case
 
     def crash():
@@ -436,17 +449,45 @@ def test_new_cs_that_keeps_crashing_is_rolled_back(pinvi_case, seen):
         record["State"]["Health"] = {"Status": "unhealthy"}
         if seen.startswith("restarting"):
             record["State"].update(Status="restarting", Restarting=True)
-        s.workers = ["정지 검사가 실패한다"]
+        s.workers = {
+            "with-worker": [123], "schedule-running": [], "records-unreadable": [],
+            "probe-timeout": subprocess.TimeoutExpired("docker exec", 60),
+        }.get(seen, ServiceReleaseError("컨테이너가 답하지 못한다"))
         if seen in {"restarting-with-stale-run", "with-active-run"}:
             s.runs = [{"runId": "active", "repositoryOrigin": {"repositoryLocationName": pinvi.LOCATION}, "tags": []}]
+        elif seen == "location-missing":
+            s.live_instigators = [row for row in s.live_instigators if row["location"] != pinvi.LOCATION]
+        elif seen == "schedule-running":
+            s.live_instigators[0]["status"] = "RUNNING"
+        elif seen == "records-unreadable":
+            def unreachable(*args):
+                raise urllib.error.URLError("refused")
+            monkeypatch.setattr(core, "_graphql", unreachable)
 
     s.hooks["after_mutation"] = crash
     result = apply_pinvi(s, execute=True)
-    cs = s.records[pinvi.ROLES["code-server"]]["Image"]
-    if seen in {"with-active-run", "never-restarted"}:
-        assert result["rollbackDeferredForQuiet"] and cs == s.normal["images"]["code-server"]
+    api, cs = pinvi.ROLES["api"], pinvi.ROLES["code-server"]
+    assert not result["success"] and s.records[api]["Image"] == s.before[api]["Image"]
+    if seen in _KEPT:
+        assert s.mutations == [[api], [cs], [api]] and s.records[cs]["Image"] == s.normal["images"]["code-server"]
+        assert result["rollbackDeferredForQuiet"] and result["rollbackDeferredReason"]
+        assert result["rollbackImagesRestored"] is False
     else:
-        assert "rollbackDeferredForQuiet" not in result and cs == s.before[pinvi.ROLES["code-server"]]["Image"]
+        assert set(s.mutations[-1]) == pinvi.RUNTIME and s.records[cs]["Image"] == s.before[cs]["Image"]
+        assert "rollbackDeferredForQuiet" not in result and result["rollbackImagesRestored"] is True
+
+
+def test_original_cs_waiting_for_a_restart_is_recreated(pinvi_case):
+    s = pinvi_case
+    s.fail_at = 1
+
+    def crash():
+        if len(s.mutations) == 1:
+            s.records[pinvi.ROLES["code-server"]]["State"].update(Status="restarting", Restarting=True)
+
+    s.hooks["after_mutation"] = crash
+    result = apply_pinvi(s, execute=True)
+    assert set(s.mutations[-1]) == pinvi.RUNTIME and result["rollbackImagesRestored"] is True
 
 
 def test_cancel_after_partial_api_switch_restores_and_propagates(pinvi_case):
