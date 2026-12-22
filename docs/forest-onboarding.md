@@ -49,7 +49,9 @@ forest 등록은 저장소에서 **켜져 있다.** 이 등록이 든 Manager는
 - **odroid**: 이 Manager를 odroid에도 설치하면 같은 이유로 다음 `converge`나 배포 때 공용 Dagster와 코드 서버가 다시 만들어진다. forest는 odroid의
   위치 목록에 없으므로 odroid의 Dagster가 forest를 기다리지는 않는다.
 
-forest가 없거나 멈춰 있을 때 다른 앱에 생기는 일은 다음과 같다(`backend/tests/test_forest_registration.py`).
+forest가 없거나 멈춰 있을 때 다른 앱에 생기는 일은 다음과 같다. 시험은 `backend/tests/test_forest_registration.py`다. 2026-12-22에 격리한 Docker에서 이 문서의
+순서대로 띄워 공용 Dagster 줄을 다시 확인했다. forest 코드 서버를 멈추자 약 8분 뒤 daemon과 webserver가 `unhealthy`가 됐고, 다른 앱의 일정은 계속 성공했다.
+forest를 다시 띄우면 둘 다 스스로 `healthy`로 돌아왔다.
 
 | 보는 곳 | forest가 없거나 멈춤 | 다른 앱 |
 |---|---|---|
