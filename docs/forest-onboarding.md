@@ -373,7 +373,9 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 **이 순서를 지킨다.** 토큰이 없으면 Manager의 compose 검사가 거부하고, 앱이 준비되기 전에 수집을 켜면 `KorTravelForestScrapeDown`(위험)이 울린다.
 
 1. 다른 앱과 겹치지 않는 난수를 만들어 forest 환경 파일의 `FOREST_METRICS_TOKEN`에 넣고 `PROMETHEUS_METRICS_ENABLED=true`로 둔다. 값은 화면이나 명령 인자에 남기지 않는다.
-2. 새 규칙이 보는 지표를 내는 forest를 배포한다. 토큰 없이 부르면 401, 토큰을 주면 200이고 `forest_source_last_success_age_seconds`가 나오는지 본다.
+2. 백엔드를 `core up -d --no-build --pull never --no-deps --wait backend`로 다시 만든다(4절 3번의 준비를 한 셸). `apply-core-candidate`는 도는 컨테이너의 환경을 옮기므로
+   `.env.prod`만 고치면 반영되지 않는다. 새 규칙이 보는 지표를 내는 forest도 배포한다. 토큰을 주면 200, 틀린 토큰이면 401, 토큰이 없으면 404이고,
+   `forest_source_last_success_age_seconds`가 나오는지 본다.
 3. 같은 값을 n150의 Manager root `.env`의 `FOREST_METRICS_TOKEN`에 넣는다. odroid에는 넣지 않는다.
 4. 이 구성이 든 Manager를 설치하고 `prometheus`만 다시 만든다([적용 순서](weather-alerting.md)). 새 대상이 `up`이고 forest 경보가 없는지 본다.
 
