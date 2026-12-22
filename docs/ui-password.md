@@ -125,8 +125,9 @@ k service-release recreate geo --group main --only kor-travel-geo-ui --confirm -
 
 ### 3.6 Forest (n150, 첫 배포)
 
-평문으로 띄우는 단계를 두지 않는다. 순서는 [forest-onboarding.md](forest-onboarding.md) §4에 있다. 컨테이너가 아직 없으므로 이미지를 지정하고, 첫 비밀번호를
-터미널에서 두 번 묻는다(화면에 보이지 않는다). `FOREST_UI_PASSWORD`에 해시가 이미 있으면 묻지 않는다.
+평문으로 띄우는 단계를 두지 않는다. 순서는 [forest-onboarding.md](forest-onboarding.md) §4에 있다. 첫 비밀번호는 Transport 관리 화면과 같은
+값이며, 소유자가 `scripts/copy-transport-password-to-forest.py`를 먼저 실행해 해시를 넣는다. 컨테이너가 아직 없으므로 이미지를 지정한다.
+`FOREST_UI_PASSWORD`가 비어 있을 때만 터미널에서 비밀번호를 묻는다.
 
 ```bash
 k ui-password prepare forest --image <배포할 관리 웹 이미지 ID> --confirm

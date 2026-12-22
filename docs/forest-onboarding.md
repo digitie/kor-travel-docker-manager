@@ -31,7 +31,8 @@ gateway와 `rustfs-init`은 compose 정의에 빈 환경 변수가 하나씩 늘
 ## 2. 켜기 전에 있어야 하는 것
 
 1. forest의 숲·산 수집기가 하나 이상 동작하고, 남은 교통 수집 스케줄은 모두 꺼져 있다. 켜져 있으면 transport와 같은 제공자를 두 번 부른다.
-2. 소유자가 DNS와 HAProxy를 연결했다: `forest` → 12405, `forest-api` → 12401, `forest-dagster` → 11001.
+2. 소유자가 HAProxy 대상을 n150으로 맞췄다: `forest` → 12405, `forest-api` → 12401, `forest-dagster` → 11001, `fr` → 12408, `fr-api` → 12407.
+   다섯 도메인의 DNS와 인증서는 됐다(2026-12-22). 맞게 가는지는 4절의 도메인 확인으로 본다.
 3. n150의 12400~12499를 듣는 프로세스가 없다. PinVi의 `PINVI_PROMETHEUS_PORT` 기본값(12401)과 concierge의 `MCP_PORT` 기본값(12402)을 바꿨다.
 4. 접속 예산을 다시 셌다([pg-connection-budget.md](pg-connection-budget.md) §3.3).
 5. amd64 이미지를 개발 PC에서 만들었고 GDAL과 Playwright가 동작한다. 지금까지 이 코드는 arm64로만 운영했다.
@@ -56,7 +57,7 @@ gateway와 `rustfs-init`은 compose 정의에 빈 환경 변수가 하나씩 늘
 공용 Dagster workspace에 등록된 코드 서버가 없으면 webserver의 상태 확인이 실패한다. **앱을 먼저 띄우고 Manager를 나중에 배포한다.**
 
 1. root `.env`에 값을 넣는다: `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD`, `KOR_TRAVEL_FOREST_RUSTFS_BUCKET`, `KTDM_PROD_URL_FOREST`,
-   `KTDM_PROD_URL_FOREST_API`, `KOR_TRAVEL_DAGSTER_EXTRA_PUBLIC_ORIGINS`. transport의 비밀값을 복사하지 않는다.
+   `KTDM_PROD_URL_FOREST_API`, `KOR_TRAVEL_DAGSTER_EXTRA_PUBLIC_ORIGINS`. transport의 비밀값을 복사하지 않는다(예외는 5의 관리자 비밀번호 하나).
 2. DB와 역할을 만든다. 다시 돌리면 비밀번호가 입력한 값으로 바뀐다.
 
    ```bash
@@ -67,8 +68,21 @@ gateway와 `rustfs-init`은 compose 정의에 빈 환경 변수가 하나씩 늘
 3. `rustfs-init`으로 bucket을 만들고, 볼륨 `kor-travel-forest-dagster-state`를 만든다.
 4. forest 저장소의 절차로 `/home/digitie/apps/kor-travel-forest`에 배포 사본과 `.env.prod`(0600)를 두고 migration을 한다. 이미지를
    불러올 때 속도를 제한한다(2026-12-18에 디스크 부하가 90%를 넘었다).
-5. **관리 웹을 처음 띄우기 전에** 비밀번호 해시와 저장소를 준비한다. 평문으로 띄우는 단계는 없다. 첫 비밀번호는 터미널에서 묻고, 해시만
-   `.env.prod`의 `FOREST_UI_PASSWORD`에 들어간다. 등록이 꺼져 있어도 이 명령은 돈다.
+5. **관리 웹을 처음 띄우기 전에** 비밀번호 해시와 저장소를 준비한다. 평문으로 띄우는 단계는 없다.
+
+   먼저 **소유자가 직접** 개발 PC의 WSL에서 한 번 실행한다. Forest의 첫 비밀번호를 Transport 관리 화면과 같게 한다(소유자 결정 2026-12-22).
+
+   ```bash
+   python3 scripts/copy-transport-password-to-forest.py odroid n150
+   ```
+
+   - 두 인자는 Transport 서버와 Forest 서버의 ssh 이름이다.
+   - odroid에서 지금 통하는 비밀번호를 해시로 바꿔 n150의 `.env.prod`(권한 600)의 `FOREST_UI_PASSWORD`에만 쓴다. 평문은 odroid를 떠나지 않고, 값과
+     해시는 화면, 명령 인자, 로그, 셸 기록에 남지 않는다. Transport에서 비밀번호 변경을 켰거나 화면에서 바꾼 뒤에도 지금 비밀번호를 가져온다.
+   - 성공하면 `…에 FOREST_UI_PASSWORD를 넣었다`만 나온다. 값이 이미 있거나, 파일이 없거나, 권한이 600이 아니면 바꾸지 않고 멈춘다.
+   - 한 번만 맞춘다. 나중에 한쪽 비밀번호를 바꿔도 다른 쪽은 그대로다.
+
+   그 다음 n150에서 저장소를 준비한다. 해시가 이미 있으므로 비밀번호를 묻지 않는다. 등록이 꺼져 있어도 이 명령은 돈다.
 
    ```bash
    k() { sudo -n /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl "$@"; }
@@ -82,6 +96,32 @@ gateway와 `rustfs-init`은 compose 정의에 빈 환경 변수가 하나씩 늘
 6. 3절의 PR이 들어간 Manager를 배포한다. 그 뒤부터 `ktdctl service-release forest …`로 바꾼다.
 7. 확인한다: `ktdctl targets validate --check-coordinates`, `ktdctl ops-monitor provision --target forest`, 공용 Dagster의
    `kor-travel-forest` 위치, `https://forest-dagster.digitie.mywire.org`에서 실행 요청이 403이 아닌지, 백업 한 번과 복원 시험.
+8. **도메인 확인.** 다섯 도메인이 각각 forest의 맞는 포트로 가는지 본다. 도메인으로 받은 값과 n150의 포트에서 바로 받은 값이 같아야 한다.
+   개발 PC의 WSL에서 실행한다.
+
+   ```bash
+   t() { grep -oiE '<title>[^<]*|"release_sha":"[^"]*"' | head -n 1; }
+   check() {
+     printf '%s\n  도메인: %s\n  포트:   %s\n' "$1" "$(curl -sSL --max-time 15 "https://$1.digitie.mywire.org$3" 2>&1 | t)" \
+       "$(ssh -n n150 "curl -sSL --max-time 15 http://127.0.0.1:$2$3" 2>&1 | t)"
+   }
+   check forest 12405 /login
+   check forest-api 12401 /health
+   check fr 12408 /
+   check fr-api 12407 /health
+   curl -sSI --max-time 15 https://forest-dagster.digitie.mywire.org/ | grep -iE '^HTTP|www-authenticate'
+   ```
+
+   | 도메인 | 포트 | 맞으면 |
+   |---|---:|---|
+   | `forest` | 12405 | 제목이 `kor-travel-forest admin`. `kor-travel-transport admin`이면 HAProxy가 아직 transport를 가리킨다 |
+   | `forest-api` | 12401 | `release_sha`가 배포한 forest 커밋이다. API는 화면 제목이 없다 |
+   | `forest-dagster` | 11001 | 401과 `kor-travel shared Dagster`. 로그인하면 제목이 Dagster이고 `kor-travel-forest` 위치가 보인다 |
+   | `fr` | 12408 | 두 줄의 제목이 같다. 공개 웹을 띄우기 전(6절)에는 503이 맞다 |
+   | `fr-api` | 12407 | 두 줄의 `release_sha`가 같다. 공개 gateway를 띄우기 전에는 503이 맞다 |
+
+   두 줄이 모두 비어 있으면 확인한 것이 아니다. 앱이 떠 있는지 먼저 본다. 2026-12-22에는 다섯 도메인 모두 503이었다(forest가 아직 없다).
+   공개 웹을 띄운 날 `fr`과 `fr-api`를 다시 확인한다.
 
 되돌리기: 스케줄을 끄고, 3절의 PR을 되돌린 Manager를 배포한 뒤, 앱 컨테이너를 내린다. 순서를 바꾸면 workspace에 없는 코드 서버가 남는다.
 

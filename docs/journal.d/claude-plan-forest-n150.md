@@ -17,4 +17,7 @@
 - 운영 이미지로 격리 리허설을 했다. 결과는 `docs/ui-password.md` §6에 있다. 운영에서는 상태만 읽었다.
 - Map Valkey의 감시 규칙, probe, 설정, 시험을 지웠다(소유자 결정: n150에서 내린다). Map은 `720d37752`보다 앞의 이미지로 되돌릴 수 없다. DB migration
   482가 먼저 막는다.
-- 다음: 운영에서 앱별로 켜고, `ui_password` 백업 cron을 걸고, Map Valkey 컨테이너를 내린다. 소유자는 HAProxy 설정과 12705 접근 제한을 정한다.
+- Forest의 첫 관리자 비밀번호는 Transport 관리 화면과 같게 한다(소유자 결정). 소유자가 한 번 실행할 `scripts/copy-transport-password-to-forest.py`를
+  두었다. 해시는 두 서버 사이의 파이프로만 지나간다. 가짜 값으로만 시험했고 운영에서는 실행하지 않았다.
+- 도메인 다섯 개가 forest의 맞는 포트로 가는지 확인하는 단계를 배포 절차에 넣었다.
+- 다음: 운영에서 앱별로 켜고, `ui_password` 백업 cron을 걸고, Map Valkey 컨테이너를 내린다. Map UI의 신뢰 프록시 값과 12705 접근 제한은 common T-517에서 다룬다.

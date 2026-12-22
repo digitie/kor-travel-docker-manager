@@ -1075,29 +1075,11 @@ XFF가 아예 없을 때만 `X-Real-IP`를 본다. 의미는 geo의 `KTG_UI_TRUS
 프록시를 거쳐야 한다.** 프록시를 건너뛰고 12705에 직접 닿는 클라이언트는 XFF를 마음대로 써서 버킷을
 바꿔 가며 제한을 우회한다. Map UI는 host network에서 `0.0.0.0:12705`로 듣는다(compose `HOSTNAME: 0.0.0.0`).
 
-올리기 전 확인(읽기 전용):
+**지금은 `0`으로 두고 배포 절차에서 바꾸지 않는다**(소유자 결정 2026-12-22). 값을 올리는 일과 12705의 접근 제한은 common의
+[T-517](https://github.com/digitie/kor-travel-common/pull/304)에서 관리 화면 전체를 함께 다룬다.
 
-1. n150에서 12705를 듣는 주소 — `ss -ltnp 'sport = :12705'`(`0.0.0.0`/`*`면 LAN의 모든 호스트가 닿는다).
-2. n150 방화벽 — `sudo nft list ruleset`·`sudo iptables -S`·`sudo ufw status verbose`에서 12705(또는
-   그 앞 체인)가 front proxy 주소만 받는지. Docker host network라 `DOCKER-USER` 체인은 적용되지 않는다.
-3. OPNsense HAProxy — Map UI backend가 n150:12705를 가리키는지, `option forwardfor`(XFF 덧붙임)인지,
-   front proxy 앞에 또 다른 프록시(CDN 등)가 있는지 — 단 수는 Map UI 앞에서 XFF를 덧붙이는 신뢰 프록시 수다.
-4. LAN의 다른 호스트에서 `curl -sS -o /dev/null -w '%{http_code}' http://<n150>:12705/login` — 닿으면 직접
-   경로가 있다는 뜻이다(이 경우 방화벽으로 front proxy만 허용하기 전에는 올리지 않는다).
-
-HAProxy 한 단만 앞에 있고 직접 경로가 막혀 있으면 `1`이다.
-
-**확인 결과(2026-12-22, 읽기 전용): 직접 경로가 열려 있으므로 값은 `0`이다.**
-
-| 확인 | 결과 |
-|---|---|
-| 1. 듣는 주소 | `0.0.0.0:12705` |
-| 2. n150 방화벽 | `INPUT` 기본 정책 ACCEPT, 12705를 제한하는 규칙 없음. ufw·nftables·firewalld 꺼짐 |
-| 3. OPNsense HAProxy | 볼 수 없다. 소유자가 backend 주소, `option forwardfor`, 앞단의 다른 프록시 유무를 확인해야 한다 |
-| 4. LAN 직접 접속 | 개발 PC와 odroid에서 `/login`이 모두 200 |
-
-`1`로 올리려면 먼저 n150에서 12705를 front proxy에만 연다. 지금 배포된 Map UI 컨테이너에는 이 변수가 없다. 없으면 0단이다.
-n150 root `.env`의 값은 `false`이므로 다음 배포에서 전달되기 시작해도 0단이다.
+2026-12-22 읽기 전용 확인: 12705는 `0.0.0.0`에서 듣고 막는 방화벽 규칙이 없으며, LAN의 다른 두 호스트에서 `/login`이 200이다. 지금 배포된
+Map UI 컨테이너에는 이 변수가 없고, 없으면 0단이다. n150 root `.env`의 값은 `false`이므로 다음 배포에서 전달되기 시작해도 0단이다. 동작은 지금과 같다.
 
 ### 7.7 pinned runtime 배포 (ADR-51 마이그레이션 전진)
 
