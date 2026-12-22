@@ -29,12 +29,8 @@
 
 ## 2026-12-18 — Map UI 신뢰 프록시 단 수 전달(향후, n150 배포 뒤)
 
-- [x] 저장소 준비(draft PR): compose `kor-travel-map-ui` env에 `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS: ${KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS:-0}`,
-  `.env.example`(`=0`), [docker-management.md](docker-management.md) "Map UI 신뢰 프록시", 배선 시험. root `.env`에 값이 있어도 컨테이너에
-  가지 않아 로그인 실패 제한이 모든 요청을 `local` 하나로 묶던 누락이다(98327187·917126a6 모두).
-- [x] 머지 전 관문(읽기 전용, 2026-12-22): **직접 경로가 열려 있다.** 12705는 `0.0.0.0`에서 듣고 막는 방화벽 규칙이 없으며, LAN의 다른 두
-  호스트에서 직접 연 `/login`이 200이다. 그래서 root `.env`는 `0`으로 둔다. 근거는 [docker-management.md](docker-management.md) 같은 절.
-- 값을 올리는 일과 12705 접근 제한은 여기서 하지 않는다. common [T-517](https://github.com/digitie/kor-travel-common/pull/304)로 옮겼다(소유자 결정 2026-12-22).
+- [x] compose `kor-travel-map-ui` env에 `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`를 기본 `0`으로 전달한다([docker-management.md](docker-management.md)).
+- 값을 정하는 일은 common [T-517](https://github.com/digitie/kor-travel-common/pull/304)에서 한다.
 
 ## 2026-12-16 — 공용 1.3.0 전환
 

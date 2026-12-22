@@ -1057,29 +1057,11 @@ Map UI runtime 인증의 `KOR_TRAVEL_MAP_UI_ADMIN_USERNAME`,
 
 #### Map UI 신뢰 프록시 (`KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`)
 
-Map UI(`kor-travel-map-ui`)의 로그인 실패 제한(버킷당 10분 창 5회, 같은 버킷 동시 시도 하나 — 넘치면 429)과
-인증 감사 IP는 공용 `@kor-travel/ui/admin-request`의 `parseTrustedProxyHops`·`trustedClientIp`로 클라이언트를
-가른다(Map `packages/kor-travel-map-admin/frontend/src/lib/auth.ts`). compose는 root `.env` 값을 그대로
-넘기고, 없으면 `0`이다(`${KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS:-0}`).
+앞단 리버스 프록시의 단 수(`0`~`16`)다. Map UI가 요청을 보낸 클라이언트를 가를 때 쓴다. 해석은 공용
+`@kor-travel/ui/admin-request`의 `parseTrustedProxyHops`가 하고, 의미는 geo의 `KTG_UI_TRUSTED_PROXY_HOPS`와 같다. compose는 root `.env`의 값을
+그대로 넘기고 없으면 `0`이다.
 
-| 값 | 의미 |
-|---|---|
-| 빈 값·`0`·`false`·해석 불가 값·17 이상 | 0단 — X-Forwarded-For·X-Real-IP를 믿지 않는다. 모든 시도가 버킷 `local` 하나 |
-| `true`·`on`·`yes`·`1` | 1단 — XFF의 맨 오른쪽 값(앞단 프록시가 본 peer) |
-| `N`(2~16) | N단 — XFF의 오른쪽 N번째 값. XFF 항목이 N보다 적으면 신뢰 값 없음 → `local` |
-
-XFF가 아예 없을 때만 `X-Real-IP`를 본다. 의미는 geo의 `KTG_UI_TRUSTED_PROXY_HOPS`(정수, 0 = 직접 노출)와 같다.
-
-0단의 대가: 누가 틀리든 관리자 전원이 한 버킷을 공유한다 — 아무나 5번 틀리면 관리자가 최대 10분 잠기고,
-동시에 로그인하면 1초 429가 날 수 있다. N단의 전제: **12705로 가는 모든 경로가 XFF를 덧붙이는 그 N단의
-프록시를 거쳐야 한다.** 프록시를 건너뛰고 12705에 직접 닿는 클라이언트는 XFF를 마음대로 써서 버킷을
-바꿔 가며 제한을 우회한다. Map UI는 host network에서 `0.0.0.0:12705`로 듣는다(compose `HOSTNAME: 0.0.0.0`).
-
-**지금은 `0`으로 두고 배포 절차에서 바꾸지 않는다**(소유자 결정 2026-12-22). 값을 올리는 일과 12705의 접근 제한은 common의
-[T-517](https://github.com/digitie/kor-travel-common/pull/304)에서 관리 화면 전체를 함께 다룬다.
-
-2026-12-22 읽기 전용 확인: 12705는 `0.0.0.0`에서 듣고 막는 방화벽 규칙이 없으며, LAN의 다른 두 호스트에서 `/login`이 200이다. 지금 배포된
-Map UI 컨테이너에는 이 변수가 없고, 없으면 0단이다. n150 root `.env`의 값은 `false`이므로 다음 배포에서 전달되기 시작해도 0단이다. 동작은 지금과 같다.
+값은 배포 절차에서 바꾸지 않는다. 관리 화면 전체의 접속 경로와 함께 common [T-517](https://github.com/digitie/kor-travel-common/pull/304)에서 정한다.
 
 ### 7.7 pinned runtime 배포 (ADR-51 마이그레이션 전진)
 

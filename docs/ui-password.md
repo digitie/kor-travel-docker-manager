@@ -61,8 +61,8 @@ Weather의 `WEATHER_UI_PASSWORD`는 Dagster도 쓰므로 지우지 않는다. `p
 
 ## 3. 켜는 순서
 
-2026-12-22 읽기 전용 확인: 다섯 앱 모두 꺼짐이다. **지금 배포된 이미지에 모두 기능이 있어 앱을 새로 빌드하지 않아도 된다.** Map·Concierge·Geo는
-해시로, Weather·Transport는 평문으로 로그인한다. env 파일의 값은 다섯 앱 모두 실행 중인 컨테이너와 같다.
+2026-12-22에 다섯 앱의 배포 이미지에 모두 기능이 있는 것을 확인했다. **앱을 새로 빌드하지 않아도 된다.** 로그인 값이 해시가 아니면 `prepare`가 같은
+비밀번호의 해시로 바꾼다. 앱마다 무엇이 필요한지는 그 서버의 `k ui-password status`가 보인다.
 
 한 앱씩 한다. 멈추는 것은 관리 화면 컨테이너 하나이고 재생성 동안만이다(6절에 측정값). Concierge만 API·MCP·Dagster code-server도 함께
 다시 만들어지므로 실행 중인 작업이 없을 때 한다. 수집, 공개 API, 다른 앱은 멈추지 않는다.
@@ -125,9 +125,8 @@ k service-release recreate geo --group main --only kor-travel-geo-ui --confirm -
 
 ### 3.6 Forest (n150, 첫 배포)
 
-평문으로 띄우는 단계를 두지 않는다. 순서는 [forest-onboarding.md](forest-onboarding.md) §4에 있다. 첫 비밀번호는 Transport 관리 화면과 같은
-값이며, 소유자가 `scripts/copy-transport-password-to-forest.py`를 먼저 실행해 해시를 넣는다. 컨테이너가 아직 없으므로 이미지를 지정한다.
-`FOREST_UI_PASSWORD`가 비어 있을 때만 터미널에서 비밀번호를 묻는다.
+평문으로 띄우는 단계를 두지 않는다. 순서는 [forest-onboarding.md](forest-onboarding.md) §4에 있다. 컨테이너가 아직 없으므로 이미지를
+지정한다. `FOREST_UI_PASSWORD`가 비어 있으면 터미널에서 첫 비밀번호를 두 번 묻는다(화면에 보이지 않는다).
 
 ```bash
 k ui-password prepare forest --image <배포할 관리 웹 이미지 ID> --confirm
@@ -159,8 +158,8 @@ k ui-password enable forest --image <같은 이미지 ID> --confirm
 버전은 로그인한 뒤 앱의 비밀번호 화면이나 `backup` 출력에서 본다. 프로젝트 이름을 바꾸거나 `docker compose down -v`로 볼륨을 지우지 않는다.
 
 `disable`은 Weather의 해시와 빈 `WEATHER_WEB_UI_PASSWORD`를 남긴다. 같은 비밀번호의 해시이므로 로그인은 그대로다. 평문 방식으로 완전히 돌리려면
-env 파일에서 `WEATHER_UI_PASSWORD_HASH`와 `WEATHER_WEB_UI_PASSWORD` 줄을 지우고 재생성한다. Transport는 평문을 해시로 **바꿔 쓴** 것이라 env에
-평문이 남지 않는다. 비밀번호를 따로 알고 있는지 `prepare` 전에 확인한다.
+env 파일에서 `WEATHER_UI_PASSWORD_HASH`와 `WEATHER_WEB_UI_PASSWORD` 줄을 지우고 재생성한다. 평문과 해시의 키가 같은 앱은 `prepare`가
+평문을 해시로 **바꿔 쓰므로** 평문이 남지 않는다. 비밀번호를 따로 알고 있는지 `prepare` 전에 확인한다.
 
 ## 5. 백업과 복원
 

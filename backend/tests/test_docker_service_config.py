@@ -1354,9 +1354,7 @@ def test_c6c_env_example_separates_runtime_and_manager_only_credentials() -> Non
 def test_map_ui_trust_proxy_headers_is_forwarded_with_a_fail_closed_default() -> None:
     """root `.env`의 `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`가 Map UI 컨테이너까지 간다.
 
-    빠지면 Map UI 로그인 실패 제한이 모든 요청을 버킷 `local` 하나로 묶는다(누가 틀려도 관리자가 잠긴다).
-    root `.env`에 없을 때는 `0`(XFF 불신)으로 떨어져야 한다 — 기본값이 신뢰가 되면 12705에 직접 닿는
-    클라이언트가 X-Forwarded-For로 제한을 우회한다. `:?`로 막으면 키가 없는 기존 `.env`의 compose가 깨진다.
+    root `.env`에 없으면 `0`이다. `:?`로 막으면 키가 없는 기존 `.env`의 compose가 깨진다.
     """
 
     key = "KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS"

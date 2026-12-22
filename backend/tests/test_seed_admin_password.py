@@ -1,4 +1,4 @@
-"""scripts/copy-transport-password-to-forest.py. 가짜 ssh와 docker, 가짜 값으로 처음부터 끝까지 돌린다."""
+"""scripts/seed-admin-password.py. 가짜 ssh와 docker, 가짜 값으로 처음부터 끝까지 돌린다."""
 
 from __future__ import annotations
 
@@ -6,13 +6,18 @@ import base64
 import hashlib
 import json
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-_SCRIPT = Path(__file__).resolve().parents[2] / "scripts/copy-transport-password-to-forest.py"
+from kor_travel_docker_manager.services import registry
+from kor_travel_docker_manager.services import ui_password_rotation as rotation
+from kor_travel_docker_manager.services import ui_password_store as store
+
+_SCRIPT = Path(__file__).resolve().parents[2] / "scripts/seed-admin-password.py"
 _PASSWORD = "fake-'pass$word\" 1!"
 _STORED = "pbkdf2_sha256$600000$" + "s" * 22 + "$" + "h" * 43
 
@@ -50,7 +55,7 @@ class _Bed:
 
     def run(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(_SCRIPT), "from", "to", "--env-file", str(self.env_file)], capture_output=True, text=True, check=False,
+            [sys.executable, str(_SCRIPT), "transport@from", "forest@to", "--env-file", str(self.env_file)], capture_output=True, text=True, check=False,
             env={**os.environ, "BED": str(self.root), "PATH": f"{self.binaries}:{os.environ['PATH']}"})
 
     def value(self) -> str:
@@ -104,6 +109,36 @@ def test_it_stops_without_touching_the_file(bed: _Bed, text: str, mode: int, rea
     assert done.returncode == 1 and reason in done.stderr
     assert bed.env_file.read_text(encoding="utf-8") == text
     assert "already" not in done.stderr
+
+
+@pytest.mark.parametrize("env", [
+    ["TRANSPORT_UI_PASSWORD=pbkdf2_sha256$600000$short$short"],
+    ["TRANSPORT_UI_PASSWORD=" + _STORED.replace("$", "$$")],
+])
+def test_a_broken_hash_is_not_hashed_again(bed: _Bed, env: list[str]) -> None:
+    bed.transport(*env)
+    bed.forest("FOREST_UI_PASSWORD=\n")
+    done = bed.run()
+    assert done.returncode == 1 and "해시 형식" in done.stderr and env[0].partition("=")[2] not in done.stderr
+    assert bed.env_file.read_text(encoding="utf-8") == "FOREST_UI_PASSWORD=\n"
+
+
+def test_a_leftover_temporary_file_is_named(bed: _Bed) -> None:
+    bed.transport(f"TRANSPORT_UI_PASSWORD={_PASSWORD}")
+    bed.forest("FOREST_UI_PASSWORD=\n")
+    Path(f"{bed.env_file}.ui-password.tmp").touch()
+    assert "ui-password.tmp가 남아 있다" in bed.run().stderr
+
+
+def test_the_app_table_matches_the_manager(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = runpy.run_path(str(_SCRIPT))
+    config = registry.with_registrations(registry.load_targets_config(), "forest")
+    assert module["SOURCES"] == {
+        app.app: (rotation.container_name(app, config), app.store_env, app.user_env, app.login_envs) for app in rotation.APPS}
+    for name, (path, key) in module["TARGETS"].items():
+        app = rotation.BY_APP[name]
+        monkeypatch.setenv("KTDM_HOST", next(iter(registry.target_hosts(app.target, config))))
+        assert (path, key) == (str(store._deployment(app, config)[0]), app.hash_key)
 
 
 def test_a_failed_read_leaves_the_file_alone(bed: _Bed) -> None:

@@ -69,7 +69,7 @@
 
 ### 비밀값과 공개 주소
 
-- [ ] 숲·산 제공자 키, 관리자 비밀번호 해시, 서비스 토큰, `KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY`를 n150 `.env`에 둔다. transport의 키를 복사하지 않고 새로 만든다. 관리자 비밀번호만 transport 관리 화면과 같은 값을 쓴다(소유자 결정, [방법](../forest-onboarding.md) §4). 값은 소유자가 직접 넣는다.
+- [ ] 숲·산 제공자 키, 관리자 비밀번호 해시, 서비스 토큰, `KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY`를 n150 `.env`에 둔다. transport의 키를 복사하지 않고 새로 만든다. 값은 소유자가 직접 넣는다.
 - [ ] 소유자: 아래 도메인 다섯 개의 DNS와 HAProxy 연결.
 
   | 도메인 | 용도 | 연결할 포트 | 연결 시점 |

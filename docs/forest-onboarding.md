@@ -57,7 +57,7 @@ gateway와 `rustfs-init`은 compose 정의에 빈 환경 변수가 하나씩 늘
 공용 Dagster workspace에 등록된 코드 서버가 없으면 webserver의 상태 확인이 실패한다. **앱을 먼저 띄우고 Manager를 나중에 배포한다.**
 
 1. root `.env`에 값을 넣는다: `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD`, `KOR_TRAVEL_FOREST_RUSTFS_BUCKET`, `KTDM_PROD_URL_FOREST`,
-   `KTDM_PROD_URL_FOREST_API`, `KOR_TRAVEL_DAGSTER_EXTRA_PUBLIC_ORIGINS`. transport의 비밀값을 복사하지 않는다(예외는 5의 관리자 비밀번호 하나).
+   `KTDM_PROD_URL_FOREST_API`, `KOR_TRAVEL_DAGSTER_EXTRA_PUBLIC_ORIGINS`. 다른 앱의 비밀값을 복사하지 않는다.
 2. DB와 역할을 만든다. 다시 돌리면 비밀번호가 입력한 값으로 바뀐다.
 
    ```bash
@@ -70,19 +70,18 @@ gateway와 `rustfs-init`은 compose 정의에 빈 환경 변수가 하나씩 늘
    불러올 때 속도를 제한한다(2026-12-18에 디스크 부하가 90%를 넘었다).
 5. **관리 웹을 처음 띄우기 전에** 비밀번호 해시와 저장소를 준비한다. 평문으로 띄우는 단계는 없다.
 
-   먼저 **소유자가 직접** 개발 PC의 WSL에서 한 번 실행한다. Forest의 첫 비밀번호를 Transport 관리 화면과 같게 한다(소유자 결정 2026-12-22).
+   첫 비밀번호는 소유자가 직접 정한다. 비워 두면 아래 `prepare`가 터미널에서 묻는다. 다른 앱의 비밀번호를 첫 값으로 넣을 때는 개발 PC의 WSL에서 먼저 한 번
+   실행한다.
 
    ```bash
-   python3 scripts/copy-transport-password-to-forest.py odroid n150
+   python3 scripts/seed-admin-password.py <원본 앱>@<원본 ssh 이름> <대상 앱>@<대상 ssh 이름>
    ```
 
-   - 두 인자는 Transport 서버와 Forest 서버의 ssh 이름이다.
-   - odroid에서 지금 통하는 비밀번호를 해시로 바꿔 n150의 `.env.prod`(권한 600)의 `FOREST_UI_PASSWORD`에만 쓴다. 평문은 odroid를 떠나지 않고, 값과
-     해시는 화면, 명령 인자, 로그, 셸 기록에 남지 않는다. Transport에서 비밀번호 변경을 켰거나 화면에서 바꾼 뒤에도 지금 비밀번호를 가져온다.
-   - 성공하면 `…에 FOREST_UI_PASSWORD를 넣었다`만 나온다. 값이 이미 있거나, 파일이 없거나, 권한이 600이 아니면 바꾸지 않고 멈춘다.
-   - 한 번만 맞춘다. 나중에 한쪽 비밀번호를 바꿔도 다른 쪽은 그대로다.
+   - 원본 서버에서 지금 통하는 비밀번호를 해시로 바꿔 대상 앱의 env 파일(권한 600)에만 쓴다. 평문은 원본 서버를 떠나지 않고, 값과 해시는 화면, 명령 인자,
+     로그, 셸 기록에 남지 않는다.
+   - 값이 이미 있거나, 파일이 없거나, 권한이 600이 아니면 바꾸지 않고 멈춘다.
 
-   그 다음 n150에서 저장소를 준비한다. 해시가 이미 있으므로 비밀번호를 묻지 않는다. 등록이 꺼져 있어도 이 명령은 돈다.
+   그 다음 n150에서 저장소를 준비한다. 해시가 이미 있으면 비밀번호를 묻지 않는다. 등록이 꺼져 있어도 이 명령은 돈다.
 
    ```bash
    k() { sudo -n /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl "$@"; }
