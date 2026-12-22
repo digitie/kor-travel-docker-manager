@@ -40,4 +40,22 @@
 
 1. 1.13.35로 올린 앱이 그 서버에 있으면 **먼저** 그 앱을 1.13.24 이미지로 되돌린다. host만 내리면 webserver가 unhealthy가 된다.
 2. 이전 Manager 릴리스를 다시 설치하고 `converge --confirm`을 돌린다. compose의 이미지 태그가 이전 것으로 돌아간다.
-3. DB는 그대로 둔다. 새 host가 남긴 run과 tick을 옛 host가 읽는 것을 시험으로 확인한다.
+3. DB는 그대로 둔다. 새 host가 남긴 run을 옛 host가 읽는다(아래 시험).
+
+## 섞어 띄우는 시험
+
+`scripts/dagster-version-mix/mix_live.py`가 일회용 PostgreSQL 18, 실제 host 이미지, 작은 앱 코드 서버(`defs.py`)를 띄우고 다음을 차례로 본다.
+사용법은 파일 머리에 있다. 개발 PC의 WSL에서만 돌린다.
+
+| 단계 | 조합 | 보는 것 |
+|---|---|---|
+| 1 | 옛 host + 옛 앱 | 기준 |
+| 2 | 새 host + 옛 앱 | storage 정의가 그대로인지, 전환 전부터 돌던 run이 끝나는지, 코드 서버 재적재와 재생성 뒤 다시 붙는지 |
+| 3 | 새 host + 새 앱 | 앱을 올린 뒤에도 같은지 |
+| 4 | 앱, host 순서로 되돌림 | storage가 그대로이고 새 host가 남긴 run을 읽는지 |
+| 5 | 옛 host + 새 앱 | webserver 상태 점검이 막는지 |
+
+1~4단계마다 run 하나, 이벤트와 로그 읽기, 재시도, 실패, pool, asset, 멈추기, schedule tick, sensor tick(실행과 건너뜀), 두 컨테이너의 상태 점검을 함께 본다.
+
+2026-12-23에 amd64에서 54개를 모두 통과했다. 새 host 이미지는 정식 발행 전 Common 1.11.0으로 만든 임시 이미지였다.
+앱 역할은 작은 시험용 코드이므로 실제 앱의 코드와 의존성은 그 앱을 올리는 PR에서 확인한다.
