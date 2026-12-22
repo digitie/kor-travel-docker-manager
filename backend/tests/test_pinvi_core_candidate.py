@@ -50,7 +50,8 @@ def pinvi_case(core_case, monkeypatch):
                                      "com.docker.compose.service": name}
         record["Config"]["Env"] = ["PINVI_DATABASE_URL=postgresql+asyncpg://fixture@localhost/test",
                                    "PINVI_SOURCE_REVISION=" + "0" * 40,
-                                   "PASSWORD=fixture$secret", "LITERAL=a$$b"]
+                                   "PASSWORD=fixture$secret", "LITERAL=a$$b",
+                                   "PINVI_MCP_JWT_SECRET=" + "m" * 32]
         s.records[name] = record
     paired.git(s.source, "remote", "set-url", "origin", pinvi.URL)
     versions = s.source / "apps/api/alembic/versions"
@@ -645,42 +646,17 @@ def test_pinvi_h1_capability_gap_refused_before_any_recreate(pinvi_case, monkeyp
     assert release.read_current_release("pinvi", root=s.root) == s.current
 
 
-def _with_mcp_secret(s, monkeypatch, value):
-    """등록 compose의 렌더에만 키를 넣는다. 떠 있는 컨테이너는 이 키가 생기기 전의 환경이다."""
-    rendered = pinvi.candidate._render
-
-    def render(argv, **kwargs):
-        result = rendered(argv, **kwargs)
-        document = json.loads(result.stdout)
-        document["services"][pinvi.ROLES["api"]]["environment"]["PINVI_MCP_JWT_SECRET"] = value
-        return subprocess.CompletedProcess(argv, result.returncode, json.dumps(document), result.stderr)
-    monkeypatch.setattr(pinvi.candidate, "_render", render)
-    monkeypatch.setattr(h1_preflight.Preflight, "missing", lambda *a, **k: [])
-    monkeypatch.setattr(ui_password_store, "problems", lambda *a, **k: [])
-
-
 @pytest.mark.real_h1_preflight
 @pytest.mark.parametrize("execute", [False, True])
 def test_pinvi_token_secret_gap_refused_before_any_recreate(pinvi_case, monkeypatch, execute):
+    """후보는 도는 컨테이너의 환경을 옮긴다. 키 없이 뜬 컨테이너면 아무것도 바꾸기 전에 멈춘다."""
     s = pinvi_case
-    _with_mcp_secret(s, monkeypatch, "")
+    monkeypatch.setattr(h1_preflight.Preflight, "missing", lambda *a, **k: [])
+    monkeypatch.setattr(ui_password_store, "problems", lambda *a, **k: [])
+    assert apply_pinvi(s, execute=False)["result"] == "planned"
+    env = s.records[pinvi.ROLES["api"]]["Config"]["Env"]
+    env[:] = [row for row in env if not row.startswith("PINVI_MCP_JWT_SECRET=")]
     with pytest.raises(ServiceReleaseError, match="PINVI_MCP_JWT_SECRET must be set"):
         apply_pinvi(s, execute=execute)
     assert not s.mutations
     assert release.read_current_release("pinvi", root=s.root) == s.current
-
-
-@pytest.mark.real_h1_preflight
-def test_first_switch_with_the_token_secret_can_still_roll_back(pinvi_case, monkeypatch):
-    s = pinvi_case
-    _with_mcp_secret(s, monkeypatch, "m" * 32)
-    mutate = pinvi.frozen._run_mutation
-
-    def checked(argv, **kwargs):
-        h1_preflight.assert_render_capabilities(argv, kwargs["input"])
-        return mutate(argv, **kwargs)
-    monkeypatch.setattr(pinvi.frozen, "_run_mutation", checked)
-    s.fail_at = 2
-    result = apply_pinvi(s, execute=True)
-    assert not result["success"] and result["rollbackImagesRestored"]
-    assert s.records[pinvi.ROLES["api"]]["Config"]["Env"] == s.before[pinvi.ROLES["api"]]["Config"]["Env"]

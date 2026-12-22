@@ -28,9 +28,8 @@ def _value(environment: Mapping[str, Any], name: str) -> str:
 def problems(document: Mapping[str, Any], services: Iterable[str]) -> list[str]:
     """`services`에 `pinvi-api`가 있을 때 그 렌더의 MCP 키 문제. 문제에는 변수 이름만 싣고 값은 싣지 않는다.
 
-    설치된 compose는 이름을 늘 렌더하므로 root `.env`에 값이 없으면 **빈 값**으로 나타난다. 이름 자체가 없는 문서는
-    이 계약 전에 뜬 컨테이너의 환경을 그대로 되살리는 복구다(`service_release_pinvi_candidate`의 rollback) — 막으면
-    실패한 교체를 되돌리지 못하므로 지나간다.
+    이름이 없는 것도 빈 값과 같이 거절한다. `apply-core-candidate pinvi`는 도는 컨테이너의 환경을 옮기므로, 키 없이 뜬
+    컨테이너에서는 이름이 빠진 문서가 나오고 그대로 띄우면 PinVi가 개발용 기본값으로 뜬다.
     """
 
     if PINVI_API not in set(services):
@@ -39,8 +38,6 @@ def problems(document: Mapping[str, Any], services: Iterable[str]) -> list[str]:
     environment = service.get("environment") or {}
     if not isinstance(environment, Mapping):
         environment = dict(str(item).partition("=")[::2] for item in environment)
-    if MCP_KEY_ENV not in environment:
-        return []
     secret = _value(environment, MCP_KEY_ENV)
     if not secret:
         return [f"{MCP_KEY_ENV} must be set"]

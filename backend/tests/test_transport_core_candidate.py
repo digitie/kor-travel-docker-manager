@@ -616,8 +616,9 @@ def test_forest_documented_volume_and_receipt_pass_the_real_checks(forest_case, 
     s.runtime["state"]["volume"] = proof
 
     example = json.loads(text[text.index("```json") + 7:].split("```")[0])
-    row, rows = example.pop("instigators")[0], s.runtime["instigators"]
-    assert all(set(row) == set(real) for real in rows)
+    documented, rows = example.pop("instigators"), s.runtime["instigators"]
+    assert {row["kind"] for row in documented} == {"schedule", "sensor"}
+    assert all(set(row) == set(real) and row["status"] == "STOPPED" for row in documented for real in rows)
     revisions = example.pop("schema_revisions")
     assert revisions == ["0001_initial"] and isinstance(s.runtime["schema_revisions"], list)
     rest = {key: s.runtime.pop(key) for key in ("instigators", "schema_revisions")}

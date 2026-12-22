@@ -25,7 +25,8 @@ forest 등록은 **준비했지만 꺼 뒀다.** 이 문서는 무엇이 준비�
 
 ## 2. 켜기 전에 있어야 하는 것
 
-1. 배포할 forest 커밋이 병합됐고 CI를 통과했다. 수집 일정은 모두 정지 상태로 등록된다. Map이 forest의 자료로 바꾼 뒤에 켠다.
+1. 배포할 forest 커밋이 병합됐고 CI를 통과했다. 수집 일정 3개와 재실행 센서 `forest_collection_rerun`은 정지 상태로,
+   나머지 센서 4개는 켜진 상태로 등록된다. 일정은 Map이 forest의 자료로 바꾼 뒤에 켜고, 첫 일정을 켤 때 재실행 센서도 함께 켠다.
 2. 소유자가 HAProxy 대상을 n150으로 맞췄다: `forest` → 12405, `forest-api` → 12401. Dagster 화면은 기존 공용 화면
    (`KTDM_PROD_URL_DAGSTER`)을 함께 쓰므로 forest 전용 주소가 없다. 맞게 가는지는 4절의 도메인 확인으로 본다.
 3. n150의 12400~12499를 듣는 프로세스가 없다. PinVi의 `PINVI_PROMETHEUS_PORT` 기본값(12401)과 concierge의 `MCP_PORT` 기본값(12402)을 바꿨다.
@@ -90,8 +91,9 @@ sudo install -d -m 750 -o 10001 -g 10001 "${APP:?}/backups"      # 앱이 백업
 
 - 배포할 커밋의 `git archive`를 `$APP`에 풀고 `$APP/.env.prod`(0600, `digitie`)를 만든다. 항목과 설명은 forest의 `.env.prod.example`을 따른다.
   - `KOR_TRAVEL_DAGSTER_SHARED_APP_PASSWORD`는 Manager root `.env`의 같은 이름과 같은 값이다.
-  - `FOREST_UI_TRUST_PROXY=true`를 넣는다. 로그인 시도를 클라이언트 주소마다 제한한다. 앞단 프록시(HAProxy)가 밖에서 온 `X-Forwarded-For`를 지우고
-    다시 쓰는 것을 설정에서 확인한 뒤에 켠다. 확인 전에는 `false`로 둔다. 그때는 전체를 합쳐 제한한다.
+  - `FOREST_UI_TRUST_PROXY=true`를 넣는다. 로그인 시도를 클라이언트 주소마다 제한한다. 앞단 프록시(HAProxy)가 `X-Forwarded-For`를 다시 쓰는 것을
+    설정에서 확인한 뒤에 켜고, 띄운 뒤 10번에서 한 번 더 본다. 확인 전에는 `false`로 둔다. 그때는 전체를 합쳐 제한한다.
+  - `FOREST_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID`는 비워 둔다. 나중에 넣는 방법은 4.1절에 있다.
   - `FOREST_UI_PASSWORD`는 비워 둔다. 5번이 해시를 작은따옴표로 감싸 넣는다. 손으로 넣을 때도 감싼다. 안 감싸면 compose가 `$` 뒤를 지운다.
 - 개발 PC에서 만든 amd64 이미지를 속도를 제한해 불러온다. 관리 웹 compose에는 이미지 이름이 없으므로 compose가 찾는 이름을 붙인다.
 
@@ -154,7 +156,9 @@ k dagster-plane converge --confirm
 
 코드 서버가 뜨면 암호화 키를 셸에서 지운다. 그 뒤에 `core`를 다시 쓰려면 3번의 키 줄부터 다시 돌린다.
 
-공용 Dagster 화면에 `kor-travel-forest` 위치가 보이고 수집 일정이 모두 정지 상태인지 확인한다.
+공용 Dagster 화면에 `kor-travel-forest` 위치가 보이는지 확인한다. 일정 3개와 센서 `forest_collection_rerun`은 정지, 나머지 센서 4개
+(`forest_worker_recovery`와 `forest_infra_retry_…` 3개)는 켜짐이어야 한다. 첫 일정을 켤 때 재실행 센서도 함께 켠다. 꺼 두면 실패한 수집이 예약한
+시각에 다시 돌지 않는다.
 
 **8. 지금 도는 이미지를 표식으로 등록한다.** 이 뒤부터 배포는 4.1절의 방법으로 한다.
 
@@ -201,7 +205,18 @@ check "$API" 12401 /health
 
 두 줄이 모두 비어 있으면 확인한 것이 아니다. 앱이 떠 있는지 먼저 본다.
 
-되돌리기: 6번 전이면 앱 컨테이너만 내린다. 6번 뒤면 켠 일정을 끄고, 3절의 PR을 되돌린 Manager를 설치하고 7번의 수렴을 다시 한 뒤, 앱 컨테이너를 내린다.
+**프록시 설정 확인.** `FOREST_UI_TRUST_PROXY=true`로 띄웠으면 앞단 프록시가 `X-Forwarded-For`를 다시 쓰는지 본다. n150과 다른 망(예: 휴대전화 테더링)에 붙은
+PC에서 문서용 주소를 넣어 한 번 틀리게 로그인한다. 401이 나와야 한다.
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H 'X-Forwarded-For: 192.0.2.1' \
+  -H 'Content-Type: application/json' -d '{"username":"proxy-check","password":"proxy-check"}' "${WEB:?}/api/auth/login"
+```
+
+관리 화면의 설정 > 로그인 기록에서 방금 남은 실패의 "클라이언트"를 본다. 그 PC의 실제 바깥 주소면 맞다. 넣은 주소가 그대로면 프록시 설정이
+다르다. n150에서 `.env.prod`의 값을 `false`로 바꾸고 `admin up -d --no-build --pull never --no-deps forest-admin-web`으로 관리 웹을 다시 만든 뒤 프록시 설정을 고친다.
+
+되돌리기: 6번 전이면 앱 컨테이너만 내린다. 6번 뒤면 켠 일정과 센서를 끄고, 3절의 PR을 되돌린 Manager를 설치하고 7번의 수렴을 다시 한 뒤, 앱 컨테이너를 내린다.
 순서를 바꾸면 공용 Dagster가 없는 코드 서버를 기다린다.
 
 ### 4.1 그다음 배포
@@ -219,6 +234,9 @@ check "$API" 12401 /health
   새 이미지로 `migrate`를 먼저 한 번 돌린다. 3번의 준비를 새 커밋으로 다시 한 셸에서 `core run --rm --no-deps migrate`다. 끝나면 암호화 키를 셸에서 지운다.
 - 일정이나 센서가 늘거나 줄어든 배포는 교체 뒤 검사에서 거절된다. 데이터셋을 더하는 배포 전에 Transport처럼 이름을 허용할지 먼저 정한다.
 - 백엔드와 코드 서버의 환경은 도는 컨테이너의 값이 그대로 옮겨 간다. `.env.prod`를 고쳐도 이 명령으로는 반영되지 않는다.
+- `FOREST_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID`를 나중에 넣으면 센서가 하나 늘어 위 명령으로는 바꿀 수 없다. forest의 일정과 센서를 멈추고
+  도는 실행이 끝난 뒤 `.env.prod`를 고치고, 3번의 준비를 한 셸에서 7번의 `core up … dagster-code-server`로 코드 서버를 손수 다시 만든다. 다음 배포부터
+  실행 상태 기록에 forest의 것을 9개 적는다.
 - `service-release recreate forest --group core`는 쓰지 않는다. Manager root `.env`의 암호화 키를 읽지 않아, 저장한 제공자 키를 풀지 못하게 된다.
 - 관리 웹 스크립트는 `verify forest --ui-password-gated`와 `ui-password gate forest`를 부른다. 둘 중 하나라도 통과하지 못하면 컨테이너를 바꾸지 않는다
   ([ui-password.md](ui-password.md) §1).
@@ -236,7 +254,8 @@ check "$API" 12401 /health
   },
   "schema_revisions": ["0001_initial"],
   "instigators": [
-    {"location": "kor-travel-forest", "repository": "<repository 이름>", "kind": "schedule", "name": "<일정 이름>", "status": "STOPPED"}
+    {"location": "kor-travel-forest", "repository": "<repository 이름>", "kind": "schedule", "name": "<일정 이름>", "status": "STOPPED"},
+    {"location": "kor-travel-forest", "repository": "<repository 이름>", "kind": "sensor", "name": "<센서 이름>", "status": "STOPPED"}
   ],
   "state": {
     "source_container": "<지금 도는 코드 서버의 컨테이너 ID 64자리>",
@@ -253,7 +272,10 @@ check "$API" 12401 /health
 ```
 
 - `schema_revisions`는 배포할 커밋의 최신 revision이다. DB도 같아야 한다.
-- `instigators`에는 forest만이 아니라 공용 Dagster의 **모든 위치**의 일정과 센서를 지금 상태로 적는다. forest의 것은 모두 멈춘 뒤에 배포한다.
+- `instigators`에는 forest만이 아니라 공용 Dagster의 **모든 위치**의 일정과 센서를 지금 상태로 적는다. forest의 것은 8개(일정 3, 센서 5)이고
+  배포할 때 모두 `STOPPED`여야 한다. 켜져 있는 센서 4개도 멈춘다. 멈추고, 실행이 끝나기를 기다리고, 배포 뒤 되돌리는 도구는 forest의
+  `scripts/dagster-forest-quiesce.py`다. 멈추기 전에 저장하는
+  `snapshot`의 `instigators`를 그대로 옮겨도 된다. Manager는 forest의 것을 적힌 상태와 상관없이 `STOPPED`로 기대한다.
 - 볼륨 값은 `docker volume inspect kor-travel-forest-dagster-state`와 표식 파일에서, 컨테이너 ID는
   `docker inspect -f '{{.Id}}' kor-travel-forest-dagster-code-server-1`에서 읽는다.
 

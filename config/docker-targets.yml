@@ -1482,6 +1482,8 @@ disabled_registrations:
           ticket_verifiers: [backend]
         dagster:
           control_plane: shared
+          # 등록 형식이 여섯 값을 모두 요구한다(`registry._DAGSTER_EXTERNAL_FIELDS`). forest는 코드 서버만 띄운다. webserver,
+          # daemon, gateways의 이름은 실제 컨테이너가 아니다.
           external:
             code_server: dagster-code-server
             webserver: dagster-webserver

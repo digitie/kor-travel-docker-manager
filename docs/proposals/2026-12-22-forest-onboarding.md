@@ -57,7 +57,7 @@
 
 ### 데이터베이스
 
-- [ ] 공용 PostgreSQL에 `kor_travel_forest` DB와 migration·실행·지표 역할을 나눠 만든다. [온보딩 절차](../shared-postgres-onboarding.md)와 [역할 분리](../runtime-db-roles.md)를 따른다.
+- [ ] 공용 PostgreSQL에 `kor_travel_forest` DB와 소유 역할 `kor_travel_forest_app` 하나를 만든다. migration, 실행, 운영 콘솔이 이 역할을 함께 쓴다. [온보딩 절차](../shared-postgres-onboarding.md)를 따른다.
 - [x] 접속 예산표에 forest를 더한다. 최대 15이다(백엔드 10, 수집 실행 3, 센서 2).
 - [ ] DB 백업 대상과 복원 시험을 더한다.
 
@@ -69,7 +69,7 @@
 
 ### 비밀값과 공개 주소
 
-- [ ] 숲·산 제공자 키, 관리자 비밀번호 해시, 서비스 토큰, `KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY`를 n150 `.env`에 둔다. transport의 키를 복사하지 않고 새로 만든다. 값은 소유자가 직접 넣는다.
+- [ ] 숲·산 제공자 키, 관리자 비밀번호 해시, 서비스 토큰은 forest의 `.env.prod`에 둔다. Manager root `.env`에는 `KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY`와 DB 비밀번호 `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD`를 둔다. transport의 키를 복사하지 않고 새로 만든다. 값은 소유자가 직접 넣는다.
 - [ ] 소유자: 아래 도메인의 DNS와 HAProxy 연결.
 
   | 도메인 | 용도 | 연결할 포트 | 연결 시점 |

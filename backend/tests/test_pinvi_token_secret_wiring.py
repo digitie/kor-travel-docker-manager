@@ -10,14 +10,19 @@ from typing import Any
 
 import pytest
 import yaml
-from test_f1d_compose_contract import _resolved_compose
-
-from kor_travel_docker_manager.services import compose_service as compose_module
-from kor_travel_docker_manager.services import docker_service, h1_preflight, pinvi_token_secrets, ui_password_store
-from kor_travel_docker_manager.services import service_release_compose as frozen
 from kor_travel_docker_manager.services.errors import DeploymentContractError
 from kor_travel_docker_manager.services.secret_scrub import is_sensitive_key, redact_secret_text
 from kor_travel_docker_manager.services.service_release import ServiceReleaseError
+from test_f1d_compose_contract import _resolved_compose
+
+from kor_travel_docker_manager.services import compose_service as compose_module
+from kor_travel_docker_manager.services import (
+    docker_service,
+    h1_preflight,
+    pinvi_token_secrets,
+    ui_password_store,
+)
+from kor_travel_docker_manager.services import service_release_compose as frozen
 
 _ROOT = Path(__file__).resolve().parents[2]
 _PINVI_API = "pinvi-api"
@@ -25,7 +30,8 @@ _ACCESS = "PINVI_JWT_SECRET_KEY"
 _MCP = "PINVI_MCP_JWT_SECRET"
 _ACCESS_VALUE = "a" * 40
 _MCP_VALUE = "m" * 32
-_BAD = [
+_BAD: list[tuple[str | None, str]] = [
+    (None, "must be set"),
     ("", "must be set"),
     ("m" * 31, "at least 32 characters"),
     ("m" * 20 + " " + "m" * 20, "must not contain whitespace"),
@@ -75,10 +81,10 @@ def test_the_whole_compose_file_renders_without_the_mcp_secret(
     if value is not None:
         environment[_MCP] = value
     monkeypatch.setattr(contract, "_compose_contract_environment", lambda: dict(environment))
-    document = _resolved_compose(_PINVI_API, "kor-travel-geo-api")
+    document = _resolved_compose(_PINVI_API)
     assert document["services"][_PINVI_API]["environment"][_MCP] == ""
     assert pinvi_token_secrets.problems(document, [_PINVI_API]) == [f"{_MCP} must be set"]
-    assert pinvi_token_secrets.problems(document, ["kor-travel-geo-api"]) == []
+    assert pinvi_token_secrets.problems(document, set(document["services"]) - {_PINVI_API}) == []
 
 
 @pytest.mark.real_h1_preflight
@@ -92,7 +98,7 @@ def test_the_whole_compose_file_renders_without_the_mcp_secret(
     ["run", "--rm", "--no-deps", _PINVI_API, "true"],
 ])
 def test_every_command_that_creates_the_api_is_refused(
-    monkeypatch: pytest.MonkeyPatch, images_are_fine: None, args: list[str], value: str, message: str
+    monkeypatch: pytest.MonkeyPatch, images_are_fine: None, args: list[str], value: str | None, message: str
 ) -> None:
     monkeypatch.setattr(frozen.subprocess, "run", lambda *a, **k: pytest.fail("compose child started"))
     render = json.dumps(_document(value))
@@ -113,7 +119,7 @@ def test_every_command_that_creates_the_api_is_refused(
     ["stop", _PINVI_API],
     ["ps"],
 ])
-def test_other_commands_do_not_need_the_secret(images_are_fine: None, args: list[str], value: str) -> None:
+def test_other_commands_do_not_need_the_secret(images_are_fine: None, args: list[str], value: str | None) -> None:
     h1_preflight.assert_render_capabilities(["docker", "compose", "-f", "-", *args], _document(value))
 
 
@@ -149,14 +155,12 @@ def test_the_manager_compose_boundary_refuses_only_the_api(
         )
 
 
-def test_valid_and_restored_environments_pass() -> None:
+def test_the_value_is_counted_as_the_container_receives_it() -> None:
     assert pinvi_token_secrets.problems(_document(_MCP_VALUE), [_PINVI_API]) == []
     # 렌더의 `$$`는 컨테이너가 받을 `$` 하나다.
     assert pinvi_token_secrets.problems(_document("m" * 30 + "$$"), [_PINVI_API]) == [
         f"{_MCP} must contain at least 32 characters"
     ]
-    # 이름이 없는 문서는 이 계약 전 컨테이너를 되살리는 복구다.
-    assert pinvi_token_secrets.problems(_document(None), [_PINVI_API]) == []
 
 
 def test_the_mcp_secret_is_scrubbed() -> None:

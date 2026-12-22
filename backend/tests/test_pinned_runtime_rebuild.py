@@ -1620,6 +1620,10 @@ def _forward_harness(
             "pinvi-admin-bootstrap": {"image": image_ids["pinvi_api"]},
         }
     )
+    resolved_services["pinvi-api"] = {
+        **cast(dict[str, object], resolved_services["pinvi-api"]),
+        "environment": {"PINVI_MCP_JWT_SECRET": "m" * 32},
+    }
     resolved_services.update(plane_resolved)
     # compose가 빌드하는 네 slot은 render에 build 절이 있다(보간이 풀린 args) — 재사용 판정이 그것을 본다.
     for slot in COMPOSE_BUILT_RUNTIME_SLOTS:
