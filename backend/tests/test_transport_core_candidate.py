@@ -630,6 +630,61 @@ def test_forest_documented_volume_and_receipt_pass_the_real_checks(forest_case, 
     assert result["success"] is True, result
 
 
+def _forest_block(start):
+    """문서에서 `start`가 든 bash 블록을 그 줄부터 끝까지 꺼낸다."""
+    text = _FOREST_DOC.read_text(encoding="utf-8")
+    assert text.count(start) == 1, start
+    commands = text[text.index(start):]
+    return commands[:commands.index("```")]
+
+
+def _run_forest_commands(tmp_path, commands, **env):
+    """문서대로 사람이 붙여 넣는 셸(대화형)에서 돌린다. 한 명령이 멈춰도 다음 줄은 계속 읽는다."""
+    shims, log = tmp_path / "bin", tmp_path / "calls.log"
+    shims.mkdir()
+    log.touch()
+    for name in ("docker", "sudo", "install", "k"):
+        failing = name == "docker" and env.pop("DOCKER_FAILS", False)
+        (shims / name).write_text(f"#!/bin/bash\necho \"{name} $*\" >> '{log}'\nexit {int(bool(failing))}\n")
+        (shims / name).chmod(0o755)
+    clean = {key: value for key, value in os.environ.items() if not key.startswith(("KOR_TRAVEL_", "STATE", "APP"))}
+    done = subprocess.run(
+        ["bash", "--norc", "--noprofile", "-i"], input=commands + "\necho END\n", text=True, capture_output=True,
+        env={**clean, "PATH": f"{shims}:{os.environ['PATH']}", **env}, check=False, timeout=60,
+        start_new_session=True)
+    assert "END" in done.stdout, done.stderr
+    return log.read_text().splitlines(), done
+
+
+def test_forest_document_touches_nothing_when_the_volume_lookup_fails(tmp_path):
+    calls, _ = _run_forest_commands(tmp_path, _forest_block("STATE="), DOCKER_FAILS="1")
+    assert len(calls) == 1 and calls[0].startswith("docker volume inspect"), calls
+
+
+@pytest.mark.parametrize("start, name", [
+    ('install -d -m 755 "${APP:?}"', "APP"),
+    ('sudo sh -c "cd ${KTDM:?}', "KTDM"),
+])
+def test_forest_document_stops_when_a_folder_variable_is_empty(tmp_path, start, name):
+    first = [line for line in _forest_block(start).splitlines() if f"${{{name}:?}}" in line]
+    assert first
+    commands = "\n".join(line.rstrip("|").rstrip() + ('"' if line.count('"') % 2 else "") for line in first)
+    calls, done = _run_forest_commands(tmp_path, commands)
+    assert calls == [] and f"{name}: " in done.stderr
+
+
+@pytest.mark.parametrize("key", ["", "forest-test-key"])
+def test_forest_document_needs_the_encryption_key_and_drops_it_after_the_restart(tmp_path, key):
+    core = _forest_block("core() {").splitlines()[0]
+    restart = _forest_block("core up -d --no-build --pull never --no-deps --force-recreate").splitlines()[0]
+    commands = f'{core}\n{restart}\necho "KEY=[${{KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY-unset}}]"'
+    calls, done = _run_forest_commands(tmp_path, commands, KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY=key)
+    if key:
+        assert len(calls) == 1 and "--force-recreate" in calls[0] and "KEY=[unset]" in done.stdout
+    else:
+        assert calls == [] and "암호화 키가 비어 있다" in done.stderr
+
+
 @pytest.mark.parametrize("change", ["layer-state", "arm64", "transport-kind", "transport-label", "frontend"])
 def test_forest_refuses_a_transport_shaped_candidate(forest_case, change):
     s = forest_case
