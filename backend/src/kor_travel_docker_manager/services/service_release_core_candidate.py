@@ -46,6 +46,7 @@ from kor_travel_docker_manager.services.compose_service import (
     _revalidate_compose_environment_snapshot,
     get_env_path,
 )
+from kor_travel_docker_manager.services.path_presence import path_is_file, path_may_exist
 from kor_travel_docker_manager.services.pinned_runtime_sources import _root_git_environment
 from kor_travel_docker_manager.services.registry import (
     current_host,
@@ -124,7 +125,7 @@ def _paired_pin_baseline(config: dict, records: list[dict]) -> dict:
     try:
         payload = candidate.current_pinned_runtime_release().to_payload()
     except pin_registry.RuntimePinRegistryError as exc:
-        if any(os.path.lexists(p) for p in paths) or any(os.environ.get(k, "").strip() for k in (
+        if any(path_may_exist(p) for p in paths) or any(os.environ.get(k, "").strip() for k in (
                 pin_registry.RUNTIME_PINS_FILE_ENV, pin_registry.RUNTIME_PINS_PUBLIC_FILE_ENV)):
             raise
         host = current_host(config)
@@ -687,6 +688,15 @@ def _mount_admission(
             raise ServiceReleaseError("고정 state 경로는 writable layer여야 합니다")
 
 
+def _bind_files(record: dict) -> set[Path]:
+    """컨테이너가 bind로 받는 파일. 확인할 수 없는 경로를 보호 목록에서 조용히 빼지 않는다."""
+    try:
+        return {Path(m["Source"]) for m in record["Mounts"]
+                if m["Type"] == "bind" and path_is_file(m["Source"])}
+    except OSError as exc:
+        raise ServiceReleaseError("보호할 bind 파일을 확인할 수 없습니다") from exc
+
+
 def _protected(paths: set[Path]) -> dict:
     result = {}
     for p in paths:
@@ -1059,11 +1069,7 @@ def _apply(
             if spec["env_file"]:
                 protected.add(Path(spec["env_file"]))
     for record in selected.values():
-        protected.update(
-            Path(m["Source"])
-            for m in record["Mounts"]
-            if m["Type"] == "bind" and Path(m["Source"]).is_file()
-        )
+        protected.update(_bind_files(record))
     files = _protected(protected)
     if metrics_approval is None:
         env_snapshot = capture()

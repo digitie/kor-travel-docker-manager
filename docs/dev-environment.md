@@ -8,7 +8,7 @@
 
 - **OS**: Linux 또는 WSL을 포함한 Linux shell (Windows에서는 WSL을 사용)
 - **Runtime**:
-  - Python 3.11 이상
+  - Python 3.14(Manager는 n150·odroid의 시스템 Python 3.14를 그대로 쓰므로 3.12로 맞춘 다른 앱의 예외다. 개발과 CI도 3.14로 한다)
   - Node.js 20 LTS (npm)
   - Poetry (Python 의존성 및 패키지 관리용)
 - **Docker**: Linux Docker daemon과 현재 사용자가 Docker socket에 접근할 수 있어야 함. Windows 호스트에서 WSL을 사용할 때는 Docker Desktop의 WSL integration을 선택적으로 사용할 수 있음.
