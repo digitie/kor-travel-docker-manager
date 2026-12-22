@@ -8,7 +8,7 @@
 # cron/systemd timer에서는 H49가 승인한 role 가운데 남은 둘(concierge·pinvi)과, 2026-09-28 오너 결정으로
 # transport 저장소의 자체 cron을 대신하는 transport, 그리고 공용 Dagster instance의 metadata DB
 # `dagster_shared`(platform-topology.md §7 — stage 4의 전제가 이 백업 7일 연속 초록이다)만 부른다. Map application은
-# 서버의 별도 스크립트가 매달 2일 02:17 KST에 뜨고, geo application은 geo 앱 백업과 중복되므로 이 wrapper의 주기 대상이 아니다.
+# 서버의 별도 스크립트가 한 달에 한 번 뜨고, geo application은 geo 앱 백업과 중복되므로 이 wrapper의 주기 대상이 아니다.
 # transport application DB(약 13 GB, dump 약 1 GB·약 9분)는 3일마다 02:15 KST(17:15 UTC)에
 # 뜬다 — transport 자신의 Dagster job(매시 :00, 03:00·03:30 KST reference, ferry :45)을 피한 자리다.
 # 디스크 여유는 ktdctl이 role마다 시작 전에 확인하고, 모자라면 시작하지 않고 exit 2다.

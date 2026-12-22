@@ -227,8 +227,9 @@ printf '%s\n' "${SHA:?}" | tee .release-sha .forest-admin-release-sha >/dev/null
 
 **9. 확인하고 백업을 시험한다.** `k targets validate --check-coordinates`와 `k ops-monitor provision --target forest`를 돌린다.
 
-**forest DB는 자동으로 백업하지 않는다**(소유자 결정 2026-12-23). 원천에서 다시 받을 수 있는 자료다. 첫 수집이 끝난 뒤 동작을
-확인하려고 한 번 뜨고 복원해 본다. 그 뒤에는 배포 전에도 따로 뜨지 않고, 필요할 때만 `digitie`로 `sudo` 없이 손으로 돌린다.
+**forest DB는 자동으로 백업하지 않는다**(소유자 결정 2026-12-23). 수집한 자료는 원천에서 다시 받을 수 있다.
+관리 화면에서 저장한 제공자 키는 수집으로 돌아오지 않는다. DB를 잃으면 키를 다시 넣어야 한다.
+배포 전에도 따로 뜨지 않고, 필요할 때만 `digitie`로 `sudo` 없이 손으로 돌린다.
 
 ```bash
 f() { KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=n150 "$KTDM/backend/.venv/bin/ktdctl" db-backup "$@"; }
