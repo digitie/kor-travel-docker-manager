@@ -68,26 +68,6 @@ _MOBILITY_SCHEDULES = frozenset(
 # 교체로 추가되어도 되는 Transport 일정. 묶음마다 전부 없거나 전부 STOPPED로 생긴 경우만 받는다.
 # 둘째는 Transport #455 전용이다.
 _ADDED_SCHEDULES = (_MOBILITY_SCHEDULES, frozenset({"kric_route_collection_job_schedule"}))
-# Forest #36 전용. 작업마다 일정은 정지로, 재시도 센서는 켜진 채 생긴다. 센서는 그 작업이 실패해야만 실행을 만든다.
-_FOREST_JOBS = (
-    "arboretum_collection_job", "forest_welfare_collection_job", "visitor_center_collection_job", "shelter_collection_job",
-    "campground_collection_job", "restroom_collection_job", "geosite_collection_job", "park_trail_collection_job",
-    "protected_area_collection_job", "mountain_trail_collection_job", "dulle_trail_collection_job",
-    "landslide_forecast_collection_job",
-)
-_FOREST_ADDED = {
-    **{("schedule", f"{job}_schedule"): "STOPPED" for job in _FOREST_JOBS},
-    **{("sensor", f"forest_infra_retry_{job}"): "RUNNING" for job in _FOREST_JOBS},
-}
-
-
-def _added_groups(location: str) -> list[dict[tuple[str, str], str]]:
-    """교체로 새로 생겨도 되는 일정·센서와 그 상태. 묶음은 전부 없거나 전부 적힌 상태로 생겨야 한다."""
-    if location == LOCATION:
-        return [{("schedule", name): "STOPPED" for name in names} for names in _ADDED_SCHEDULES]
-    return [_FOREST_ADDED] if location == profiles.FOREST.location else []
-
-
 _ACTIVE = ["NOT_STARTED", "QUEUED", "STARTING", "STARTED", "CANCELING"]
 _SCHEMA_PROBE = r"""
 import asyncio,json,os
@@ -416,6 +396,26 @@ def _preserve_baked_public_inputs(client: Any, old_image: str, new_image: str, n
 
     unchanged()
     return unchanged
+
+
+# Forest #36 전용. 작업마다 일정은 정지로, 재시도 센서는 켜진 채 생긴다. 센서는 그 작업이 실패해야만 실행을 만든다.
+_FOREST_JOBS = (
+    "arboretum_collection_job", "forest_welfare_collection_job", "visitor_center_collection_job", "shelter_collection_job",
+    "campground_collection_job", "restroom_collection_job", "geosite_collection_job", "park_trail_collection_job",
+    "protected_area_collection_job", "mountain_trail_collection_job", "dulle_trail_collection_job",
+    "landslide_forecast_collection_job",
+)
+_FOREST_ADDED = {
+    **{("schedule", f"{job}_schedule"): "STOPPED" for job in _FOREST_JOBS},
+    **{("sensor", f"forest_infra_retry_{job}"): "RUNNING" for job in _FOREST_JOBS},
+}
+
+
+def _added_groups(location: str) -> list[dict[tuple[str, str], str]]:
+    """교체로 새로 생겨도 되는 일정·센서와 그 상태. 묶음은 전부 없거나 전부 적힌 상태로 생겨야 한다."""
+    if location == LOCATION:
+        return [{("schedule", name): "STOPPED" for name in names} for names in _ADDED_SCHEDULES]
+    return [_FOREST_ADDED] if location == profiles.FOREST.location else []
 
 
 def _instigators(rows: list[dict], *, location: str = LOCATION) -> dict:
