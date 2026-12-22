@@ -43,6 +43,13 @@ rules:
     severity: critical
     cycles: 3
     grace_minutes: 30
+    # cron 최대 간격 대신 쓸 간격을 schedule별로 정한다. 정기 시각과 재시도 시각을 한 cron에 담으면 간격이 짧게
+    # 보여 창이 줄기 때문이다. 여기 적은 schedule이 돌지 않으면(이름이 바뀜, 꺼짐) 주의 경보가 난다.
+    max_gap_overrides:
+      # 유가 정기 수집은 00·08·16시다. 재시도 시각이 더해져도(transport #471) 창을 24시간 30분으로 둔다.
+      - location: kor-travel-transport
+        schedule: fuel_collection_job_schedule
+        max_gap_hours: 8
 
   # location별 "schedule·sensor의 최근 tick count개가 모두 FAILURE". 같은 OSError(fd 고갈 등)로
   # sensor가 연속 실패하는 것을 잡는다 — 감사: n150 PinVi 11-13 19:36~16 02:40(55시간)·concierge

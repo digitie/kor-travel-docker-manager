@@ -251,6 +251,118 @@ def test_consecutive_failures_fire_on_fifth_failure(config):
 
 
 # ---------------------------------------------------------------------------
+# schedule별 간격 지정 — 재시도 시각을 더한 유가 cron(transport #471)
+# ---------------------------------------------------------------------------
+
+_FUEL = ("kor-travel-transport", "fuel_collection_job_schedule")
+_FUEL_BEFORE = "0 */8 * * *"
+_FUEL_AFTER = "0,15 0,1,3,8,9,11,16,17,19 * * *"
+_FUEL_WINDOW = 24 * 3600 + 30 * 60
+
+
+def _schedule(name: str, cron: str, *, location: str = _FUEL[0], last_tick: float | None = 0.0) -> pr.Instigator:
+    return pr.Instigator(name, "SCHEDULE", "RUNNING", name, location, cron, None, last_tick=last_tick)
+
+
+@pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER])
+def test_fuel_schedule_keeps_its_window_when_retry_times_join_the_cron(config, cron):
+    rule = config.rule("schedule_no_success")
+    assert wd._schedule_window(_schedule(_FUEL[1], cron), rule) == _FUEL_WINDOW
+    # 지정이 없으면 새 cron의 창은 14시간 45분이다 — 이 지정이 필요한 이유.
+    bare = {**rule, "max_gap_overrides": []}
+    assert wd._schedule_window(_schedule(_FUEL[1], cron), bare) == (
+        _FUEL_WINDOW if cron == _FUEL_BEFORE else 14 * 3600 + 45 * 60)
+
+
+@pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER, "25 */4 * * *", "*/5 * * * *", "0 3 * * *", "0 4 1 * *", "읽을 수 없음"])
+@pytest.mark.parametrize(("location", "name"), [
+    (_FUEL[0], "rest_area_fuel_price_collection_job_schedule"),
+    ("kortravelweather_dagster.definitions", _FUEL[1]),
+])
+def test_other_schedules_keep_the_window_their_cron_gives(config, location, name, cron):
+    rule = config.rule("schedule_no_success")
+    period = cron_period(cron)
+    expected = None if period is None else 3 * period.max_gap_seconds + 1800
+    assert wd._schedule_window(_schedule(name, cron, location=location), rule) == expected
+
+
+@pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER])
+def test_fuel_alert_and_backfill_use_the_same_window(config, cron):
+    rule, now = config.rule("schedule_no_success"), _epoch("2026-12-23T00:00:00Z")
+    fuel = _schedule(_FUEL[1], cron, last_tick=now - 60)
+
+    def run(name: str, status: str, age: float) -> pr.RunRecord:
+        at = now - age
+        return pr.RunRecord(name, "fuel_collection_job", _FUEL[0], _FUEL[1], status, at, at, at)
+
+    failure = run("f", "FAILURE", 3600)
+    # 15시간 전 성공은 창 안이다 — 울리지 않는다. 창을 넘긴 성공만 남으면 울린다.
+    for age, fires in ((15 * 3600, False), (_FUEL_WINDOW - 60, False), (_FUEL_WINDOW + 60, True)):
+        findings = wd.evaluate_schedule_no_success(
+            [fuel], [failure, run("s", "SUCCESS", age)], {}, now, now - 48 * 3600, rule, 24)
+        assert bool(findings) is fires, age
+        assert not fires or "24시간 30분" in findings[0].title
+    # 창을 다 읽지 못했으면 따로 읽게 하고, 읽기 전에는 판정하지 않는다.
+    assert wd.schedules_needing_backfill([fuel], now, now - 20 * 3600, rule, 24) == [_FUEL]
+    assert wd.schedules_needing_backfill([fuel], now, now - 25 * 3600, rule, 24) == []
+    assert wd.evaluate_schedule_no_success([fuel], [failure], {}, now, now - 20 * 3600, rule, 24) == []
+
+
+def test_gap_override_does_not_change_the_tick_stall_threshold(config):
+    rule, now = config.rule("location_tick_stall"), 10_000_000.0
+    _, states = wd.evaluate_location_stalls([_schedule(_FUEL[1], _FUEL_AFTER, last_tick=now)], now, rule)
+    assert states[0].threshold_seconds == 3 * cron_period(_FUEL_AFTER).min_gap_seconds
+
+
+@pytest.mark.parametrize(("own_age", "other_age", "says"), [
+    (60, 0, False),  # 돈다
+    (_FUEL_WINDOW, 0, False),
+    (_FUEL_WINDOW + 60, 0, True),  # 이름이 바뀌어 옛 행만 남았다
+    (None, 0, True),  # 행이 있지만 tick이 없다
+    ("absent", 0, True),  # 행이 없다
+    (_FUEL_WINDOW + 60, _FUEL_WINDOW + 60, False),  # location 전체가 멈췄다 — tick 정지 규칙의 몫
+])
+def test_gap_override_for_a_schedule_that_no_longer_runs_is_reported(config, own_age, other_age, says):
+    rule, now = config.rule("schedule_no_success"), 10_000_000.0
+    rows = [_schedule("renamed_fuel_schedule", _FUEL_AFTER, last_tick=now - other_age)]
+    if own_age != "absent":
+        rows.append(_schedule(_FUEL[1], _FUEL_AFTER, last_tick=None if own_age is None else now - own_age))
+    findings = wd.evaluate_gap_override_targets(rows, rule)
+    assert [(item.rule, item.severity, item.subject) for item in findings] == (
+        [("schedule_no_success", "warning", f"{'/'.join(_FUEL)}/max_gap_overrides")] if says else [])
+
+
+def test_gap_override_is_silent_on_a_host_without_that_location(config):
+    rows = [_schedule(_FUEL[1], _FUEL_AFTER, location="other", last_tick=1.0)]
+    assert wd.evaluate_gap_override_targets(rows, config.rule("schedule_no_success")) == []
+
+
+def test_gap_overrides_name_a_location_some_host_loads(config):
+    locations = {entry["grpc_server"]["location_name"]
+                 for path in (REPO_ROOT / "config" / "dagster-shared").glob("workspace.*.yaml")
+                 for entry in yaml.safe_load(path.read_text(encoding="utf-8")).get("load_from") or []}
+    named = {item["location"] for item in config.rule("schedule_no_success")["max_gap_overrides"]}
+    assert named == {_FUEL[0]} and named <= locations
+
+
+@pytest.mark.parametrize(("items", "message"), [
+    ([{"location": "a", "schedule": "b"}], "키가 다릅니다"),
+    ([{"location": "a", "schedule": "b", "max_gap_hours": 8, "x": 1}], "키가 다릅니다"),
+    ([{"location": " ", "schedule": "b", "max_gap_hours": 8}], "location"),
+    ([{"location": "a", "schedule": "b ", "max_gap_hours": 8}], "schedule"),
+    ([{"location": "a", "schedule": "b", "max_gap_hours": 0}], "max_gap_hours"),
+    ([{"location": "a", "schedule": "b", "max_gap_hours": float("inf")}], "max_gap_hours"),
+    ([{"location": "a", "schedule": "b", "max_gap_hours": True}], "max_gap_hours"),
+    ([{"location": "a", "schedule": "b", "max_gap_hours": 8}] * 2, "두 번"),
+])
+def test_config_rejects_broken_gap_overrides(items, message):
+    document = yaml.safe_load((REPO_ROOT / "config" / "plane-watchdog.yml").read_text(encoding="utf-8"))
+    document["rules"]["schedule_no_success"]["max_gap_overrides"] = items
+    with pytest.raises(wd.ConfigError, match=message):
+        wd.parse_config(document)
+
+
+# ---------------------------------------------------------------------------
 # launch 실패 — n150 PinVi code-server fd 고갈 11-13 19:36~ 재생
 # ---------------------------------------------------------------------------
 
