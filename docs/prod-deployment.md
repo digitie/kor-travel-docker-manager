@@ -1050,7 +1050,8 @@ API/MCP/Dagster 이미지 선택은 그대로 유지할 수 있지만 재생성 
 | Map, Geo | 이미지의 기본 명령 | 없음 |
 
 Weather는 Manager를 설치한 뒤 `deploy/web-start/odroid-host-compose.weather.patch`를 [ui-password.md §3.1](ui-password.md#31-weather-odroid)과 같은
-방법으로 적용한다(백업, `--dry-run`, 적용). 백업 이름은 `compose.yml.before-web-start`로 한다. 그 다음 옛 이미지 그대로 다시 만들어 새 명령부터 확인한다.
+방법으로 적용한다(백업, `--dry-run`, 적용). 백업 이름은 `compose.yml.before-web-start`로 한다. #760의 patch를 이미 적용했으면 그것을 `patch -R`로 먼저 뺀다.
+옛 patch는 `git show 23b23dc0:deploy/web-start/odroid-host-compose.weather.patch`로 얻는다. 그 다음 옛 이미지 그대로 다시 만들어 새 명령부터 확인한다.
 
 ```bash
 k service-release resolve weather --group main --only kor-travel-weather-web --json
@@ -1061,11 +1062,30 @@ docker inspect -f '{{.State.Status}} {{.RestartCount}} {{json .Config.Cmd}}' kor
 `k`는 [ui-password.md](ui-password.md)에서와 같다. `--dry-run`이 어긋나면 `compose.yml`이 바뀐 것이니 멈추고 patch를 다시 만든다.
 `resolve`가 막히면 `compose.yml.before-web-start`로 되돌린다. 로그인 화면까지 확인한 뒤에 새 이미지를 배포한다.
 
-**새 이미지를 올린 뒤에도 같은 것을 본다.** Weather와 Concierge 웹에는 상태 점검이 없다. `service-release`는 `Running`만 보므로, 켜졌다 죽기를
-되풀이하는 컨테이너도 정상으로 기록할 수 있다. 위 `docker inspect`를 몇 초 간격으로 두 번 돌려 `RestartCount`가 계속 0인지 보고, 로그인 화면을 연다.
+**새 이미지를 올린 뒤에는 두 번 본다.** 배포가 끝난 직후와 5분 뒤에 아래를 돌리고 로그인 화면을 연다. 두 번 모두 `healthy`이고
+`RestartCount`와 시작 시각이 같아야 한다. Concierge 재생성은 `healthy`를 기다리지 않으므로 이 확인이 전부다.
+
+```bash
+docker inspect -f '{{.State.Health.Status}} {{.RestartCount}} {{.State.StartedAt}}' kor-travel-weather-web-latest   # odroid
+docker inspect -f '{{.State.Health.Status}} {{.RestartCount}} {{.State.StartedAt}}' kor-travel-concierge-ui-latest       # n150
+```
+
+`service-release`는 컨테이너를 바꾼 뒤 처음 본 것과 current를 발행하기 직전의 것을 견준다. 그 사이(적어도 5초) 다시 시작했으면 발행하지 않는다.
+30초처럼 더 긴 간격으로 죽는 컨테이너는 놓칠 수 있다. 5분 뒤 확인은 그것을 잡으려는 것이다.
 
 **되돌릴 때는 거꾸로 한다.** 앱 이미지를 먼저 옛 이미지로 되돌리고, 그 다음에 Compose나 Manager를 되돌린다. 순서를 바꾸면 옛 명령이 줄인
 이미지에서 `next`를 찾지 못해 컨테이너가 재시작을 되풀이한다.
+
+**웹이 재시작을 되풀이하거나 unhealthy이면 먼저 멈춘다.** 떠 있는 채로는 `recreate --only`도 거부될 수 있다. 멈춘 웹 하나는 받는다.
+
+| 상태 | 순서 |
+|---|---|
+| 이미지는 그대로이고 Compose만 바꿨다 | `docker stop kor-travel-weather-web-latest` → `compose.yml.before-web-start`로 되돌리기 → 위의 `recreate --only` |
+| 새 이미지 배포가 실패했다(실행 이미지가 current와 다르다) | `docker stop` 뒤에도 `recreate`와 `apply-core-candidate`가 거부된다. [ui-password.md §5.1](ui-password.md#51-재생성이-막힐-때)의 `compose-args` 명령으로 웹 하나만 current의 이미지로 다시 만든다 |
+
+두 번째 경우 `apply-core-candidate`가 API와 코드 서버까지 바꾼 뒤 실패했을 수 있다. 코드 서버는 상태가 컨테이너 안에 있으므로 이 명령으로 다시 만들지 않는다.
+웹만 되돌리면 `verify`는 나머지 둘의 차이를 계속 보고하고 다음 배포도 막힌다. 웹이 `healthy`가 되면
+[배포 실패 기록](service-current-release.md#실패후속-수용-경계)대로 schema와 상태를 확인하고 고친 이미지를 낼지 정한다.
 
 수동 `docker compose`·일반 `ensure`로 대체하지 않는다. 성공 뒤 실제 공개 브라우저에서 Concierge 로그인→BFF 동작→로그아웃을 검증한다. 이 재생성은 기본 runtime인 Dagster code server를 사용한다(옛 APScheduler `legacy-scheduler` profile은 2026-11-02에 지웠다). backend 전환은 먼저 기존 실행자를 중지·drain하고 Concierge의 `docs/dagster-adoption.md`에 있는 generation CLI로 수행한다.
 

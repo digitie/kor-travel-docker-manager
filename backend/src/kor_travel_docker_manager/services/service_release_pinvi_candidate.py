@@ -299,12 +299,12 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
         if result.returncode or signals:
             raise ServiceReleaseError("Pinvi 선택 Compose 단계가 실패하거나 중단되었습니다")
 
-    def publish(document, before, observed):
+    def publish(document, before, observed, watch):
         def guard():
             common()
             candidate._unchanged_pointers(before, root)
             if any(v.get("result") != "healthy" for v in
-                   frozen._verify({**before, "pinvi": observed}, client).values()):
+                   frozen._verify({**before, "pinvi": observed}, client, watch=watch).values()):
                 raise ServiceReleaseError("Pinvi 발행 직전 실제 image/health가 다릅니다")
         return candidate._publish(document, before, root, guard)
 
@@ -338,10 +338,11 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
         expected["groups"] = profile["groups"]
         expected["images"].update(metadata)
         expected["source_sha"] = release._common_sha(expected["images"])
+        watch = release.RestartWatch()
         if any(v.get("result") != "healthy" for v in
-               frozen._verify({**manifests, "pinvi": expected}, client).values()):
+               frozen._verify({**manifests, "pinvi": expected}, client, watch=watch).values()):
             raise ServiceReleaseError("Pinvi 후보의 health/image 검증이 실패했습니다")
-        publish(expected, manifests, expected)
+        publish(expected, manifests, expected, watch)
         common()
         if release.read_current_release("pinvi", root=root)["images"] != expected["images"]:
             raise ServiceReleaseError("Pinvi 관측 image와 발행 CURRENT가 다릅니다")
@@ -379,12 +380,13 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
             rollback_expected["groups"] = profile["groups"]
             rollback_expected["images"].update(original_images)
             rollback_expected["source_sha"] = release._common_sha(rollback_expected["images"])
+            watch = release.RestartWatch()
             if any(v.get("result") != "healthy" for v in
-                   frozen._verify({**manifests, "pinvi": rollback_expected}, client).values()):
+                   frozen._verify({**manifests, "pinvi": rollback_expected}, client, watch=watch).values()):
                 raise ServiceReleaseError("Pinvi 원래 이미지 복구를 확인할 수 없습니다")
             current = release.read_current_release("pinvi", root=root)
             if current != own:
-                publish(own, {**manifests, "pinvi": current}, rollback_expected)
+                publish(own, {**manifests, "pinvi": current}, rollback_expected, watch)
             result["rollbackImagesRestored"] = True
         except BaseException as rollback:
             result["rollbackErrorType"] = type(rollback).__name__

@@ -275,11 +275,12 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
         quiet(live[ROLES["code-server"]]["Id"])
         expected = deepcopy(own)
         expected["images"].update(metadata)
+        watch = release.RestartWatch()
         if any(v.get("result") != "healthy" for v in
-               frozen._verify({**manifests, "geo": expected}, client).values()):
+               frozen._verify({**manifests, "geo": expected}, client, watch=watch).values()):
             raise ServiceReleaseError("Geo 후보의 health/image 검증이 실패했습니다")
         release.adopt_release({"service": "geo", "groups": own["groups"]}, root=root,
-                              client=client, replace_current=True)
+                              client=client, replace_current=True, watch=watch)
         common()
         if release.read_current_release("geo", root=root)["images"] != expected["images"]:
             raise ServiceReleaseError("Geo 관측 image와 발행 CURRENT가 다릅니다")
@@ -313,10 +314,11 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
             restored = core._selected(candidate._inventory(client), project, RUNTIME)
             if core._probe(restored[ROLES["code-server"]]["Id"], _SCHEMA_PROBE, fd) != heads:
                 raise ServiceReleaseError("Geo 복구 뒤 schema가 승인 head와 다릅니다")
-            if any(v.get("result") != "healthy" for v in frozen._verify(manifests, client).values()):
+            watch = release.RestartWatch()
+            if any(v.get("result") != "healthy" for v in frozen._verify(manifests, client, watch=watch).values()):
                 raise ServiceReleaseError("Geo 원래 이미지 복구를 확인할 수 없습니다")
             release.adopt_release({"service": "geo", "groups": own["groups"]}, root=root,
-                                  client=client, replace_current=True)
+                                  client=client, replace_current=True, watch=watch)
             result["rollbackImagesRestored"] = True
         except BaseException as rollback:
             result["rollbackErrorType"] = type(rollback).__name__
