@@ -3,5 +3,5 @@
 - Next.js와 함께 움직이는 패키지를 16.5.3으로 올렸다. 16.5.2에서 고친 공개 취약점 8건이 대상이다. 16.5의 `AGENTS.md` 자동 기록과 자동 업그레이드 안내는 껐다.
 - Dependabot `ignore`의 major 제외를 `update-types`로 바꿔 보안 수정 PR을 막지 않게 했다.
 - 보안 수정 버전으로 sharp, cross-spawn과 Dagster 호스트 이미지의 certifi·filelock을 올렸다. 호스트 이미지 태그가 바뀌어 배포 전에 새로 빌드해야 한다.
-- 공용 UI·토큰·토스트를 1.7.4로, 공용 정책 기준을 같은 카탈로그 커밋으로 맞췄다.
+- 공용 UI·토큰·토스트를 1.7.4로, Common Python 사본과 호스트 이미지의 wheel을 1.10.0으로, 공용 정책 기준을 #303 카탈로그 커밋으로 맞췄다. 1.10.0은 `feature` 모듈만 더했고 Manager가 쓰는 파일의 해시는 그대로다.
 - PinVi API에 `PINVI_GRAFANA_HEALTH_URL`(같은 호스트의 공용 Grafana)을 넘긴다. PinVi가 Grafana 상태 확인을 웹에서 API로 옮겼다.
