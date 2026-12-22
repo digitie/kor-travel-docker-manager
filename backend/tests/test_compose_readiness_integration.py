@@ -9,7 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 import yaml
-from _compose_test_residue import sweep_dead_runs
+from _compose_test_residue import stamp_run, sweep_dead_runs
 
 from kor_travel_docker_manager.services.c6c_deployment import (
     DeploymentContractError,
@@ -157,7 +157,7 @@ def test_canonical_compose_readiness_matches_real_runtime(
     project_name = f"ktdm-readiness-{os.getpid()}-{tmp_path.name[-8:]}".lower()
     compose_path.write_text(
         yaml.safe_dump(
-            {
+            stamp_run({
                 "services": {
                     "healthy": {
                         "image": fixture_image_id,
@@ -189,7 +189,7 @@ def test_canonical_compose_readiness_matches_real_runtime(
                         },
                     },
                 }
-            },
+            }),
             default_flow_style=False,
             sort_keys=False,
         ),
