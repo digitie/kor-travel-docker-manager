@@ -76,7 +76,6 @@ KOR_TRAVEL_GEO_DAGSTER_PG_URL=postgresql+psycopg2://kor_travel_geo_app:change-me
 | `KOR_TRAVEL_GEO_DOCKER_PG_DSN` | Geo API와 Geo Dagster의 `kor_travel_geo` 접속 DSN (명시적 설정 필수) |
 | `KOR_TRAVEL_GEO_DAGSTER_PG_URL` | Geo Dagster metadata DB 접속 URL (명시적 설정 필수) |
 | `KOR_TRAVEL_CONCIERGE_DOCKER_DATABASE_URL` | Concierge api/mcp/Dagster code server의 `kor_travel_concierge` 접속 DSN (명시적 설정 필수 — 2026-09-28까지는 비밀번호 없는 기본값으로 떨어져 기동 뒤 인증에서 죽었다) |
-| `PINVI_MCP_JWT_SECRET` | PinVi API의 MCP 토큰 서명 키 (명시적 설정 필수). 32자 이상이고 `PINVI_JWT_SECRET_KEY`와 달라야 한다. 만들기: `openssl rand -hex 32` |
 
 두 번째 차단도 있다. sanctioned 배포(`c6c_deployment.py`)는 secret의 `environment`
 이름이 해결되지 않으면 mutation **전에**
@@ -85,10 +84,14 @@ KOR_TRAVEL_GEO_DAGSTER_PG_URL=postgresql+psycopg2://kor_travel_geo_app:change-me
 
 ```bash
 # 배포 전 확인. 값은 찍지 않는다.
-for v in KOR_TRAVEL_SHARED_POSTGRES_PASSWORD KOR_TRAVEL_CONCIERGE_SHARED_APP_PASSWORD KOR_TRAVEL_GEO_SHARED_APP_PASSWORD PINVI_APP_DB_PASSWORD KOR_TRAVEL_WEATHER_SHARED_APP_PASSWORD KOR_TRAVEL_TRANSPORT_SHARED_APP_PASSWORD KOR_TRAVEL_GEO_DOCKER_PG_DSN KOR_TRAVEL_GEO_DAGSTER_PG_URL KOR_TRAVEL_CONCIERGE_DOCKER_DATABASE_URL PINVI_MCP_JWT_SECRET; do
+for v in KOR_TRAVEL_SHARED_POSTGRES_PASSWORD KOR_TRAVEL_CONCIERGE_SHARED_APP_PASSWORD KOR_TRAVEL_GEO_SHARED_APP_PASSWORD PINVI_APP_DB_PASSWORD KOR_TRAVEL_WEATHER_SHARED_APP_PASSWORD KOR_TRAVEL_TRANSPORT_SHARED_APP_PASSWORD KOR_TRAVEL_GEO_DOCKER_PG_DSN KOR_TRAVEL_GEO_DAGSTER_PG_URL KOR_TRAVEL_CONCIERGE_DOCKER_DATABASE_URL; do
   printf '%-46s ' "$v"; grep -q "^$v=" .env && echo SET || echo 'MISSING  <- compose가 죽는다'
 done
 ```
+
+`PINVI_MCP_JWT_SECRET`(PinVi API의 MCP 토큰 서명 키)은 이 표에 들지 않는다. 없어도 compose와 다른 앱은 그대로 돌고,
+`pinvi-api`를 만들거나 다시 만드는 명령만 바꾸기 전에 멈춘다. 32자 이상, 공백 없음, `PINVI_JWT_SECRET_KEY`와 다른
+값이어야 한다. 만들기: `openssl rand -hex 32`
 
 `.env`는 권한 **600**이다. 백업본을 만들면 그것도 600으로 맞춘다 — 규정이 원본 이름만
 지목하면 파생물이 통째로 빠져나간다(#179).

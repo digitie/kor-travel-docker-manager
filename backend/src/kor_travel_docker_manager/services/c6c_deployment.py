@@ -123,8 +123,6 @@ _PINVI_WEB_SERVICE = "pinvi-web"
 _PINVI_DATABASE_URL_ENV = "PINVI_DATABASE_URL"
 _PINVI_APP_DB_USER_ENV = "PINVI_APP_DB_USER"
 _PINVI_APP_DB_PASSWORD_ENV = "PINVI_APP_DB_PASSWORD"
-_PINVI_JWT_SECRET_ENV = "PINVI_JWT_SECRET_KEY"
-_PINVI_MCP_JWT_SECRET_ENV = "PINVI_MCP_JWT_SECRET"
 
 
 # ── Dagster family 이름(ADR-54) ─────────────────────────────────────────────
@@ -3913,27 +3911,6 @@ def _validate_scoped_credential_distinctness(
         )
 
 
-def _validate_pinvi_token_secrets(
-    values: Mapping[str, str],
-    *,
-    error_type: type[DeploymentContractError] = DeploymentContractError,
-) -> None:
-    """PinVi MCP 토큰 키의 길이와 접속 토큰 키와의 분리를 배포 전에 확인한다.
-
-    값이 없는 경우는 compose의 `:?`가 막는다. 최소 길이는 PinVi `Settings.pinvi_mcp_jwt_secret`과 같다.
-    """
-
-    secret = values.get(_PINVI_MCP_JWT_SECRET_ENV, "")
-    if not secret:
-        return
-    if len(secret) < 32:
-        raise error_type(f"{_PINVI_MCP_JWT_SECRET_ENV} must contain at least 32 characters")
-    if any(character.isspace() for character in secret):
-        raise error_type(f"{_PINVI_MCP_JWT_SECRET_ENV} must not contain whitespace")
-    if hmac.compare_digest(secret.encode(), values.get(_PINVI_JWT_SECRET_ENV, "").encode()):
-        raise error_type(f"{_PINVI_MCP_JWT_SECRET_ENV} must differ from {_PINVI_JWT_SECRET_ENV}")
-
-
 def derive_curation_service_principal_environment(
     environment: Mapping[str, str],
     *,
@@ -3947,7 +3924,6 @@ def derive_curation_service_principal_environment(
     허용하며, digest만 외부에서 주입하는 우회는 fail-close한다.
     """
 
-    _validate_pinvi_token_secrets(environment, error_type=error_type)
     values = derive_pinvi_admin_features_read_environment(environment, error_type=error_type)
     values = _derive_request_token(values, _RESEARCH_RAW, _RESEARCH_DIGEST, error_type)
     enabled = values.get(_RESEARCH_ENABLED, "false")

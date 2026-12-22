@@ -90,7 +90,8 @@ sudo install -d -m 750 -o 10001 -g 10001 "${APP:?}/backups"      # 앱이 백업
 
 - 배포할 커밋의 `git archive`를 `$APP`에 풀고 `$APP/.env.prod`(0600, `digitie`)를 만든다. 항목과 설명은 forest의 `.env.prod.example`을 따른다.
   - `KOR_TRAVEL_DAGSTER_SHARED_APP_PASSWORD`는 Manager root `.env`의 같은 이름과 같은 값이다.
-  - `DAGSTER_POSTGRES_URL`과 `DAGSTER_UI_PASSWORD`는 쓰지 않지만 compose가 요구하므로 비우지 않는다.
+  - `FOREST_UI_TRUST_PROXY=true`를 넣는다. 로그인 시도를 클라이언트 주소마다 제한한다. 앞단 프록시(HAProxy)가 밖에서 온 `X-Forwarded-For`를 지우고
+    다시 쓰는 것을 설정에서 확인한 뒤에 켠다. 확인 전에는 `false`로 둔다. 그때는 전체를 합쳐 제한한다.
   - `FOREST_UI_PASSWORD`는 비워 둔다. 5번이 해시를 작은따옴표로 감싸 넣는다. 손으로 넣을 때도 감싼다. 안 감싸면 compose가 `$` 뒤를 지운다.
 - 개발 PC에서 만든 amd64 이미지를 속도를 제한해 불러온다. 관리 웹 compose에는 이미지 이름이 없으므로 compose가 찾는 이름을 붙인다.
 
@@ -210,7 +211,7 @@ check "$API" 12401 /health
 | 바꾸는 것 | 방법 |
 |---|---|
 | 백엔드, 코드 서버 | `ktdctl service-release apply-core-candidate forest`. `--dry-run` 다음 `--confirm`([service-current-release.md](service-current-release.md)) |
-| 관리 웹, API gateway | forest의 `scripts/deploy-forest-admin-prod.sh`를 `DEPLOY_MODE=deploy-prebuilt`로 |
+| 관리 웹, API gateway | forest의 `scripts/deploy-forest-admin-prod.sh`. 이미지 ID 두 개(`PREBUILT_ADMIN_WEB_IMAGE_ID`, `PREBUILT_GATEWAY_IMAGE_ID`)를 꼭 넘긴다. 기본값이 미리 만든 이미지로 바꾸는 방식이라 `DEPLOY_MODE`는 적지 않는다 |
 
 - 위 방법은 수집을 한 번이라도 돌린 뒤에 쓴다. 그 전에 백엔드를 고칠 때는 9번의 "첫 수집 전에"를 따른다.
 - forest의 `scripts/deploy-prod.sh`는 `DEPLOY_MODE=deploy`를 거절한다. 코드 서버에 상태 볼륨이 붙어 있기 때문이다.

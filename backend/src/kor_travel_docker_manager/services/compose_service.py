@@ -27,7 +27,7 @@ import httpx
 import yaml
 from dotenv import dotenv_values
 
-from kor_travel_docker_manager.services import h1_preflight, ui_password_store
+from kor_travel_docker_manager.services import h1_preflight, pinvi_token_secrets, ui_password_store
 from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
 )
@@ -5471,6 +5471,14 @@ class ComposeService:
                     environment_snapshot=environment_snapshot,
                     pinned_runtime_scope=True,
                 )
+                # 재구축은 늘 `pinvi-api`를 올린다. `up`에서도 막히지만 그때는 빌드와 slot 멈춤이 끝난 뒤다.
+                token_problems = pinvi_token_secrets.problems(
+                    prebuild_transaction.resolved, (pinvi_token_secrets.PINVI_API,)
+                )
+                if token_problems:
+                    raise DeploymentContractError(
+                        "PinVi token secrets are not ready in the root .env: " + "; ".join(token_problems)
+                    )
             with _rebuild_stage("external_prerequisites"):
                 self._require_services_ready(
                     _PINNED_RUNTIME_EXTERNAL_PREREQUISITES,
