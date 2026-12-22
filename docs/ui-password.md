@@ -43,8 +43,11 @@ Transport와 Forest의 배포 스크립트, 손으로 돌리는 compose는 `ui-p
 - 껐거나 경로가 빠졌는데 볼륨에 이미 바꾼 비밀번호(버전 1 이상)가 있음
 
 **이전 배포 스크립트 막기.** Transport와 Forest의 스크립트는 파일을 바꾸기 전에 `service-release verify <앱>`을 부른다. 켠 앱에서 이 명령은
-`--ui-password-gated`가 없으면 2로 끝난다. 관문을 부르는 스크립트만 이 옵션을 붙이므로, 관문이 생기기 전 커밋으로는 배포가 시작되지 않는다. 손으로
-확인할 때도 붙인다.
+`--ui-password-gated`가 없으면 2로 끝난다. 켠 기록이 사라졌어도 배포 env 파일에 경로 변수가 있으면 켠 앱으로 본다. 관문을 부르는 스크립트만 이 옵션을
+붙이므로, 관문이 생기기 전 커밋으로는 배포가 시작되지 않는다. 손으로 확인할 때도 붙인다.
+
+`verify`도 부르지 않는 아주 오래된 커밋은 이 방법으로 막지 못한다. 그래서 비밀번호를 바꾼 날 `retire-initial`과 재생성까지 끝낸다(3.7의 5). 그 뒤에는
+그런 커밋이 배포돼도 옛 비밀번호가 통하지 않는다.
 
 사라진 저장소를 자동으로 만들지 않는다. `prepare`도 켠 적이 있으면 멈춘다. 백업에서 복원하거나, 백업이 없으면 비밀번호를 새로 정한다(5절).
 
@@ -128,7 +131,7 @@ done
 ```bash
 k service-release adopt map --replace-current --confirm --json
 k service-release adopt pinvi --replace-current --confirm --json
-k service-release resolve map --group ui --json
+k service-release resolve map --group ui --only kor-travel-map-ui --json
 ```
 
 마지막 명령이 0으로 끝나야 다음으로 간다. Map 이미지에는 저장소를 만드는 공용 모듈이 없다. 같은 호스트의 Concierge 이미지를 준비에만 빌려 쓴다.
@@ -136,7 +139,7 @@ k service-release resolve map --group ui --json
 ```bash
 k ui-password prepare map --module-image "$(docker inspect -f '{{.Image}}' kor-travel-concierge-ui-latest)" --confirm
 k ui-password enable map --confirm
-k service-release recreate map --group ui --confirm --wait-timeout 180 --json
+k service-release recreate map --group ui --only kor-travel-map-ui --confirm --wait-timeout 180 --json
 ```
 
 ### 3.4 Concierge (n150)
@@ -161,7 +164,7 @@ k service-release recreate geo --group main --only kor-travel-geo-ui --confirm -
 ### 3.6 Forest (n150, 첫 배포)
 
 평문으로 띄우는 단계를 두지 않는다. 순서는 [forest-onboarding.md](forest-onboarding.md) §4에 있다. 컨테이너가 아직 없으므로 이미지를
-지정한다. `FOREST_UI_PASSWORD`가 비어 있으면 터미널에서 첫 비밀번호를 두 번 묻는다(화면에 보이지 않는다).
+지정한다. `FOREST_UI_PASSWORD`가 비어 있으면 터미널에서 첫 비밀번호를 두 번 묻는다(화면에 보이지 않는다). 12자 이상이어야 한다.
 
 ```bash
 k ui-password prepare forest --image <배포할 관리 웹 이미지 ID> --confirm
@@ -174,7 +177,8 @@ k ui-password enable forest --image <같은 이미지 ID> --confirm
 2. **지금 쓰는 비밀번호**로 로그인된다. 설정의 비밀번호 화면이 열리고 버전이 0이다.
 3. 5절의 cron 명령을 `digitie`로 한 번 손으로 돌려 백업을 뜬다. 로그의 버전이 0이다.
 
-여기까지가 켜기다. 비밀번호를 바꾸는 것은 소유자가 정한 때에 화면에서 한다. 바꾼 뒤에는 이어서:
+여기까지가 켜기다. 비밀번호를 바꾸는 것은 소유자가 정한 때에 화면에서 한다. 바꾼 뒤에는 **바로 이어서** 한다. 5를 마치기 전에는 처음 비밀번호의
+해시가 env 파일에 남아 있다.
 
 4. 새 비밀번호로 로그인되고 옛 비밀번호가 401인지 본다.
 5. `k ui-password retire-initial <앱> --confirm`, 3절의 재생성 명령을 한 번 더, 4를 다시 확인한다.
@@ -227,8 +231,29 @@ env 파일에서 `WEATHER_UI_PASSWORD_HASH`와 `WEATHER_WEB_UI_PASSWORD` 줄을 
 
 ## 5. 백업과 복원
 
-켠 앱이 하나라도 있는 호스트마다 `digitie` crontab에 한 줄을 더한다. n150은 `CRON_TZ=UTC`이며 기존 백업(03:30, 03:55, 16:32)과 겹치지 않는
-시각이다. odroid에는 `digitie` crontab이 없으므로 `CRON_TZ=UTC` 줄도 함께 넣는다. 백업 폴더는 두 호스트에 있다.
+켠 앱이 하나라도 있는 호스트마다 `digitie` crontab에 한 줄을 더한다. 시각은 `CRON_TZ=UTC` 기준이고 n150의 기존 백업(03:30, 03:55, 16:32)과 겹치지
+않는다. crontab에 `CRON_TZ=UTC` 줄이 없으면 함께 넣는다.
+
+**넣기 전에 두 가지를 확인한다.** 폴더에 쓸 수 없으면 로그 파일도 열리지 않아 cron이 아무 흔적 없이 실패한다.
+
+1. `digitie`가 백업 폴더에 쓸 수 있는지 본다.
+
+   ```bash
+   B=/home/digitie/backups
+   stat -c '%U:%G %a %n' "$B" "$B/ui_password" "$B/ui_password.log" 2>/dev/null
+   test -w "$B" && test -x "$B" && echo ok
+   ```
+
+   폴더가 없으면 `sudo install -d -o digitie -g digitie -m 0750 "$B"`로 만든다. 있는데 `ok`가 나오지 않으면 `sudo chown digitie: "$B"`와
+   `sudo chmod u+rwx "$B"`로 **그 폴더만** 고친다. 안에는 다른 백업이 있으므로 `-R`을 쓰지 않는다. `ui_password`와 `ui_password.log`가 이미 있는데
+   소유자가 다르면 그 둘도 `digitie`로 바꾼다. 이 폴더에 쓰던 다른 백업이 있으면 다음 번에 그대로 되는지 본다.
+2. crontab에 넣을 줄에서 시각만 뺀 명령을 `digitie`로 한 번 돌리고, 파일이 생겼는지 본다. 파일이 보이면 crontab에 넣고, 다음 날 새 파일이 생겼는지 한 번 더 본다.
+
+   ```bash
+   KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=<호스트> /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh ui_password 14 >>/home/digitie/backups/ui_password.log 2>&1; echo $?
+   tail -n 5 /home/digitie/backups/ui_password.log
+   ls -l /home/digitie/backups/ui_password    # 켠 앱마다 .sqlite와 .json
+   ```
 
 ```cron
 20 3 * * * KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=n150 /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh ui_password 14 >>/home/digitie/backups/ui_password.log 2>&1
@@ -238,6 +263,10 @@ odroid는 `KTDM_HOST=odroid`로 쓴다. 사본은 앱마다 `<앱>-<시각>.sqli
 이 폴더도 옮긴다. 앱을 멈추지 않고 뜬다.
 
 **옛 백업을 복원하면 그때의 비밀번호가 다시 통한다.** 복원한 뒤 화면에서 바로 바꾼다.
+
+**복원하거나 새로 정한 뒤에는 `docker start`가 아니라 재생성한다.** 멈춘 컨테이너는 만들 때의 환경을 그대로 갖고 있다. 그대로 띄우면 env 파일에서 바꾼
+값이 들어가지 않아 옛 처음 비밀번호가 다시 통할 수 있다. 3절의 `recreate … --only`는 고른 서비스가 멈춰 있어도 되고, Concierge의
+`activate-concierge`도 그렇다.
 
 ```bash
 docker stop <관리 화면 컨테이너>
@@ -256,7 +285,36 @@ k ui-password reset <앱> --confirm      # 새 비밀번호를 두 번 묻는다
 # 3절의 재생성 명령
 ```
 
-새 비밀번호로 로그인하고 버전이 0인지 확인한다. Map은 3.3처럼 `--module-image`를 더한다. 백업을 새로 뜨고 3.7의 6~8을 한다.
+새 비밀번호는 화면과 같은 기준이다(12자 이상, 1024바이트 이하, 제어 문자 없음). 새 비밀번호로 로그인하고 버전이 0인지 확인한다. Map은 3.3처럼 `--module-image`를 더한다. 백업을 새로 뜨고 3.7의 6~8을 한다.
+
+### 5.1 재생성이 막힐 때
+
+켜거나 복원하는 도중에 끊기면 컨테이너가 멈췄거나 없을 수 있다. 먼저 몇 개인지 본다. 프로젝트는 1절 표의 볼륨 이름에서 `_` 앞부분이다.
+
+```bash
+docker ps -a --filter label=com.docker.compose.project=<프로젝트> --filter label=com.docker.compose.service=<서비스> \
+  --format '{{.Names}}  {{.Status}}'
+```
+
+| 상태 | 할 일 |
+|---|---|
+| 하나가 멈춰 있음(`Exited`, `Created`) | `enable`이 끝나지 않았으면 다시 한다. 그 다음 3절의 재생성 명령 |
+| 하나가 떠 있지만 unhealthy | `docker stop` 뒤 3절의 재생성 명령 |
+| 둘이 있음 | compose가 바꾸다 끊긴 것이다. 이름 앞에 영문과 숫자 12자리가 붙은 쪽이 떠 있지 않은 것을 확인하고 `docker rm`으로 지운다. 남은 것에 맞는 줄을 따른다 |
+| 없음 | 아래 명령. Concierge는 `activate-concierge`가 새로 만든다 |
+
+컨테이너가 없으면 `recreate`는 표식과 견줄 대상이 없어 거부한다. 표식의 이미지로 고정된 compose 인자를 받아 관문을 통과한 뒤 그 서비스만 만든다. 저장소도
+복원해야 하면 `restore`나 `reset`을 `--image <표식의 이미지 ID>`로 먼저 한다.
+
+```bash
+A=<앱> G=<묶음> S=<서비스>          # 3절 재생성 명령의 값
+mapfile -t C < <(k service-release compose-args "$A" --group "$G" | python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)["argv"]))')
+sudo "${C[@]}" config --format json | k ui-password gate "$A" \
+  && sudo "${C[@]}" up -d --no-deps --no-build --pull never "$S"
+k service-release verify "$A" --ui-password-gated --json
+```
+
+관문이 거부하면 만들지 않는다. 표시된 이유부터 고친다. 다른 배포가 도는 동안에는 하지 않는다. 이 명령은 Manager 배포 잠금을 잡지 않는다.
 
 ## 6. 확인한 것(2026-12-22)
 

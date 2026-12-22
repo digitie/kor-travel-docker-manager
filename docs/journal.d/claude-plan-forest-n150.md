@@ -14,7 +14,7 @@
 - 값 없는 선언은 채워지지 않으면 `docker inspect`의 Env에 `=` 없는 이름으로 남는다(compose 5.1.4). 이것을 오류로 보던 release 검증 두 곳을 고쳤다.
   고치기 전 Manager는 새 compose로 만든 관리 웹의 다음 후보 배포를 거부한다. 그래서 새 Manager를 먼저 설치한다.
 - 운영 이미지로 격리 리허설을 했다. 결과는 `docs/ui-password.md` §6에 있다. 운영에서는 상태만 읽었다.
-- Map Valkey의 감시 규칙, probe, 설정, 시험을 지웠다(소유자 결정: n150에서 내린다). Map은 `720d37752`보다 앞의 이미지로 되돌릴 수 없다. DB migration
+- Map Valkey의 감시 규칙, probe, 설정, 시험을 지웠다. n150의 컨테이너를 내릴지는 소유자가 정한다. Map은 `720d37752`보다 앞의 이미지로 되돌릴 수 없다. DB migration
   482가 먼저 막는다.
 - 리뷰에서 찾은 틈을 막았다. 켜는 중에 끊기거나, 끈 뒤 바꾼 비밀번호가 볼륨에 남았거나, 기록이 사라져도 관문이 안다. 복원은 백업을 먼저 검사한다.
   재생성할 수 없는 상태에서는 준비와 켜기가 아무것도 바꾸지 않는다. 백업이 없을 때 새 비밀번호를 정하는 `reset`을 더했다.
@@ -26,4 +26,7 @@
 - forest의 배포 스크립트는 등록과 표식을 먼저 요구해 첫 배포에 쓸 수 없다. 첫 기동만 손으로 하고 설치, 수렴, 등록으로 잇는 순서를 `docs/forest-onboarding.md` §4에 적었다.
 - Transport 교체로 추가될 수 있는 일정에 `kric_route_collection_job_schedule` 하나를 더했다(Transport #455). 정지 조건은 그대로다. 교체와 검사 사이에
   멈출 틈이 없어, 새 일정은 앱 코드의 기본값이 `STOPPED`여야 한다(`docs/service-current-release.md`).
-- 다음: 운영에서 앱별로 켜고, `ui_password` 백업 cron을 걸고, Map Valkey 컨테이너를 내린다.
+- 재검토에서 찾은 것을 고쳤다. 멈춘 관리 화면을 `recreate --only`로 다시 만들 수 있다. 전에는 `restore`와 `reset` 뒤의 재생성이 늘 거부됐다. 새로 정하는
+  비밀번호에는 화면과 같은 기준을 쓰고, `verify`는 켠 기록이 사라진 앱도 env 파일로 알아본다.
+- Map Valkey는 소유자가 정할 때까지 그대로 둔다. 새 일정이 생긴 Transport는 이전 release로 되돌리지 않고 고친 release를 앞으로 배포한다.
+- 다음: 운영에서 앱별로 켜고, `ui_password` 백업 cron을 건다. Map Valkey를 내릴지는 소유자가 정한다.

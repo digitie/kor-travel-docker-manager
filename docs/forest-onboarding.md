@@ -157,13 +157,15 @@ printf '%s\n' "$SHA" | tee .release-sha .forest-admin-release-sha >/dev/null && 
 개발 PC의 WSL에서 실행한다.
 
 ```bash
+# n150 root .env에 넣은 두 주소와 같은 값(KTDM_PROD_URL_FOREST, KTDM_PROD_URL_FOREST_API). 끝의 경로는 뺀다.
+WEB=https://forest.example.org API=https://forest-api.example.org
 t() { grep -oiE '<title>[^<]*|"release_sha":"[^"]*"' | head -n 1; }
 check() {
-  printf '%s\n  도메인: %s\n  포트:   %s\n' "$1" "$(curl -sSL --max-time 15 "https://$1.digitie.mywire.org$3" 2>&1 | t)" \
+  printf '%s\n  도메인: %s\n  포트:   %s\n' "$1" "$(curl -sSL --max-time 15 "$1$3" 2>&1 | t)" \
     "$(ssh -n n150 "curl -sSL --max-time 15 http://127.0.0.1:$2$3" 2>&1 | t)"
 }
-check forest 12405 /login
-check forest-api 12401 /health
+check "$WEB" 12405 /login
+check "$API" 12401 /health
 ```
 
 | 도메인 | 포트 | 맞으면 |

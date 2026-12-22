@@ -360,6 +360,9 @@ CS writable layer다. 따라서 기존 mount 보존만으로 local artifact/comp
 `default_status`가 `STOPPED`여야 한다. `RUNNING`이면 컨테이너는 바뀌었는데 current는 발행되지 않은 채 실패한다. 발행에 성공한 뒤
 기존 일정을 복원하고 새 일정을 하나씩 시작한다.
 
+그 뒤에는 새 일정이 없는 이전 release로 되돌리는 데 `apply-core-candidate`를 쓰지 않는다. 교체 뒤 검사가 사라진 일정을 거절해, 컨테이너만 옛 이미지로
+바뀐 채 실패한다. 일정 이름과 migration을 남긴 채 고친 release를 앞으로 배포한다.
+
 G 다음에 잡는 project lease는 `targets.transport.core_candidate.project_lease`에
 선언하며 승인 M의 기존 deploy-prod-remote.sh literal과 같아야 한다. 새 lock 경로나
 대체 lease를 만들지 않는다. state 전송 자식과 Compose 자식 모두 G와 lease FD를
