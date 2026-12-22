@@ -42,6 +42,7 @@ forest가 없거나 멈춰 있을 때 다른 앱에 생기는 일은 다음과 �
 | 수집 경보(plane watchdog) | 한 번도 돌지 않았으면 조용하다. 돌다가 멈추면 forest의 tick 정지 경보만 난다 | 그대로다 |
 | 공용 Dagster(`converge` 뒤) | daemon과 webserver가 `unhealthy`가 된다. 둘의 상태 확인이 등록된 코드 서버를 모두 기다린다 | 일정과 실행은 계속된다. 다만 공용 Dagster가 정상인지 먼저 보는 배포 점검이 멈춘다 |
 | `ops-monitor provision`·`verify` | DB가 없으면 forest만 `absent`이고 종료 코드가 1이다 | 나머지 앱은 끝까지 처리한다 |
+| `targets validate --check-coordinates` | 앱 폴더가 없으면 실패한다 | 이 옵션을 뺀 `targets validate`는 통과한다 |
 | 서버 밖 백업 | 백업이 아직 없으면 forest 줄만 실패다 | 나머지는 그대로 옮긴다 |
 
 그래서 forest 컨테이너가 모두 정상일 때 설치하고, 7번까지 이어서 끝낸다.
@@ -296,7 +297,16 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 앱이 며칠 안정된 뒤 따로 켠다. 대상이 없는데 수집을 켜면 `up == 0` 경보가 울린다.
 
 1. 앱의 `FOREST_METRICS_TOKEN`과 Manager root `.env`에 같은 값을 넣는다. 다른 앱의 토큰과 달라야 한다.
-2. `services/prometheus_stage.py`의 `TARGETS`·`CREDENTIALS`와 CI의 가짜 secret 목록에 forest를 더하고, 컨테이너의 `metrics_enabled`를 켠다.
+2. `config/docker-targets.yml`의 `kor-travel-forest-backend`에 아래 네 줄을 넣는다. compose의 Prometheus secret, `config/prometheus/prometheus.yml`,
+   `services/prometheus_stage.py`의 `TARGETS`·`CREDENTIALS`, CI의 가짜 secret 목록에도 forest를 더한다. 빠뜨리면 CI가 떨어진다.
+
+   ```yaml
+   metrics_enabled: true
+   metrics_path: /v1/ops/metrics
+   metrics_interval: 30s
+   metrics_bearer_secret: kor-travel-forest-metrics-token
+   ```
+
 3. 규칙은 forest 저장소의 `deploy/prometheus/alerts.yml`에서 가져온다. forest에 없는 지표를 보는 규칙은 옮기지 않는다.
 
 plane 감시([plane-watchdog.md](plane-watchdog.md))는 등록된 위치를 스스로 찾으므로 따로 더할 것이 없다. transport 전용 항목

@@ -24,7 +24,7 @@ _WRAPPER = Path(__file__).resolve().parents[2] / "scripts" / "run-standalone-bac
 #: transport 저장소의 자체 cron을 대신해 합류했다. `dagster_shared`는 공용 Dagster instance의
 #: metadata DB다(platform-topology.md §7 — stage 4가 이 백업의 7일 연속 초록을 전제한다). 옛
 #: 프로젝트별 Dagster metadata DB(`geo_dagster`·`transport_dagster`)는 4단계로 막히고 DROP되므로 뺐다.
-_PERIODIC = frozenset({"concierge", "pinvi", "transport", "dagster_shared"})
+_PERIODIC = frozenset({"concierge", "pinvi", "transport", "dagster_shared", "forest"})
 
 
 def _run_wrapper(role: str, tmp_path: Path) -> tuple[subprocess.CompletedProcess[str], list[str]]:

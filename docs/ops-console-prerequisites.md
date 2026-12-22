@@ -76,7 +76,8 @@ node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpo
 
 앱별 DB·runtime 역할은 registry `ops_console`이 정본이다: map `kor_travel_map`/`ktm_feature_service`, pinvi `pinvi`/`pinvi_application_runtime`, geo
 `kor_travel_geo`/`kor_travel_geo_app`, weather `kor_travel_weather`/`kor_travel_weather_app`, transport `kor_travel_transport`/`kor_travel_transport_app`,
-concierge `kor_travel_concierge`/`kor_travel_concierge_app`(오늘은 역할 하나 = DB 소유자 = runtime — EXECUTE를 받는다; db-init 기본값이며 운영 DSN 사용자와의 일치는 배포 전 실측으로 확인)
+concierge `kor_travel_concierge`/`kor_travel_concierge_app`(오늘은 역할 하나 = DB 소유자 = runtime — EXECUTE를 받는다; db-init 기본값이며 운영 DSN 사용자와의 일치는 배포 전 실측으로 확인), forest
+`kor_travel_forest`/`kor_travel_forest_app`
 (앱 db-init·Map `.env.example`과 시험으로 결박 — 이 줄도 registry와 시험으로 결박). runtime 역할은 **운영 앱 API가 실제로 붙는 DSN 사용자**다
 (2026-12-12 n150 map·pinvi, odroid geo·weather·transport API 컨테이너 env에서 실측해 일치 확인). PinVi만 예외적으로 compose
 db-init·`.env.example`의 기본값(`pinvi_app`)이 개발 placeholder이고 운영값은 root `.env`의 `PINVI_APP_DB_USER`

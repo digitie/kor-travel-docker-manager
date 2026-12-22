@@ -483,11 +483,7 @@ containers:
     role: forest-backend
     display_name: Kor Travel Forest 백엔드
     connection: "http://{host}:12402"
-    # 등록을 켠 뒤에도 수집은 따로 켠다 — 토큰(FOREST_METRICS_TOKEN)을 앱과 Manager 양쪽에 넣은 뒤다.
-    metrics_enabled: false
-    metrics_path: /v1/ops/metrics
-    metrics_interval: 30s
-    metrics_bearer_secret: kor-travel-forest-metrics-token
+    # 지표 수집(`metrics_*`)은 앱이 안정된 뒤 따로 더한다(docs/forest-onboarding.md 5절).
     expected_ports:
       - "12402:12402"
 

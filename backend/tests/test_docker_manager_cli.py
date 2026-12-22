@@ -2716,19 +2716,24 @@ def test_targets_validate_can_check_coordinates_on_request(capsys, monkeypatch, 
 
 def test_targets_validate_does_not_check_coordinates_of_another_hosts_targets(capsys, monkeypatch):
     """R5 — 다른 호스트 target의 좌표가 이 호스트에 없는 것은 정상이다. default 호스트(n150)의 외부 target은 모든 호스트에
-    있는 호스트 측 node_exporter stack(`node`, ADR-73) 하나뿐이라 그 좌표만 본다 — odroid 외부 target(transport·fuel)은 보지 않는다."""
+    있는 호스트 측 node_exporter stack(`node`, ADR-73)과 forest라 그 좌표만 본다 — odroid 외부 target(transport·fuel)은 보지 않는다."""
 
     from pathlib import Path as _Path
 
-    monkeypatch.setattr(_Path, "is_dir", lambda self: str(self) == "/opt/kor-travel-host-monitoring")
+    present = {"/opt/kor-travel-host-monitoring", "/home/digitie/apps/kor-travel-forest"}
+    files = {"/opt/kor-travel-host-monitoring/compose-mon.yml", "/home/digitie/apps/kor-travel-forest/docker-compose.yml"}
+    monkeypatch.setattr(_Path, "is_dir", lambda self: str(self) in present)
     real_is_file = _Path.is_file
-    monkeypatch.setattr(
-        _Path, "is_file",
-        lambda self: str(self) == "/opt/kor-travel-host-monitoring/compose-mon.yml" or real_is_file(self),
-    )
+    monkeypatch.setattr(_Path, "is_file", lambda self: str(self) in files or real_is_file(self))
     monkeypatch.delenv("KTDM_HOST", raising=False)
     assert main(["targets", "validate", "--check-coordinates"]) == 0
     assert capsys.readouterr().out.strip() == "OK"
+
+    # 등록을 앱보다 먼저 설치하면 이 검사가 멈추고, 옵션을 빼면 통과한다(docs/forest-onboarding.md 3절).
+    present.discard("/home/digitie/apps/kor-travel-forest")
+    assert main(["targets", "validate", "--check-coordinates"]) == 1
+    assert "targets.forest.external_project.working_dir" in capsys.readouterr().err
+    assert main(["targets", "validate"]) == 0
 
 
 def test_targets_validate_coordinates_pass_when_they_exist(capsys, monkeypatch):

@@ -1441,8 +1441,9 @@ def test_get_backups_lists_all_roles_when_role_is_omitted(mock_list):
 
     assert response.status_code == 200
     data = response.json()
-    assert len(data["backups"]) == 7
+    assert len(data["backups"]) == 8
     assert {backup["role"] for backup in data["backups"]} == {
+        "forest",
         "geo",
         "concierge",
         "map_application",
