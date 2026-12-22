@@ -27,6 +27,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from kor_travel_docker_manager.services.path_presence import path_may_exist
 from kor_travel_docker_manager.services.runtime_pin_registry import (
     runtime_pin_registry_path,
     runtime_pin_registry_public_path,
@@ -345,8 +346,9 @@ def sync_backups_offbox(
         )
 
     password_dir = backup_root / BACKUP_ROLE if backup_root is not None else ui_password_backup_root()
-    if password_dir.is_dir():
-        # 비밀번호 변경을 켠 앱이 없는 호스트에는 이 디렉터리가 없다.
+    if path_may_exist(password_dir):
+        # 비밀번호 변경을 켠 앱이 없는 호스트에는 이 디렉터리가 없다. 있는지 확인하지 못하면
+        # 조용히 건너뛰지 않고 실패한 대상으로 남긴다.
         targets.append(
             _sync_target_safely(
                 password_dir,

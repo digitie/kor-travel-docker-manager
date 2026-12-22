@@ -40,6 +40,7 @@ from kor_travel_docker_manager.services.compose_service import (
     get_env_path,
 )
 from kor_travel_docker_manager.services.errors import ManagerMutationActiveError
+from kor_travel_docker_manager.services.path_presence import path_may_exist
 from kor_travel_docker_manager.services.registry import (
     load_targets_config,
     weather_core_candidate_for_target,
@@ -408,10 +409,10 @@ def _apply(plan, manifests, normal, runtime, sha, tree, source, lineage,
             if spec["env_file"]:
                 protected.add(Path(spec["env_file"]))
     for path in [Path(group["working_dir"]) / ".env", Path(group["working_dir"]) / "docker-compose.override.yml"]:
-        if path.exists():
+        if path_may_exist(path):  # 확인할 수 없으면 `_protected`가 거부한다.
             protected.add(path)
     for record in selected.values():
-        protected.update(Path(m["Source"]) for m in record["Mounts"] if m["Type"] == "bind" and Path(m["Source"]).is_file())
+        protected.update(core._bind_files(record))
     files = core._protected(protected)
     new_manifest = deepcopy(own)
     new_manifest["images"].update(metadata)

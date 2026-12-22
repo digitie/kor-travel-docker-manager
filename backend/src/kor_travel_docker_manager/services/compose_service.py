@@ -126,6 +126,7 @@ from kor_travel_docker_manager.services.map_application_candidate import (
     MapApplicationCandidate,
 )
 from kor_travel_docker_manager.services.memswap_policy import memswap_violations
+from kor_travel_docker_manager.services.path_presence import path_exists, path_may_exist
 from kor_travel_docker_manager.services.pinned_runtime_generation import (
     PinnedRuntimeGeneration,
     PinnedRuntimeStatePaths,
@@ -2917,7 +2918,7 @@ class ComposeService:
         candidate = _project_compose_service_scope(
             document, scope, snapshot.effective, authority=authority,
         )
-        if Path(snapshot.override_path).exists():
+        if path_may_exist(snapshot.override_path):
             raise ComposeCandidateContractError("host compose override file is unsupported")
         external = _capture_compose_external_input_snapshot(
             candidate, environment_snapshot=snapshot, environment_override=None,
@@ -2934,7 +2935,7 @@ class ComposeService:
             external, candidate=candidate, environment_snapshot=snapshot,
             environment_override=None,
         )
-        if source_path.read_bytes() != source_bytes or Path(snapshot.override_path).exists():
+        if source_path.read_bytes() != source_bytes or path_may_exist(snapshot.override_path):
             raise ComposeCandidateContractError("host compose source changed during preflight")
 
     def capture_transaction_unlocked(
@@ -3647,7 +3648,7 @@ class ComposeService:
 
         try:
             override_path = Path(environment_snapshot.override_path)
-            override_exists = override_path.exists()
+            override_exists = path_exists(override_path)
         except (OSError, ValueError) as exc:
             raise ComposeCandidateContractError(
                 "compose candidate override path cannot be resolved"
@@ -3978,7 +3979,7 @@ class ComposeService:
         try:
             source_bytes = compose_path.read_bytes()
             loaded = yaml.safe_load(source_bytes.decode("utf-8")) or {}
-            override_exists = Path(environment_snapshot.override_path).exists()
+            override_exists = path_exists(environment_snapshot.override_path)
         except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
             raise ComposeCandidateContractError(
                 "compose single-file mutation boundary cannot be revalidated"

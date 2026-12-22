@@ -425,18 +425,18 @@ def test_list_standalone_backups_for_display_raises_when_the_directory_itself_is
 ) -> None:
     """디렉터리 자체를 못 읽는 것(권한 문제 등)은 개별 manifest 손상과 성격이 다르다
     — 이건 여전히 fail-close다(라우트가 503로 옮긴다). drvfs 마운트에서는 실제
-    chmod 권한 거부가 재현되지 않을 수 있어(conftest.py 참고) glob 자체를
-    OSError로 monkeypatch해 결정적으로 재현한다."""
+    chmod 권한 거부가 재현되지 않을 수 있어(conftest.py 참고) 디렉터리 읽기 자체를
+    OSError로 monkeypatch해 결정적으로 재현한다. 실제 권한은 test_path_presence.py가 본다."""
 
     root = tmp_path / "geo"
     root.mkdir()
 
-    def raising_glob(self: Path, pattern: str):
-        if self == root:
-            raise OSError("Permission denied")
+    def raising_listdir(path: Path) -> list[str]:
+        if path == root:
+            raise PermissionError("Permission denied")
         return []
 
-    monkeypatch.setattr(standalone_backup.Path, "glob", raising_glob)
+    monkeypatch.setattr(standalone_backup.os, "listdir", raising_listdir)
 
     with pytest.raises(StandaloneBackupError, match="unreadable"):
         list_standalone_backups_for_display("geo", backup_root=root)

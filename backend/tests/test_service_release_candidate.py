@@ -554,6 +554,24 @@ def test_review_b_rejects_external_common_directory(scenario):
         candidate_module()._merged_source(s.source, s.sha, "map")
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root는 권한이 없는 폴더도 읽는다")
+@pytest.mark.parametrize("folder, reference, message", [
+    (".git", "commondir", "common directory"),
+    (".git/objects/info", "alternates", "object 저장소"),
+])
+def test_unverifiable_git_external_reference_is_refused(scenario, folder, reference, message):
+    """Git 폴더에 들어갈 수 없으면 외부 참조가 없다고 보지 않는다."""
+    locked = scenario.source / folder
+    locked.mkdir(parents=True, exist_ok=True)
+    (locked / reference).write_text("/outside")
+    locked.chmod(0)
+    try:
+        with pytest.raises(release.ServiceReleaseError, match=message):
+            candidate_module()._merged_source(scenario.source, scenario.sha, "map")
+    finally:
+        locked.chmod(0o755)
+
+
 def test_review_b_rejects_nonselected_hostconfig_update(scenario):
     s = scenario
     s.records["db"]["HostConfig"] = {"Binds": [], "Memory": 1024, "RestartPolicy": {"Name": "always"}}

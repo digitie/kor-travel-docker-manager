@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-# 날짜(기본·확장·주 표기) 뒤 구분자 하나, 그다음 24시.
-_HOUR_24 = re.compile(r"[0-9W-]{7,10}[^0-9W-]24")
+# 날짜(기본·확장·주 표기) 뒤 구분자 하나, 그다음 24시. fromisoformat은 아무 글자나 구분자로 받는다.
+_HOUR_24 = re.compile(r"[0-9]{4}-?(?:[0-9]{2}-?[0-9]{2}|W[0-9]{2}(?:-?[1-7])?).24", re.DOTALL)
 
 
 def parse_iso_datetime(value: str) -> datetime:

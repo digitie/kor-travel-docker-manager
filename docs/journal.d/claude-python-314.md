@@ -5,3 +5,4 @@
 - 선언을 `~3.14`로 좁히고 설치 프로그램이 그 값을 읽게 했다. 서버의 Python이 다른 버전으로 바뀌면 아무것도 지우기 전에 이유를 알리고 멈춘다. 이 선언이 없는 옛 commit으로 되돌리는 설치는 막지 않는다.
 - 새 문법 기준이 요구한 제네릭 문법을 두 파일에 적용하고 `compose_service.py`의 타입 표기에서 따옴표를 뺐다. `services/_common/`은 Common 원본과 바이트가 같아야 하므로 그대로 두고 세 규칙만 그 폴더에서 제외했다.
 - 3.14는 `24:00:00`을 다음 날 0시로 바꿔 읽는다(3.13까지는 오류). 운영에서는 release 기록, C6c 계약 응답, 고정 실행 기록, Dagster state volume 증거의 검증이 이런 값을 거부하지 않고 있었다. `services/iso_datetime.py` 하나로 모아 다시 거부한다. 백업 시각(`strptime`)과 로그인 만료(DB 값)는 달라지지 않는다. Docker·Prometheus의 시각을 읽기만 하는 곳은 그대로 뒀다.
+- 3.14의 `Path.exists()`·`is_file()`·`is_dir()`은 상위 폴더에 들어갈 권한이 없으면 오류 대신 False다. "없으면 통과"하는 검사가 읽지 못한 파일을 지나치지 않도록 `services/path_presence.py`로 모았다. 대상은 미완료 회전 기록, 백업 목록과 정리, Compose override, 후보의 env 파일, release 후보의 Git 외부 참조와 보호 파일, 실행 registry 판별, 비밀번호 백업 전송이다.

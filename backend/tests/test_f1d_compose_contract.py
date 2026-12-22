@@ -2002,6 +2002,30 @@ def test_concierge_env_file_cannot_carry_a_map_password_inside_a_dsn(
         )
 
 
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root는 권한이 없는 폴더도 읽는다"
+)
+def test_unverifiable_env_file_is_not_skipped_as_missing(tmp_path: Path) -> None:
+    """env 파일 폴더에 들어갈 수 없으면 "파일 없음"으로 건너뛰지 않고 거부한다."""
+
+    base_environment = _compose_contract_environment()
+    candidate, environment, root_env = _concierge_env_file_candidate(
+        tmp_path, _concierge_owned_env(base_environment)
+    )
+    locked = Path(environment["KOR_TRAVEL_CONCIERGE_REPO_DIR"])
+    locked.chmod(0)
+    try:
+        with pytest.raises(ComposeCandidateContractError, match="cannot validate env_file"):
+            validate_compose_candidate_protected_values(
+                candidate,
+                compose_path=str(_COMPOSE_PATH),
+                root_env_path=str(root_env),
+                environment=environment,
+            )
+    finally:
+        locked.chmod(0o700)
+
+
 def test_a_concierge_key_name_carrying_a_map_only_value_is_still_c6c_data(
     tmp_path: Path,
 ) -> None:

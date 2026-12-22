@@ -386,6 +386,24 @@ def test_weather_already_exact_head_never_executes_migration(weather_case):
     assert all(weather.MIGRATE not in argv for argv, _ in s.calls)
 
 
+@pytest.mark.skipif(core.os.geteuid() == 0, reason="root는 권한이 없는 폴더도 읽는다")
+def test_unverifiable_bind_file_is_not_dropped_from_protection(tmp_path):
+    """네 core 후보가 함께 쓰는 보호 목록이다. 확인할 수 없는 bind 파일은 빼지 않고 거부한다."""
+    locked = tmp_path / "locked-bind"
+    locked.mkdir()
+    (locked / "config").write_text("x")
+    record = {"Mounts": [{"Type": "bind", "Source": str(locked / "config")},
+                         {"Type": "bind", "Source": str(tmp_path)},
+                         {"Type": "volume", "Source": str(locked / "config")}]}
+    assert core._bind_files(record) == {locked / "config"}
+    locked.chmod(0)
+    try:
+        with pytest.raises(ServiceReleaseError, match="확인할 수 없습니다"):
+            core._bind_files(record)
+    finally:
+        locked.chmod(0o700)
+
+
 @pytest.fixture
 def unpaired_pin_case(tmp_path, monkeypatch):
     private, public = tmp_path / "private.json", tmp_path / "public.json"
@@ -413,6 +431,22 @@ def test_unpaired_host_preserves_original_both_pin_files_absent(unpaired_pin_cas
     assert before == core._paired_pin_baseline(config, [])
     assert before["unpaired_host"] == "odroid"
     assert not private.exists() and not public.exists()
+
+
+@pytest.mark.skipif(core.os.geteuid() == 0, reason="root는 권한이 없는 폴더도 읽는다")
+def test_unverifiable_pin_registry_is_not_an_unpaired_host(unpaired_pin_case, monkeypatch, tmp_path):
+    """registry 폴더에 들어갈 수 없으면 "pin이 없는 호스트"로 보지 않고 멈춘다."""
+    config, _, _ = unpaired_pin_case
+    locked = tmp_path / "locked-pins"
+    locked.mkdir()
+    (locked / "runtime-pins.json").write_text("{}")
+    monkeypatch.setattr(core.pin_registry, "runtime_pin_registry_path", lambda: locked / "runtime-pins.json")
+    locked.chmod(0)
+    try:
+        with pytest.raises(core.pin_registry.RuntimePinRegistryError, match="missing"):
+            core._paired_pin_baseline(config, [])
+    finally:
+        locked.chmod(0o700)
 
 
 @pytest.mark.parametrize("kind", ["map-api", "pinvi-api"])

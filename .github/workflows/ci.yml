@@ -71,7 +71,7 @@ jobs:
         # 5,300여 건의 합계 435초 중 절반이 1초 안팎의 subprocess 계약 시험이라 러너 vCPU 수만큼 프로세스로
         # 나눈다. 시험은 프로세스별 tmp·monkeypatch로 격리되고, docker 잔재 회수는 pid 기준이라 worker끼리 겹치지 않는다.
         # `--durations`는 다음 측정을 위해 느린 시험을 계속 남긴다.
-        run: python -m pytest -q -n auto --durations=25 backend/tests
+        run: python -m pytest -q -rs --no-fold-skipped -n auto --durations=25 backend/tests
 
   prometheus:
     name: Prometheus 설정 검사

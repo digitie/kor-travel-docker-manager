@@ -64,6 +64,7 @@ from kor_travel_docker_manager.services.loopback_readiness import (
 from kor_travel_docker_manager.services.map_service_contract import (
     C6C_CANCEL_PROBE_CAPABILITY_GENERATION,
 )
+from kor_travel_docker_manager.services.path_presence import path_exists
 from kor_travel_docker_manager.services.postgres_image import declared_postgres_services
 from kor_travel_docker_manager.services.registry import (
     get_targets_config_path,
@@ -4989,7 +4990,7 @@ def validate_compose_candidate_protected_values(
                 )
             try:
                 if external_file_contents is None:
-                    if not resolved_path.exists():
+                    if not path_exists(resolved_path):
                         continue
                     _assert_candidate_regular_file(resolved_path)
                     env_values = dotenv_values(resolved_path, interpolate=False)

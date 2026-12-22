@@ -80,6 +80,7 @@ from kor_travel_docker_manager.services.standalone_backup import (
     _discover_admin_role,
     _discover_alembic_head,
     _discover_port,
+    _manifest_paths,
     _read_manifest,
     _role_config,
     _role_lock,
@@ -488,7 +489,8 @@ def list_engine_backups(role: str | None = None) -> list[dict[str, Any]]:
         try:
             records: list[BackupRecord] = list_backups(root, name)
         except (BackupError, OSError) as exc:
-            raise BackupEngineError("BACKUP_ROOT_UNREADABLE", f"{name}: {type(exc).__name__}") from exc
+            reason = exc.message if isinstance(exc, BackupError) else type(exc).__name__
+            raise BackupEngineError("BACKUP_ROOT_UNREADABLE", f"{name}: {reason}") from exc
         rows.extend(record.to_json() for record in records)
     rows.sort(key=lambda row: row["backup_id"], reverse=True)
     return rows
@@ -767,7 +769,11 @@ def legacy_candidates(role: str) -> list[dict[str, Any]]:
         for row in list_engine_backups(checked)
     }
     out = []
-    for path in sorted(legacy_root.glob("*.manifest")) if legacy_root.is_dir() else []:
+    try:
+        paths = _manifest_paths(checked, legacy_root) or []
+    except StandaloneBackupError as exc:
+        raise _engine_error(exc) from exc
+    for path in paths:
         try:
             legacy = _read_manifest(path, expected_role=checked)
         except StandaloneBackupError:
