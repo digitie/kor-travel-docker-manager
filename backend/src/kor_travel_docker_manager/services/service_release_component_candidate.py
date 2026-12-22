@@ -20,6 +20,7 @@ from kor_travel_docker_manager.services.registry import (
     load_targets_config,
 )
 from kor_travel_docker_manager.services.service_release import ServiceReleaseError
+from kor_travel_docker_manager.services.ui_password_rotation import UNSET_NAMES
 
 
 def _selection(service: str, config: dict[str, Any],
@@ -51,7 +52,8 @@ def _environment_values(entries: Any) -> dict[str, str]:
         if not key or key in values or key in unset:
             raise ServiceReleaseError("선택 UI 환경 항목이 누락되거나 중복되었습니다")
         if not separator:
-            # compose의 값 없는 선언(`KEY:`)이 채워지지 않은 것이다. 프로세스에는 이 변수가 없다(docs/ui-password.md).
+            if key not in UNSET_NAMES:
+                raise ServiceReleaseError("선택 UI 환경 항목이 누락되거나 중복되었습니다")
             unset.add(key)
             continue
         values[key] = value

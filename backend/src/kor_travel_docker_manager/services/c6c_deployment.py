@@ -86,6 +86,7 @@ from kor_travel_docker_manager.services.trusted_install import (
     TRUSTED_INSTALL_ROOT,
     TRUSTED_STATE_ROOT,
 )
+from kor_travel_docker_manager.services.ui_password_rotation import UNSET_NAMES
 
 _MAP_API_SERVICE = "kor-travel-map-api"
 # Map API의 기본 실행 경계는 Compose override가 아니라 이미지 Dockerfile에
@@ -7289,7 +7290,9 @@ def _runtime_environment_entries(
             if not key:
                 raise DeploymentContractError("container returned invalid runtime Env")
             if not separator:
-                continue  # 채워지지 않은 값 없는 선언(`KEY:`). 프로세스에는 이 변수가 없다.
+                if key in UNSET_NAMES:
+                    continue
+                raise DeploymentContractError("container returned invalid runtime Env")
             entries.append((key, env_value, {("Env", str(index))}))
         return entries
     if value is None:

@@ -383,6 +383,9 @@ def test_an_unset_store_path_does_not_break_the_release_checks() -> None:
     entries = ["A=1", "WEATHER_UI_PASSWORD_DB", "B="]
     assert service_release_component_candidate._environment_values(entries) == {"A": "1", "B": ""}
     assert [item[:2] for item in c6c_deployment._runtime_environment_entries(entries)] == [("A", "1"), ("B", "")]
-    for broken in (["A=1", "A"], ["A", "A=1"], ["=1"], [""]):
+    name = "WEATHER_UI_PASSWORD_DB"
+    for broken in (["OTHER"], [name, name], [name, f"{name}=x"], [f"{name}=x", name], ["=1"], [""]):
         with pytest.raises(ServiceReleaseError):
             service_release_component_candidate._environment_values(broken)
+    with pytest.raises(c6c_deployment.DeploymentContractError):
+        c6c_deployment._runtime_environment_entries(["OTHER"])

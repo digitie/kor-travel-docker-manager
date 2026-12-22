@@ -164,7 +164,7 @@ env 파일에서 `WEATHER_UI_PASSWORD_HASH`와 `WEATHER_WEB_UI_PASSWORD` 줄을 
 ## 5. 백업과 복원
 
 켠 앱이 하나라도 있는 호스트마다 `digitie` crontab에 한 줄을 더한다. n150은 `CRON_TZ=UTC`이며 기존 백업(03:30, 03:55, 16:32)과 겹치지 않는
-시각이다. odroid에는 백업 cron이 없으므로 `CRON_TZ=UTC`와 백업 폴더를 함께 만든다.
+시각이다. odroid에는 `digitie` crontab이 없으므로 `CRON_TZ=UTC` 줄도 함께 넣는다. 백업 폴더는 두 호스트에 있다.
 
 ```cron
 20 3 * * * KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=n150 /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh ui_password 14 >>/home/digitie/backups/ui_password.log 2>&1

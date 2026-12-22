@@ -115,6 +115,8 @@ APPS: Final = (
 )
 BY_APP: Final = {app.app: app for app in APPS}
 BY_SERVICE: Final = {app.service: app for app in APPS}
+#: compose가 값 없이 선언하는 변수. 켜지 않은 앱의 `docker inspect` Env에는 `=` 없이 이름만 남고, 프로세스에는 없다.
+UNSET_NAMES: Final = frozenset(app.store_env for app in APPS)
 
 _LOGIN_TEXT: Final[Mapping[LoginState, str]] = {
     "rotation_store": "변경 저장소로 확인",
