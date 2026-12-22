@@ -247,3 +247,50 @@ def test_compose_execution_refuses_g_contention_before_docker(config, monkeypatc
     args = cli.build_parser().parse_args(['service-release', action, 'app', *(['--confirm'] if action == 'recreate' else [])])
     assert args.func(args) == 2
     factory.assert_not_called()
+
+
+@pytest.mark.parametrize(('state', 'external', 'flags', 'code'), [
+    ('off', True, [], 0), ('on', True, [], 2), ('on', True, ['--ui-password-gated'], 0),
+    ('on', False, [], 0), ('broken', True, [], 2),
+])
+def test_an_older_deploy_script_cannot_pass_once_the_password_store_is_on(
+        declaration, monkeypatch, tmp_path, capsys, state, external, flags, code):
+    """관문이 없던 커밋의 스크립트도 파일을 바꾸기 전에 `verify`를 부른다. 저장소를 켠 앱에서는 여기서 멈춘다."""
+    from kor_travel_docker_manager.services import ui_password_rotation as rotation
+
+    if external:
+        declaration['groups']['main']['external_project'] = True
+    monkeypatch.setattr(entry, 'load_targets_config', lambda: {'service_releases': {'transport': declaration}})
+    monkeypatch.setattr(entry, '_declaration', lambda service, config: declaration)
+    monkeypatch.setattr(entry, 'read_current_release', lambda *a, **k: manifest(declaration, 'transport'))
+    monkeypatch.setattr(entry.docker, 'from_env', lambda **k: Mock())
+    monkeypatch.setattr(entry, 'verify_release', lambda *a, **k: {'result': 'healthy'})
+    monkeypatch.setattr(rotation, 'RECORD_ROOT', tmp_path)
+    if state != 'off':
+        (tmp_path / 'transport.json').write_text(
+            json.dumps({'app': 'transport', 'volume': 'v'}) if state == 'on' else '{', encoding='utf-8')
+    args = cli.build_parser().parse_args(['service-release', 'verify', 'transport', *flags])
+    assert args.func(args) == code
+    if code:
+        assert '저장소를 켰습니다' in capsys.readouterr().out or state == 'broken'
+
+
+def test_nothing_is_changed_unless_the_current_release_resolves(config, monkeypatch):
+    """비밀번호 저장소를 준비하기 전의 확인. 표식과 실행 이미지가 다르면 재생성이 막히므로 먼저 멈춘다."""
+    calls = []
+
+    def recreate(service, group, **kwargs):
+        calls.append((service, group, kwargs['only'], kwargs['execute']))
+        return outcome
+
+    monkeypatch.setattr(entry, '_recreate', recreate)
+    outcome = {'success': True}
+    entry.assert_recreatable('app', 'web')
+    entry.assert_recreatable('concierge', 'kor-travel-concierge-ui')
+    assert calls == [('app', 'main', 'web', False)]
+    outcome = {'success': False, 'stderr': '이미지가 다릅니다'}
+    with pytest.raises(ServiceReleaseError, match='resolve app --group main.*이미지가 다릅니다'):
+        entry.assert_recreatable('app', 'web')
+    monkeypatch.setattr(entry, '_recreate', Mock(side_effect=ServiceReleaseError('표식이 다릅니다')))
+    with pytest.raises(ServiceReleaseError, match='아무것도 바꾸지 않았습니다.*표식이 다릅니다'):
+        entry.assert_recreatable('app', 'web')

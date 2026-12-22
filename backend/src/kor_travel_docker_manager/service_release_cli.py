@@ -214,6 +214,28 @@ def assert_recreatable(service: str, runtime_service: str, *, root: Path = DEFAU
                                   f'service-release resolve {service} --group {group}이 통과해야 합니다: {reason}')
 
 
+def _require_ui_password_gated(service: str, config: dict[str, Any], *, gated: bool) -> None:
+    """비밀번호 저장소를 켠 앱은 관문을 부르는 배포만 통과시킨다.
+
+    앱 저장소의 배포 스크립트는 파일을 바꾸기 전에 `verify`를 부른다. 관문이 생기기 전 커밋의 스크립트도 그렇다. 그 커밋의 compose에는
+    저장소 경로가 없어, 배포되면 처음 비밀번호가 다시 통한다. Manager가 직접 만드는 앱은 재생성 경로가 스스로 관문을 지난다.
+    """
+    from kor_travel_docker_manager.services import ui_password_rotation as rotation
+
+    app = rotation.BY_APP.get(service)
+    groups = config['service_releases'][service]['groups'].values()
+    if gated or app is None or not any(group.get('external_project') for group in groups):
+        return
+    try:
+        enabled = rotation.enabled_record(app) is not None
+    except (OSError, ValueError) as exc:
+        raise ServiceReleaseError(f'비밀번호 저장소를 켠 기록을 읽지 못했습니다({type(exc).__name__})') from exc
+    if enabled:
+        raise ServiceReleaseError(
+            f'{app.title}은 비밀번호 저장소를 켰습니다. ui-password gate를 부르지 않는 이전 배포 스크립트는 쓸 수 없습니다. '
+            '관문이 있는 커밋으로 배포하십시오. 손으로 확인할 때는 --ui-password-gated를 붙입니다(docs/ui-password.md §1)')
+
+
 def _run(args: argparse.Namespace) -> int:
     if args.release_action in {'adopt', 'recreate'} and not args.confirm:
         print(json.dumps({'success': False, 'message': '변경하려면 --confirm이 필요합니다'}, ensure_ascii=False))
@@ -322,6 +344,8 @@ def _run(args: argparse.Namespace) -> int:
                 finally:
                     client.close()
         else:
+            if args.release_action == 'verify':
+                _require_ui_password_gated(args.service, config, gated=args.ui_password_gated)
             manifest = read_current_release(args.service, root=root)
             _check_roles(manifest, declaration)
             if args.release_action == 'show':
@@ -359,6 +383,9 @@ def add_service_release_parser(subparsers: Any) -> None:
         child.add_argument('service')
         child.add_argument('--root', default=str(DEFAULT_RELEASE_ROOT))
         child.add_argument('--json', action='store_true', help='JSON 출력(기본값)')
+        if action == 'verify':
+            child.add_argument('--ui-password-gated', action='store_true',
+                               help='컨테이너를 바꾸기 전에 ui-password gate를 부르는 배포임을 밝힙니다. 저장소를 켠 앱에 필요합니다.')
         if action == 'adopt':
             child.add_argument('--confirm', action='store_true')
             child.add_argument('--replace-current', action='store_true', help='현재 실행 이미지를 명시 재등록합니다.')

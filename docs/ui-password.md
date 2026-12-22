@@ -39,8 +39,14 @@ Transport와 Forest의 배포 스크립트, 손으로 돌리는 compose는 `ui-p
 - 저장소 파일이 없음, 손상됨, 권한이나 소유자가 다름, 계정이 다름
 - 새로 띄울 이미지에 비밀번호 변경 기능이 없음(옛 이미지로 되돌리기)
 - 아직 바꾸지 않았는데(버전 0) 해시가 없어 아무도 로그인할 수 없음
+- 경로 변수는 있는데 켠 기록이 없음(켜는 중에 끊김)
+- 껐거나 경로가 빠졌는데 볼륨에 이미 바꾼 비밀번호(버전 1 이상)가 있음
 
-사라진 저장소를 자동으로 만들지 않는다. `prepare`도 켠 기록이 있으면 멈춘다. 백업에서 복원한다(5절).
+**이전 배포 스크립트 막기.** Transport와 Forest의 스크립트는 파일을 바꾸기 전에 `service-release verify <앱>`을 부른다. 켠 앱에서 이 명령은
+`--ui-password-gated`가 없으면 2로 끝난다. 관문을 부르는 스크립트만 이 옵션을 붙이므로, 관문이 생기기 전 커밋으로는 배포가 시작되지 않는다. 손으로
+확인할 때도 붙인다.
+
+사라진 저장소를 자동으로 만들지 않는다. `prepare`도 켠 적이 있으면 멈춘다. 백업에서 복원하거나, 백업이 없으면 비밀번호를 새로 정한다(5절).
 
 ## 2. 명령
 
@@ -49,12 +55,13 @@ Transport와 Forest의 배포 스크립트, 손으로 돌리는 compose는 `ui-p
 | 명령 | 하는 일 |
 |---|---|
 | `k ui-password status` | 앱마다 가용 여부, 로그인 방식, 할 일. 0 정상·꺼짐, 1 설정 확인 필요, 2 확인 불가. 운영 화면 "사전 점검"과 같은 내용 |
-| `k ui-password prepare <앱> --confirm` | 평문이면 같은 비밀번호의 PBKDF2 해시를 만들어 env 파일에 넣고, 볼륨과 저장소를 만들고 확인한다. 다시 돌려도 있는 해시와 저장소는 그대로다 |
+| `k ui-password prepare <앱> --confirm` | 지금 다시 만들 수 있는 상태인지 먼저 보고, 아니면 아무것도 바꾸지 않고 멈춘다. 평문이면 같은 비밀번호의 PBKDF2 해시를 만들어 env 파일에 넣고, 볼륨과 저장소를 만들고 확인한다. 다시 돌려도 있는 해시와 저장소는 그대로다 |
 | `k ui-password enable <앱> --confirm` | 저장소를 확인하고 env 파일에 경로를 넣고 기록한다. 다음 재생성부터 켜진다 |
 | `k ui-password disable <앱> --confirm` | 버전 0일 때만 끈다 |
 | `k ui-password retire-initial <앱> --confirm` | 버전 1 이상일 때 env의 처음 해시를 아무도 모르는 값의 해시로 바꾼다 |
 | `k ui-password backup --keep N` | 켠 앱의 저장소를 `$KTDM_BACKUP_ROOT/ui_password`에 뜬다 |
-| `k ui-password restore <앱> --from <파일> --confirm` | 멈춘 앱의 저장소를 백업으로 되돌린다 |
+| `k ui-password restore <앱> --from <파일> --confirm` | 멈춘 앱의 저장소를 백업으로 되돌린다. 백업을 먼저 검사하고, 쓸 수 없으면 지금 저장소를 그대로 둔다 |
+| `k ui-password reset <앱> --confirm` | 백업이 없을 때. 멈춘 앱의 새 비밀번호를 터미널에서 묻고 처음 해시와 저장소를 새로 만든다(버전 0) |
 | `… config --format json \| k ui-password gate <앱>` | Manager 밖의 compose 배포가 부르는 관문. 0 통과, 1 거부, 2 확인 불가 |
 
 Weather의 `WEATHER_UI_PASSWORD`는 Dagster도 쓰므로 지우지 않는다. `prepare`는 `WEATHER_WEB_UI_PASSWORD=`(빈 값)를 더해 웹 컨테이너에서만 평문을 비운다.
@@ -67,8 +74,12 @@ Weather의 `WEATHER_UI_PASSWORD`는 Dagster도 쓰므로 지우지 않는다. `p
 한 앱씩 한다. 멈추는 것은 관리 화면 컨테이너 하나이고 재생성 동안만이다(6절에 측정값). Concierge만 API·MCP·Dagster code-server도 함께
 다시 만들어지므로 실행 중인 작업이 없을 때 한다. 수집, 공개 API, 다른 앱은 멈추지 않는다.
 
-**0. 새 Manager를 두 호스트에 먼저 설치한다**([prod-deployment.md](prod-deployment.md) §2). Transport compose를 먼저 배포하면 지금의 Manager가 값 없는
-선언을 읽지 못해 release 검증이 실패한다. 이때 앱은 그대로 돌지만 배포 확인이 끝나지 않는다. 설치 뒤 `k ui-password status`가 다섯 앱을 꺼짐으로 보이는지 본다.
+**0. 새 Manager를 두 호스트에 먼저 설치한다**([prod-deployment.md](prod-deployment.md) §2). 옛 Manager는 컨테이너에 값 없이 남은 경로 변수를 읽지
+못한다. Transport의 새 compose를 먼저 배포하면 그 배포는 끝나지만, 다음에 Manager로 관리 웹을 바꾸는 일(`apply-component-ui`)이 막힌다. 설치 뒤
+`k ui-password status`가 다섯 앱을 꺼짐으로 보이는지 본다. 설치만으로 다시 만들어지는 컨테이너는 없다.
+
+**1. 바꾸기 전에 `resolve`가 통과하는지 본다.** 각 절의 첫 명령이다. 표식과 실행 이미지가 다르거나 구성이 어긋나면 재생성이 막힌다. `prepare`와
+`enable`도 같은 것을 먼저 보고, 어긋나면 아무것도 바꾸지 않고 멈춘다. Concierge는 표식이 없어 `activate-concierge`가 스스로 확인한다.
 
 ### 3.1 Weather (odroid)
 
@@ -77,19 +88,22 @@ cd /opt/kor-travel-odroid
 sudo cp -p compose.yml "compose.yml.before-ui-password"
 sudo patch --dry-run -p1 < /opt/kor-travel-docker-manager/deploy/ui-password/odroid-host-compose.weather.patch
 sudo patch -p1 < /opt/kor-travel-docker-manager/deploy/ui-password/odroid-host-compose.weather.patch
+k service-release resolve weather --group main --only kor-travel-weather-web --json
 k ui-password prepare weather --confirm
 k ui-password enable weather --confirm
-k service-release resolve weather --group main --only kor-travel-weather-web --json
 k service-release recreate weather --group main --only kor-travel-weather-web --confirm --wait-timeout 180 --json
 ```
 
 patch와 재생성 사이에 다른 Weather 배포를 끼우지 않는다. `--dry-run`이 어긋나면 `compose.yml`이 바뀐 것이다. 멈추고 patch를 다시 만든다.
+`resolve`가 막히면 `compose.yml.before-ui-password`로 되돌리고 원인을 먼저 고친다.
 
 ### 3.2 Transport (odroid)
 
-먼저 kor-travel-transport PR #462를 병합하고 관리 웹을 한 번 배포한다. 이때는 꺼진 상태 그대로다. 그 다음:
+먼저 kor-travel-transport PR #462를 병합하고 관리 웹을 한 번 배포한다. 이때는 꺼진 상태 그대로다. **켠 뒤에는 #462보다 앞선 커밋을 배포하지 않는다**(1절).
+그 다음:
 
 ```bash
+k service-release resolve transport --group admin --only transport-admin-web --json
 k ui-password prepare transport --confirm
 k ui-password enable transport --confirm
 k service-release recreate transport --group admin --only transport-admin-web --confirm --wait-timeout 180 --json
@@ -97,7 +111,27 @@ k service-release recreate transport --group admin --only transport-admin-web --
 
 ### 3.3 Map (n150)
 
-Map 이미지에는 저장소를 만드는 공용 모듈이 없다. 같은 호스트의 Concierge 이미지를 준비에만 빌려 쓴다.
+**표식을 먼저 맞춘다.** Map과 PinVi는 같은 compose 프로젝트라 `resolve`가 두 앱의 표식을 함께 본다. 다른 배포로 이미지가 바뀐 뒤 표식을 새로 등록하지
+않았으면 둘 다 막힌다. 표식을 실행 이미지에 맞추는 것이므로, 지금 도는 것이 검증된 배포인지 먼저 확인한다.
+
+```bash
+k service-release verify map --json      # expected는 표식, actual은 실행 이미지
+k service-release verify pinvi --json
+k pin show | head -3                     # 배포 기록의 Map·PinVi 커밋
+for c in kor-travel-map-ui-latest pinvi-web-latest pinvi-api-latest pinvi-dagster-code-server-latest; do
+  docker inspect -f '{{.Name}} {{.State.Health.Status}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$c"
+done
+```
+
+네 컨테이너가 모두 healthy이고 커밋이 배포 기록과 같으면 등록한다. 다르면 등록하지 않고 그 배포부터 확인한다. 등록은 컨테이너를 바꾸지 않는다.
+
+```bash
+k service-release adopt map --replace-current --confirm --json
+k service-release adopt pinvi --replace-current --confirm --json
+k service-release resolve map --group ui --json
+```
+
+마지막 명령이 0으로 끝나야 다음으로 간다. Map 이미지에는 저장소를 만드는 공용 모듈이 없다. 같은 호스트의 Concierge 이미지를 준비에만 빌려 쓴다.
 
 ```bash
 k ui-password prepare map --module-image "$(docker inspect -f '{{.Image}}' kor-travel-concierge-ui-latest)" --confirm
@@ -118,6 +152,7 @@ k compose-boundary activate-concierge --confirm
 `odroid-host-compose.geo.patch`를 3.1과 같은 방법으로 적용한 뒤:
 
 ```bash
+k service-release resolve geo --group main --only kor-travel-geo-ui --json
 k ui-password prepare geo --confirm
 k ui-password enable geo --confirm
 k service-release recreate geo --group main --only kor-travel-geo-ui --confirm --wait-timeout 180 --json
@@ -143,17 +178,46 @@ k ui-password enable forest --image <같은 이미지 ID> --confirm
 
 4. 새 비밀번호로 로그인되고 옛 비밀번호가 401인지 본다.
 5. `k ui-password retire-initial <앱> --confirm`, 3절의 재생성 명령을 한 번 더, 4를 다시 확인한다.
-6. 백업을 새로 뜬다. 변경 전 백업은 옛 비밀번호를 되살리므로 필요 없으면 지운다(원격 보관본 포함).
+6. 백업을 새로 뜬다. 원격 보관을 쓰면 `offbox-sync`를 한 번 돌려 새 백업이 옮겨진 것을 본다.
+7. **옛 비밀번호가 남은 사본을 정리한다.** 아래 두 가지다.
+8. 그 앱의 실운영 시험이 로그인에 쓰는 값도 바꾼다. Transport는 GitHub Actions secret `TRANSPORT_ADMIN_E2E_PASSWORD`다. 이 값은 언제나 **지금 로그인되는
+   비밀번호**여야 하고 env 파일의 값과는 관계가 없다.
+
+**env 파일의 사본.** 손으로 뜬 사본과 이전 Manager 릴리스 폴더에는 처음 비밀번호나 그 해시가 남는다. `KEY`는 1절 표의 env 파일에서 `retire-initial`이
+바꾼 이름이다. 파일 이름만 나오고 값은 나오지 않는다.
+
+```bash
+KEY=<로그인 값의 변수 이름>
+sudo grep -rlsE --include='*env*' "^(export )?$KEY=." /opt /home/digitie/apps /home/digitie/backups /mnt/media/kor-travel 2>/dev/null
+```
+
+- 지금 쓰는 배포 env 파일은 그대로 둔다. 나머지 가운데 되돌리기에 필요 없는 것은 지운다.
+- 다른 값 때문에 남겨야 하면 그 줄만 비운다: `sudo sed -i -E "s/^((export )?$KEY)=.*/\1=/" <사본>`
+- 이전 Manager 릴리스 폴더의 `.env`는 되돌릴 때 쓰므로 지우지 않고 그 줄을 지금 `.env`와 같게 맞춘다.
+- Weather는 `WEATHER_UI_PASSWORD`(평문)와 `WEATHER_UI_PASSWORD_HASH`를 둘 다 찾는다. 지금 env 파일의 평문은 Dagster가 쓰므로 남긴다.
+- 개발 PC나 다른 서버로 옮겨 둔 사본도 같은 방법으로 본다.
+
+**저장소 백업.** 변경 전에 뜬 `<앱>-*.sqlite`와 `.json`은 옛 비밀번호를 되살린다. 새 백업을 확인한 뒤 지운다. 원격 보관본은 로컬에서 지워도 남으므로
+(`offbox-sync`는 지우지 않는다) 원격의 `ui_password/`에서도 같은 파일을 지운다. 버전은 `.json`에 있다.
 
 ## 4. 되돌리기
 
 | 상황 | 버전 0(바꾼 적 없음) | 버전 1 이상 |
 |---|---|---|
-| 기능 끄기 | `disable <앱>` 뒤 재생성. 저장소와 볼륨은 남는다. 해시는 그대로 두어도 같은 비밀번호다 | 끄지 않는다. 명령이 거부한다 |
+| 기능 끄기 | `disable <앱>` 뒤 재생성(3절의 명령). 저장소와 볼륨은 남는다. 해시는 그대로 두어도 같은 비밀번호다 | 끄지 않는다. 명령이 거부한다 |
 | 앱을 이전 이미지로 | 관문이 통과시키면 그대로 한다 | 같다. 기능이 없는 이미지는 거부된다 |
 | 저장소가 사라지거나 손상 | 5절의 복원. 켠 기록이 있으면 `prepare`로 다시 만들지 않는다 | 복원 뒤 그때의 비밀번호로 들어가 바로 바꾼다 |
-| Manager를 이 기능이 없는 릴리스로 | Map·Concierge를 먼저 `disable`하고 재생성한 뒤 내린다 | **하지 않는다.** 옛 `docker-compose.yml`에는 볼륨과 경로가 없고 관문도 없다. 꼭 필요하면 Map·Concierge UI를 다시 만들지 않는다. `retire-initial`을 했다면 다시 만들어도 옛 비밀번호는 통하지 않고 로그인이 막힌다 |
+| Transport를 #462보다 이전 버전으로 | `disable transport`하고 재생성한 **뒤에만** 한다 | **하지 않는다.** 이전 compose에는 볼륨과 경로가 없어 처음 비밀번호가 다시 통한다 |
+| Manager를 이 기능이 없는 릴리스로 | 아래 순서 | **하지 않는다.** 옛 구성에는 볼륨과 경로가 없고 관문도 없다. `retire-initial`을 했다면 옛 비밀번호 대신 아무도 로그인하지 못한다 |
 | odroid `compose.yml`을 옛 사본으로 | Weather·Geo를 먼저 `disable` | 하지 않는다. 고칠 것만 고친다 |
+
+**Manager를 내리는 순서.** 새 구성으로 만든 관리 화면 컨테이너에는 기능이 꺼져 있어도 경로 변수의 이름이 남는다. 옛 Manager는 그것을 읽지 못해 다음 배포
+후보를 거부한다. 그래서 컨테이너를 옛 구성으로 다시 만들어야 한다. 두 호스트 모두 켠 앱을 먼저 `disable`한다.
+
+- **n150**: ① 옛 Manager를 설치한다. ② 그 릴리스의 compose로 Map UI(`service-release recreate map --group ui`)와 Concierge(`compose-boundary
+  activate-concierge`)를 다시 만든다.
+- **odroid**: ① Transport를 #462 이전 커밋으로 배포하고, `compose.yml`에서 Weather와 Geo patch를 되돌린다(`patch -R`). ② 관리 화면 셋을 다시 만든다.
+  ③ 그 다음 Manager를 내린다. 순서가 바뀌면 옛 Manager로는 셋을 다시 만들 수 없다.
 
 버전은 로그인한 뒤 앱의 비밀번호 화면이나 `backup` 출력에서 본다. 프로젝트 이름을 바꾸거나 `docker compose down -v`로 볼륨을 지우지 않는다.
 
@@ -181,7 +245,18 @@ k ui-password restore <앱> --from /home/digitie/backups/ui_password/<앱>-<시�
 # 3절의 재생성 명령
 ```
 
-컨테이너가 이미 지워졌으면 `--image <배포할 이미지 ID>`를 더한다. 볼륨이 없으면 만들고, 있으면 저장소 파일만 바꾼다.
+컨테이너가 이미 지워졌으면 `--image <배포할 이미지 ID>`를 더한다. 볼륨이 없으면 만들고, 있으면 저장소 파일만 바꾼다. 백업은 넣기 전에 앱과 같은 방법으로
+검사한다. 손상됐거나 계정이 다르면 거부하고 지금 저장소를 그대로 둔다. `retire-initial` 뒤에는 버전 0 백업도 거부한다. 그 백업으로는 아무도 로그인할 수 없다.
+
+**쓸 수 있는 백업이 없거나 비밀번호를 잊었을 때**는 새로 정한다. 지금 저장소와 변경 기록은 사라진다.
+
+```bash
+docker stop <관리 화면 컨테이너>
+k ui-password reset <앱> --confirm      # 새 비밀번호를 두 번 묻는다. 화면에 보이지 않는다
+# 3절의 재생성 명령
+```
+
+새 비밀번호로 로그인하고 버전이 0인지 확인한다. Map은 3.3처럼 `--module-image`를 더한다. 백업을 새로 뜨고 3.7의 6~8을 한다.
 
 ## 6. 확인한 것(2026-12-22)
 
@@ -199,6 +274,7 @@ k ui-password restore <앱> --from /home/digitie/backups/ui_password/<앱>-<시�
 | 경로가 빠진 배포 | 관문이 거부. 관문 없이 억지로 띄워도 `retire-initial` 덕에 옛 비밀번호가 401이다 |
 | 볼륨이 사라진 배포와 `prepare` | 거부. 새 볼륨이나 저장소를 만들지 않는다 |
 | 백업 뒤 다시 변경(버전 2), 버전 1 백업 복원 | 버전 1 때의 비밀번호만 통한다 |
+| 켜는 중에 끊긴 뒤 다시 켜기, 손상된 백업과 폐기 뒤 버전 0 백업의 복원 거부, `reset`(Concierge 이미지) | 저장소를 잃지 않고 이어진다. 거부하면 저장소가 그대로다 |
 
 관리 화면이 멈추는 시간은 amd64에서 컨테이너를 만든 뒤 1~2초였다. arm64 실기의 시간은 재지 못했다.
 

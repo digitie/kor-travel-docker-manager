@@ -208,7 +208,7 @@ def decide(app: RotationApp, observed: Mapping[str, Any], volumes: Collection[st
                 return status("misconfigured", text, by="rotation_store")
         if not enabled:
             return status("misconfigured", f"저장소 경로는 있는데 켠 기록이 없다. 끄는 중이면 다시 만들고, 아니면 ktdctl ui-password enable "
-                          f"{app.app}을 다시 한다.", by="rotation_store")
+                          f"{app.app} 명령을 다시 한다.", by="rotation_store")
         action = "저장소 상태와 버전은 로그인한 뒤 앱의 비밀번호 화면에서 확인한다."
         if login != "hash":
             # 첫 변경 뒤에는 해시를 지우는 것이 절차다. 변경 전이라면 앱이 비교할 해시가 없어 로그인이 막힌다.
@@ -219,7 +219,7 @@ def decide(app: RotationApp, observed: Mapping[str, Any], volumes: Collection[st
                       f"설정을 넣어 다시 배포한다({_GUIDE}).")
     if probed is not None and "store-left-changed" in probed:
         return status("misconfigured", "저장소의 비밀번호는 이미 바뀌었는데 컨테이너는 처음 비밀번호를 받는다. ktdctl ui-password enable "
-                      f"{app.app}을 다시 하고 바로 다시 만든다({_GUIDE}).")
+                      f"{app.app} 명령을 다시 하고 바로 다시 만든다({_GUIDE}).")
     if probed is not None and "store-left-unread" in probed:
         return status("unknown", "남아 있는 저장소의 버전을 읽지 못했다. 이미 바꾼 비밀번호가 있는지 확인하기 전에는 다시 만들지 않는다.")
     left = [name for name in volumes if name == app.volume_suffix or name.endswith(f"_{app.volume_suffix}")]

@@ -124,9 +124,10 @@ installer를 쓴다. 다른 점은 셋이다: (1) wheelhouse는 n150 사본을 �
 
 켜기, 배포 전 관문, 백업, 되돌리기는 [ui-password.md](ui-password.md)가 정본이다. 배포할 때 알아 둘 것은 셋이다.
 
-- `ktdctl ui-password status`가 1이나 2로 끝나면 관리 화면을 다시 배포하지 않는다. 표시된 조치를 먼저 한다.
+- **배포해도 되는지는 관문이 정한다.** Manager의 배포 명령은 스스로 부르고, 밖의 compose는 `ktdctl ui-password gate <앱>`으로 본다. `status`는 지금 도는
+  컨테이너의 상태다. 1이나 2로 끝나면 표시된 조치를 따른다. 조치가 재생성이면 관문을 통과한 배포로 고친다.
 - 켠 앱은 저장소, 볼륨, 경로가 없거나 이미지가 기능을 지원하지 않으면 **컨테이너를 멈추기 전에** 배포가 거부된다.
-- 이 기능이 있는 Manager를 두 호스트에 먼저 설치하고, 그 다음 Transport의 새 compose를 배포한다.
+- 이 기능이 있는 Manager를 두 호스트에 먼저 설치하고, 그 다음 Transport의 새 compose를 배포한다. 거꾸로 하면 다음 관리 웹 후보 배포가 막힌다.
 
 ### 남은 Map Valkey 컨테이너
 

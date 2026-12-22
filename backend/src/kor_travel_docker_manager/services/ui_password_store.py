@@ -235,7 +235,7 @@ def _service_problem(app: RotationApp, service: Mapping[str, Any], document: Map
     if path != app.store:
         return f"{app.store_env}는 {app.store}여야 한다. 끄려면 비우지 말고 줄을 지운다"
     if record is None:
-        return f"{app.store_env}가 있는데 켠 기록이 없다. ktdctl ui-password enable {app.app}을 다시 한다"
+        return f"{app.store_env}가 있는데 켠 기록이 없다. ktdctl ui-password enable {app.app} 명령을 다시 한다"
     if volume is None:
         return f"{app.root}에 쓰기 가능한 전용 볼륨이 없다"
     if record["volume"] != volume:
@@ -276,7 +276,7 @@ def _left_store_problem(app: RotationApp, env: Mapping[str, str | None], docker:
     if "error" in observed:
         return f"배포 구성에 {app.store_env}가 없는데 볼륨 {volume}의 저장소 버전을 확인하지 못했다. {_problem(observed)}"
     return (f"배포 구성에 {app.store_env}가 없는데 저장소의 비밀번호는 이미 바뀌었다(버전 {observed['version']}). 이대로 띄우면 처음 "
-            f"비밀번호가 다시 통한다. ktdctl ui-password enable {app.app}을 다시 한다")
+            f"비밀번호가 다시 통한다. ktdctl ui-password enable {app.app} 명령을 다시 한다")
 
 
 def problems(document: Mapping[str, Any], services: Iterable[str], *, docker: Docker | None = None,
@@ -695,7 +695,7 @@ def backup(*, keep: int, docker: Docker | None = None) -> list[str]:
             if record is None:
                 container = rotation.container_name(app, config)
                 if container in containers and rotation.store_path_set(app, docker.call("container", "inspect", container).stdout):
-                    raise UiPasswordError(f"{app.store_env}가 있는데 켠 기록이 없다. ktdctl ui-password enable {app.app}을 다시 한다")
+                    raise UiPasswordError(f"{app.store_env}가 있는데 켠 기록이 없다. ktdctl ui-password enable {app.app} 명령을 다시 한다")
                 continue
             report.append(_backup_one(app, record, docker, root, keep))
         except (UiPasswordError, OSError, ValueError, KeyError) as exc:
