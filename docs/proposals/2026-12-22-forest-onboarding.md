@@ -21,7 +21,7 @@
 
 ## 포트 제안
 
-forest의 compose는 아직 transport와 같은 포트를 쓴다. 등록 전에 바꿔야 한다. 새 대역 `13000-13099`를 제안한다. [포트 정책](../ports.md)의 표에 없고, 조사 시점에 n150에서 듣는 프로세스도 없었다. `12000`대는 배정됐거나 예외로 쓰이는 자리가 많다.
+forest의 compose는 아직 transport와 같은 포트를 쓴다. 등록 전에 바꿔야 한다. 새 대역 `13000-13099`를 제안한다. [포트 정책](../ports.md)의 표에 없고, 조사 시점(2026-12-22)에 n150과 odroid 어느 쪽에서도 듣는 프로세스가 없었다. 여덟 저장소의 설정에서도 이 대역을 운영에 쓰는 곳은 없다. Common의 화면 시험이 개발 PC에서 `13010`을 잠깐 쓸 뿐이다. `12000`대는 배정됐거나 예외로 쓰이는 자리가 많다. forest의 현재 compose 기본값은 transport가 odroid에서 쓰는 `12301`~`12310`과 같다.
 
 | 용도 | 포트 | 공개 |
 |---|---:|---|
@@ -35,6 +35,8 @@ forest의 compose는 아직 transport와 같은 포트를 쓴다. 등록 전에 
 ## 할 일
 
 ### 등록
+
+- [ ] `docs/ports.md`를 실제와 맞춘다. 표에는 transport가 `14001`~`14005`, weather가 `14101`~`14107`로 적혀 있지만 odroid에서는 transport `12301`~`12310`, weather `12201`~`12206`을 쓴다. 서버별 값을 나눠 적는다.
 
 - [ ] `docs/ports.md`에 대역을 배정하고 forest의 compose 기본값을 맞춘다(forest PR).
 - [ ] `config/docker-targets.yml`에 forest 서비스와 대상, `n150` 묶음을 더한다. 외부 compose 프로젝트 방식과 Manager가 직접 갖는 방식 중 하나를 고른다. transport처럼 **외부 프로젝트로 두고 `service_releases`로 배포하는 쪽을 권한다.** 앱의 compose를 두 저장소에 중복해서 두지 않기 때문이다.
