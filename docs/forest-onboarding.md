@@ -5,7 +5,7 @@
 
 ## 1. 지금 상태
 
-forest 등록은 저장소에서 **켜져 있다.** 이 등록이 든 Manager는 **forest 컨테이너가 n150에 뜬 뒤에만 설치한다**(4절 6번). 설치 전의 n150에는 영향이 없다.
+forest 등록은 저장소에서 **켜져 있다.** 이 등록은 **forest 컨테이너가 n150에서 모두 정상이 된 뒤에만 병합하고 설치한다**(4절 6번). 설치 전의 n150에는 영향이 없다.
 
 | 등록한 것 | 위치 |
 |---|---|
@@ -74,6 +74,9 @@ forest를 다시 띄우면 둘 다 스스로 `healthy`로 돌아왔다.
 forest의 배포 스크립트는 첫 배포에 쓸 수 없다. 스크립트는 시작할 때 Manager에 등록된 주소와 release 표식(`service-release verify forest`)을
 요구하는데, 둘 다 앱이 한 번 떠 있어야 생긴다. 그래서 **첫 기동만 손으로 하고, Manager 설치 → 공용 Dagster 수렴 → 표식 등록** 순서로 간다.
 앱을 먼저 띄우므로 첫 기동이 실패해도 다른 앱과 다음 n150 배포에는 영향이 없다.
+
+등록 PR(#759)은 5번이 끝난 뒤에 병합한다. 먼저 병합하면 다른 일로 하는 Manager 설치에 등록이 딸려 가 공용 Dagster가 없는 forest를 기다린다. 1~5번은 등록이
+없는 지금의 `main`으로 돌아가고, 등록이 필요한 것은 6번부터다(`converge`, `service-release`, `ops-monitor`, forest 백업).
 
 아래 명령은 n150의 `digitie` 셸에서 같은 셸로 이어서 돌린다. `${이름:?}`는 값이 비어 있으면 그 명령을 돌리지 않고 멈춘다. 멈추면 그 값을 정한
 단계부터 다시 한다.
@@ -185,14 +188,15 @@ admin config --format json | k ui-password gate forest --image "$ADMIN" &&
 
 관문이 0이 아니면 띄우지 않는다. 뜬 뒤 로그인과 버전 0을 확인한다([ui-password.md](ui-password.md) §3.7).
 
-**6. forest 등록이 든 Manager를 설치한다**([prod-deployment.md](prod-deployment.md) §2). 먼저 네 컨테이너가 모두 `healthy`인지 본다. 하나라도 아니면 설치하지 않는다.
+**6. 등록 PR을 병합하고 그 커밋의 Manager를 설치한다**([prod-deployment.md](prod-deployment.md) §2). 먼저 네 컨테이너가 모두 `healthy`인지 본다. 하나라도 아니면
+병합도 설치도 하지 않는다.
 
 ```bash
 docker inspect -f '{{.Name}} {{.State.Health.Status}}' kor-travel-forest-{backend,dagster-code-server,forest-api-gateway,forest-admin-web}-1
 ```
 
 설치만으로는 공용 Dagster가 바뀌지 않는다.
-이 뒤로 7번까지 다른 배포를 끼우지 않는다. `rebuild-pinned`도 공용 Dagster를 수렴시키기 때문이다.
+병합부터 7번까지 다른 배포나 다른 Manager 설치를 끼우지 않는다. `rebuild-pinned`도 공용 Dagster를 수렴시키기 때문이다.
 
 **7. 공용 Dagster에 연결한다**([prod-deployment.md](prod-deployment.md) §8.2). 먼저 3번의
 `KOR_TRAVEL_DAGSTER_SHARED_INSTANCE_CONFIG` 줄을 다시 돌리고 코드 서버를 새 설정으로 한 번 다시 만든다.
