@@ -79,7 +79,7 @@
   | `fr` | 공개 웹 | `12408` | 공개 지도를 구현한 뒤 |
   | `fr-api` | 공개 API | `12407` | 공개 지도를 구현한 뒤 |
 
-- [x] Dagster 화면은 기존 `https://dagster.digitie.mywire.org`를 함께 쓴다. forest 전용 주소를 두지 않으므로 gateway 설정은 바꾸지 않는다(소유자 결정 2026-12-22).
+- [x] Dagster 화면은 기존 공용 화면(`KTDM_PROD_URL_DAGSTER`)을 함께 쓴다. forest 전용 주소를 두지 않으므로 gateway 설정은 바꾸지 않는다(소유자 결정 2026-12-22).
 - [ ] HAProxy: 운영 콘솔의 실시간 연결을 위해 API 쪽 `timeout tunnel`을 60초 이상으로 둔다.
 
 ### 배포와 확인

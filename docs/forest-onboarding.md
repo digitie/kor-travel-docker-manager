@@ -27,8 +27,8 @@ forest 등록은 **준비했지만 꺼 뒀다.** 이 문서는 무엇이 준비�
 ## 2. 켜기 전에 있어야 하는 것
 
 1. forest의 숲·산 수집기가 하나 이상 동작하고, 남은 교통 수집 스케줄은 모두 꺼져 있다. 켜져 있으면 transport와 같은 제공자를 두 번 부른다.
-2. 소유자가 HAProxy 대상을 n150으로 맞췄다: `forest` → 12405, `forest-api` → 12401. Dagster 화면은 기존
-   `https://dagster.digitie.mywire.org`를 함께 쓰므로 forest 전용 주소가 없다. 맞게 가는지는 4절의 도메인 확인으로 본다.
+2. 소유자가 HAProxy 대상을 n150으로 맞췄다: `forest` → 12405, `forest-api` → 12401. Dagster 화면은 기존 공용 화면
+   (`KTDM_PROD_URL_DAGSTER`)을 함께 쓰므로 forest 전용 주소가 없다. 맞게 가는지는 4절의 도메인 확인으로 본다.
 3. n150의 12400~12499를 듣는 프로세스가 없다. PinVi의 `PINVI_PROMETHEUS_PORT` 기본값(12401)과 concierge의 `MCP_PORT` 기본값(12402)을 바꿨다.
 4. 접속 예산을 다시 셌다([pg-connection-budget.md](pg-connection-budget.md) §3.3).
 5. amd64 이미지를 개발 PC에서 만들었고 GDAL과 Playwright가 동작한다. 지금까지 이 코드는 arm64로만 운영했다.
@@ -139,7 +139,7 @@ k dagster-plane converge --dry-run
 k dagster-plane converge --confirm
 ```
 
-`https://dagster.digitie.mywire.org`에 `kor-travel-forest` 위치가 보이는지 확인하고, **남은 교통 스케줄을 모두 끈다.**
+공용 Dagster 화면에 `kor-travel-forest` 위치가 보이는지 확인하고, **남은 교통 스케줄을 모두 끈다.**
 
 **8. 지금 도는 이미지를 표식으로 등록한다.** 이 뒤부터 forest의 배포 스크립트와 `service-release`를 쓸 수 있다.
 스크립트는 `ui-password gate forest`를 부르고 `verify`에 `--ui-password-gated`를 붙여야 한다. 그 전의 스크립트는 여기서 막힌다([ui-password.md](ui-password.md) §1).
