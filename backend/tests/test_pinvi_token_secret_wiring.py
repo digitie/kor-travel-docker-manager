@@ -10,9 +10,6 @@ from typing import Any
 
 import pytest
 import yaml
-from kor_travel_docker_manager.services.errors import DeploymentContractError
-from kor_travel_docker_manager.services.secret_scrub import is_sensitive_key, redact_secret_text
-from kor_travel_docker_manager.services.service_release import ServiceReleaseError
 from test_f1d_compose_contract import _resolved_compose
 
 from kor_travel_docker_manager.services import compose_service as compose_module
@@ -23,6 +20,9 @@ from kor_travel_docker_manager.services import (
     ui_password_store,
 )
 from kor_travel_docker_manager.services import service_release_compose as frozen
+from kor_travel_docker_manager.services.errors import DeploymentContractError
+from kor_travel_docker_manager.services.secret_scrub import is_sensitive_key, redact_secret_text
+from kor_travel_docker_manager.services.service_release import ServiceReleaseError
 
 _ROOT = Path(__file__).resolve().parents[2]
 _PINVI_API = "pinvi-api"
