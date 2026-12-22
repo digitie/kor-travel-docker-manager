@@ -457,6 +457,22 @@ def test_restarting_cs_is_looked_at_again_before_it_is_replaced(monkeypatch, bac
     assert asked == ([fresh] if back.startswith("running") else [])
 
 
+@pytest.mark.parametrize("now", ["same", "restarted", "restarting", "gone"])
+def test_cs_that_did_not_answer_is_inspected_again(monkeypatch, now):
+    """묻는 사이에 처음 죽은 컨테이너는 앞서 읽은 재시작 수로는 알 수 없다."""
+    seen = {"Id": "cs", "RestartCount": 0, "State": {"Running": True}}
+    fresh = {"Id": "cs", "RestartCount": int(now == "restarted"),
+             "State": {"Running": True, "Restarting": now == "restarting"}}
+
+    def silent(*args):
+        raise ServiceReleaseError("답이 없다")
+
+    monkeypatch.setattr(core, "_no_active_run", lambda *args: None)
+    monkeypatch.setattr(core, "_probe", silent)
+    hold = core.code_server_hold(seen, [seen], lambda: [] if now == "gone" else [fresh], {}, 42, location=geo.LOCATION)
+    assert hold == (("unverified", "답이 없다") if now == "same" else None)
+
+
 @pytest.mark.parametrize(("returncode", "interrupted", "kept"), [(1, [], False), (0, [15], True), (1, [15], True)])
 def test_only_a_code_server_that_cannot_answer_is_replaced(monkeypatch, returncode, interrupted, kept):
     """Manager가 신호를 받아 답을 읽지 못한 것은 코드 서버가 답하지 못한 것이 아니다."""
