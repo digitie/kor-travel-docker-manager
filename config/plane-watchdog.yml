@@ -36,13 +36,19 @@ rules:
     # 이 시간 안에 tick이 있었던 schedule·sensor도 활성으로 센다.
     activity_lookback_hours: 24
 
-  # schedule별 "k주기 동안 SUCCESS 없음". 창 = cycles × cron 최대 간격 + grace.
+  # schedule별 "k주기 동안 SUCCESS 없음". 창 = cycles × 최대 간격 + grace.
+  # 간격은 cron에서 구하고, 아래 schedule_overrides의 값보다 짧으면 그 값을 쓴다.
   # 창 안에 종료 run이 있는데 성공이 0이면 낸다. 감사: 특보 이벤트 11-18 07:05부터 100% 실패.
   schedule_no_success:
     enabled: true
     severity: critical
     cycles: 3
     grace_minutes: 30
+
+  # schedule_overrides에 적은 schedule이 위 창만큼 tick하지 않으면 낸다. 이름이 바뀌면 지정이 조용히 풀리기 때문이다.
+  schedule_override_unused:
+    enabled: true
+    severity: warning
 
   # location별 "schedule·sensor의 최근 tick count개가 모두 FAILURE". 같은 OSError(fd 고갈 등)로
   # sensor가 연속 실패하는 것을 잡는다 — 감사: n150 PinVi 11-13 19:36~16 02:40(55시간)·concierge
@@ -146,6 +152,18 @@ rules:
     # 규칙 사본(weather 소유, 손으로 고치지 않는다)의 severity와 무관하게 위험으로 올릴 경보 이름. 수집 자체가 끊긴 것
     # (odroid 다운·token 불일치 401·sync 상태 조회 실패)은 다른 weather 경보를 모두 침묵시키므로 09시 요약을 기다리지 않는다.
     critical_alertnames: [KorTravelWeatherScrapeDown, KorTravelWeatherSyncStateUnknown]
+
+# schedule 하나에만 쓰는 경보 기준. 정기 시각과 재시도 시각을 한 cron에 담으면 cron 간격은 짧게 보이고, 못 받은 회차
+# 하나가 실패를 여러 건 남긴다. schedule 이름을 바꾸면 여기도 바꾸고, 일부러 끄면 지운다(schedule_override_unused가 알린다).
+#   max_gap_hours: schedule_no_success의 창에 쓰는 최소 간격. cron 최대 간격이 더 길면 cron을 따른다.
+#   consecutive_failures: 그 schedule의 job에 consecutive_failures.count 대신 쓴다.
+schedule_overrides:
+  # 유가 정기 수집은 00·08·16시다. 재시도 시각이 더해져도(transport #471) 창은 24시간 30분이다. 지역 목록이 모자란 회차는
+  # 실패 4건을 남기므로, 두 회차가 통째로 실패하고 다음 회차도 실패했을 때(9건) 알린다.
+  - location: kor-travel-transport
+    schedule: fuel_collection_job_schedule
+    max_gap_hours: 8
+    consecutive_failures: 9
 
 # location 정지를 감지하면 daemon과 그 location code-server의 스레드 상태를 파일로 남긴다.
 # py-spy가 있으면 Python 스택을, 없으면 /proc의 스레드 상태·커널 대기 지점과 docker 로그 꼬리만 남긴다.

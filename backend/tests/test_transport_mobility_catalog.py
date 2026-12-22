@@ -1,4 +1,4 @@
-"""Transport #430·#455 교체 전후의 예약 목록과 발행 조건."""
+"""Transport #430·#455·#473 교체 전후의 예약 목록과 발행 조건."""
 
 from copy import deepcopy
 
@@ -22,6 +22,7 @@ NAMES = (
 
 
 KRIC = "kric_route_collection_job_schedule"
+AMENITY = "rail_amenity_collection_job_schedule"
 
 
 def schedules(names=NAMES):
@@ -165,15 +166,22 @@ LIVE = {"old": "RUNNING", **dict.fromkeys(NAMES, "RUNNING")}
 PAUSED = dict.fromkeys(LIVE, "STOPPED")
 
 
-def test_kric_route_schedule_is_the_only_new_name(monkeypatch):
-    check = quiet(monkeypatch, LIVE, {**PAUSED, KRIC: "STOPPED"})
-    assert check() == {KRIC}
+@pytest.mark.parametrize("name", [KRIC, AMENITY])
+def test_single_schedule_may_appear_only_after_the_change(monkeypatch, name):
+    check = quiet(monkeypatch, LIVE, {**PAUSED, name: "STOPPED"})
+    assert check() == {name}
     with pytest.raises(ServiceReleaseError):  # 교체 전에는 없어야 한다.
         check(post=False)
     assert quiet(monkeypatch, LIVE, PAUSED)() == frozenset()
     # 이동 자료 일곱 건이 아직 없는 목록에서는 두 묶음이 함께 생길 수 있다.
     both = {"old": "STOPPED", **dict.fromkeys(NAMES, "STOPPED"), KRIC: "STOPPED"}
     assert quiet(monkeypatch, {"old": "RUNNING"}, both)() == {KRIC, *NAMES}
+
+
+def test_rail_amenity_schedule_joins_or_follows_the_kric_route_schedule(monkeypatch):
+    # #455가 먼저 배포됐으면 하나만, 함께 배포하면 둘이 생긴다.
+    assert quiet(monkeypatch, {**LIVE, KRIC: "RUNNING"}, {**PAUSED, KRIC: "STOPPED", AMENITY: "STOPPED"})() == {AMENITY}
+    assert quiet(monkeypatch, LIVE, {**PAUSED, KRIC: "STOPPED", AMENITY: "STOPPED"})() == {KRIC, AMENITY}
 
 
 @pytest.mark.parametrize(
@@ -190,10 +198,12 @@ def test_kric_route_schedule_is_the_only_new_name(monkeypatch):
         (LIVE, {KRIC: "STOPPED", **dict.fromkeys(NAMES, "STOPPED")}, "schedule"),
         (LIVE, {"old": "STOPPED", KRIC: "STOPPED"}, "schedule"),
         ({**LIVE, KRIC: "RUNNING"}, PAUSED, "schedule"),
+        (LIVE, {**PAUSED, AMENITY: "RUNNING"}, "schedule"),
+        ({**LIVE, AMENITY: "RUNNING"}, PAUSED, "schedule"),
         ({"old": "RUNNING"}, {"old": "STOPPED", KRIC: "STOPPED", NAMES[0]: "STOPPED"}, "schedule"),
     ],
     ids=["running", "sensor", "similar", "job-name", "extra", "old-running", "mobility-running",
-         "old-removed", "mobility-removed", "kric-removed", "mobility-partial"],
+         "old-removed", "mobility-removed", "kric-removed", "amenity-running", "amenity-removed", "mobility-partial"],
 )
 def test_kric_route_schedule_scope(monkeypatch, before, after, kind):
     with pytest.raises(ServiceReleaseError, match="instigator"):
