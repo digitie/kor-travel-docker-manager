@@ -325,13 +325,38 @@ def target(root, monkeypatch, request):
 
 
 @pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
+def test_a_restart_while_waiting_for_health_stops_at_once(target, monkeypatch):
+    target.args.confirm = target.apply()["approval"]
+    target.args.dry_run = False
+
+    def verify(*_, watch=None):
+        if watch is None:
+            return {"transport": {"result": "healthy"}}
+        watch.changed.append("다시 시작했다")
+        return {"transport": {"result": "drift"}}
+
+    monkeypatch.setattr(tr.frozen, "_verify", verify)
+    monkeypatch.setattr(tr, "time", NS(monotonic=lambda: 0, sleep=lambda _: pytest.fail("다시 시작한 뒤에도 기다렸다")))
+    with pytest.raises(ValueError):
+        target.apply()
+
+
+@pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)
 def test_a_restart_after_health_is_not_a_success(target, monkeypatch):
     target.args.confirm = target.apply()["approval"]
     target.args.dry_run = False
-    for name in ("listener_owned", "listener_gateway"):
-        monkeypatch.setattr(tr.guard_net, name, lambda *_: target.rows[0].update(RestartCount=1))
+
+    def restart(*_):
+        # 시작한 뒤의 마지막 확인이 도는 동안 다시 시작한다.
+        if any("start" in call for call in target.calls):
+            target.rows[0]["RestartCount"] = 1
+        return b"true"
+
+    monkeypatch.setattr(
+        tr.guard_net, "listener_gateway" if target.args.mode == "gateway" else "listener_command", restart)
     with pytest.raises(ValueError):
         target.apply()
+    assert target.rows[0]["RestartCount"] == 1
 
 
 @pytest.mark.parametrize("target", ["gateway", "cache"], indirect=True)

@@ -75,7 +75,7 @@ concurrency:
       #
       # **공정성 상한**(2026-11-24 소유자 결정, ADR-65, `docs/dagster-tenant-fairness.md`): 한 location이 그 호스트의
       # 전역 슬롯을 다 쓰지 못하게 각 location 상한은 전역보다 작다. 이 파일의 값은 n150(전역 6)의 정책이다 —
-      # Map 4·PinVi 2·Concierge 2. 합(8)은 전역보다 커도 된다: 상한은 독점을 막는 것이고 몫을 예약하지 않는다.
+      # Map 4·PinVi 2·Concierge 2·forest 1. 합(9)은 전역보다 커도 된다: 상한은 독점을 막는 것이고 몫을 예약하지 않는다.
       # 옛 값(map·pinvi 10)은 전역보다 커서 무는 일이 없었다(2026-11-23 수집 실패 감사 §1.4) — Map 적재 하나가
       # 전역 6을 다 차지하면 PinVi·Concierge run이 큐에 남았다. geo·weather·transport 항목은 n150에 없는
       # location이라 n150에서는 무관하다(그 10은 자리표시 값이다 — 어느 호스트의 정책도 아니다). odroid의 실효 값은
@@ -99,6 +99,11 @@ concurrency:
       - key: dagster/code_location
         value: kor-travel-transport
         limit: 3
+      # forest(형제 프로젝트, n150): 수집이 드물고 접속 예산이 작아 한 번에 하나만 돈다(`docs/pg-connection-budget.md` §3.3).
+      # 1이라 앱의 실행 묶음(`kortravelforest/run_group`)에는 상한을 따로 두지 않는다. 올릴 때 함께 정한다.
+      - key: dagster/code_location
+        value: kor-travel-forest
+        limit: 1
       # Concierge: API/MCP는 Dagster를 로드하지 않고 두 실행 lane만 공유한다.
       - key: dagster/code_location
         value: ktc.dagster.definitions

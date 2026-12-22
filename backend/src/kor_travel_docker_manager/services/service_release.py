@@ -311,8 +311,8 @@ def _metadata(client: Any, image_id: str) -> dict[str, Any]:
     return _ObservedImage(id=image_id, source_sha=revision, image_created_at=created)
 
 
-#: 처음 본 뒤 적어도 이만큼(초) 지나서 다시 본다. 막 띄운 컨테이너가 바로 죽으면 이 안에 다시 시작한다.
-_RESTART_WATCH_SECONDS = 5.0
+#: 처음 본 뒤 적어도 이만큼(초) 지나서 다시 본다. 이보다 짧은 간격으로 죽는 컨테이너는 이 안에 다시 시작한다.
+_RESTART_WATCH_SECONDS = 15.0
 
 
 @dataclass(frozen=True)
@@ -363,6 +363,11 @@ class RestartWatch:
         return True
 
 
+def restarting(state: dict[str, Any]) -> bool:
+    """죽어서 다시 시작되기를 기다리는 중인가. 그동안에도 Docker는 ``Running``을 true로 둔다."""
+    return state.get("Restarting") is True or state.get("Status") == "restarting"
+
+
 def _unprobed(snapshot: dict[str, Any]) -> bool:
     return any(isinstance(item, _Runtime) and item.running is True and not item.probed for item in snapshot.values())
 
@@ -398,8 +403,7 @@ def _observe(profile: dict[str, Any], client: Any, *,
                 images[name] = _metadata(client, image_id)
                 if name == stopped and state.get("Running") is False and state.get("Status") in {"exited", "created"}:
                     continue
-                # 재시작을 기다리는 동안에도 Docker는 Running을 true로 둔다.
-                if state.get("Restarting") is True or state.get("Status") == "restarting":
+                if restarting(state):
                     raise ServiceReleaseError("컨테이너가 재시작을 되풀이합니다")
                 if state.get("Running") is not True or (enabled and health != "healthy"):
                     raise ServiceReleaseError("컨테이너가 running/healthy 조건을 만족하지 않습니다")

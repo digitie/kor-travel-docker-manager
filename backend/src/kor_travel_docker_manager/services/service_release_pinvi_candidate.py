@@ -354,24 +354,26 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
             for name in sorted(RUNTIME):
                 matches = [r for r in rows if candidate._selected(r, project, name)]
                 if (len(matches) != 1 or matches[0]["Image"] != selected[name]["Image"]
-                        or matches[0]["State"].get("Running") is not True
+                        or matches[0]["State"].get("Running") is not True or release.restarting(matches[0]["State"])
                         or component._environment_values(matches[0]["Config"]["Env"])
                         != component._environment_values(selected[name]["Config"]["Env"])):
                     rollback_names.append(name)
             live_cs = [r for r in rows if candidate._selected(r, project, ROLES["code-server"])]
-            if (ROLES["code-server"] in rollback_names and len(live_cs) == 1
-                    and live_cs[0]["State"].get("Running") is True):
-                try:
-                    core._quiet(runtime, live_cs[0]["Id"], rows, config, fd, location=LOCATION)
-                except ServiceReleaseError:
+            if ROLES["code-server"] in rollback_names and len(live_cs) == 1:
+                hold = core.code_server_hold(live_cs[0], rows, lambda: candidate._inventory(client),
+                                             config, fd, location=LOCATION)
+                if hold is not None:
                     # 새 worker가 이미 생겼다면 죽이지 않는다. API만 복구하고 외부 drain으로 인계한다.
                     rollback_names.remove(ROLES["code-server"])
-                    result["rollbackDeferredForQuiet"] = True
+                    result.update(rollbackDeferredForQuiet=True, rollbackDeferredCause=hold[0],
+                                  rollbackDeferredReason=core.redacted(hold[1], secrets))
             if rollback_names:
                 compose(baseline, rollback_names)
             common()
             if result.get("rollbackDeferredForQuiet"):
-                raise ServiceReleaseError("Pinvi CS 복구는 새 실행의 자연 종료가 필요합니다")
+                raise ServiceReleaseError(
+                    "Pinvi CS 복구는 새 실행의 자연 종료가 필요합니다" if result["rollbackDeferredCause"] == "work"
+                    else "Pinvi CS에 작업이 있는지 확인하지 못해 새 이미지로 남겼습니다. 확인한 뒤 되돌리세요")
             restored = core._selected(candidate._inventory(client), project, RUNTIME)
             if core._probe(restored[ROLES["code-server"]]["Id"], _SCHEMA_PROBE, fd) != heads:
                 raise ServiceReleaseError("Pinvi 복구 뒤 schema가 승인 head와 다릅니다")
@@ -388,7 +390,9 @@ def _apply(plan, manifests, normal, runtime, sha, tree, heads, source, receipt_p
                 publish(own, {**manifests, "pinvi": current}, rollback_expected, watch)
             result["rollbackImagesRestored"] = True
         except BaseException as rollback:
-            result["rollbackErrorType"] = type(rollback).__name__
+            result.update(rollbackErrorType=type(rollback).__name__,
+                          rollbackMessage=core.failure_message(rollback, secrets))
+        result.update(message=core.failure_message(exc, secrets))
         if not isinstance(exc, Exception):
             raise
     return result

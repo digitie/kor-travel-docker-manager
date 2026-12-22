@@ -584,6 +584,7 @@ def test_backup_roles_cover_four_instances() -> None:
         "transport",
         "weather",
         "dagster_shared",
+        "forest",
     }
 
 

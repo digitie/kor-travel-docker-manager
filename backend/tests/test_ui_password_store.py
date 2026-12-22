@@ -254,7 +254,7 @@ def _host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
 
 
 def test_each_app_edits_the_env_file_its_deploy_reads(monkeypatch: pytest.MonkeyPatch) -> None:
-    config = registry.with_registrations(registry.load_targets_config(), "forest")
+    config = registry.load_targets_config()
     found = {}
     for name, app in rotation.BY_APP.items():
         monkeypatch.setenv("KTDM_HOST", "odroid" if name in {"geo", "weather", "transport"} else "n150")

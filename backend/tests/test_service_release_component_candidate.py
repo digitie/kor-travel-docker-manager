@@ -179,7 +179,7 @@ def test_a_healthy_ui_that_keeps_restarting_is_not_published(component_scenario,
 
 def test_a_steady_ui_is_watched_once_before_publication(component_scenario, restart_watch):
     assert apply(component_scenario)["success"] is True
-    assert restart_watch.waits == [5.0]
+    assert restart_watch.waits == [15.0]
 
 
 def test_wrong_candidate_source_prevents_mutation(component_scenario):
