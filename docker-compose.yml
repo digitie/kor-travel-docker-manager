@@ -1937,6 +1937,12 @@ services:
       KOR_TRAVEL_MAP_UI_ADMIN_USERNAME: ${KOR_TRAVEL_MAP_UI_ADMIN_USERNAME:?KOR_TRAVEL_MAP_UI_ADMIN_USERNAME must be explicitly set}
       KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH: ${KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH:?KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH must be explicitly set}
       KOR_TRAVEL_MAP_UI_SESSION_SECRET: ${KOR_TRAVEL_MAP_UI_SESSION_SECRET:?KOR_TRAVEL_MAP_UI_SESSION_SECRET must be explicitly set}
+      # 로그인 실패 제한·감사 IP가 믿을 앞단 리버스 프록시 단 수(공용 `@kor-travel/ui/admin-request`
+      # `parseTrustedProxyHops`: `0`~`16`, `true`·`on`·`yes`는 1단, 그 밖은 0). 0이면 X-Forwarded-For를
+      # 버리고 모든 시도를 버킷 `local` 하나로 묶는다(위조 불가, 대신 관리자끼리 잠금을 공유한다).
+      # N이면 XFF의 오른쪽 N번째 값을 쓴다 — 12705로 가는 **모든** 경로가 그 프록시를 거칠 때만 올린다
+      # (`docs/docker-management.md` "Map UI 신뢰 프록시"). root `.env`에 없으면 0으로 떨어진다.
+      KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS: ${KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS:-0}
       # 실시간 채널 ticket 서명 비밀(common ADR-022) — registry `ops_console.ticket_issuers`·`ticket_verifiers` 파생, 앱마다 하나인 root `.env` 키.
       KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_MAP:-}
       KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET: ${KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET:?KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET must be explicitly set}
