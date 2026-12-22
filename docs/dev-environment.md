@@ -91,7 +91,9 @@ done
 
 `PINVI_MCP_JWT_SECRET`(PinVi API의 MCP 토큰 서명 키)은 이 표에 들지 않는다. 없어도 compose와 다른 앱은 그대로 돌고,
 `pinvi-api`를 만들거나 다시 만드는 명령만 바꾸기 전에 멈춘다. 32자 이상, 공백 없음, `PINVI_JWT_SECRET_KEY`와 다른
-값이어야 한다. 만들기: `openssl rand -hex 32`
+값이어야 한다. 공개된 예시 값과 `change-me`가 든 값도 거절한다. 만들기: `openssl rand -hex 32`
+처음 넣거나 바꾸면 MCP 토큰을 다시 발급한다. 이전 Manager로 되돌린 동안에는 PinVi를 재구축하지 않는다
+([docker-management.md](docker-management.md) §7.5a).
 
 `.env`는 권한 **600**이다. 백업본을 만들면 그것도 600으로 맞춘다 — 규정이 원본 이름만
 지목하면 파생물이 통째로 빠져나간다(#179).

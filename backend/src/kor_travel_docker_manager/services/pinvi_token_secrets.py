@@ -17,6 +17,17 @@ ACCESS_KEY_ENV: Final = "PINVI_JWT_SECRET_KEY"
 MCP_KEY_ENV: Final = "PINVI_MCP_JWT_SECRET"
 #: PinVi `Settings.pinvi_mcp_jwt_secret`의 `min_length`와 같다.
 MIN_LENGTH: Final = 32
+#: 이 문구가 든 값은 예시로 본다.
+_PLACEHOLDER: Final = "change-me"
+#: 공개 저장소의 예시·시험 설정에 적힌 값 가운데 위 문구가 없는 것(소문자). 누구나 알 수 있어 서명 키로 쓸 수 없다.
+_PUBLISHED_VALUES: Final = frozenset({
+    "pinvi-smoke-jwt-secret-32-bytes-minimum",
+    "pinvi-ci-jwt-secret-32-bytes-minimum-aaaa",
+    "pinvi-test-jwt-secret-32bytes-minimum-aaaa",
+    "pinvi-local-jwt-secret-32-bytes-minimum",
+    "tripmate-smoke-jwt-secret-32-bytes-minimum",
+    "tripmate-ci-jwt-secret-32-bytes-minimum-aaaa",
+})
 
 
 def _value(environment: Mapping[str, Any], name: str) -> str:
@@ -46,6 +57,8 @@ def problems(document: Mapping[str, Any], services: Iterable[str]) -> list[str]:
         found.append(f"{MCP_KEY_ENV} must contain at least {MIN_LENGTH} characters")
     if any(character.isspace() for character in secret):
         found.append(f"{MCP_KEY_ENV} must not contain whitespace")
+    if _PLACEHOLDER in secret.casefold() or secret.casefold() in _PUBLISHED_VALUES:
+        found.append(f"{MCP_KEY_ENV} must not be a published example value")
     if hmac.compare_digest(secret.encode(), _value(environment, ACCESS_KEY_ENV).encode()):
         found.append(f"{MCP_KEY_ENV} must differ from {ACCESS_KEY_ENV}")
     return found

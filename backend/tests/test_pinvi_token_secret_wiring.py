@@ -36,6 +36,7 @@ _BAD: list[tuple[str | None, str]] = [
     ("m" * 31, "at least 32 characters"),
     ("m" * 20 + " " + "m" * 20, "must not contain whitespace"),
     (_ACCESS_VALUE, f"must differ from {_ACCESS}"),
+    ("pinvi-local-mcp-secret-change-me", "must not be a published example value"),
 ]
 
 
@@ -160,6 +161,19 @@ def test_the_value_is_counted_as_the_container_receives_it() -> None:
     # 렌더의 `$$`는 컨테이너가 받을 `$` 하나다.
     assert pinvi_token_secrets.problems(_document("m" * 30 + "$$"), [_PINVI_API]) == [
         f"{_MCP} must contain at least 32 characters"
+    ]
+
+
+@pytest.mark.parametrize("value", [
+    "change-me-32-bytes-minimum-secret",
+    "Prefix-CHANGE-ME-" + "x" * 32,
+    "pinvi-smoke-jwt-secret-32-bytes-minimum",
+    "PINVI-CI-JWT-Secret-32-bytes-minimum-aaaa",
+    *sorted(pinvi_token_secrets._PUBLISHED_VALUES),
+])
+def test_published_example_values_are_refused_by_name_only(value: str) -> None:
+    assert pinvi_token_secrets.problems(_document(value), [_PINVI_API]) == [
+        f"{_MCP} must not be a published example value"
     ]
 
 
