@@ -97,7 +97,8 @@
 
 1~4단계마다 run 하나, 이벤트와 로그 읽기, 재시도, 실패, pool, asset, 멈추기, schedule tick, sensor tick(실행과 건너뜀), 두 컨테이너의 상태 점검을 함께 본다.
 
-2026-12-23에 amd64의 정식 이미지(`kor-travel-dagster-host:97579da91d9b2d3d`)로 56개를 모두 통과했다. arm64는 아직 돌리지 않았다.
+2026-12-23에 amd64의 정식 이미지(`kor-travel-dagster-host:97579da91d9b2d3d`)로 56개를 모두 통과했다. arm64 정식 이미지로도 같은 날 56개를 모두 통과했고,
+Geo, Weather, Transport의 arm64 이미지를 새 host에 붙인 시험에서도 실패가 없었다.
 
 앱 역할은 작은 시험용 코드다. 그래서 같은 날 Concierge, Map, PinVi, forest의 1.13.24 이미지를 옛 host, 새 host, 되돌린 host에 차례로 붙여 비교했다.
 
