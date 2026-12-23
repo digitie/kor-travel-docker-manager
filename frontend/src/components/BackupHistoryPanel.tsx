@@ -40,7 +40,7 @@ import { InlineError } from '@kor-travel/ui/inline-error';
 // 백엔드는 이미 인식하는데 이 select/생성 버튼만 조용히 못 보게 된다.
 
 // scripts/run-standalone-backup.sh가 확정한 cron 주기(하루 1회, transport만 3일에 1회).
-// 나머지 role은 그 wrapper의 대상이 아니므로 배지를 달지 않는다 — 없는 기대치로 경고를
+// forest는 손으로만 뜬다(소유자 결정 2026-12-23). 나머지 role은 그 wrapper의 대상이 아니므로 배지를 달지 않는다 — 없는 기대치로 경고를
 // 만들지 않는다. 이 정책은 config에서 파생할 수 없다(cron wrapper의 하드코딩된 대상
 // 목록을 그대로 미러링한 것) — role 목록 자체와 달리 이 표는 의도적으로 남겨둔다.
 // 배지가 cron dump를 보려면 backend의 KTDM_BACKUP_ROOT(.env)가 crontab의 것과 같아야 한다 —
@@ -50,7 +50,6 @@ const EXPECTED_INTERVAL_HOURS: Partial<Record<string, number>> = {
   pinvi: 24,
   transport: 72,
   dagster_shared: 24,
-  forest: 24,
 };
 
 /** manifest 행을 Common 백업 이력 표 행으로 옮긴다(Common consumers §13 Manager 대응). 읽은 행은 엔진 상태가 없으므로
