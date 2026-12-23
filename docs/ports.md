@@ -283,6 +283,8 @@ HAProxy backend 전환표(geo/weather/transport/pr → `.13`)는 `prod-deploymen
 
 ### odroid 호스트 방화벽 집합 (계획 — 정책 (가): 우리 포트만 제한, 그 외는 accept)
 
+앱 관리 화면 포트의 제한은 두 서버 모두 [admin-access.md](admin-access.md)가 정본이고 `ktdctl admin-access`로 켠다. 아래 표의 나머지는 계획이다.
+
 중앙 Prometheus(n150)가 odroid에서 수집하는 주소는 registry 파생물 `config/prometheus/prometheus.yml`이 정본이다(B-8) — 이 표의 n150
 허용은 그 job 집합과 같아야 한다: geo-api `12501`·geo-ui `12505`·cAdvisor `12103`·node_exporter `12106`·weather code-server `12203`
 (2026-10-17 T-MGR-04r). weather 자체 Prometheus(`14104`)는 odroid에 없어 federate job을 두지 않았다.

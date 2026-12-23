@@ -1997,6 +1997,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_ops_console_parsers(subparsers)
 
+    from kor_travel_docker_manager.admin_access_cli import add_admin_access_parser
+
+    add_admin_access_parser(subparsers)
+
     targets = subparsers.add_parser(
         "targets", help="관리 target 목록을 조회하거나 config를 검증합니다."
     )

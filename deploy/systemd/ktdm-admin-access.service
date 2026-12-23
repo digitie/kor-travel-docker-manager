@@ -1,0 +1,19 @@
+# 확정한 관리 화면 접속 규칙을 부팅 때 넣는다(docs/admin-access.md). 확정본이 없으면 아무것도 하지 않는다.
+# nftables.service는 쓰지 않는다. 그 기본 설정은 Docker 규칙까지 지운다.
+[Unit]
+Description=Kor Travel admin screen access rules (nftables)
+DefaultDependencies=no
+RequiresMountsFor=/var/lib/kor-travel-docker-manager
+After=local-fs.target systemd-modules-load.service
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+ConditionPathExists=/var/lib/kor-travel-docker-manager/admin-access/confirmed.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /var/lib/kor-travel-docker-manager/admin-access/confirmed.nft
+
+[Install]
+WantedBy=multi-user.target
