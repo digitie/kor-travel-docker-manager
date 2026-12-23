@@ -168,11 +168,12 @@ schedule_overrides:
     max_gap_hours: 8
     consecutive_failures: 9
   # 역 편의시설은 1월과 7월의 2~8일에만 돈다(소유자 결정 2026-12-23: 6개월에 한 번). 마지막 성공에서 200일이 지나면 알린다.
-  # 그달에 날마다 실패하면 그 전에 5회 연속 실패로 먼저 알린다.
+  # 그달에 이틀 잇달아 실패하면 연속 실패로 먼저 알린다. 연속 실패는 최근 48시간의 run만 세므로, 하루 한 번 도는 schedule에 3 이상을 적으면
+  # 울리지 않는다.
   - location: kor-travel-transport
     schedule: rail_amenity_collection_job_schedule
     window_days: 200
-    consecutive_failures: 5
+    consecutive_failures: 2
 
 # location 정지를 감지하면 daemon과 그 location code-server의 스레드 상태를 파일로 남긴다.
 # py-spy가 있으면 Python 스택을, 없으면 /proc의 스레드 상태·커널 대기 지점과 docker 로그 꼬리만 남긴다.
