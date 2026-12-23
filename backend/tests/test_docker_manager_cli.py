@@ -2716,12 +2716,14 @@ def test_targets_validate_can_check_coordinates_on_request(capsys, monkeypatch, 
 
 def test_targets_validate_does_not_check_coordinates_of_another_hosts_targets(capsys, monkeypatch):
     """R5 — 다른 호스트 target의 좌표가 이 호스트에 없는 것은 정상이다. default 호스트(n150)의 외부 target은 모든 호스트에
-    있는 호스트 측 node_exporter stack(`node`, ADR-73)과 forest라 그 좌표만 본다 — odroid 외부 target(transport·fuel)은 보지 않는다."""
+    있는 호스트 측 node_exporter stack(`node`, ADR-73)과 forest, 공개 지도라 그 좌표만 본다 — odroid 외부 target(transport·fuel)은 보지 않는다."""
 
     from pathlib import Path as _Path
 
-    present = {"/opt/kor-travel-host-monitoring", "/home/digitie/apps/kor-travel-forest"}
-    files = {"/opt/kor-travel-host-monitoring/compose-mon.yml", "/home/digitie/apps/kor-travel-forest/docker-compose.yml"}
+    public = "/home/digitie/apps/kor-travel-forest-public"
+    present = {"/opt/kor-travel-host-monitoring", "/home/digitie/apps/kor-travel-forest", public}
+    files = {"/opt/kor-travel-host-monitoring/compose-mon.yml", "/home/digitie/apps/kor-travel-forest/docker-compose.yml",
+             f"{public}/docker-compose.forest-public.yml"}
     monkeypatch.setattr(_Path, "is_dir", lambda self: str(self) in present)
     real_is_file = _Path.is_file
     monkeypatch.setattr(_Path, "is_file", lambda self: str(self) in files or real_is_file(self))
