@@ -296,7 +296,7 @@ def test_canonical_pair_roots_include_support_bootstrap_and_shared_plane(monkeyp
     assert all("weather" not in name for name in scope)
     projected = module._project_compose_service_scope(candidate, scope, {})
     assert "prometheus" not in scope
-    assert "kor-travel-map-metrics-token" not in projected.get("secrets", {})
+    assert not projected.get("secrets", {}).keys() & set(("kor-travel-map-metrics-token", "kor-travel-forest-metrics-token"))
 
 
 @pytest.mark.parametrize("host,hosted", [("n150", True), ("odroid", False)])
@@ -475,10 +475,11 @@ def test_central_scrape_keys_follow_install_host(monkeypatch, host):
         for spec in projected.get("secrets", {}).values() if "environment" in spec
     }
     assert "TRANSPORT_METRICS_TOKEN" not in env
-    key = "KOR_TRAVEL_MAP_API_METRICS_TOKEN"
-    assert (key in env) == (host == "n150")
+    keys = {"KOR_TRAVEL_MAP_API_METRICS_TOKEN": "map", "FOREST_METRICS_TOKEN": "forest"}
+    assert keys.keys() & env.keys() == (keys.keys() if host == "n150" else set())
     _validate_candidate_external_resource_references(projected, services=projected["services"], environment=env)
     if host == "n150":
-        del env[key]
-        with pytest.raises(module.ComposeCandidateContractError, match="map-metrics-token environment is unresolved"):
-            _validate_candidate_external_resource_references(projected, services=projected["services"], environment=env)
+        for key, app in keys.items():
+            missing = {name: value for name, value in env.items() if name != key}
+            with pytest.raises(module.ComposeCandidateContractError, match=f"{app}-metrics-token environment is unresolved"):
+                _validate_candidate_external_resource_references(projected, services=projected["services"], environment=missing)

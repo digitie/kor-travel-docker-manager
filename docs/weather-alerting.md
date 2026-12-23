@@ -43,7 +43,7 @@
 **odroid에 배포된 weather release와 같은 commit이어야 한다.** 규칙이 아직 배포되지 않은 metric을 `absent()`로 고르면 거짓으로
 울리고, 배포됐는데 사본이 옛것이면 새 경보가 평가되지 않는다.
 
-중앙 후보는 아래 여섯 사본을 평가한다. 각 파일 첫 줄이 승인한 원문 좌표다. 실제 배포와 일치하는지는 전환 전에 별도로 확인한다.
+중앙 후보는 아래 일곱 사본을 평가한다. 각 파일 첫 줄이 승인한 원문 좌표다. 실제 배포와 일치하는지는 전환 전에 별도로 확인한다.
 
 | 앱 | 사본 파일 | 규칙 수 |
 |---|---|---:|
@@ -53,6 +53,7 @@
 | Pinvi | `pinvi.yml` | 3 |
 | Map | `kor-travel-map.yml` | 7 |
 | Concierge | `kor-travel-concierge.yml` | 6 |
+| Forest | `kor-travel-forest.yml` | 7 |
 
 ## 4. 사본 갱신 절차
 

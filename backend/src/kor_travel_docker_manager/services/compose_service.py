@@ -426,29 +426,31 @@ def _pinned_runtime_compose_scope(
 
 
 def _odroid_plane_document(document: Mapping[str, Any]) -> dict[str, Any]:
-    """Odroid plane 전용. 전체 C6c 서비스는 유지하고 다른 호스트의 Map 수집 참조 한 쌍만 뺀다."""
+    """Odroid plane 전용. 전체 C6c 서비스는 유지하고 다른 호스트에만 있는 앱의 수집 참조만 뺀다."""
     from kor_travel_docker_manager.services.prometheus_targets import prometheus_host
 
     config = load_targets_config()
     selected = current_host(config)
     central = prometheus_host(config)
-    # Weather가 이 호스트에 있고 Map·PinVi와 중앙 수집기가 다른 한 호스트에 있는 배치에 한정한다.
+    # Weather가 이 호스트에 있고 Map·PinVi·forest와 중앙 수집기가 다른 한 호스트에 있는 배치에 한정한다.
     if (
         selected == central
         or target_hosts("weather", config) != {selected}
-        or target_hosts("map", config) != {central}
-        or target_hosts("pinvi", config) != {central}
+        or any(target_hosts(target, config) != {central} for target in ("map", "pinvi", "forest"))
     ):
         raise ComposeCandidateContractError("unexpected plane or Prometheus host")
-    alias = "kor-travel-map-metrics-token"
-    mount = {"source": alias, "target": alias}
+    aliases = {
+        "kor-travel-map-metrics-token": "KOR_TRAVEL_MAP_API_METRICS_TOKEN",
+        "kor-travel-forest-metrics-token": "FOREST_METRICS_TOKEN",
+    }
     candidate = deepcopy(dict(document))
     if not isinstance(candidate.get("services"), dict) or not isinstance(candidate.get("secrets"), dict):
         raise ComposeCandidateContractError("missing plane services or secrets")
-    if candidate["secrets"].get(alias) != {"environment": "KOR_TRAVEL_MAP_API_METRICS_TOKEN"}:
-        raise ComposeCandidateContractError("unexpected Map scrape secret declaration")
+    for alias, environment in aliases.items():
+        if candidate["secrets"].get(alias) != {"environment": environment}:
+            raise ComposeCandidateContractError(f"unexpected scrape secret declaration: {alias}")
     # 다른 소비자나 동적 source가 있으면 참조를 제거하지 않는다.
-    consumers = []
+    consumers: dict[str, list[tuple[str, Any]]] = {alias: [] for alias in aliases}
     for name, service in candidate["services"].items():
         if not isinstance(service, Mapping) or not isinstance(service.get("secrets", []), list):
             raise ComposeCandidateContractError("invalid plane service secrets")
@@ -456,15 +458,17 @@ def _odroid_plane_document(document: Mapping[str, Any]) -> dict[str, Any]:
             source = item.get("source") if isinstance(item, Mapping) else item
             if not isinstance(source, str) or "$" in source:
                 raise ComposeCandidateContractError("ambiguous plane secret reference")
-            if source == alias:
-                consumers.append((name, item))
-    if consumers != [("prometheus", mount)]:
-        raise ComposeCandidateContractError("unexpected Map scrape secret consumer")
+            if source in consumers:
+                consumers[source].append((name, item))
+    mounts = [{"source": alias, "target": alias} for alias in aliases]
+    for mount in mounts:
+        if consumers[mount["source"]] != [("prometheus", mount)]:
+            raise ComposeCandidateContractError(f"unexpected scrape secret consumer: {mount['source']}")
     prometheus = candidate["services"]["prometheus"]
     candidate["services"]["prometheus"] = {
-        **prometheus, "secrets": [item for item in prometheus["secrets"] if item != mount],
+        **prometheus, "secrets": [item for item in prometheus["secrets"] if item not in mounts],
     }
-    candidate["secrets"] = {k: v for k, v in candidate["secrets"].items() if k != alias}
+    candidate["secrets"] = {k: v for k, v in candidate["secrets"].items() if k not in aliases}
     return candidate
 
 

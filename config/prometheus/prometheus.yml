@@ -126,3 +126,16 @@ scrape_configs:
           - 192.168.1.13:12203
         labels:
           host: odroid
+
+  - job_name: kor-travel-forest-backend
+    metrics_path: /v1/ops/metrics
+    scrape_interval: 30s
+    follow_redirects: false
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/kor-travel-forest-metrics-token
+    static_configs:
+    - targets:
+      - 127.0.0.1:12402
+      labels:
+        host: n150
