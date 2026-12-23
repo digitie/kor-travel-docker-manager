@@ -14,6 +14,7 @@ PinVi는 서버 안에서만 넣는다. 해시가 그 서버를 떠나지 않고
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -49,6 +50,8 @@ TARGETS = {
 LOCAL = {
     "pinvi": ("PINVI_ADMIN_UI_USERNAME", "kor-travel-docker-manager_kor-travel-pinvi-ui-auth", "auth/password.sqlite"),
 }
+#: Manager의 배포 잠금(`trusted_install.GLOBAL_MUTATION_LOCK_PATH`). root만 열 수 있어 root가 env 파일을 갖는 앱에서만 잡는다.
+LOCK = "/run/lock/kor-travel-docker-manager/global-mutation.lock"
 USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
 # 변경 기능을 켠 뒤에는 저장소의 해시가 지금 비밀번호다. 버전 0이면 비어 있고 환경의 해시가 통한다.
 STORED = """
@@ -134,6 +137,27 @@ def _no_store(app):
         raise Stop("대상 앱에 관리자 계정이 이미 있다. 아무것도 바꾸지 않았다")
 
 
+@contextlib.contextmanager
+def _deploy_lock():
+    """배포나 다른 `ui-password` 명령이 같은 env 파일을 고치는 동안에는 시작하지 않는다."""
+
+    import fcntl  # Windows 개발 PC에서도 이 파일의 앞부분은 돈다.
+
+    try:
+        os.makedirs(os.path.dirname(LOCK), mode=0o700, exist_ok=True)
+        descriptor = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+    except OSError as exc:
+        raise Stop(f"배포 잠금을 열지 못했다({type(exc).__name__}). root로 한다. 파일을 바꾸지 않았다") from None
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Stop("다른 배포나 Manager 명령이 돌고 있다. 끝난 뒤 다시 한다. 파일을 바꾸지 않았다") from None
+        yield
+    finally:
+        os.close(descriptor)
+
+
 def write(app, path):
     """대상 서버: 표준 입력의 해시를 env 파일에 넣는다. 다른 줄, 소유자, 권한은 그대로다."""
 
@@ -143,6 +167,11 @@ def write(app, path):
     name = sys.stdin.readline().rstrip("\n") if app in LOCAL else ""
     if not HASH.fullmatch(value) or (app in LOCAL and not USERNAME.fullmatch(name)):
         raise Stop("원본에서 해시를 받지 못했다. 파일을 바꾸지 않았다")
+    with _deploy_lock() if app in LOCAL else contextlib.nullcontext():
+        _put(app, path, key, value, name)
+
+
+def _put(app, path, key, value, name):
     if app in LOCAL:
         _no_store(app)
     try:
@@ -156,7 +185,7 @@ def write(app, path):
     _place_line(lines, path, key, value)
     if app in LOCAL:
         _place_line(lines, path, LOCAL[app][0], name, same_ok=True)
-    temporary = f"{path}.ui-password.tmp"
+    temporary = f"{path}.ui-password-seed.tmp"  # Manager 명령의 임시 파일과 이름이 다르다. 무시 규칙(`.env.*`)에는 함께 걸린다.
     try:
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     except FileExistsError:

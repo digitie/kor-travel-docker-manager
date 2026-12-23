@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -16,6 +17,7 @@ import pytest
 from kor_travel_docker_manager.services import registry
 from kor_travel_docker_manager.services import ui_password_rotation as rotation
 from kor_travel_docker_manager.services import ui_password_store as store
+from kor_travel_docker_manager.services.trusted_install import GLOBAL_MUTATION_LOCK_PATH
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts/seed-admin-password.py"
 _PASSWORD = "fake-'pass$word\" 1!"
@@ -127,8 +129,10 @@ def test_a_broken_hash_is_not_hashed_again(bed: _Bed, env: list[str]) -> None:
 def test_a_leftover_temporary_file_is_named(bed: _Bed) -> None:
     bed.transport(f"TRANSPORT_UI_PASSWORD={_PASSWORD}")
     bed.forest("FOREST_UI_PASSWORD=\n")
-    Path(f"{bed.env_file}.ui-password.tmp").touch()
-    assert "ui-password.tmp가 남아 있다" in bed.run().stderr
+    Path(f"{bed.env_file}.ui-password.tmp").touch()  # Manager 명령의 것은 건드리지도, 이것에 막히지도 않는다
+    Path(f"{bed.env_file}.ui-password-seed.tmp").touch()
+    assert "ui-password-seed.tmp가 남아 있다" in bed.run().stderr
+    assert Path(f"{bed.env_file}.ui-password.tmp").exists()
 
 
 def test_the_app_table_matches_the_manager(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -154,7 +158,11 @@ _VOLUME = "kor-travel-docker-manager_kor-travel-pinvi-ui-auth"
 
 
 def _here(bed: _Bed, *argv: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(_SCRIPT), *(argv or ("map", "pinvi")), "--env-file", str(bed.env_file)],
+    # 진짜 잠금은 root만 연다. 경로만 바꾼 사본을 돌린다.
+    text, script = _SCRIPT.read_text(encoding="utf-8"), bed.root / "seed.py"
+    assert text.count(f'"{GLOBAL_MUTATION_LOCK_PATH}"') == 1
+    script.write_text(text.replace(str(GLOBAL_MUTATION_LOCK_PATH), str(bed.root / "lock/global.lock")), encoding="utf-8")
+    return subprocess.run([sys.executable, str(script), *(argv or ("map", "pinvi")), "--env-file", str(bed.env_file)],
                           capture_output=True, text=True, check=False,
                           env={**os.environ, "BED": str(bed.root), "PATH": f"{bed.binaries}:{os.environ['PATH']}"})
 
@@ -198,6 +206,18 @@ def test_pinvi_stays_untouched_when_anything_is_off(bed: _Bed, env: list[str], b
     done = _here(bed)
     assert done.returncode == 1 and reason in done.stderr and "plain-secret" not in done.stderr
     assert bed.env_file.read_text(encoding="utf-8") == before
+
+
+def test_a_running_deploy_keeps_the_env_file_untouched(bed: _Bed) -> None:
+    bed.transport(*_MAP)
+    bed.forest("")
+    lock = bed.root / "lock/global.lock"
+    lock.parent.mkdir()
+    with lock.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        done = _here(bed)
+        assert done.returncode == 1 and "다른 배포" in done.stderr and bed.env_file.read_text(encoding="utf-8") == ""
+    assert _here(bed).returncode == 0
 
 
 def test_pinvi_is_never_seeded_over_ssh(bed: _Bed) -> None:
