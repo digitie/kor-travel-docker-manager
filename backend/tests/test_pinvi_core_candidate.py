@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import docker
 import pytest
 import test_service_release_candidate as paired
-from test_transport_core_candidate import core_case, scenario  # noqa: F401
+from test_transport_core_candidate import code_server_command, core_case, scenario  # noqa: F401
 
 from kor_travel_docker_manager import service_release_cli as entry
 from kor_travel_docker_manager.services import h1_preflight, ui_password_store
@@ -116,6 +116,7 @@ def pinvi_case(core_case, monkeypatch):
     s.schema = ["0110_pinvi"]
     s.resolved = {"services": {n: {"image": r["Image"], "environment": {}, "volumes": []}
                               for n, r in s.records.items()}}
+    s.resolved["services"][pinvi.ROLES["code-server"]]["command"] = code_server_command(pinvi.LOCATION)
     legacy_config = copy.deepcopy(s.config)
     del legacy_config["service_releases"]["pinvi"]["groups"]["core"]
     profile = entry._profile("pinvi", entry._declaration("pinvi", legacy_config), [])

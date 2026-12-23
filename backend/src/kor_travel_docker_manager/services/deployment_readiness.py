@@ -30,7 +30,11 @@ from typing import Any, Final, Literal
 
 from dotenv import dotenv_values
 
-from kor_travel_docker_manager.services import postgres_connect_posture, ui_password_rotation
+from kor_travel_docker_manager.services import (
+    postgres_connect_posture,
+    ui_password_rotation,
+)
+from kor_travel_docker_manager.services import registry as registry_module
 from kor_travel_docker_manager.services.c6c_deployment import (
     DeploymentContractError,
     effective_environment,
@@ -839,25 +843,24 @@ def _unknown_payload(detail: str) -> dict[str, Any]:
     }
 
 
-def _check_login_rate_limit_proxy(values: Mapping[str, str] | None) -> ReadinessCheck:
-    """production에서 신뢰 프록시 미설정 시 로그인 rate limit이 공유 버킷으로 붕괴한다.
+def _check_login_rate_limit_proxy() -> ReadinessCheck:
+    """설치된 release에서 신뢰 프록시 미설정 시 로그인 rate limit이 공유 버킷으로 붕괴한다.
 
     엣지 프록시(HAProxy 등) 뒤에서 신뢰 CIDR이 loopback 전용이면 모든 WAN 클라이언트가
     프록시 소켓 IP 하나로 집계돼, 외부인이 5회 실패만으로 진짜 관리자를 잠글 수 있다
-    (GM-05). production에서 이 상태를 warn으로 노출한다.
+    (GM-05). 설치된 release에서 이 상태를 warn으로 노출한다.
     """
 
     from kor_travel_docker_manager.services.auth_service import trusted_proxy_posture
 
     label = "로그인 rate limit 프록시 신뢰 설정"
-    env_mode = (values or {}).get("KTDM_DEPLOYMENT_ENVIRONMENT", "").strip().lower()
     posture = trusted_proxy_posture()
-    if env_mode != "production":
+    if not registry_module.root_env_operating():
         return ReadinessCheck(
             id="login_rate_limit_proxy",
             state="ok",
             label_ko=label,
-            detail="비운영 환경에서는 클라이언트 IP가 직접 보이므로 해당 없음.",
+            detail="개발 실행에서는 클라이언트 IP가 직접 보이므로 해당 없음.",
             source="none",
             evidence=posture,
         )
@@ -974,7 +977,7 @@ def _probe_deployment_readiness() -> dict[str, Any]:
         _check_sibling_bootstrap_scripts(values),
         _check_pinvi_role_bootstrap_modes(values),
         _check_map_python_base_images(values),
-        _check_login_rate_limit_proxy(values),
+        _check_login_rate_limit_proxy(),
         _check_postgres_hba_posture(),
         _check_postgres_public_connect(),
         _check_ui_password_rotation(),

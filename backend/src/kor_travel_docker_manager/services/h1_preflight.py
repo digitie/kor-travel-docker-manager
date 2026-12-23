@@ -26,6 +26,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from kor_travel_docker_manager.services.errors import DeploymentContractError
+
 HEARTBEAT_MODULE = "kortravelcommon.heartbeat"
 
 #: 능력 이름. ``curl-or-node``는 pinvi-web 전환형 healthcheck(curl 있으면 curl, 없으면 Node fetch)이다.
@@ -272,6 +274,8 @@ class Preflight:
                     parsed = value if isinstance(value, Mapping) else None
                 except ValueError:
                     parsed = None
+            elif completed is not None and (said := str(completed.stderr or "").lower()) and "no such image" not in said:
+                raise _Transient(f"docker image inspect 실패(종료 코드 {completed.returncode})")
             self._images[image] = parsed
         return self._images[image]
 
@@ -463,13 +467,26 @@ def assert_render_capabilities(
         raise H1PreflightError(
             "PinVi 토큰 키 점검 실패 — compose를 바꾸기 전에 멈춘다(root `.env`): " + "; ".join(problems)
         )
+    may_build, rebuilding = "--no-build" not in args, _has_flag(args, "--build")
     problems = Preflight(docker=docker, runner=runner, env=env).missing(
-        document, services, may_build="--no-build" not in args, rebuilding=_has_flag(args, "--build")
+        document, services, may_build=may_build, rebuilding=rebuilding
     )
     if problems:
         raise H1PreflightError(
             "H1 이미지 능력 사전 점검 실패 — compose를 바꾸기 전에 멈춘다: " + "; ".join(problems)
         )
+    # 앱의 code-server나 공용 plane을 만들 때만 두 쪽의 Dagster 버전을 비교한다.
+    from kor_travel_docker_manager.services import dagster_app_versions
+
+    try:
+        problems = dagster_app_versions.problems(
+            document, services, reader=dagster_app_versions.Reader(docker, env=env, runner=runner),
+            may_build=may_build, rebuilding=rebuilding,
+        )
+    except DeploymentContractError as exc:
+        problems = [str(exc)]
+    if problems:
+        raise H1PreflightError("Dagster 버전 점검 실패 — compose를 바꾸기 전에 멈춘다: " + "; ".join(problems))
     # 관리 화면의 비밀번호 저장소도 같은 문서·같은 자리에서 본다. Manager의 모든 compose 변경이 여기를 지난다.
     from kor_travel_docker_manager.services import ui_password_store
 

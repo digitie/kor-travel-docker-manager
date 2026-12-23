@@ -358,6 +358,23 @@ root 소유 디렉터리이고, constraints가 고정한 pip wheel이 있는지�
 `pin=$(sed -n 's/^pip==//p' "$CLONE/backend/constraints.txt"); ls "$WHEELHOUSE"/pip-"$pin"-*.whl`(없으면 그 wheelhouse가 아니다 —
 installer도 같은 이유로 멈춘다, §3.1).
 
+**설치하기 전에 두 서버에서 공개된 예시 비밀값이 남아 있는지 본다.** 새 release는 예시 값을 거부하므로, 남아 있으면 설치 뒤의 배포가 멈춘다.
+Prometheus가 있는 서버는 수집 토큰이 비어 있지 않은지도 본다. 아래 명령은 읽기만 하고 값은 출력하지 않는다.
+
+```bash
+sudo awk -F= '{ v = $0; sub(/^[^=]*=/, "", v); gsub(/["\047 \t\r]/, "", v) }
+  /^KOR_TRAVEL_MAP_(ADMIN_PROXY_SECRET|API_SERVICE_TOKEN|API_CURSOR_SIGNING_SECRET)=/ {
+    print $1, "예시 값:", (v ~ /change-me/ ? "true" : "false") }
+  /^(KOR_TRAVEL_MAP_API|KOR_TRAVEL_WEATHER|TRANSPORT|FOREST)_METRICS_TOKEN=/ {
+    print $1, "값 있음:", (v != "" ? "true" : "false") }' /opt/kor-travel-docker-manager/.env
+docker ps --format '{{.Names}}' | grep -i prometheus    # 나오면 Prometheus가 있는 서버다
+```
+
+- "예시 값"이 하나라도 `true`면 설치를 멈추고 알린다. 이 값은 Map과 PinVi가 함께 쓰므로 바꾸는 순서를 먼저 정한다.
+- Prometheus가 있는 서버에서 "값 있음"이 `false`이거나 아래 세 토큰 가운데 나오지 않은 이름이 있으면 설치하기 전에 앱과 같은 값을 넣는다: `KOR_TRAVEL_MAP_API_METRICS_TOKEN`, `KOR_TRAVEL_WEATHER_METRICS_TOKEN`, `FOREST_METRICS_TOKEN`. `TRANSPORT_METRICS_TOKEN`은 비어 있어도 설치와 배포가 멈추지 않는다. Prometheus가 없는 서버에서는 비어 있어도 된다.
+- 같은 이름이 두 번 나오면 마지막 줄의 값이 쓰인다.
+- 줄 끝에 주석이 있으면 답이 틀릴 수 있고, `export`를 붙였거나 들여 쓴 줄은 나오지 않는다. 그런 줄이 있으면 서버에서 파일을 직접 열어 확인한다. 값은 옮겨 적지 않는다.
+
 실행되는 installer는 clone 작업 트리의 것이다 — 설치할 commit을 checkout한 뒤 그 installer를
 돌린다. installer는 `cd /`로 시작하므로 어디서 실행해도 현재 디렉터리의 파일을 읽지 않는다. **`--wheelhouse`는 필수다**(또는 env
 `KTDM_TRUSTED_RELEASE_WHEELHOUSE`) — 기본값은 없다. 옛 기본 `/var/lib/kor-travel-docker-manager/wheelhouse`는 n150에서
@@ -940,7 +957,7 @@ KTDM_TRUSTED_PROXY_SECRET=<프록시가 주입하는 헤더 시크릿>
   이중으로 방어한다.
 
 설정이 빠져 있으면 대시보드의 **배포 사전 점검**(`login_rate_limit_proxy` 체크)이
-production에서 `warn`으로 노출하고, rate-limit 429 감사 행에는 `shared_ip_bucket` 사실이
+설치된 release에서 `warn`으로 노출하고, rate-limit 429 감사 행에는 `shared_ip_bucket` 사실이
 기록된다.
 
 ## 6. 검증
@@ -996,8 +1013,24 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
   옛 이미지를 `prebuilt`로만).
 - Map과 geo의 관리 화면에서 저장한 외부 API 키의 암호화 키도 root `.env`에 앱마다 하나씩 둔다.
   - `KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY`: Map API와 Dagster code-server만 같은 값을 받는다. 바꾸면 두 컨테이너를 함께 다시 만든다.
-  - `KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY`: geo API만 `KTG_CREDENTIAL_ENCRYPTION_KEY`로 받는다.
-  - 둘 다 선택 값이다. 없어도 compose와 기동은 멈추지 않고 키 저장만 503으로 거절된다. 만들기와 교체는 `.env.example`을 따른다.
+  - `KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY`: geo API만 `KTG_CREDENTIAL_ENCRYPTION_KEY`로 받는다. 이 줄은 Manager compose로 geo를
+    띄울 때만 쓰인다. odroid의 geo는 서버 고유 compose에서 돌므로 그쪽 `kor-travel-geo-api`에 `KTG_CREDENTIAL_ENCRYPTION_KEY`를 직접 넣는다.
+  - 둘 다 선택 값이다. 없어도 compose와 기동은 멈추지 않고 키 저장만 503으로 거절된다. 교체는 `.env.example`을 따른다.
+  - **외부 API 키 암호화 키 만들기**: 그 서버에서 `KEY`만 바꿔 돌린다. 값은 화면과 명령줄에 나오지 않고 형식이 맞는지만 알린다. 이미 값이 있으면
+    그대로 둔다.
+
+    ```bash
+    sudo KEY=KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY sh -ec 'umask 077
+      exec 9>>/run/lock/kor-travel-docker-manager/global-mutation.lock; flock -n 9 || { echo "다른 변경이 진행 중이다" >&2; exit 1; }
+      f=/opt/kor-travel-docker-manager/.env; get() { sed -n "s/^$KEY=//p" "$f" | tail -n 1; }
+      if [ -n "$(get)" ]; then echo "$KEY: 이미 값이 있어 그대로 둔다"; else
+        cp -p "$f" "$f.bak-credkey-$(date +%Y%m%dT%H%M%S)"; grep -v "^$KEY=" "$f" > "$f.tmp"
+        printf "%s=%s\n" "$KEY" "$(openssl rand -base64 32 | tr "+/" "-_")" >> "$f.tmp"; cat "$f.tmp" > "$f"; rm -f "$f.tmp"; fi
+      if get | grep -Eqx "[A-Za-z0-9_-]{43}="; then echo "$KEY: 형식 맞음"; else echo "$KEY: 형식 틀림(교체 중인 쉼표 목록이면 정상)" >&2; exit 1; fi'
+    ```
+
+    값을 새로 넣으면 고치기 전 `.env`의 사본이 같은 폴더에 남는다. 이 사본에도 다른 비밀값이 들어 있다. 앱이 새 값으로 떠서 키 저장이 되는 것을 확인하면 지운다:
+    `sudo sh -c 'rm -f /opt/kor-travel-docker-manager/.env.bak-credkey-*'`
 - provider 키 DB 저장 암호화 key(Concierge `KTC_CREDENTIAL_ENCRYPTION_KEY`, Common `secrets`)의 정본도 root `.env`
   하나다: `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY`. compose가 API·MCP·Dagster code-server 셋에 같은 값을 넘기고
   (alembic one-shot은 API 서비스로 `docker compose run`하므로 같은 값), concierge 저장소 `.env`의 같은 이름을 덮는다 —
@@ -1183,7 +1216,8 @@ old image, old manifest를 candidate authority로 쓰지 않는다. source는
    하나다 — v6 manifest는 ADR-51 D-2부터 쓰지 않는다.
 5. **실패** — runtime과 one-shot writer를 멈추고 남은 PinVi bootstrap credential을 정리한 뒤 원래 오류를
    낸다. DB는 자동으로 지우지 않는다. 상태는 `in_progress`로 남고 다음 실행이 처음부터 다시 돈다 —
-   모든 단계가 다시 돌려도 안전하다.
+   모든 단계가 다시 돌려도 안전하다. **이때 Map과 PinVi는 멈춘 채다.** 오류를 고치고 같은 `rebuild-pinned --confirm`을 다시
+   돌려야 살아난다. Docker 오류나 시간 초과였으면 그대로 다시 돌린다.
 
 `deploy-status.json`이 없는 호스트는 기준선 없는 전체 경로를 한 번 돈다. state root에 남은 v6
 manifest·v8 journal·legacy tombstone은 넘겨받지도 고치지도 않는다(ADR-51 B3). 결과 JSON은

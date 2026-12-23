@@ -7,8 +7,10 @@ plane 밖 서비스를 건드리는가, lock 밖에서 바꾸는가, 재구축�
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import partial
@@ -22,7 +24,7 @@ import yaml
 
 from kor_travel_docker_manager.cli import main
 from kor_travel_docker_manager.services import compose_service as compose_service_module
-from kor_travel_docker_manager.services import runtime_pair_rotation
+from kor_travel_docker_manager.services import dagster_app_versions, runtime_pair_rotation
 from kor_travel_docker_manager.services import runtime_topology as runtime_topology_module
 from kor_travel_docker_manager.services.c6c_deployment import (
     DeploymentContractError,
@@ -58,6 +60,13 @@ def _installed_render() -> dict[str, Any]:
     return yaml.safe_load(
         # `${X:-d}`와 `${X-d}` 둘 다(미설정이면 둘 다 d — `compose config`처럼).
         re.sub(r"\$\{[A-Z0-9_]+:?-([^${}]*)\}", r"\1", yaml.safe_dump(compose))
+    )
+
+
+def _family(target: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        target=target, shared=True, legacy=(), code_server=f"{target}-code-server",
+        container_name=lambda service: f"fixture-{service}",
     )
 
 
@@ -844,7 +853,7 @@ def test_pinned_rebuild_preserves_an_existing_stopped_daemon(
     monkeypatch.setattr(service, "_frozen_shared_plane", lambda _: (
         plane, harness.resolved["services"], ("fixture.map",)))
     monkeypatch.setattr(compose_service_module, "installed_location_owners", lambda: {
-        "fixture.map": SimpleNamespace(target="map")})
+        "fixture.map": _family("map")})
     monkeypatch.setattr(service, "_require_plane_location_owners_fenced", lambda *_: None)
     monkeypatch.setattr(service, "_query_shared_plane_locations", lambda *_: {
         "fixture.map": "RepositoryLocation"})
@@ -1032,7 +1041,7 @@ def test_rebuild_plane_convergence_recreates_a_plane_without_log_limits(
     monkeypatch.setattr(service, "_frozen_shared_plane", lambda _: (
         plane, harness.resolved["services"], ("fixture.map",)))
     monkeypatch.setattr(compose_service_module, "installed_location_owners", lambda: {
-        "fixture.map": SimpleNamespace(target="map")})
+        "fixture.map": _family("map")})
     monkeypatch.setattr(service, "_require_plane_location_owners_fenced", lambda *_: None)
     monkeypatch.setattr(service, "_query_shared_plane_locations", lambda *_: {
         "fixture.map": "RepositoryLocation"})
@@ -1131,3 +1140,147 @@ def test_plane_scrape_exception_follows_registry_ownership(monkeypatch: pytest.M
             patcher.setitem(config["targets"][name], "host", "all")
             with pytest.raises(compose_service_module.ComposeCandidateContractError, match="host"):
                 compose_service_module._odroid_plane_document(document)
+
+
+# --- 앱의 Dagster가 새 host보다 높으면 바꾸기 전에 멈춘다 -------------------------------------------------------
+
+
+@pytest.fixture
+def tenants(harness: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """앱 셋이 붙은 plane. `apps`는 떠 있는(또는 꺼진) 컨테이너의 이미지, `versions`는 이미지 → Dagster 버전."""
+
+    service = harness.service
+    owners = {f"fixture.{name}": _family(name) for name in ("map", "geo", "weather")}
+    host_image = harness.resolved["services"][harness.plane.webserver]["image"]
+    state = SimpleNamespace(
+        host=host_image,
+        apps={name: f"sha256:{name}" for name in ("map", "geo", "weather")},
+        versions={host_image: "1.13.24", **{f"sha256:{name}": "1.13.24" for name in ("map", "geo", "weather")}},
+        read=[],
+        ids={},
+    )
+
+    def run(command: list[str], *, env: Any = None) -> subprocess.CompletedProcess[str]:
+        if command[1:3] == ["container", "inspect"]:  # 꺼진 컨테이너도 이미지를 답한다.
+            image = state.apps[command[-1].removeprefix("fixture-").removesuffix("-code-server")]
+            return subprocess.CompletedProcess(command, 0 if image else 1, image or "", "" if image else "No such container")
+        if command[1:3] == ["image", "inspect"]:
+            image = command[-1]
+            image_id = "sha256:" + hashlib.sha256(f"{image}={state.versions.get(image)}".encode()).hexdigest()
+            state.ids[image_id] = image
+            return subprocess.CompletedProcess(command, 0, image_id, "")
+        image = state.ids[command[command.index("python") + 1]]
+        state.read.append(image)
+        version = state.versions.get(image)
+        return subprocess.CompletedProcess(command, 0 if version else 1, version or "", "")
+
+    monkeypatch.setattr(service, "_read_shared_workspace_locations", lambda _source, **_kwargs: tuple(owners))
+    monkeypatch.setattr(service, "_inspect_container_running", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(compose_service_module, "installed_location_owners", lambda: owners)
+    monkeypatch.setattr(dagster_app_versions, "_run", run)
+    return state
+
+
+_REMOVE = r"\. 이 서버에서 더 쓰지 않는 앱이면 남은 코드 서버 컨테이너를 지운다: "
+_UNREADABLE = r"Dagster 버전을 확인할 수 없는 앱: geo\(sha256:geo: .*종료 코드 1\)\)"
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize(("geo", "weather", "refusal"), [
+    ("1.13.35", "1.13.24", r"먼저 내려야 할 앱: geo 1\.13\.35" + _REMOVE + r"\S*geo\S*$"),
+    ("1.13.35", "1.14.0", r"먼저 내려야 할 앱: geo 1\.13\.35, weather 1\.14\.0" + _REMOVE + r"\S*geo\S*, \S*weather\S*$"),
+    ("1.13.24", "1.13.9", None),
+    (None, "1.13.24", "^" + _UNREADABLE + "$"),
+    (None, "1.13.35", r"먼저 내려야 할 앱: weather 1\.13\.35\. " + _UNREADABLE + _REMOVE + r"\S*weather\S*$"),
+])
+def test_converge_refuses_a_host_below_a_connected_app(
+    harness: SimpleNamespace, tenants: SimpleNamespace,
+    geo: str | None, weather: str | None, refusal: str | None, dry_run: bool,
+) -> None:
+    tenants.versions |= {"sha256:geo": geo, "sha256:weather": weather}
+    if refusal is None:
+        assert harness.service.converge_shared_dagster_plane(dry_run=dry_run)["success"] is True
+        assert bool(harness.state.compose_calls) is not dry_run
+        return
+    with pytest.raises(DeploymentContractError, match=refusal):
+        harness.service.converge_shared_dagster_plane(dry_run=dry_run)
+    # storage migrate(one-shot)도 돌지 않았다.
+    assert harness.state.compose_calls == []
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_converge_refuses_a_host_whose_version_is_unreadable(
+    harness: SimpleNamespace, tenants: SimpleNamespace, dry_run: bool,
+) -> None:
+    tenants.versions[tenants.host] = None
+    with pytest.raises(DeploymentContractError, match="버전을 확인할 수 없습니다"):
+        harness.service.converge_shared_dagster_plane(dry_run=dry_run)
+    assert harness.state.compose_calls == []
+
+
+def test_an_app_is_read_from_its_image_so_a_stopped_one_does_not_block_a_host_repair(
+    harness: SimpleNamespace, tenants: SimpleNamespace,
+) -> None:
+    assert harness.service.converge_shared_dagster_plane(dry_run=False)["success"] is True
+    assert set(tenants.read) == {tenants.host, "sha256:map", "sha256:geo", "sha256:weather"}
+    # 꺼진 앱도 새 host보다 높으면 막는다 — 다시 켜면 webserver가 unhealthy가 된다.
+    harness.state.stale = {name: True for name in harness.plane.services}
+    harness.state.compose_calls.clear()
+    tenants.versions["sha256:geo"] = "1.13.35"
+    with pytest.raises(DeploymentContractError, match="먼저 내려야 할 앱: geo"):
+        harness.service.converge_shared_dagster_plane(dry_run=False)
+    assert harness.state.compose_calls == []
+
+
+def test_an_app_without_a_container_is_not_compared(harness: SimpleNamespace, tenants: SimpleNamespace) -> None:
+    tenants.apps["geo"] = None
+    tenants.versions["sha256:geo"] = "1.14.0"
+    assert harness.service.converge_shared_dagster_plane(dry_run=False)["success"] is True
+
+
+def test_a_plane_that_is_not_recreated_reads_no_version(harness: SimpleNamespace, tenants: SimpleNamespace) -> None:
+    harness.state.stale = {name: False for name in harness.plane.services}
+    tenants.versions["sha256:geo"] = "1.13.35"
+    assert harness.service.converge_shared_dagster_plane(dry_run=False)["outcome"] == "current"
+    assert tenants.read == []
+
+
+def test_dry_run_still_explains_an_image_that_was_not_loaded(
+    harness: SimpleNamespace, tenants: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def missing(image: str) -> str:
+        raise DeploymentContractError(f"{image} is not on this host")
+
+    monkeypatch.setattr(harness.service, "_prebuilt_host_image_id", missing)
+    result = harness.service.converge_shared_dagster_plane(dry_run=True)
+    assert all("is not on this host" in reason for reason in result["images"].values())
+    assert tenants.read == []
+
+
+@pytest.mark.parametrize(("stale", "running", "new", "refusal"), [
+    # host를 내리면서 Map도 함께 내리는 재구축은 새 Map 이미지로 비교한다.
+    (True, "1.13.35", "1.13.24", None),
+    (True, "1.13.24", "1.13.35", "먼저 내려야 할 앱: map"),
+    (False, "1.13.24", "1.13.35", "host를 먼저 올려야 하는 앱: map"),
+    (False, "1.13.24", "1.13.24", None),
+])
+def test_rebuild_compares_the_new_image_before_it_stops_anything(
+    harness: SimpleNamespace, tenants: SimpleNamespace, stale: bool, running: str, new: str, refusal: str | None,
+) -> None:
+    harness.state.stale = {name: stale for name in harness.plane.services}
+    tenants.versions |= {"sha256:map": running, "sha256:new-map": new}
+    if not stale:
+        # plane이 그대로면 이번에 바뀌지 않는 앱은 보지 않는다.
+        tenants.versions["sha256:geo"] = "1.13.35"
+    topology = SimpleNamespace(shared_dagster_slots=("map_dagster",))
+
+    def check() -> None:
+        harness.service._require_shared_plane_images_ready(
+            topology, SimpleNamespace(resolved=harness.resolved), {"map-code-server": "sha256:new-map"})
+
+    if refusal is None:
+        check()
+    else:
+        with pytest.raises(DeploymentContractError, match=refusal):
+            check()
+    assert harness.state.compose_calls == []

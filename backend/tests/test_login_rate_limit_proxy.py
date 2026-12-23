@@ -8,6 +8,8 @@ shared-IP bucket 사실을 남기는 것이다. 근본 해법은 prod 프록시 
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from starlette.requests import Request
 
@@ -102,34 +104,46 @@ def test_posture_exact_proxy_with_secret_is_clean(monkeypatch: pytest.MonkeyPatc
     assert posture["secret_set"] is True
 
 
-def test_readiness_warns_on_production_loopback_only(monkeypatch: pytest.MonkeyPatch) -> None:
+def _install_release(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+    (root / ".ktdm-source-revision").write_text("0" * 40)
+    monkeypatch.setenv("KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT", str(root))
+
+
+def test_readiness_warns_on_installed_loopback_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from kor_travel_docker_manager.services.deployment_readiness import (
         _check_login_rate_limit_proxy,
     )
 
     monkeypatch.delenv("KTDM_TRUSTED_PROXY_CIDRS", raising=False)
     monkeypatch.delenv("KTDM_TRUSTED_PROXY_SECRET", raising=False)
-    check = _check_login_rate_limit_proxy({"KTDM_DEPLOYMENT_ENVIRONMENT": "production"})
+    _install_release(monkeypatch, tmp_path)
+    check = _check_login_rate_limit_proxy()
     assert check.state == "warn"
     assert "rate limit" in check.detail
 
 
-def test_readiness_ok_in_non_production(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_readiness_ok_in_development(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from kor_travel_docker_manager.services.deployment_readiness import (
         _check_login_rate_limit_proxy,
     )
 
     monkeypatch.delenv("KTDM_TRUSTED_PROXY_CIDRS", raising=False)
-    check = _check_login_rate_limit_proxy({"KTDM_DEPLOYMENT_ENVIRONMENT": "local"})
+    monkeypatch.setenv("KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT", str(tmp_path))
+    check = _check_login_rate_limit_proxy()
     assert check.state == "ok"
 
 
-def test_readiness_ok_with_exact_proxy_and_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_readiness_ok_with_exact_proxy_and_secret(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from kor_travel_docker_manager.services.deployment_readiness import (
         _check_login_rate_limit_proxy,
     )
 
     monkeypatch.setenv("KTDM_TRUSTED_PROXY_CIDRS", "203.0.113.9/32")
     monkeypatch.setenv("KTDM_TRUSTED_PROXY_SECRET", "s3cret")
-    check = _check_login_rate_limit_proxy({"KTDM_DEPLOYMENT_ENVIRONMENT": "production"})
+    _install_release(monkeypatch, tmp_path)
+    check = _check_login_rate_limit_proxy()
     assert check.state == "ok"

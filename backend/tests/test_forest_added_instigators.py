@@ -41,6 +41,8 @@ def check(monkeypatch, before, after, *, location=LOCATION, post=True):
         for kind in ("schedule", "sensor")}}
 
     def graphql(query, records, config):
+        if query == "{version}":
+            return {"version": "1.13.35"}
         if "repositoriesOrError" in query:
             return {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [repo]}}
         return {"runsOrError": {"__typename": "Runs", "results": []}}

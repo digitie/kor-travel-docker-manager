@@ -13,8 +13,8 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from test_transport_core_candidate import code_server_command, paired
 from test_transport_core_candidate import core_case as core_case
-from test_transport_core_candidate import paired
 from test_transport_core_candidate import scenario as scenario
 
 from kor_travel_docker_manager import service_release_cli as entry
@@ -138,6 +138,7 @@ def weather_case(core_case, monkeypatch):
     s.live_instigators[0]["status"] = "STOPPED"
     s.schema = s.runtime["schema_before"].copy()
     s.resolved = {"services": {name: {"image": v["Image"], "environment": {}, "volumes": []} for name, v in s.records.items()}}
+    s.resolved["services"][weather.ROLES["code-server"]]["command"] = code_server_command(weather.LOCATION)
     migration_env = {
         k: v.replace("$", "$$") for k, v in (x.split("=", 1) for x in s.records[weather.ROLES["api"]]["Config"]["Env"])
         if k in {"KOR_TRAVEL_WEATHER_DATABASE_URL", "PGPASSWORD"}

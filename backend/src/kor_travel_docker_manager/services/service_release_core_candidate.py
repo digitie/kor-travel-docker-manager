@@ -30,6 +30,7 @@ import docker
 
 from kor_travel_docker_manager import service_release_cli as entry
 from kor_travel_docker_manager.services import core_candidate_profile as profiles
+from kor_travel_docker_manager.services import dagster_app_versions as app_versions
 from kor_travel_docker_manager.services import persistent_dagster_state as persistent
 from kor_travel_docker_manager.services import runtime_pin_registry as pin_registry
 from kor_travel_docker_manager.services import service_release as release
@@ -72,7 +73,9 @@ _ADDED_SCHEDULES = (
     frozenset({"kric_route_collection_job_schedule"}),
     frozenset({"rail_amenity_collection_job_schedule"}),
 )
-_ACTIVE = ["NOT_STARTED", "QUEUED", "STARTING", "STARTED", "CANCELING"]
+_ACTIVE = ("NOT_STARTED", "QUEUED", "STARTING", "STARTED", "CANCELING")
+# 이 버전부터 조회 조건에 SUSPENDED를 넣는다. 이 상태가 없는 host는 조회 전체를 거절한다.
+_SUSPENDED_SINCE = (1, 13, 35)
 _SCHEMA_PROBE = r"""
 import asyncio,json,os
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -566,6 +569,13 @@ def _no_worker(cid: str, lease_fd: int, location: str, **probe_options: Any) -> 
         raise _ActiveWork(f"{location} worker가 실행 중입니다")
 
 
+def _active_statuses(records: list[dict], config: dict) -> tuple[str, ...]:
+    version = app_versions.parse_version(_graphql("{version}", records, config).get("version"))
+    if version is None:
+        raise ServiceReleaseError("공용 Dagster 버전을 확인할 수 없습니다")
+    return (*_ACTIVE, "SUSPENDED") if version >= _SUSPENDED_SINCE else _ACTIVE
+
+
 def _no_active_run(records: list[dict], config: dict, location: str) -> None:
     try:
         from ._common.dagster_deploy_runs import IncompleteActiveRuns, assess_active_runs
@@ -574,7 +584,7 @@ def _no_active_run(records: list[dict], config: dict, location: str) -> None:
 
     runs = _graphql(
         "{runsOrError(filter:{statuses:["
-        + ",".join(_ACTIVE)
+        + ",".join(_active_statuses(records, config))
         + "]},limit:1000){__typename ... on Runs{results{runId repositoryOrigin{repositoryLocationName} tags{key value}}}}}",
         records,
         config,

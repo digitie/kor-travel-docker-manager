@@ -10,8 +10,10 @@ pinned revision은 이제 registry 파일에서 온다. 테스트 모듈 일부�
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import shutil
+import subprocess
 import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -158,6 +160,24 @@ def _h1_preflight_stand_in(
 
     monkeypatch.setattr(h1_preflight, "assert_render_capabilities", record)
     return calls
+
+
+@pytest.fixture(autouse=True)
+def _dagster_version_stand_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    """앱·host 버전 비교(`services/dagster_app_versions.py`)는 `docker container inspect`·`docker run`을 부른다. 실제 Docker에
+    닿지 않게 기본은 컨테이너가 없고 모든 이미지가 같은 버전이다. 비교는 `test_dagster_app_versions.py`와 plane
+    converge 시험이 본다."""
+    from kor_travel_docker_manager.services import dagster_app_versions
+
+    def stand_in(command, *, env=None):  # type: ignore[no-untyped-def]
+        if "run" in command:
+            return subprocess.CompletedProcess(command, 0, "1.13.24\n", "")
+        if "image" in command:
+            return subprocess.CompletedProcess(command, 0, "sha256:" + hashlib.sha256(command[-1].encode()).hexdigest(), "")
+        return subprocess.CompletedProcess(command, 1, "", "No such container")
+
+    monkeypatch.setattr(dagster_app_versions, "_run", stand_in)
+    monkeypatch.setattr(dagster_app_versions, "_CACHE", {})
 
 
 def pytest_configure(config: pytest.Config) -> None:

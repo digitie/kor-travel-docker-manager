@@ -1,3 +1,19 @@
+## 2026-12-23 — [향후] Weather 교체가 중간에 멈추면 옛 컨테이너 다시 켜기
+
+- [ ] `T-WEATHER-CANDIDATE-RESTORE-20261223` [향후] — Weather 후보 교체는 세 서비스를 먼저 멈춘 뒤 상태 저장, 백업, migration, 새 컨테이너 만들기를 한다.
+  그 사이에 실패하면 Weather가 멈춘 채 남는다. 지금은 사람이 보고 다시 켠다.
+  - schema가 그대로이고 옛 컨테이너가 남아 있으면 그 컨테이너를 다시 켠다. migration이 끝난 뒤에는 켜지 않고 지금처럼 멈춘 단계만 알린다.
+  - 단계마다 실패를 넣어 어느 경우에 다시 켜지는지 시험한다.
+
+## 2026-12-23 — [향후] Dagster의 `SUSPENDED` 상태를 스크립트 두 개에 반영
+
+- [ ] `T-DAGSTER-SUSPENDED-20261223` [향후] — `dagster.yaml`의 `suspended_runs`를 **켜기 전에** 고친다. 꺼져 있으면 이 상태가 생기지 않는다.
+  - `scripts/n150_cache_retention.py`: 캐시를 지우기 전에 실행 중 작업을 세는 조건에 없다.
+  - `scripts/dagster-shared-cutover.sh`: 앱을 옮길 때 남은 작업을 세는 SQL(`LIVE`)과 취소할 작업의 조건에 없다.
+  - 1.13.24 host는 이 값이 든 조회를 거절한다. `service_release_core_candidate.py`처럼 host가 1.13.35 이상일 때만 넣는다.
+  - 공용 상태 목록(`services/_common/dagster_diagnostics.py`)은 common의 [T-513](https://github.com/digitie/kor-travel-common/blob/main/docs/tasks/T-513-consumer-followups.md)에서 고친 뒤 받는다.
+  - 위 스크립트는 자체 목록이라 Common을 받아도 고쳐지지 않는다. `plane_watchdog_restart.py`와 `plane_watchdog_probe.py`의 실행 중 목록도 자체 목록이다. 재시작하면 끊길 작업을 세는 곳이라, 멈춘 작업을 넣을지는 따로 정한다.
+
 ## 2026-12-23 — [향후] 재구축 전 DB 버전 확인 다듬기
 
 - [ ] `T-REBUILD-PRECHECK-20261223` [향후] — 재구축이 앱을 멈추기 전에 DB 버전을 보는 확인([배포 문서](prod-deployment.md) §8.1)을 다듬는다.

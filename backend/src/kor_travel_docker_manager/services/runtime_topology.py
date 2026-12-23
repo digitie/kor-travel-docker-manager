@@ -175,8 +175,16 @@ def code_server_subcommand(service: Mapping[str, Any]) -> tuple[str, str] | None
     return None
 
 
-def _is_code_server(service: Mapping[str, Any]) -> bool:
+def is_code_server(service: Mapping[str, Any]) -> bool:
     return code_server_subcommand(service) is not None
+
+
+def is_shared_plane_service(service: Mapping[str, Any]) -> bool:
+    """공용 workspace를 붙여 앱을 싣는 daemon·webserver인가(이름이 아니라 모양)."""
+
+    return _mounts_shared_workspace(service) and (
+        _runs(service, "dagster-daemon") or _runs(service, "dagster-webserver")
+    )
 
 
 def _depends(service: Mapping[str, Any]) -> set[str]:
@@ -347,7 +355,7 @@ def derive_dagster_family(
         {
             name
             for name in declared
-            if isinstance(services.get(name), Mapping) and _is_code_server(services[name])
+            if isinstance(services.get(name), Mapping) and is_code_server(services[name])
         },
         what="code-server",
         target=target_id,
@@ -452,7 +460,7 @@ def derive_host_workspace(
         if spec.get("external_project"):
             location, port = external[target]
         else:
-            codes = [services[name] for name in spec.get("services", []) if name in services and _is_code_server(services[name])]
+            codes = [services[name] for name in spec.get("services", []) if name in services and is_code_server(services[name])]
             if len(codes) != 1:
                 raise DeploymentContractError(f"Dagster target {target} must have exactly one code-server")
             location = code_server_location_name(codes[0])

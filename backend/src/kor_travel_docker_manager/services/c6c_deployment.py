@@ -492,9 +492,18 @@ _CURATION_PRINCIPAL_DIGEST_ENV_NAMES = frozenset(
     }
 )
 _MAP_PUBLISHED_EXAMPLE_SECRET_VALUES = {
-    _MAP_ADMIN_PROXY_ENV: "local-map-admin-proxy-secret-change-me",
-    _MAP_SERVICE_TOKEN_ENV: "local-map-service-token-change-me-now",
-    _MAP_CURSOR_SIGNING_SECRET_ENV: "local-map-cursor-signing-secret-change-me",
+    _MAP_ADMIN_PROXY_ENV: (
+        "local-map-admin-proxy-secret-change-me",
+        "change-me-map-admin-proxy-secret",
+    ),
+    _MAP_SERVICE_TOKEN_ENV: (
+        "local-map-service-token-change-me-now",
+        "change-me-map-service-token",
+    ),
+    _MAP_CURSOR_SIGNING_SECRET_ENV: (
+        "local-map-cursor-signing-secret-change-me",
+        "change-me-map-cursor-signing-secret",
+    ),
 }
 _MAP_PRODUCTION_API_LITERAL_VALUES = {
     _MAP_PROFILE_ENV: "production",
@@ -4168,7 +4177,7 @@ def _validate_map_production_secrets(config: C6cDeploymentConfig) -> None:
             _PINVI_ADMIN_PASSWORD_ENV: config.smoke.pinvi_admin_password,
             "KTDM_C6C_CONTRACT_GENERATION": config.contract_generation,
         },
-        reject_published_examples=config.production,
+        reject_published_examples=registry_module.root_env_operating(),
     )
 
 
@@ -4257,13 +4266,9 @@ def _validate_map_production_secret_values(
             )
         if any(character.isspace() for character in secret):
             raise error_type(f"{env_name} must not contain whitespace")
-        if reject_published_examples and hmac.compare_digest(
-            secret,
-            _MAP_PUBLISHED_EXAMPLE_SECRET_VALUES[env_name],
-        ):
+        if reject_published_examples and secret in _MAP_PUBLISHED_EXAMPLE_SECRET_VALUES[env_name]:
             raise error_type(
-                f"{env_name} must not use the published local example value "
-                "in production"
+                f"{env_name} must not use a published example value on an installed release"
             )
 
     protected_credential_names = (
@@ -4386,7 +4391,7 @@ def validate_resolved_compose_candidate_protected_values(
     _validate_map_production_secret_values(
         environment,
         error_type=ComposeCandidateContractError,
-        reject_published_examples=(environment.get("KTDM_DEPLOYMENT_ENVIRONMENT") == "production"),
+        reject_published_examples=registry_module.root_env_operating(),
     )
     _assert_candidate_single_file_boundary(resolved, environment=environment)
     map_dsn_identity = _validate_map_database_dsn_identities(environment)
@@ -4776,9 +4781,7 @@ def validate_compose_candidate_protected_values(
         _validate_map_production_secret_values(
             environment,
             error_type=ComposeCandidateContractError,
-            reject_published_examples=(
-                environment.get("KTDM_DEPLOYMENT_ENVIRONMENT") == "production"
-            ),
+            reject_published_examples=registry_module.root_env_operating(),
         )
     _assert_candidate_single_file_boundary(candidate, environment=environment)
     _validate_map_database_dsn_identities(environment)
@@ -8083,11 +8086,12 @@ def _validate_candidate_external_resource_references(
     `environment:`가 어느 변수를 가리켜도 되는지는 여기서 보지 않는다 — 설치된 릴리스 compose의 같은 자리와
     대조하는 파생 규칙이 본다(ADR-51 결정 5). 종전의 이름 스캔은 정상 선언 셋만 하드코딩으로 면제했다.
 
-    운영에서는 Prometheus가 받는 수집 토큰이 빈 값이어도 거부한다. 비면 수집이 모두 거절되는데 배포는 성공으로 끝난다.
+    설치된 release의 배포 대상에 Prometheus가 있으면, 그것이 받는 수집 토큰이 빈 값이어도 거부한다. 비면 수집이 모두
+    거절되는데 배포는 성공으로 끝난다. 개발 checkout은 토큰 없이도 띄운다.
     """
     prometheus = services.get("prometheus")
     scrape_secrets: set[object] = set()
-    if environment.get("KTDM_DEPLOYMENT_ENVIRONMENT") == "production" and isinstance(prometheus, Mapping):
+    if isinstance(prometheus, Mapping) and registry_module.root_env_operating():
         for item in prometheus.get("secrets") or ():
             scrape_secrets.add(item.get("source") if isinstance(item, Mapping) else item)
     for collection_name in ("secrets", "configs"):
