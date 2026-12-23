@@ -367,12 +367,39 @@ Forest의 재시도 센서는 켜진 채로 생겨야 받는다. 그 작업이 �
 **일정이 없어지는 release.** 교체 뒤 검사는 `_RETIRED`에 앱별로 종류와 정확한 이름을 적은 일정만 없어져도 받는다. 지금은 weather의
 `weather_export_prebuild` 하나다. receipt의 원래 상태가 `STOPPED`인 것만 받으므로, 켜져 있던 일정은 배포 전에 따로 멈추고
 receipt를 만든다. 목록에 없거나 켜져 있던 일정이 사라지면 거절한다. 이미 사라진 뒤의 배포는 receipt에도 없어 그대로 통과한다.
-weather 결과의 `instigators_removed`와 `instigators_added`에 실제로 달라진 이름을 적는다. 멈춤 도구의 `restore`에 이 값을 넘긴다.
+receipt의 일정 상태는 배포를 위해 **전체를 멈추기 전에** 읽은 것이어야 한다. 멈춘 뒤에 읽으면 모두 `STOPPED`로 남아, 켜져 있던 일정이
+사라져도 거절하지 못하고 원래 상태로 되살릴 수도 없다. 멈춤 도구(Transport의 `scripts/dagster-transport-quiesce.py`)를 쓰면 `snapshot`이 만든
+파일의 `instigators`를 그대로 넣는다.
+weather 결과의 `instigators_removed`와 `instigators_added`에 실제로 달라진 이름을 적는다. 멈춤 도구의 `restore`에 이 값을
+`--expect-removed`와 `--expect-added`로 넘긴다. 일정이 없어지는 배포인데 `instigators_removed`가 비어 있으면 공용 webserver가 옛 목록을
+보였을 수 있다. 일정 목록을 다시 보고 정말 사라졌는지 확인한다.
 
 그 일정이 있는 이전 버전으로 되돌리면 일정이 다시 나타난다. 꺼져 있으면 받고, 켜져 있으면 이름을 적어 거절한다. Dagster 1.13.35는 코드에서
 사라진 일정의 저장된 상태를 마지막 기록에서 12시간이 지나면 지운다. 기록은 한 시간마다 고치므로 **교체 뒤 약 11시간까지만** 꺼진 채
 돌아온다고 볼 수 있다. 그 뒤에 되돌리면 코드 기본값을 따른다. `weather_export_prebuild`의 기본값은 `RUNNING`이다. 되돌릴 버전의
 `default_status`를 `STOPPED`로 바꿔 배포한다. 이미지만 바꿔 되돌렸다면 위치를 읽자마자 이 일정을 멈춘다.
+
+**일정 때문에 거절된 뒤의 복구(weather).** 교체 뒤 검사가 일정 차이로 거절하면 새 컨테이너가 이미 돌고 있고 current는 옛것이며 weather 일정은
+모두 멈춰 있다. 이 검사는 교체 뒤 검사의 마지막이라 health, schema, state는 그 전에 통과했다. current와 실행 이미지가 달라 같은 명령을
+다시 돌리면 시작 전에 거절된다. 다음 순서로 푼다.
+
+1. 오류 문구의 `없어짐`, `생김`, `상태 다름`에서 달라진 이름을 찾고, 지금 일정 목록을 receipt의 `instigators`와 비교해 확인한다.
+2. 켜진 채 나타난 일정이 있으면 멈추고, 그 일정이 시작한 작업이 끝나기를 기다린다.
+3. 달라진 이유를 확인했고 새 버전을 유지하려면 지금 도는 이미지를 current로 등록하고 확인한다. weather의 migrate는 API와 같은 이미지다.
+
+       ktdctl service-release adopt weather --confirm --replace-current --oneshot-image kor-travel-weather-migrate=<API 이미지 ID(sha256:…)>
+       ktdctl service-release verify weather --json
+
+4. 멈춤 도구의 `restore`로 원래 켜져 있던 일정을 되살린다. 달라진 이름은 `--expect-removed`와 `--expect-added`로 넘긴다. 켜져 있던 일정이
+   사라졌다면 나머지를 되살린 뒤 종료 코드 2로 끝난다. 출력에 그 이름만 남았는지 본다.
+5. 옛 버전으로 가야 하면 다시 나타날 일정의 `default_status`를 `STOPPED`로 바꾼 커밋을 main에 병합해 평소 절차로 배포한다. 배포는 current와
+   실행 이미지가 같아야 시작하므로 3과 4를 먼저 한다.
+
+실패한 뒤 다시 배포할 때는 receipt를 새로 만든다. 컨테이너와 일정 목록이 바뀌어 전의 receipt는 받지 않는다. 새 receipt도 4로 일정을 되살린 뒤,
+다시 멈추기 전에 만든다.
+
+`adopt --replace-current`는 이 경우처럼 **일정 검사에서만 거절됐고 그 차이를 사람이 확인했을 때** 쓴다. health, schema, state나 migration에서 실패한
+배포를 넘기는 데는 쓰지 않는다. `adopt`는 이미지와 health만 보고 schema와 일정은 보지 않는다.
 
 Map 교체는 이 검사를 쓰지 않는다. Map의 `scripts/n150/dagster-freeze.py`는 켜져 있던 일정이 사라졌을 때만 끝나지 않은 것으로 본다.
 
@@ -564,7 +591,7 @@ ktdctl service-release apply-core-candidate weather \
 
 ### 실패·후속 수용 경계
 
-실패하면 실제 phase, snapshot/backup을 보존하고 current를 발행하지 않는다. DDL 후에도 이미지/DB 자동 rollback, 반복 migration, ensure/adopt 우회는 없다. current가 옛 상태여도 선택 runtime이 정지됐거나 새 schema/이미지가 일부 적용됐을 수 있으므로 실제 상태를 확인하고 명시적으로 복구한다.
+실패하면 실제 phase, snapshot/backup을 보존하고 current를 발행하지 않는다. DDL 후에도 이미지/DB 자동 rollback, 반복 migration, ensure/adopt 우회는 없다. 예외는 교체 뒤 일정 검사에서만 거절된 때이며, 사람이 차이를 확인하고 `adopt --replace-current`로 등록한다(위 "일정 때문에 거절된 뒤의 복구"). current가 옛 상태여도 선택 runtime이 정지됐거나 새 schema/이미지가 일부 적용됐을 수 있으므로 실제 상태를 확인하고 명시적으로 복구한다.
 
 성공 결과도 `scheduler_resume_required=true`다. factory가 승인을 받지 않은 shared Dagster 상태를 자동 재개하지 않는다. 운영자는 원래 Weather instigator 상태만 공식 경로로 복구하고 타 location 불변·새 region API/readmodel/정상 UI를 별도 수용해야 한다. 따라서 healthy/current와 전체 운영 기능 완료를 구분한다. 초기0040 파생 테이블0행/`ready:false`는 예상 상태이며 기존 publication 후 갱신과 catalog fallback을 확인한다. 별도 DB 쓰기로 가짜 warm 상태를 만들지 않는다.
 

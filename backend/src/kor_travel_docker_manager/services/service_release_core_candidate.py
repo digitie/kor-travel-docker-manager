@@ -427,6 +427,7 @@ def _added_groups(location: str) -> list[dict[tuple[str, str], str]]:
 
 # 새 버전이 코드에서 지워 교체로 사라져도 되는 일정·센서. 앱의 위치마다 (종류, 정확한 이름)을 적는다.
 # weather #426이 지운다. 되돌릴 버전도 필요 없어지면 뺀다.
+# geo·PinVi 교체는 이 목록을 보지 않는다. 이름만 더해서는 받지 않고 `_quiet`에 `transport_post`도 넘겨야 한다.
 _RETIRED = {
     "kortravelweather_dagster.definitions": frozenset({("schedule", "weather_export_prebuild")}),
 }
@@ -564,6 +565,15 @@ def _catalog(records: list[dict], config: dict) -> tuple[list[dict], list[dict]]
     return repos["nodes"], rows
 
 
+def _difference(expected: dict, observed: dict, location: str) -> str:
+    """거절 문구에 넣을 이름. 다른 위치의 것은 위치도 함께 적는다."""
+    groups = (("없어짐", expected.keys() - observed.keys()), ("생김", observed.keys() - expected.keys()),
+              ("상태 다름", {key for key in expected.keys() & observed.keys() if expected[key] != observed[key]}))
+    return "; ".join(
+        f"{title}: " + ", ".join(sorted(key[3] if key[0] == location else f"{key[0]}/{key[3]}" for key in keys))
+        for title, keys in groups if keys)
+
+
 def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd: int, *,
            location: str = LOCATION, docker_host: str | None = None,
            transport_post: bool = False) -> frozenset[str]:
@@ -585,7 +595,8 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
                 changed |= {name for _, name in group}
         changed |= _settle_retired(expected, observed, receipt, location)
     if observed != expected:
-        raise ServiceReleaseError(f"{location}이 pause되지 않았거나 다른 instigator가 변경되었습니다")
+        raise ServiceReleaseError(f"{location}이 pause되지 않았거나 다른 instigator가 변경되었습니다"
+                                  f"({_difference(expected, observed, location)})")
     _no_active_run(records, config, location)
     probe_options = {} if docker_host is None else {"docker_host": docker_host}
     _no_worker(cid, lease_fd, location, **probe_options)

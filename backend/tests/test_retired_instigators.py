@@ -57,6 +57,14 @@ def test_anything_else_is_refused(monkeypatch, before, after, options):
         run(monkeypatch, before, after, **options)
 
 
+def test_the_refusal_names_what_is_gone_new_or_different(monkeypatch):
+    with pytest.raises(ServiceReleaseError, match=r"\(없어짐: paused_by_owner; 생김: extra; 상태 다름: collect\)$"):
+        run(monkeypatch, BEFORE, {KEPT: "RUNNING", ("schedule", "extra"): "STOPPED"})
+    # 앱의 일정과 이름이 같아도 다른 앱의 것임을 알 수 있어야 한다.
+    other = {("other.definitions", "repo", "schedule", "collect"): "RUNNING"}
+    assert core._difference(other, {}, weather.LOCATION) == "없어짐: other.definitions/collect"
+
+
 def test_a_retired_schedule_that_comes_back_running_is_named(monkeypatch):
     with pytest.raises(ServiceReleaseError, match=f"{NAME}이 켜진 채 되살아났습니다"):
         run(monkeypatch, WITHOUT, {**WITHOUT, RETIRED: "RUNNING"})
