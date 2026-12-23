@@ -174,6 +174,12 @@ schedule_overrides:
     schedule: rail_amenity_collection_job_schedule
     window_days: 200
     consecutive_failures: 2
+  # 도시철도 노선 순서는 1·4·7·10월의 12~16일에만 돈다(3개월에 한 번). 성공 사이가 가장 길 때 96일(12일에 성공하고 다음 회차 16일에 성공)이라
+  # 100일로 둔다. 연속 실패는 위와 같은 까닭으로 2다.
+  - location: kor-travel-transport
+    schedule: kric_route_collection_job_schedule
+    window_days: 100
+    consecutive_failures: 2
 
 # location 정지를 감지하면 daemon과 그 location code-server의 스레드 상태를 파일로 남긴다.
 # py-spy가 있으면 Python 스택을, 없으면 /proc의 스레드 상태·커널 대기 지점과 docker 로그 꼬리만 남긴다.

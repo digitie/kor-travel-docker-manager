@@ -349,6 +349,33 @@ def test_amenity_alert_fires_two_hundred_days_after_the_last_success(config, now
     assert not fires or "최근 200.0일 동안" in findings[0].title
 
 
+_KRIC = (_FUEL[0], "kric_route_collection_job_schedule")
+_KRIC_CRON = "50 21 12-16 1,4,7,10 *"
+
+
+@pytest.mark.parametrize(("success_at", "now_at", "fires"), [
+    ("2027-07-12T12:50:00Z", "2027-10-16T12:40:00Z", False),  # 성공 사이가 가장 긴 정상 회차: 12일 성공, 다음 회차는 16일 21:50 KST
+    ("2027-07-16T12:50:00Z", "2027-10-16T13:00:00Z", False),  # 10월 회차가 모두 실패한 날. 연속 실패가 먼저 알린다
+    ("2027-07-16T12:50:00Z", "2027-10-24T13:00:00Z", True),
+])
+def test_kric_route_alert_fires_only_after_a_missed_quarter(config, success_at, now_at, fires):
+    rule, now = config.rule("schedule_no_success"), _epoch(now_at)
+    values = {"job": "kric_route_collection_job", "schedule": _KRIC[1]}
+    october = [at for day in range(12, 17) if (at := _epoch(f"2027-10-{day:02d}T12:50:00Z")) <= now]
+    row = _schedule(_KRIC[1], _KRIC_CRON, last_tick=october[-1])
+    assert wd._schedule_window(row, rule) > 260 * _DAY  # 지정이 없으면 아홉 달 뒤에야 알린다
+    runs = (*_fuel_runs([now - at for at in october], now, **values),
+            *_fuel_runs([now - _epoch(success_at)], now, "SUCCESS", **values))
+    findings = wd.evaluate_schedule_no_success(
+        [row], [], {_KRIC: pr.ScheduleHistory(runs, 0.0)}, now, now - 48 * 3600, rule, 24, config.schedule_overrides)
+    assert bool(findings) is fires
+    # 하루 한 번이라 최근 48시간에는 실패가 두 건까지만 남는다. 그 두 건에서 먼저 알린다.
+    feed = [run for run in runs if run.updated >= now - 48 * 3600]
+    counts = wd.consecutive_failure_counts(feed, {}, config.schedule_overrides)
+    alerts = wd.evaluate_consecutive_failures(feed, now, config.rule("consecutive_failures"), (), counts)
+    assert bool(alerts) is (len(feed) >= 2)
+
+
 def test_gap_override_does_not_change_the_tick_stall_threshold(config):
     rule, now = config.rule("location_tick_stall"), 10_000_000.0
     _, states = wd.evaluate_location_stalls([_schedule(_FUEL[1], _FUEL_AFTER, last_tick=now)], now, rule)
