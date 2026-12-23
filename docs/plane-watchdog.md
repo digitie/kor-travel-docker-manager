@@ -68,7 +68,8 @@ healthcheck는 healthy였다(평소 fd 13~24개).
   - 켜기 전에 그 job을 손으로 한 번 성공시켜 둔다. 성공한 적이 없으면 첫 실패에서 바로 울린다.
 - **꺼진 schedule**(`long_schedule_off`): 켜짐은 storage의 상태 행이 아니라 webserver가 읽어 둔 정의에서 본다. 다시 읽지 못하면 "확인 불가"로 두고 있던
   경보를 풀지 않는다. 일부러 껐으면 `stopped_schedules`에 이유와 함께 적는다. 다시 켤 날이 있으면 `until`에 적고, 그날부터 꺼져 있으면 다시 울린다.
-  켜거나 없앤 schedule은 목록에서도 지운다.
+  목록에 있는 schedule이 켜져 있으면 목록에서 지우라고 알린다. 지우기 전에 다시 꺼지면 알린다. 켜진 것을 본 기록은 Manager를 다시 시작해도
+  남는다(`plane-watchdog/resumed-schedules.json`). 켰다가 일부러 다시 끈 것은 이유를 고쳐 적으면 새로 적은 것으로 본다.
 - **계절마다 주기가 다른 schedule**: 그달에 도는 cron의 간격으로 본다. 달이 바뀐 직후에는 앞 달의 주기도 함께 보고 느린 쪽을 쓴다.
 - **지정이 쓰이지 않을 때**(`schedule_override_unused`): 이름이 바뀌면 지정이 조용히 풀리므로 주의 경보를 낸다. 그 location이 최근
   `activity_lookback_hours` 안에 tick했을 때만 본다. 옛 행만 남은 호스트와 location 전체가 멈춘 때는 내지 않는다.

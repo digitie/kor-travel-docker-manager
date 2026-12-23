@@ -499,6 +499,32 @@ def test_watchdog_reports_a_rare_schedule_that_is_off(config):
     assert seen() == ([], "ok")
 
 
+def test_a_stopped_schedule_that_was_turned_on_is_watched_again(config, tmp_path):
+    """끈 목록에 있어도 한 번 켜진 뒤 꺼지면 알린다. Manager를 다시 시작해도 기억하고, 이유를 고쳐 적으면 새로 시작한다."""
+
+    path, key = tmp_path / "state" / "resumed.json", "/".join(_AMENITY)
+
+    def run(states: list[bool], reason: str = "첫 적재를 확인한 뒤 켠다") -> list[list[str]]:
+        probes = FakeProbes()
+        listed = dataclasses.replace(config, stopped_schedules={_AMENITY: wd.StoppedSchedule(reason)})
+        watchdog = _watchdog(listed, probes, resumed_schedules_path=path)
+        seen = []
+        for running in states:
+            probes.crons = {_AMENITY: pr.LoadedSchedule(_AMENITY_CRON, running)}
+            watchdog.evaluate_once()
+            seen.append([alert["subject"] for alert in watchdog.status_payload()["alerts"] if alert["rule"] == "long_schedule_off"])
+            probes.now += wd._LOADED_CRONS_REFRESH_SECONDS
+        return seen
+
+    assert run([False]) == [[]]
+    assert run([False, True, False]) == [[], [f"stopped_schedules/{key}"], [key]]
+    assert run([False]) == [[key]]
+    assert run([False], "이유를 고쳐 다시 껐다") == [[]]
+    assert run([False]) == [[]]
+    path.write_text("[[1]]", encoding="utf-8")
+    assert run([False]) == [[]]
+
+
 def test_unused_override_has_its_own_name_on_screen():
     assert wd.RULE_LABELS["schedule_override_unused"] != wd.RULE_LABELS["schedule_no_success"]
 
@@ -924,8 +950,8 @@ class FakeProbes:
         return {"location": container, "directory": "/y", "captured_at": "t", "py_spy": "n/a"}
 
 
-def _watchdog(config, probes: FakeProbes, sent: list[dict[str, Any]] | None = None) -> wd.PlaneWatchdog:
-    watchdog = wd.PlaneWatchdog(config, probes=probes, clock=lambda: probes.now, run_diagnostics_inline=True)
+def _watchdog(config, probes: FakeProbes, sent: list[dict[str, Any]] | None = None, **paths: Path) -> wd.PlaneWatchdog:
+    watchdog = wd.PlaneWatchdog(config, probes=probes, clock=lambda: probes.now, run_diagnostics_inline=True, **paths)
     if sent is not None:
         def handler(request: httpx.Request) -> httpx.Response:
             sent.append(json.loads(request.content))

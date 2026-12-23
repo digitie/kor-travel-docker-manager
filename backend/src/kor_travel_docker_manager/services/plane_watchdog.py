@@ -721,24 +721,37 @@ def evaluate_schedule_override_targets(
 
 def evaluate_long_schedules_off(
     loaded: Mapping[tuple[str, str], LoadedSchedule], now: float, rule: Mapping[str, Any], stopped: StoppedSchedules,
+    resumed: Iterable[tuple[str, str]] = (),
 ) -> list[Finding]:
     """주기가 `min_gap_days`보다 긴데 꺼져 있는 schedule. 다음 회차가 멀어 꺼진 것을 오래 모른다.
 
-    일부러 끈 것은 `stopped_schedules`에 적는다. `until`이 지났는데도 꺼져 있으면 다시 낸다.
+    일부러 끈 것은 `stopped_schedules`에 적는다. `until`이 지났거나, 적은 뒤 켜진 적이 있는데(`resumed`) 꺼져 있으면 낸다.
+    적어 둔 것이 켜져 있으면 목록에서 지우라고 알린다.
     """
 
     findings: list[Finding] = []
+    again = set(resumed)
     for (location, name), item in sorted(loaded.items()):
         known = stopped.get((location, name))
+        if known is not None and item.running:
+            findings.append(Finding(
+                rule="long_schedule_off", subject=f"stopped_schedules/{location}/{name}", severity=str(rule["severity"]),
+                title=f"{name}이 켜졌습니다. 끈 목록에서 지우세요",
+                detail=(f"{location}의 이 schedule은 일부러 끈 목록에 있습니다(이유: {known.reason}). 지금은 켜져 있으니 "
+                        "config/plane-watchdog.yml의 stopped_schedules에서 지우세요. 지우기 전에도 다시 꺼지면 알립니다."),
+                evidence={"cron": item.cron},
+            ))
+            continue
         period = cron_period(item.cron)
         if (item.running or period is None or period.max_gap_seconds <= float(rule["min_gap_days"]) * 86400
-                or (known is not None and known.expected(now))):
+                or (known is not None and (location, name) not in again and known.expected(now))):
             continue
         findings.append(Finding(
             rule="long_schedule_off", subject=f"{location}/{name}", severity=str(rule["severity"]),
             title=f"{name}이 꺼져 있습니다",
             detail=(f"{location}의 이 schedule은 길면 {_human_duration(period.max_gap_seconds)}에 한 번 돕니다(cron {item.cron}). "
-                    + (f"{known.until}부터 다시 켜기로 한 것입니다. " if known is not None else "")
+                    + ("" if known is None else "끈 목록에 있지만 한 번 켜진 뒤 다시 꺼졌습니다. " if (location, name) in again
+                       else f"{known.until}부터 다시 켜기로 한 것입니다. ")
                     + "Dagster에서 켜세요. 일부러 껐다면 config/plane-watchdog.yml의 stopped_schedules에 이유와 함께 적으세요."),
             evidence={"cron": item.cron, "max_gap_seconds": round(period.max_gap_seconds)},
         ))
@@ -1427,6 +1440,46 @@ def load_held_alerts(path: Path | None) -> list[Alert]:
     return held
 
 
+#: 끈 목록의 한 줄. 이유나 날짜를 고치면 새로 적은 것으로 본다.
+_StoppedEntry = tuple[str, str, str, str]
+
+
+def _stopped_entry(key: tuple[str, str], stopped: StoppedSchedule) -> _StoppedEntry:
+    return (*key, stopped.reason, str(stopped.until or ""))
+
+
+def load_resumed_schedules(path: Path | None) -> set[_StoppedEntry]:
+    """끈 목록에 있는데 켜진 것을 본 schedule. 처음이면 비어 있다. 읽지 못하면 로그에 남기고 비운다."""
+
+    if path is None:
+        return set()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {(str(location), str(name), str(reason), str(until)) for location, name, reason, until in data}
+    except FileNotFoundError:
+        return set()
+    except (OSError, TypeError, ValueError) as exc:
+        logger.warning("plane watchdog resumed schedules not read: %s", type(exc).__name__)
+        return set()
+
+
+def save_resumed_schedules(path: Path, entries: Iterable[_StoppedEntry]) -> bool:
+    try:
+        _write_state(path, sorted(entries))
+    except OSError as exc:
+        logger.warning("plane watchdog resumed schedules not saved: %s", exc.strerror or type(exc).__name__)
+        return False
+    return True
+
+
+def _write_state(path: Path, payload: Any) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, default=str), encoding="utf-8")
+    os.chmod(temporary, 0o600)
+    os.replace(temporary, path)
+
+
 def save_held_alerts(path: Path, alerts: Sequence[Alert]) -> None:
     payload = {"version": _HELD_STATE_VERSION, "alerts": [
         {"rule": alert.finding.rule, "subject": alert.finding.subject, "severity": alert.finding.severity,
@@ -1434,11 +1487,7 @@ def save_held_alerts(path: Path, alerts: Sequence[Alert]) -> None:
          "since": alert.since, "last_seen": alert.last_seen}
         for alert in alerts]}
     try:
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(payload, ensure_ascii=False, default=str), encoding="utf-8")
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, path)
+        _write_state(path, payload)
     except OSError as exc:
         logger.warning("plane watchdog held alerts not saved: %s", exc.strerror or type(exc).__name__)
 
@@ -1732,6 +1781,7 @@ class PlaneWatchdog:
         telegram_state_path: Path | None = None,
         restart_ledger_path: Path | None = None,
         held_alerts_path: Path | None = None,
+        resumed_schedules_path: Path | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.config = config
@@ -1751,6 +1801,11 @@ class PlaneWatchdog:
         #: 읽어 둔 일정의 cron. 다시 읽지 못한 일정은 마지막 값을 쓴다.
         self._loaded: dict[tuple[str, str], LoadedSchedule] = {}
         self._loaded_at = float("-inf")
+        if resumed_schedules_path is None and probes is None:
+            resumed_schedules_path = _state_root() / "resumed-schedules.json"
+        self._resumed_path = resumed_schedules_path
+        self._resumed = load_resumed_schedules(resumed_schedules_path)
+        self._resumed_saved = set(self._resumed)
         self._storage_failures = 0
         self._prometheus_failures = 0
         self._admin_access_failures = 0
@@ -1928,7 +1983,8 @@ class PlaneWatchdog:
                 str(self.config.rule("schedule_override_unused")["severity"]), lookback,
                 self.config.schedule_overrides, self._override_active_since),
             "long_schedule_off": evaluate_long_schedules_off(
-                self._loaded, now, self.config.rule("long_schedule_off"), self.config.stopped_schedules),
+                self._loaded, now, self.config.rule("long_schedule_off"), self.config.stopped_schedules,
+                self._remember_resumed()),
             "tick_failures": evaluate_tick_failures(
                 instigators, now, self.config.rule("tick_failures"), lookback, containers),
             "consecutive_failures": evaluate_consecutive_failures(
@@ -1979,6 +2035,18 @@ class PlaneWatchdog:
         return [replace(item, cron=known.cron) if item.type == "SCHEDULE"
                 and (known := self._loaded.get((item.location, item.name))) is not None else item
                 for item in instigators], note
+
+    def _remember_resumed(self) -> set[tuple[str, str]]:
+        """끈 목록에 있는데 한 번이라도 켜진 것을 본 schedule. Manager를 다시 시작해도 기억한다."""
+
+        assert self.config is not None
+        entries = {key: _stopped_entry(key, item) for key, item in self.config.stopped_schedules.items()}
+        self._resumed = {entry for key, entry in entries.items()
+                         if entry in self._resumed or ((item := self._loaded.get(key)) is not None and item.running)}
+        if self._resumed != self._resumed_saved and (
+                self._resumed_path is None or save_resumed_schedules(self._resumed_path, self._resumed)):
+            self._resumed_saved = set(self._resumed)
+        return {(location, name) for location, name, _, _ in self._resumed}
 
     def _analytics_round(
         self, now: float, checks: dict[str, CheckState], instigators: Sequence[Instigator], lookback_hours: float,

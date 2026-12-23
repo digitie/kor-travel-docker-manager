@@ -187,6 +187,7 @@ schedule_overrides:
     window_days: 200
 
 # 일부러 꺼 둔 schedule. 여기 있으면 long_schedule_off를 내지 않는다. 다시 켤 날이 있으면 until에 적는다. 그날부터 꺼져 있으면 다시 낸다.
+# 켠 것은 지운다. 켰다가 다시 끈 것은 이유를 고쳐 적는다.
 stopped_schedules:
   - location: kortravelmap.dagster.definitions
     reason: 숲·산 자료는 forest로 옮긴다. 이전이 끝날 때까지 Map에서 수집하지 않는다(소유자 결정 2026-12-22)
