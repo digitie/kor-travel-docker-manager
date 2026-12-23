@@ -998,7 +998,19 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
   - `KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY`: Map API와 Dagster code-server만 같은 값을 받는다. 바꾸면 두 컨테이너를 함께 다시 만든다.
   - `KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY`: geo API만 `KTG_CREDENTIAL_ENCRYPTION_KEY`로 받는다. 이 줄은 Manager compose로 geo를
     띄울 때만 쓰인다. odroid의 geo는 서버 고유 compose에서 돌므로 그쪽 `kor-travel-geo-api`에 `KTG_CREDENTIAL_ENCRYPTION_KEY`를 직접 넣는다.
-  - 둘 다 선택 값이다. 없어도 compose와 기동은 멈추지 않고 키 저장만 503으로 거절된다. 만들기와 교체는 `.env.example`을 따른다.
+  - 둘 다 선택 값이다. 없어도 compose와 기동은 멈추지 않고 키 저장만 503으로 거절된다. 교체는 `.env.example`을 따른다.
+  - **외부 API 키 암호화 키 만들기**: 그 서버에서 `KEY`만 바꿔 돌린다. 값은 화면과 명령줄에 나오지 않고 형식이 맞는지만 알린다. 이미 값이 있으면
+    그대로 둔다.
+
+    ```bash
+    sudo KEY=KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY sh -ec 'umask 077
+      exec 9>>/run/lock/kor-travel-docker-manager/global-mutation.lock; flock -n 9 || { echo "다른 변경이 진행 중이다" >&2; exit 1; }
+      f=/opt/kor-travel-docker-manager/.env; get() { sed -n "s/^$KEY=//p" "$f" | tail -n 1; }
+      if [ -n "$(get)" ]; then echo "$KEY: 이미 값이 있어 그대로 둔다"; else
+        cp -p "$f" "$f.bak-credkey-$(date +%Y%m%dT%H%M%S)"; grep -v "^$KEY=" "$f" > "$f.tmp"
+        printf "%s=%s\n" "$KEY" "$(openssl rand -base64 32 | tr "+/" "-_")" >> "$f.tmp"; cat "$f.tmp" > "$f"; rm -f "$f.tmp"; fi
+      if get | grep -Eqx "[A-Za-z0-9_-]{43}="; then echo "$KEY: 형식 맞음"; else echo "$KEY: 형식 틀림(교체 중인 쉼표 목록이면 정상)" >&2; exit 1; fi'
+    ```
 - provider 키 DB 저장 암호화 key(Concierge `KTC_CREDENTIAL_ENCRYPTION_KEY`, Common `secrets`)의 정본도 root `.env`
   하나다: `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY`. compose가 API·MCP·Dagster code-server 셋에 같은 값을 넘기고
   (alembic one-shot은 API 서비스로 `docker compose run`하므로 같은 값), concierge 저장소 `.env`의 같은 이름을 덮는다 —
