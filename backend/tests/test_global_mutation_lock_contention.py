@@ -568,7 +568,7 @@ def test_e_the_admin_password_api_answers_409_and_leaves_the_env_bytes(
     monkeypatch.setenv("KTDM_SESSION_SECRET", "test-session-secret-minimum-32-bytes-value")
     monkeypatch.setattr(admin_api, "login_attempt", lambda _request: nullcontext())
     audit = Mock()
-    monkeypatch.setattr(admin_api, "record_login_audit_event", audit)
+    monkeypatch.setattr(admin_api, "record_login_result", audit)
     before = rehearsal_env.read_bytes()
 
     with _launcher_style_holder(_global_lock_path()):
