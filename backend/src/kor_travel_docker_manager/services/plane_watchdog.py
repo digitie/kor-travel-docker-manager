@@ -973,7 +973,7 @@ def evaluate_admin_access(status: Mapping[str, Any] | None, error: str | None) -
         rule="admin_access", subject="rules", severity="critical" if state in {"unknown", "drift"} else "warning",
         title="관리 화면 접속 제한을 확인하지 못했습니다" if state == "unknown" else "관리 화면 접속 제한이 확정한 것과 다릅니다",
         detail=f"{'; '.join(problems)}. `ktdctl admin-access status`를 보고 docs/admin-access.md 4절대로 다시 넣습니다. "
-               "바로 넣지 못하면 그 앱의 프록시 단 수를 먼저 되돌립니다.",
+               "바로 넣지 못하면 같은 절의 프록시 단 수 안내를 따릅니다.",
         evidence={"state": state},
     )]
 
