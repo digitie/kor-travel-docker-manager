@@ -274,9 +274,8 @@
 - [x] **n150 적용**(2026-11-27): Manager `311853a` 설치(`pin verify`=0, 직전 `0fc669c`) → 같은 pair(Map `6beaae7d`·PinVi `1ed42639`) pinned 재구축(회전 건너뜀, D1 40/40·D2 11 passed) → pinvi-api env에 세 이름, providers google `enabled: true`, start `redirect_uri` = 공개 API origin의 `/auth/oauth/google/callback`, Google authorize가 로그인 화면까지 진행(redirect_uri 오류 없음), web 로그인 화면에 "Google로 계속하기".
 - [ ] **소유자**: 실제 Google 로그인 1회, Google Cloud 콘솔 승인된 리디렉션 URI 확인(docker-management.md 7.5c).
 - [ ] Naver·Kakao 로그인: 키를 받을 때 배선(Kakao REST key는 Kakao Local도 켠다).
-- [ ] 후속(PinVi): callback base 형식 validator(https·localhost 아님·끝 `/` 없음). Manager: `PINVI_RATE_LIMIT_CLIENT_IP_HEADER` 미배선 —
-  앞단 proxy 뒤에서 OAuth rate limit(IP당 분당 10)이 한 버킷으로 묶이는지 확인. 2026-12-23: 헤더 이름 대신 앞단 주소
-  `PINVI_API_FORWARDED_ALLOW_IPS`를 배선했다([#770](https://github.com/digitie/kor-travel-docker-manager/pull/770)). 값을 적용한 뒤의 확인이 남았다.
+- [ ] 후속(PinVi): callback base 형식 validator(https·localhost 아님·끝 `/` 없음). Manager: 앞단 주소
+  `PINVI_API_FORWARDED_ALLOW_IPS`를 배선했다([#770](https://github.com/digitie/kor-travel-docker-manager/pull/770)). 배포 확인표에 따라 확인한다.
 
 ## 2026-11-26 — Concierge UI 지도 키를 실행 env 이름으로 (Concierge T-212)
 
