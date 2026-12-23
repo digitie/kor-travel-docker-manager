@@ -126,7 +126,7 @@ sudo install -d -m 750 -o 10001 -g 10001 "${APP:?}/backups"      # 앱이 백업
   - `DATABASE_URL`의 비밀번호는 1번의 `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD`와 같은 값이다.
   - `KOR_TRAVEL_DAGSTER_SHARED_APP_PASSWORD`는 Manager root `.env`의 같은 이름과 같은 값이다.
   - `FOREST_ADMIN_WRITE_TOKEN`은 반드시 새로 만들어 넣는다(`openssl rand -hex 32`). 비우면 앱은 뜨지만 관리 화면의 조회와 실행이 모두 막힌다.
-  - `FOREST_UI_TRUST_PROXY`는 앞단 프록시 설정을 확인한 뒤에 바꾼다. 확인하는 방법은 10번에 있다.
+  - `FOREST_UI_TRUST_PROXY`는 `.env.prod.example`의 값으로 둔다. 바꾸려면 10번까지 마친 뒤 값을 바꾸고 관리 웹을 다시 만들어 10번의 "프록시 설정 확인"을 한다.
   - `FOREST_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID`는 비워 둔다. 나중에 넣는 방법은 4.1절에 있다.
   - `FOREST_UI_PASSWORD`는 비워 둔다. 5번이 해시를 작은따옴표로 감싸 넣는다. 손으로 넣을 때도 감싼다. 안 감싸면 compose가 `$` 뒤를 지운다.
   - 운영 콘솔 값은 아래 표대로 넣는다. 넣지 않아도 앱은 뜨지만 운영 화면의 지표와 실시간 표시가 비어 있다.

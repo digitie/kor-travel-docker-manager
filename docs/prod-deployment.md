@@ -358,6 +358,22 @@ root 소유 디렉터리이고, constraints가 고정한 pip wheel이 있는지�
 `pin=$(sed -n 's/^pip==//p' "$CLONE/backend/constraints.txt"); ls "$WHEELHOUSE"/pip-"$pin"-*.whl`(없으면 그 wheelhouse가 아니다 —
 installer도 같은 이유로 멈춘다, §3.1).
 
+**설치하기 전에 두 서버에서 공개된 예시 비밀값이 남아 있는지 본다.** 새 release는 예시 값을 거부하므로, 남아 있으면 설치 뒤의 배포가 멈춘다.
+Prometheus가 있는 서버는 수집 토큰이 비어 있지 않은지도 본다. 아래 명령은 읽기만 하고 값은 출력하지 않는다.
+
+```bash
+sudo awk -F= '{ v = $0; sub(/^[^=]*=/, "", v); gsub(/["\047 \t\r]/, "", v) }
+  /^KOR_TRAVEL_MAP_(ADMIN_PROXY_SECRET|API_SERVICE_TOKEN|API_CURSOR_SIGNING_SECRET)=/ {
+    print $1, "예시 값:", (v ~ /change-me/ ? "true" : "false") }
+  /^(KOR_TRAVEL_MAP_API|KOR_TRAVEL_WEATHER|TRANSPORT|FOREST)_METRICS_TOKEN=/ {
+    print $1, "값 있음:", (v != "" ? "true" : "false") }' /opt/kor-travel-docker-manager/.env
+docker ps --format '{{.Names}}' | grep -i prometheus    # 나오면 Prometheus가 있는 서버다
+```
+
+- "예시 값"이 하나라도 `true`면 설치를 멈추고 알린다. 이 값은 Map과 PinVi가 함께 쓰므로 바꾸는 순서를 먼저 정한다.
+- Prometheus가 있는 서버에서 "값 있음"이 `false`이거나 네 토큰 가운데 나오지 않은 이름이 있으면 설치하기 전에 앱과 같은 값을 넣는다. Prometheus가 없는 서버에서는 비어 있어도 된다.
+- 같은 이름이 두 번 나오면 마지막 줄의 값이 쓰인다.
+
 실행되는 installer는 clone 작업 트리의 것이다 — 설치할 commit을 checkout한 뒤 그 installer를
 돌린다. installer는 `cd /`로 시작하므로 어디서 실행해도 현재 디렉터리의 파일을 읽지 않는다. **`--wheelhouse`는 필수다**(또는 env
 `KTDM_TRUSTED_RELEASE_WHEELHOUSE`) — 기본값은 없다. 옛 기본 `/var/lib/kor-travel-docker-manager/wheelhouse`는 n150에서
@@ -1011,6 +1027,9 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
         printf "%s=%s\n" "$KEY" "$(openssl rand -base64 32 | tr "+/" "-_")" >> "$f.tmp"; cat "$f.tmp" > "$f"; rm -f "$f.tmp"; fi
       if get | grep -Eqx "[A-Za-z0-9_-]{43}="; then echo "$KEY: 형식 맞음"; else echo "$KEY: 형식 틀림(교체 중인 쉼표 목록이면 정상)" >&2; exit 1; fi'
     ```
+
+    값을 새로 넣으면 고치기 전 `.env`의 사본이 같은 폴더에 남는다. 이 사본에도 다른 비밀값이 들어 있다. 앱이 새 값으로 떠서 키 저장이 되는 것을 확인하면 지운다:
+    `sudo sh -c 'rm -f /opt/kor-travel-docker-manager/.env.bak-credkey-*'`
 - provider 키 DB 저장 암호화 key(Concierge `KTC_CREDENTIAL_ENCRYPTION_KEY`, Common `secrets`)의 정본도 root `.env`
   하나다: `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY`. compose가 API·MCP·Dagster code-server 셋에 같은 값을 넘기고
   (alembic one-shot은 API 서비스로 `docker compose run`하므로 같은 값), concierge 저장소 `.env`의 같은 이름을 덮는다 —

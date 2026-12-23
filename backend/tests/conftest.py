@@ -10,6 +10,7 @@ pinned revision은 이제 registry 파일에서 온다. 테스트 모듈 일부�
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import shutil
 import subprocess
@@ -171,6 +172,8 @@ def _dagster_version_stand_in(monkeypatch: pytest.MonkeyPatch) -> None:
     def stand_in(command, *, env=None):  # type: ignore[no-untyped-def]
         if "run" in command:
             return subprocess.CompletedProcess(command, 0, "1.13.24\n", "")
+        if "image" in command:
+            return subprocess.CompletedProcess(command, 0, "sha256:" + hashlib.sha256(command[-1].encode()).hexdigest(), "")
         return subprocess.CompletedProcess(command, 1, "", "No such container")
 
     monkeypatch.setattr(dagster_app_versions, "_run", stand_in)

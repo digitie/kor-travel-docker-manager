@@ -7,6 +7,7 @@ plane 밖 서비스를 건드리는가, lock 밖에서 바꾸는가, 재구축�
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import subprocess
@@ -1156,16 +1157,22 @@ def tenants(harness: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Simple
         apps={name: f"sha256:{name}" for name in ("map", "geo", "weather")},
         versions={host_image: "1.13.24", **{f"sha256:{name}": "1.13.24" for name in ("map", "geo", "weather")}},
         read=[],
+        ids={},
     )
 
     def run(command: list[str], *, env: Any = None) -> subprocess.CompletedProcess[str]:
         if command[1:3] == ["container", "inspect"]:  # 꺼진 컨테이너도 이미지를 답한다.
             image = state.apps[command[-1].removeprefix("fixture-").removesuffix("-code-server")]
             return subprocess.CompletedProcess(command, 0 if image else 1, image or "", "" if image else "No such container")
-        image = command[command.index("python") + 1]
+        if command[1:3] == ["image", "inspect"]:
+            image = command[-1]
+            image_id = "sha256:" + hashlib.sha256(f"{image}={state.versions.get(image)}".encode()).hexdigest()
+            state.ids[image_id] = image
+            return subprocess.CompletedProcess(command, 0, image_id, "")
+        image = state.ids[command[command.index("python") + 1]]
         state.read.append(image)
         version = state.versions.get(image)
-        return subprocess.CompletedProcess(command, 0 if version else 125, version or "", "")
+        return subprocess.CompletedProcess(command, 0 if version else 1, version or "", "")
 
     monkeypatch.setattr(service, "_read_shared_workspace_locations", lambda _source, **_kwargs: tuple(owners))
     monkeypatch.setattr(service, "_inspect_container_running", lambda *_args, **_kwargs: False)
@@ -1174,13 +1181,17 @@ def tenants(harness: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Simple
     return state
 
 
+_REMOVE = r"\. 이 서버에서 더 쓰지 않는 앱이면 남은 코드 서버 컨테이너를 지운다: "
+_UNREADABLE = r"Dagster 버전을 확인할 수 없는 앱: geo\(sha256:geo: .*종료 코드 1\)\)"
+
+
 @pytest.mark.parametrize("dry_run", [True, False])
 @pytest.mark.parametrize(("geo", "weather", "refusal"), [
-    ("1.13.35", "1.13.24", r"먼저 내려야 할 앱: geo 1\.13\.35$"),
-    ("1.13.35", "1.14.0", r"먼저 내려야 할 앱: geo 1\.13\.35, weather 1\.14\.0$"),
+    ("1.13.35", "1.13.24", r"먼저 내려야 할 앱: geo 1\.13\.35" + _REMOVE + r"\S*geo\S*$"),
+    ("1.13.35", "1.14.0", r"먼저 내려야 할 앱: geo 1\.13\.35, weather 1\.14\.0" + _REMOVE + r"\S*geo\S*, \S*weather\S*$"),
     ("1.13.24", "1.13.9", None),
-    (None, "1.13.24", r"^Dagster 버전을 확인할 수 없는 앱: geo$"),
-    (None, "1.13.35", r"먼저 내려야 할 앱: weather 1\.13\.35\. Dagster 버전을 확인할 수 없는 앱: geo$"),
+    (None, "1.13.24", "^" + _UNREADABLE + "$"),
+    (None, "1.13.35", r"먼저 내려야 할 앱: weather 1\.13\.35\. " + _UNREADABLE + _REMOVE + r"\S*weather\S*$"),
 ])
 def test_converge_refuses_a_host_below_a_connected_app(
     harness: SimpleNamespace, tenants: SimpleNamespace,

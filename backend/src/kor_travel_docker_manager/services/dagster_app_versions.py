@@ -2,25 +2,27 @@
 
 webserver 상태 점검은 앱이 host보다 높으면 실패한다. 앱의 code-server나 공용 plane을 만드는 compose 명령은 모두
 `h1_preflight.assert_render_capabilities`를 지나므로 그 자리에서 `problems`로 본다(ensure·recreate·release candidate·
-concierge activation·pinned 재구축·plane converge). 명령마다 따로 부르지 않으니 새 명령도 빠지지 않는다. 다른 것을 먼저
-바꾸는 명령(storage migrate 뒤의 plane, slot을 멈춘 뒤의 재구축)은 그 전에 한 번 더 먼저 본다
+concierge activation·pinned 재구축·plane converge). 그 자리를 지나지 않는 새 명령은 시험이 흔한 형태만 찾아낸다
+(`test_dagster_app_versions.py`). 다른 것을 먼저 바꾸는 명령(storage migrate 뒤의 plane, slot을 멈춘 뒤의 재구축)은 그 전에 한 번 더 먼저 본다
 (`ComposeService._require_apps_run_on_host`).
 
 - 앱을 만들면 그 이미지를 **떠 있는 host**와, plane을 만들면 새 host를 **붙은 앱 전부**와 비교한다.
 - 버전은 이미지에서 읽는다. 코드 서버가 꺼져 있거나 재시작만 반복해도 읽을 수 있어, host를 고쳐야 앱이 살아나는 때에
   이 검사가 막지 않는다. 읽지 못하면 거부한다.
-- 한쪽 컨테이너가 아예 없으면 비교하지 않는다. 나중에 만드는 쪽이 비교한다.
+- 한쪽 컨테이너가 아예 없으면 비교하지 않는다. 나중에 만드는 쪽이 비교한다. 이 명령이 새로 빌드할 이미지도 비교하지 않는다.
 """
 
 from __future__ import annotations
 
 import re
 import subprocess
+import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from typing import Any, Final
 
+from kor_travel_docker_manager.services import runtime_topology as topology
 from kor_travel_docker_manager.services.errors import DeploymentContractError
 
 _RELEASE: Final = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", re.ASCII)
@@ -29,6 +31,19 @@ _READ_VERSION: Final = 'import importlib.metadata as m; print(m.version("dagster
 
 Version = tuple[int, int, int]
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
+
+
+class _DockerFailed(Exception):
+    """docker 명령 자체가 끝나지 못했다. 이미지나 컨테이너가 없는 것과 다르다."""
+
+
+class VersionUnreadable(DeploymentContractError):
+    """버전을 읽지 못했다. ``reason``은 다시 하면 되는 일과 이미지를 고칠 일을 나눠 적는다."""
+
+    def __init__(self, image: str, reason: str) -> None:
+        super().__init__(f"이미지 {image}의 Dagster 버전을 확인할 수 없습니다: {reason}")
+        self.reason = reason
+
 
 #: 이미지 ID → 버전. 같은 ID의 내용은 바뀌지 않는다(tag는 담지 않는다).
 _CACHE: dict[str, Version] = {}
@@ -76,44 +91,72 @@ class Reader:
         self._env = env
         self._runner = runner
 
-    def _call(self, *argv: str) -> subprocess.CompletedProcess[str] | None:
+    def _call(self, *argv: str) -> subprocess.CompletedProcess[str]:
         try:
             return (self._runner or _run)([*self._docker, *argv], env=self._env)
-        except (OSError, subprocess.SubprocessError):
+        except subprocess.TimeoutExpired as exc:
+            raise _DockerFailed("Docker 응답 시간 초과, 다시 시도한다") from exc
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise _DockerFailed("Docker를 실행하지 못함, 다시 시도한다") from exc
+
+    def image_id(self, image: str) -> str | None:
+        """이미지 ID. 이 서버에 없으면 ``None``, Docker가 답하지 못하면 거부한다. stderr 원문은 싣지 않는다."""
+
+        try:
+            completed = self._call("image", "inspect", "--format", "{{.Id}}", image)
+        except _DockerFailed as exc:
+            raise VersionUnreadable(image, str(exc)) from exc
+        found = completed.stdout.strip()
+        if completed.returncode == 0 and _IMAGE_ID.fullmatch(found):
+            return found
+        if completed.returncode != 0 and "no such image" in str(completed.stderr or "").lower():
             return None
+        raise VersionUnreadable(image, "Docker 오류, 다시 시도한다")
 
     def version(self, image: str) -> Version:
-        """`image`에 설치된 Dagster 버전. 이미지가 없거나 답이 정식 버전이 아니면 거부한다."""
+        """`image`에 설치된 Dagster 버전. 이미지가 없거나 답이 정식 버전이 아니면 거부한다.
 
-        if image in _CACHE:
-            return _CACHE[image]
-        completed = self._call(
-            "run", "--rm", "--pull", "never", "--network", "none", "--entrypoint", "python",
-            image, "-I", "-c", _READ_VERSION,
-        )
-        version = (
-            parse_version(completed.stdout.strip())
-            if completed is not None and completed.returncode == 0 else None
-        )
+        tag는 먼저 이미지 ID로 바꾸고 버전은 ID로 기억한다. 같은 명령이 서비스를 멈춘 뒤 다시 물어도 컨테이너를 또 띄우지 않는다.
+        """
+
+        found = self.image_id(image)
+        if found is None:
+            raise VersionUnreadable(image, "이 서버에 이미지가 없음")
+        if found in _CACHE:
+            return _CACHE[found]
+        name = f"ktdm-dagster-version-{uuid.uuid4().hex}"
+        try:
+            completed = self._call(
+                "run", "--rm", "--name", name, "--pull", "never", "--network", "none", "--entrypoint", "python",
+                found, "-I", "-c", _READ_VERSION,
+            )
+        except _DockerFailed as exc:
+            # 시간 초과로 docker 명령만 끊기면 컨테이너가 남을 수 있다. 방금 이름을 붙인 것만 지운다.
+            with suppress(_DockerFailed):
+                self._call("rm", "--force", name)
+            raise VersionUnreadable(image, str(exc)) from exc
+        if completed.returncode == 125:  # docker 자신의 실패. 컨테이너 안의 실패와 코드가 다르다.
+            raise VersionUnreadable(image, "Docker 오류, 다시 시도한다")
+        if completed.returncode != 0:
+            raise VersionUnreadable(image, f"이미지에서 Dagster 버전을 읽지 못함(종료 코드 {completed.returncode})")
+        version = parse_version(completed.stdout.strip())
         if version is None:
-            raise DeploymentContractError(f"{image}의 Dagster 버전을 확인할 수 없습니다")
-        if _IMAGE_ID.fullmatch(image):
-            _CACHE[image] = version
+            raise VersionUnreadable(image, "정식 버전 형식(X.Y.Z)이 아님")
+        _CACHE[found] = version
         return version
-
-    def has_image(self, image: str) -> bool:
-        completed = self._call("image", "inspect", "--format", "{{.Id}}", image)
-        return completed is not None and completed.returncode == 0
 
     def container_image(self, name: str) -> str | None:
         """컨테이너(꺼져 있어도 된다)가 쓰는 이미지 ID. 컨테이너가 없으면 ``None``, 볼 수 없으면 거부한다."""
 
-        completed = self._call("container", "inspect", "--format", "{{.Image}}", name)
-        if completed is not None and completed.returncode == 0 and completed.stdout.strip():
+        try:
+            completed = self._call("container", "inspect", "--format", "{{.Image}}", name)
+        except _DockerFailed as exc:
+            raise DeploymentContractError(f"컨테이너 {name}의 이미지를 확인할 수 없습니다: {exc}") from exc
+        if completed.returncode == 0 and completed.stdout.strip():
             return completed.stdout.strip()
-        if completed is not None and "no such container" in str(completed.stderr or "").lower():
+        if "no such container" in str(completed.stderr or "").lower():
             return None
-        raise DeploymentContractError(f"컨테이너 {name}의 이미지를 확인할 수 없습니다")
+        raise DeploymentContractError(f"컨테이너 {name}의 이미지를 확인할 수 없습니다: Docker 오류, 다시 시도한다")
 
     def compare(self, host_image: str, apps: Mapping[str, str], *, raising_apps: bool = False) -> list[str]:
         """host보다 높은 앱과 버전을 읽지 못한 앱을 사람이 읽을 문장으로. 비면 통과.
@@ -129,8 +172,8 @@ class Reader:
         for app, image in sorted(apps.items()):
             try:
                 version = self.version(image)
-            except DeploymentContractError:
-                unreadable.append(app)
+            except VersionUnreadable as exc:
+                unreadable.append(f"{app}({image}: {exc.reason})")
                 continue
             if version > host:
                 higher.append(f"{app} {show(version)}")
@@ -140,6 +183,14 @@ class Reader:
             found.append(f"공용 host의 Dagster {show(host)}보다 높은 앱이 있습니다. {advice}: {', '.join(higher)}")
         if unreadable:
             found.append(f"Dagster 버전을 확인할 수 없는 앱: {', '.join(unreadable)}")
+        if higher and not raising_apps:
+            # 옮겨 갔거나 그만 쓰는 앱의 꺼진 코드 서버도 막는다. 무엇을 지우면 되는지 함께 알린다.
+            names = sorted(
+                family.container_name(family.code_server)
+                for family in topology.installed_location_owners().values()
+                if family.target in {entry.split(" ")[0] for entry in higher}
+            )
+            found.append(f"이 서버에서 더 쓰지 않는 앱이면 남은 코드 서버 컨테이너를 지운다: {', '.join(names)}")
         return found
 
 
@@ -169,8 +220,6 @@ def problems(
     건너뛴다. 운영 서버의 렌더에는 ``build:``가 없으므로 이 예외가 닿지 않는다.
     """
 
-    from kor_travel_docker_manager.services import runtime_topology as topology
-
     rendered = document.get("services") or {}
     created = {name: rendered[name] for name in services if isinstance(rendered.get(name), Mapping)}
     plane = [service for service in created.values() if topology.is_shared_plane_service(service)]
@@ -184,7 +233,7 @@ def problems(
 
     def image_of(service: Mapping[str, Any]) -> str | None:
         image = str(service.get("image") or "")
-        builds = bool(service.get("build")) and (rebuilding or (may_build and not reader.has_image(image)))
+        builds = bool(service.get("build")) and (rebuilding or (may_build and reader.image_id(image) is None))
         return None if builds else image
 
     apps: dict[str, str] = {}
