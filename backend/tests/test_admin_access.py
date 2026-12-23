@@ -380,6 +380,6 @@ def test_boot_unit_loads_exactly_the_confirmed_file_and_is_installed() -> None:
     assert unit["Unit"]["Before"].split()[0] == "network-pre.target"
     installer = (ROOT / "scripts/install-ktdm-trusted-release").read_text(encoding="utf-8")
     assert f"/etc/systemd/system/{aa.BOOT_UNIT}" in installer
-    assert f"units=(ktdm-backend.service {aa.BOOT_UNIT})" in installer
+    assert f"units+=({aa.BOOT_UNIT})" in installer
     # 설치가 지금 걸린 규칙을 바꾸지 않는다.
     assert f"start {aa.BOOT_UNIT}" not in installer
