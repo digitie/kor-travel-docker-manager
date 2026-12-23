@@ -521,8 +521,9 @@ def test_a_stopped_schedule_that_was_turned_on_is_watched_again(config, tmp_path
     assert run([False]) == [[key]]
     assert run([False], "이유를 고쳐 다시 껐다") == [[]]
     assert run([False]) == [[]]
-    path.write_text("[[1]]", encoding="utf-8")
-    assert run([False]) == [[]]
+    for broken in ("[[1]]", "[" * 200_000):
+        path.write_text(broken, encoding="utf-8")
+        assert run([False]) == [[]]
 
 
 def test_unused_override_has_its_own_name_on_screen():

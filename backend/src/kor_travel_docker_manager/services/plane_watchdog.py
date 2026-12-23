@@ -1458,7 +1458,7 @@ def load_resumed_schedules(path: Path | None) -> set[_StoppedEntry]:
         return {(str(location), str(name), str(reason), str(until)) for location, name, reason, until in data}
     except FileNotFoundError:
         return set()
-    except (OSError, TypeError, ValueError) as exc:
+    except (OSError, RecursionError, TypeError, ValueError) as exc:
         logger.warning("plane watchdog resumed schedules not read: %s", type(exc).__name__)
         return set()
 
