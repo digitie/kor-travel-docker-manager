@@ -2414,7 +2414,10 @@ services:
     environment:
       PINVI_ENVIRONMENT: ${PINVI_ENVIRONMENT:?PINVI_ENVIRONMENT must be explicitly set}
       PINVI_API_WORKERS: ${PINVI_API_WORKERS:-1}
+      PINVI_RATE_LIMIT_ENABLED: ${PINVI_RATE_LIMIT_ENABLED:-true}
       PINVI_RATE_LIMIT_USER_LIMIT_OVERRIDES: '${PINVI_RATE_LIMIT_USER_LIMIT_OVERRIDES:-{}}'
+      PINVI_RATE_LIMIT_LOGIN_IP_PER_MINUTE: ${PINVI_RATE_LIMIT_LOGIN_IP_PER_MINUTE:-30}
+      PINVI_RATE_LIMIT_LOGIN_EMAIL_FAILURES: ${PINVI_RATE_LIMIT_LOGIN_EMAIL_FAILURES:-60}
       # uvicorn이 `X-Forwarded-For`·`X-Forwarded-Proto`를 믿을 앞단 주소(쉼표로 구분). 기본값은 uvicorn 기본값과 같다. 이 서비스를
       # 만들 때만 Manager가 형식을 본다(`services/pinvi_front_address.py`). 실제 앞단 주소는 root `.env`에만 둔다.
       FORWARDED_ALLOW_IPS: ${PINVI_API_FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
