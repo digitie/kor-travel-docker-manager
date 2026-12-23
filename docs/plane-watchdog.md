@@ -36,6 +36,7 @@ healthcheck는 healthy였다(평소 fd 13~24개).
 | `analytics_refresh_lag` | transport 공항 수집 run의 사전집계 상태 태그가 최근 `consecutive_runs`회 연속 경보 | 그 job의 최근 종료 run과 태그 하나(§3.2) |
 | `disk_usage` | 사용률(df Capacity 식) | statvfs: `/`, Docker root, 공용 PG 데이터 mount |
 | `io_pressure` | PSI `io full avg300`이 `for_evaluations`회 연속 임계 이상 | `/proc/pressure/io`(없으면 "확인 불가") |
+| `admin_access` | 관리 화면 접속 제한이 확정한 것과 다르거나 볼 수 없는 평가가 `for_evaluations`회 연속(§3.5) | `ktdctl admin-access status`와 같은 판정 |
 | `dagster_fd_usage` | Dagster 컨테이너 안 **프로세스별** 열린 fd / 그 pid의 nofile soft 한도의 최댓값 | `/proc/<pid>/fd`·`limits`(호스트 PID는 `docker top`) |
 | `dagster_role_connections` | 공용 Dagster role의 client 연결 수 / 그 role의 `CONNECTION LIMIT`이 최근 `for_evaluations`회 연속 임계 이상(§3.3) | `pg_stat_activity`·`pg_roles`(storage DB owner) |
 | `prometheus_alerts` | 중앙 Prometheus에서 firing인 경보 규칙 하나마다(§3.4) | `127.0.0.1:<prometheus 포트>/api/v1/alerts` |
@@ -162,6 +163,15 @@ Alertmanager 없이 Prometheus 경보 규칙(지금은 weather 규칙 — [weath
   `prometheus_unreachable`(위험)을 낸다 — 그동안 규칙 경보는 보낼 수 없다는 뜻이다. 다시 읽히면 풀린다. 실패 횟수는 메모리에만
   있으므로 한도 밑의 실패는 `prometheus_unreachable`도 "관측됨"으로 치지 않는다(Manager 재시작 직후 첫 실패가 이미 알린 경보를
   거짓으로 해소하지 않게). 이 규칙의 예상 밖 예외는 이 규칙의 "확인 불가"로 끝나고 같은 평가의 다른 점검을 멈추지 않는다.
+
+### 3.5 관리 화면 접속 제한(`admin_access`)
+
+`ktdctl admin-access status`가 0이 아닌 종료 코드를 낼 때와 같은 판정을 평가마다 한다. 켠 앱이 없는 서버는 "해당 없음"이다.
+
+- **위험**: 확정한 규칙이 걸려 있지 않거나 다르다(`drift`), 또는 규칙을 읽지 못한다.
+- **주의**: 등록 정보나 프록시 주소가 바뀌었다(`outdated`), 부팅 때 규칙을 넣는 unit이 꺼져 있다.
+- `apply`가 도는 순간에는 잠시 달라 보이므로 `for_evaluations`회 연속일 때만 낸다. 그 전에는 "관측됨"으로 치지 않는다.
+- 할 일은 [admin-access.md](admin-access.md) 4절이다. 이 규칙은 Manager를 설치하면 바로 돈다.
 
 ## 4. storage 질의(읽기 전용)
 

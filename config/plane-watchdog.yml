@@ -119,6 +119,12 @@ rules:
     # 이만큼 연속 평가에서 넘어야 낸다(일시 부하로 깨우지 않는다).
     for_evaluations: 3
 
+  # 관리 화면 접속 제한(docs/admin-access.md). 확정한 규칙이 사라졌거나 다르거나, 있는지 볼 수 없으면 낸다.
+  # 규칙을 넣는 순간에는 잠시 달라 보이므로 이만큼 연속 평가에서 틀려야 낸다. 켠 앱이 없으면 "해당 없음"이다.
+  admin_access:
+    enabled: true
+    for_evaluations: 2
+
   # Dagster 컨테이너 안 프로세스별(특히 code-server 안 `dagster api grpc`) 열린 fd / 그 pid의 nofile soft
   # 한도의 최댓값. 감사: 평소 13~24개, 고갈 사건 때 soft 1024를 다 써 14일 launch 실패 1,888건.
   # 평소 값의 수십 배라 50%에서 이미 누수다.
