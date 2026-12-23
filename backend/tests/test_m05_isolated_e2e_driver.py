@@ -1849,6 +1849,49 @@ def test_compose_failure_phase_forwards_command_stderr_and_returncode(
     assert caught.value.stderr == b"compose boom"
 
 
+@pytest.mark.parametrize(
+    ("arguments", "logs", "expected"),
+    [
+        (("up", "-d"), "api-1 | settings refused\n", b"boom\n--- container logs (tail) ---\napi-1 | settings refused"),
+        (("up", "-d"), "", b"boom"),
+        (("up", "-d"), None, b"boom"),
+        (("run", "--rm", "job"), "api-1 | unrelated\n", b"boom"),
+    ],
+)
+def test_a_failed_start_keeps_the_logs_of_the_containers_that_cleanup_removes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, arguments: tuple[str, ...], logs: str | None, expected: bytes
+) -> None:
+    """compose는 "exited (1)"만 말한다. 까닭은 컨테이너 로그에만 있고 정리가 그것을 지운다."""
+
+    driver = _driver()
+    log_commands: list[tuple[str, ...]] = []
+
+    def fake_command(*args: str, **kwargs: object) -> str:
+        if "logs" not in args:
+            raise driver._PhaseError("runtime_command_failed", returncode=1, stderr=b"boom")
+        log_commands.append(args)
+        assert kwargs["capture"] is True
+        if logs is None:
+            raise driver._PhaseError("runtime_command_failed", returncode=1)
+        return logs
+
+    monkeypatch.setattr(driver, "_command", fake_command)
+    with pytest.raises(driver._PhaseError, match="map_application_start_failed") as caught:
+        driver._compose(
+            root=tmp_path,
+            project="m05i-map",
+            env_file=tmp_path / "map.env",
+            files=(tmp_path / "a.yml",),
+            arguments=arguments,
+            failure_phase="map_application_start_failed",
+        )
+    assert caught.value.returncode == 1
+    assert caught.value.stderr == expected
+    assert len(log_commands) == (1 if arguments[0] == "up" else 0)
+    for command in log_commands:
+        assert command[-4:] == ("logs", "--no-color", "--tail", "60") and "m05i-map" in command
+
+
 def test_a_real_failing_command_leaves_its_stderr_without_any_flag() -> None:
     """실제 프로세스로 본다 — 환경 변수 없이 opt-in 없는 _command 실패도 stderr를 싣는다."""
 

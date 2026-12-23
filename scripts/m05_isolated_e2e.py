@@ -139,6 +139,8 @@ _COMPOSE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 # receipt 대기 창을 **같은 상수**에서 파생시킨다 — 두 곳에 따로 적으면 창이
 # 주기보다 짧아져 receipt가 아직 없는 순간에 단발 실패한다(정합성 스윕 high).
 _PINVI_RECONCILIATION_POLL_SECONDS = 1
+#: PinVi 준비 명령이 읽는 고정 시험 사용자 파일의 컨테이너 안 자리.
+_PINVI_FIXED_ACCOUNTS_PATH = "/run/pinvi/fixed-accounts.json"
 #: PinVi 관리자 로그인의 저장소와 그것을 만드는 코드. 운영에서는 `ktdctl ui-password prepare pinvi`가 한다.
 _PINVI_ADMIN_STORE = "/var/lib/kor-travel/pinvi-ui/auth/password.sqlite"
 _PINVI_ADMIN_STORE_INIT = """
@@ -848,6 +850,21 @@ def _run_with_bounded_output(
     )
 
 
+def _with_container_logs(stderr: bytes | None, *, compose: list[str], cwd: Path) -> bytes | None:
+    """뜨지 못한 컨테이너의 로그를 실패 원문에 붙인다. 정리가 컨테이너를 지우므로 지금만 읽을 수 있다.
+
+    로그를 읽지 못해도 원래 실패를 그대로 낸다.
+    """
+
+    try:
+        logs = _command(*compose, "logs", "--no-color", "--tail", "60", cwd=cwd, capture=True).strip()
+    except (_PhaseError, OSError):
+        return stderr
+    if not logs:
+        return stderr
+    return (stderr or b"") + b"\n--- container logs (tail) ---\n" + logs.encode("utf-8", errors="replace")
+
+
 def _compose(
     *,
     root: Path,
@@ -870,6 +887,7 @@ def _compose(
     ]
     for item in files:
         command.extend(("--file", str(item)))
+    compose = list(command)
     command.extend(arguments)
     try:
         return _command(
@@ -888,7 +906,11 @@ def _compose(
                 failure_phase,
                 diagnostic=error.diagnostic,
                 returncode=error.returncode,
-                stderr=error.stderr,
+                stderr=(
+                    _with_container_logs(error.stderr, compose=compose, cwd=root)
+                    if "up" in arguments
+                    else error.stderr
+                ),
                 stdout=error.stdout,
                 stdout_truncated=error.stdout_truncated,
             )
@@ -3428,6 +3450,7 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
             runtime / "m05-private-key.pem",
             runtime / "pinvi-admin.json",
         )
+        fixed_accounts = runtime / "pinvi-fixed-accounts.json"
         # 각 private path를 생성 전부터 cleanup 대상에 넣는다. Map 시작 중간의 실패도
         # credential file을 남기면 안 된다. 없는 파일은 _unlink_private가 무시한다.
         private_files = (
@@ -3438,6 +3461,7 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
             pinvi_override,
             pinvi_admission,
             bootstrap,
+            fixed_accounts,
             private_key,
         )
         m04_evidence, m05_evidence = runtime / "m04", runtime / "m05"
@@ -3468,6 +3492,12 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
         bootstrap_email = f"m05-{transaction[:12]}@example.com"
         _write_private_json(
             bootstrap, {"email": bootstrap_email, "password": admin_password}
+        )
+        # 관리자는 관리 웹의 저장소가 맡고 PinVi의 준비 명령은 만들지 않는다. 장소를 요청할 일반 사용자는
+        # 준비 명령이 받는 고정 시험 사용자 파일로 만든다. 두 계정의 이메일이 같으면 PinVi가 거절한다.
+        user_email, user_password = f"m05-user-{transaction[:12]}@example.com", _random_secret()
+        _write_private_json(
+            fixed_accounts, {"test_user": {"email": user_email, "password": user_password}}
         )
         _command(
             "/usr/bin/openssl",
@@ -3527,6 +3557,8 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
                     f"KOR_TRAVEL_MAP_API_SERVICE_TOKEN={_random_secret()}",
                     f"KOR_TRAVEL_MAP_API_CURSOR_SIGNING_SECRET={_random_secret()}",
                     f"KOR_TRAVEL_MAP_API_METRICS_TOKEN={_random_secret()}",
+                    # Map은 이 값이 빈 문자열이면 뜨지 않는다. API와 관리 웹이 함께 받는다.
+                    f"KT_OPS_LIVE_TICKET_SECRET={_random_secret()}",
                     f"KOR_TRAVEL_MAP_API_OPS_READ_TOKEN={_random_secret()}",
                     f"KOR_TRAVEL_MAP_API_OPS_CANCEL_TOKEN={_random_secret()}",
                     f"KOR_TRAVEL_MAP_API_OPS_FIXTURE_TOKEN={_random_secret()}",
@@ -3744,6 +3776,11 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
             pinvi_override_lines.append("      io.pinvi.build.environment: isolated")
         pinvi_override_lines.extend(
             (
+                "  app-migrator:",
+                "    environment:",
+                f"      PINVI_BOOTSTRAP_FIXED_ACCOUNTS_FILE: {_PINVI_FIXED_ACCOUNTS_PATH}",
+                "    volumes:",
+                f"      - {fixed_accounts}:{_PINVI_FIXED_ACCOUNTS_PATH}:ro",
                 "networks:",
                 "  default:",
                 f"    name: {plan.pinvi_network}",
@@ -3994,7 +4031,7 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
         pinvi_api_url = f"http://127.0.0.1:{ports['pinvi_api']}"
         pinvi_web_url = f"http://127.0.0.1:{ports['pinvi_web']}"
         user_opener = _pinvi_user_opener(
-            pinvi_api_url, email=bootstrap_email, password=admin_password
+            pinvi_api_url, email=user_email, password=user_password
         )
         _prepare_pinvi_admin_store(web_container=pinvi_web, username=bootstrap_email)
         feature_request_id = _pinvi_submit_m04_fixture(
@@ -4067,7 +4104,7 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
         seeded_references = _seed_pinvi_feature_reference(
             api_url=pinvi_api_url,
             opener=_pinvi_user_opener(
-                pinvi_api_url, email=bootstrap_email, password=admin_password
+                pinvi_api_url, email=user_email, password=user_password
             ),
             feature_id=manual_feature_id,
         )
