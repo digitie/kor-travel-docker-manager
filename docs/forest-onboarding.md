@@ -15,7 +15,7 @@ forest 등록은 저장소에서 **켜져 있다.** 이 등록은 **forest 컨�
 | 백업 | `standalone_backup.BACKUP_ROLES`, `scripts/run-standalone-backup.sh`, 백업 이력 화면의 주기표 |
 | 코드 서버 상태 볼륨 정책, 배포 프로필 | `persistent_dagster_state.py`, `core_candidate_profile.py` |
 
-지표 수집은 꺼져 있다(5절). 공개 지도는 앱과 따로 등록했다(6절). forest는 RustFS와 Valkey를 쓰지 않는다. 앱이 갖는 볼륨은 코드 서버
+중앙 Prometheus가 지표를 수집하고 경보를 평가한다(5절). 공개 지도는 앱과 따로 등록했다(6절). forest는 RustFS와 Valkey를 쓰지 않는다. 앱이 갖는 볼륨은 코드 서버
 상태와 관리자 비밀번호 둘이다.
 
 ## 2. 켜기 전에 있어야 하는 것
@@ -407,7 +407,7 @@ unset KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY
 `KorTravelForestSourceStale`(주의)이 매일 요약에 실린다. 규칙의 정본은 forest 저장소의 `deploy/prometheus/alerts.yml`이고
 `config/prometheus/rules/kor-travel-forest.yml`은 그 사본이다([갱신 절차](weather-alerting.md)).
 
-**이 순서를 지킨다.** 토큰이 없으면 Manager의 compose 검사가 거부하고, 앱이 준비되기 전에 수집을 켜면 `KorTravelForestScrapeDown`(위험)이 울린다.
+**이 순서를 지킨다.** 토큰이 없거나 비어 있으면 Manager의 compose 검사가 거부하고, 앱이 준비되기 전에 수집을 켜면 `KorTravelForestScrapeDown`(위험)이 울린다.
 
 1. 다른 앱과 겹치지 않는 난수를 만들어 forest 환경 파일의 `FOREST_METRICS_TOKEN`에 넣고 `PROMETHEUS_METRICS_ENABLED=true`로 둔다. 값은 화면이나 명령 인자에 남기지 않는다.
 2. 백엔드를 `core up -d --no-build --pull never --no-deps --wait backend`로 다시 만든다(4절 3번의 준비를 한 셸). `apply-core-candidate`는 도는 컨테이너의 환경을 옮기므로

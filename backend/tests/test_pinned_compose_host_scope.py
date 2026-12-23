@@ -483,3 +483,11 @@ def test_central_scrape_keys_follow_install_host(monkeypatch, host):
             missing = {name: value for name, value in env.items() if name != key}
             with pytest.raises(module.ComposeCandidateContractError, match=f"{app}-metrics-token environment is unresolved"):
                 _validate_candidate_external_resource_references(projected, services=projected["services"], environment=missing)
+            for blank in ("", "  "):
+                empty = {**env, key: blank}
+                _validate_candidate_external_resource_references(projected, services=projected["services"], environment=empty)
+                with pytest.raises(module.ComposeCandidateContractError, match=f"{app}-metrics-token: {key} is empty"):
+                    _validate_candidate_external_resource_references(
+                        projected, services=projected["services"],
+                        environment={**empty, "KTDM_DEPLOYMENT_ENVIRONMENT": "production"},
+                    )
