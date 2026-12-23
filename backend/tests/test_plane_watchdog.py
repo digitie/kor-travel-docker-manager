@@ -81,7 +81,7 @@ def test_repository_config_parses_and_keeps_external_delivery_off(config):
 
 def test_config_rejects_unknown_and_missing_keys(config):
     document = json.loads(json.dumps({
-        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "storage": dict(config.storage),
+        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "stopped_schedules": [], "storage": dict(config.storage),
         "rules": {name: dict(value) for name, value in config.rules.items()},
         "diagnostics": dict(config.diagnostics), "notifiers": {name: dict(item) for name, item in config.notifiers.items()}, "auto_restart": dict(config.auto_restart),
     }))
@@ -106,7 +106,7 @@ def test_config_rejects_unknown_and_missing_keys(config):
 def test_config_rejects_values_the_common_tick_watch_refuses(config, rule, key, value):
     # Common `dagster_tick_watch`는 이 값들에 ValueError를 낸다 — 평가 루프가 아니라 설정 단계에서 막는다.
     document = {
-        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "storage": dict(config.storage),
+        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "stopped_schedules": [], "storage": dict(config.storage),
         "rules": {name: dict(item) for name, item in config.rules.items()},
         "diagnostics": dict(config.diagnostics),
         "notifiers": {name: dict(item) for name, item in config.notifiers.items()},
@@ -323,7 +323,7 @@ _DAY = 86400.0
 
 
 @pytest.mark.parametrize(("cron", "days"), [
-    (_AMENITY_CRON, 194),  # 7월 2일 성공 → 이듬해 1월 8일 190일, 여유 4일
+    (_AMENITY_CRON, 200),  # 설정에 따로 적은 값
     ("50 21 12-16 1,4,7,10 *", 100),  # 7월 12일 성공 → 10월 16일 96일, 여유 4일
     ("0 4 1 1,4,7,10 *", 96),
     ("50 5,21 * * *", 2 + 1 / 48),  # 앱이 주기를 짧게 바꾸면 곧 3주기로 돌아온다
@@ -331,7 +331,8 @@ _DAY = 86400.0
     ("0 4 1 * *", 93 + 1 / 48),
 ])
 def test_the_window_follows_the_period_the_app_runs(config, cron, days):
-    rule, row = config.rule("schedule_no_success"), _schedule(_AMENITY[1], cron)
+    name = _AMENITY[1] if cron == _AMENITY_CRON else "other_job_schedule"
+    rule, row = config.rule("schedule_no_success"), _schedule(name, cron)
     assert wd._schedule_window(row, rule, _NOW, config.schedule_overrides) == pytest.approx(days * _DAY)
 
 
@@ -364,8 +365,8 @@ def test_seasonal_success_window_uses_the_period_of_the_month(config, cron, now_
 
 @pytest.mark.parametrize(("now_at", "fires"), [
     ("2027-07-08T20:00:00Z", False),  # 7월 회차가 모두 실패했다. 연속 실패가 먼저 알린다
-    ("2027-07-20T19:00:00Z", False),
-    ("2027-07-21T20:00:00Z", True),
+    ("2027-07-26T19:00:00Z", False),
+    ("2027-07-27T20:00:00Z", True),
 ])
 def test_amenity_alert_fires_after_a_missed_round(config, now_at, fires):
     rule, now = config.rule("schedule_no_success"), _epoch(now_at)
@@ -379,7 +380,7 @@ def test_amenity_alert_fires_after_a_missed_round(config, now_at, fires):
     findings = wd.evaluate_schedule_no_success(
         [row], [], {_AMENITY: pr.ScheduleHistory(runs, 0.0)}, now, start, rule, 24, config.schedule_overrides)
     assert bool(findings) is fires
-    assert not fires or "최근 194.0일 동안" in findings[0].title
+    assert not fires or "최근 200.0일 동안" in findings[0].title
 
 
 _KRIC = (_FUEL[0], "kric_route_collection_job_schedule")
@@ -439,6 +440,65 @@ def test_override_for_a_schedule_that_no_longer_runs_is_reported(config, own_age
     assert all("일부러 껐다면 지정을 지우세요" in item.detail for item in findings)
 
 
+def test_the_fixed_window_yields_when_the_schedule_starts_running_often(config):
+    rule, now = config.rule("schedule_no_success"), _epoch("2027-03-10T00:00:00Z")
+    window = wd._schedule_window(_schedule(_AMENITY[1], "20 4 * * *"), rule, now, config.schedule_overrides)
+    assert window == 3 * 86400 + 1800
+
+
+@pytest.mark.parametrize(("cron", "running", "stopped", "now_at", "says"), [
+    (_AMENITY_CRON, False, None, "2027-03-10T00:00:00Z", True),
+    (_AMENITY_CRON, True, None, "2027-03-10T00:00:00Z", False),
+    ("15 4 4 * *", False, None, "2027-03-10T00:00:00Z", True),  # 한 달에 한 번
+    ("0 4 * * 1", False, None, "2027-03-10T00:00:00Z", False),  # 일주일에 한 번까지는 다른 규칙이 본다
+    (_AMENITY_CRON, False, wd.StoppedSchedule("이유"), "2027-03-10T00:00:00Z", False),
+    (_AMENITY_CRON, False, wd.StoppedSchedule("이유", dt.date(2027, 3, 11)), "2027-03-10T14:59:00Z", False),
+    (_AMENITY_CRON, False, wd.StoppedSchedule("이유", dt.date(2027, 3, 11)), "2027-03-10T15:00:00Z", True),  # KST로 그날이 됐다
+])
+def test_a_rare_schedule_that_is_off_is_reported_unless_it_was_meant(config, cron, running, stopped, now_at, says):
+    known = {} if stopped is None else {_AMENITY: stopped}
+    findings = wd.evaluate_long_schedules_off(
+        {_AMENITY: pr.LoadedSchedule(cron, running)}, _epoch(now_at), config.rule("long_schedule_off"), known)
+    assert [(item.severity, item.subject) for item in findings] == ([("warning", "/".join(_AMENITY))] if says else [])
+
+
+@pytest.mark.parametrize(("item", "message"), [
+    ({"location": "a", "schedules": ["b"]}, "키가 다릅니다"),
+    ({"location": "a", "reason": " ", "schedules": ["b"]}, "reason"),
+    ({"location": "a", "reason": "r", "schedules": []}, "비울 수"),
+    ({"location": "a", "reason": "r", "schedules": ["b "]}, "schedules"),
+    ({"location": "a", "reason": "r", "schedules": ["b", "b"]}, "두 번"),
+    ({"location": "a", "reason": "r", "schedules": ["b"], "until": "2027-02-01"}, "until"),
+    ({"location": "a", "reason": "r", "schedules": ["b"], "until": dt.datetime(2027, 2, 1)}, "날짜만"),
+])
+def test_config_rejects_broken_stopped_schedules(item, message):
+    document = yaml.safe_load((REPO_ROOT / "config" / "plane-watchdog.yml").read_text(encoding="utf-8"))
+    document["stopped_schedules"] = [item]
+    with pytest.raises(wd.ConfigError, match=message):
+        wd.parse_config(document)
+
+
+def test_watchdog_reports_a_rare_schedule_that_is_off(config):
+    probes = FakeProbes()
+    watchdog = _watchdog(config, probes)
+
+    def seen() -> tuple[list[str], str]:
+        watchdog.evaluate_once()
+        payload = watchdog.status_payload()
+        state = next(item["state"] for item in payload["checks"] if item["rule"] == "long_schedule_off")
+        return [alert["subject"] for alert in payload["alerts"] if alert["rule"] == "long_schedule_off"], state
+
+    probes.crons = "닿지 못했습니다"
+    assert seen() == ([], "unavailable")
+    probes.crons = {_AMENITY: pr.LoadedSchedule(_AMENITY_CRON, False), _KRIC: pr.LoadedSchedule(_KRIC_CRON, True)}
+    assert seen() == (["/".join(_AMENITY)], "firing")
+    probes.now += wd._LOADED_CRONS_REFRESH_SECONDS
+    probes.crons = "닿지 못했습니다"
+    assert seen() == (["/".join(_AMENITY)], "unavailable")  # 읽지 못했다고 경보가 풀리지 않는다
+    probes.crons = {_KRIC: pr.LoadedSchedule(_KRIC_CRON, True)}  # 정의에서 없어졌다
+    assert seen() == ([], "ok")
+
+
 def test_unused_override_has_its_own_name_on_screen():
     assert wd.RULE_LABELS["schedule_override_unused"] != wd.RULE_LABELS["schedule_no_success"]
 
@@ -447,7 +507,7 @@ def test_schedule_overrides_name_a_location_some_host_loads(config):
     locations = {entry["grpc_server"]["location_name"]
                  for path in (REPO_ROOT / "config" / "dagster-shared").glob("workspace.*.yaml")
                  for entry in yaml.safe_load(path.read_text(encoding="utf-8")).get("load_from") or []}
-    named = {location for location, _ in config.schedule_overrides}
+    named = {location for location, _ in (*config.schedule_overrides, *config.stopped_schedules)}
     assert named <= locations
 
 
@@ -465,7 +525,8 @@ _BAD = {"location": "a", "schedule": "b", "max_gap_hours": 8, "consecutive_failu
         0, -1, -0.5, 168.1, 10**400, float("inf"), float("nan"), True, "8", None)),
     *(([{**_BAD, "consecutive_failures": value}], "consecutive_failures") for value in (
         0, -1, 51, 10**400, 9.0, True, "9", None)),
-    ([{"location": "a", "schedule": "b", "window_days": 200, "consecutive_failures": 5}], "키가 다릅니다"),
+    ([{"location": "a", "schedule": "b", "max_gap_hours": 8, "window_days": 200}], "키가 다릅니다"),
+    *(([{"location": "a", "schedule": "b", "window_days": value}], "window_days") for value in (0, 1, 400.1, float("inf"), float("nan"), True, "200", None)),
     ([_BAD] * 2, "두 번"),
 ])
 def test_config_rejects_broken_schedule_overrides(items, message):
@@ -780,7 +841,7 @@ class FakeProbes:
         self.instigator_source = lambda now: []
         self.run_source = lambda since, now: []
         # 공용 webserver가 읽어 둔 cron. 글자면 읽지 못한 이유다.
-        self.crons: dict[tuple[str, str], str] | str = {}
+        self.crons: dict[tuple[str, str], str | pr.LoadedSchedule] | str = {}
         self.cron_reads = 0
         self.schedule_source = lambda schedules: {}
         self.storage_error: str | None = None
@@ -821,11 +882,12 @@ class FakeProbes:
             raise pr.ProbeError(self.storage_error)
         return self.instigator_source(self.now)
 
-    def loaded_crons(self):
+    def loaded_schedules(self):
         self.cron_reads += 1
         if isinstance(self.crons, str):
             raise pr.ProbeError(self.crons)
-        return self.crons
+        return {key: value if isinstance(value, pr.LoadedSchedule) else pr.LoadedSchedule(value, True)
+                for key, value in self.crons.items()}
 
     def runs_since(self, since):
         return self.run_source(since, self.now)
@@ -922,12 +984,13 @@ def test_loaded_crons_come_from_the_shared_webserver(monkeypatch):
     # 환경 변수의 프록시를 따르면 이 서버 안의 주소를 밖에 묻는다.
     monkeypatch.setattr(httpx, "Client", lambda **options: client(**options) if options["trust_env"] is False else None)
     body = {"data": {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [
-        {"location": {"name": "a"}, "schedules": [{"name": "one", "cronSchedule": "0 3 * * *"}]},
+        {"location": {"name": "a"}, "schedules": [{"name": "one", "cronSchedule": "0 3 * * *", "scheduleState": {"status": "RUNNING"}}]},
         {"location": {"name": "b"}, "schedules": [
-            {"name": "season", "cronSchedule": "['0 * * 5-10 *', '0 */4 * 1-4,11,12 *']"}]}]}}}
+            {"name": "season", "cronSchedule": "['0 * * 5-10 *', '0 */4 * 1-4,11,12 *']",
+             "scheduleState": {"status": "STOPPED"}}]}]}}}
     loaded = _loaded_crons(body)
-    assert loaded[("a", "one")] == "0 3 * * *"
-    assert wd.cron_period(loaded[("b", "season")]).max_gap_seconds == 4 * 3600
+    assert loaded[("a", "one")] == ("0 3 * * *", True) and not loaded[("b", "season")].running
+    assert wd.cron_period(loaded[("b", "season")].cron).max_gap_seconds == 4 * 3600
 
 
 @pytest.mark.parametrize("bad", [
@@ -1324,7 +1387,7 @@ def test_repository_config_carries_the_analytics_refresh_rule(config):
 ])
 def test_analytics_refresh_config_is_validated(config, key, value, message):
     document = json.loads(json.dumps({
-        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "storage": dict(config.storage),
+        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "stopped_schedules": [], "storage": dict(config.storage),
         "rules": {name: dict(item) for name, item in config.rules.items()},
         "diagnostics": dict(config.diagnostics), "notifiers": {name: dict(item) for name, item in config.notifiers.items()}, "auto_restart": dict(config.auto_restart),
     }))

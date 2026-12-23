@@ -29,7 +29,7 @@ from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from kor_travel_docker_manager.services import standalone_backup
 from kor_travel_docker_manager.services._common.cron_period import cron_key
@@ -750,15 +750,21 @@ def read_io_pressure(path: str = "/proc/pressure/io") -> dict[str, dict[str, flo
 
 _LOADED_CRONS_QUERY = (
     "{repositoriesOrError{__typename ... on RepositoryConnection"
-    "{nodes{location{name} schedules{name cronSchedule}}}}}"
+    "{nodes{location{name} schedules{name cronSchedule scheduleState{status}}}}}}"
 )
 _LOADED_CRONS_TIMEOUT_SECONDS = 10.0
 
 
+class LoadedSchedule(NamedTuple):
+    cron: str
+    #: 켜져 있는가. storage의 상태 행에는 옛 정의의 행도 남아 있어 이 값과 다를 수 있다.
+    running: bool
+
+
 def read_loaded_crons(
     webserver: str, *, runner: Runner = subprocess.run, transport: Any = None,
-) -> dict[tuple[str, str], str]:
-    """공용 webserver가 지금 읽어 둔 일정의 cron. 열쇠는 (location, 일정 이름)이다.
+) -> dict[tuple[str, str], LoadedSchedule]:
+    """공용 webserver가 지금 읽어 둔 일정의 cron과 켜짐 여부. 열쇠는 (location, 일정 이름)이다.
 
     location을 읽지 못한 앱은 결과에 없다. 물을 수 없거나 응답 모양이 다르면 ``ProbeError``.
     """
@@ -778,7 +784,8 @@ def read_loaded_crons(
             response = client.post(f"http://{host}:{port}/graphql", json={"query": _LOADED_CRONS_QUERY})
         response.raise_for_status()
         return {
-            (node["location"]["name"], schedule["name"]): cron_key(schedule["cronSchedule"])
+            (node["location"]["name"], schedule["name"]): LoadedSchedule(
+                cron_key(schedule["cronSchedule"]), schedule["scheduleState"]["status"] == "RUNNING")
             for node in response.json()["data"]["repositoriesOrError"]["nodes"]
             for schedule in node["schedules"]
         }

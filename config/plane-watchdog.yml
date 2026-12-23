@@ -51,6 +51,13 @@ rules:
     enabled: true
     severity: warning
 
+  # 길면 min_gap_days보다 뜸하게 도는 schedule이 꺼져 있으면 낸다. 다음 회차가 멀어 꺼진 것을 오래 모른다. 켜짐은 storage가 아니라
+  # 공용 webserver가 읽어 둔 정의에서 본다. 일부러 끈 것은 아래 stopped_schedules에 적는다.
+  long_schedule_off:
+    enabled: true
+    severity: warning
+    min_gap_days: 7
+
   # location별 "schedule·sensor의 최근 tick count개가 모두 FAILURE". 같은 OSError(fd 고갈 등)로
   # sensor가 연속 실패하는 것을 잡는다 — 감사: n150 PinVi 11-13 19:36~16 02:40(55시간)·concierge
   # 11-14 07:22~18 11:02(100시간) 동안 code-server fd 고갈로 sensor·launch가 전부 실패했는데
@@ -163,7 +170,9 @@ rules:
 # schedule 하나에만 쓰는 경보 기준. 정기 시각과 재시도 시각을 한 cron에 담으면 cron 간격은 짧게 보이고, 못 받은 회차
 # 하나가 실패를 여러 건 남긴다. schedule 이름을 바꾸면 여기도 바꾸고, 일부러 끄면 지운다(schedule_override_unused가 알린다).
 # 창은 실제 cron에서 구하므로 cron만으로 정할 수 없는 schedule만 적는다.
+# max_gap_hours와 window_days 가운데 하나를 적는다. consecutive_failures는 없어도 된다.
 #   max_gap_hours: schedule_no_success의 창에 쓰는 최소 간격. cron 최대 간격이 더 길면 cron을 따른다.
+#   window_days: 몇 달에 한 번 도는 schedule의 창(일). cron이 그보다 자주 돌게 바뀌면 쓰지 않는다.
 #   consecutive_failures: 그 schedule의 job에 consecutive_failures.count 대신 쓴다.
 schedule_overrides:
   # 유가 정기 수집은 00·08·16시다. 재시도 시각이 더해져도(transport #471) 창은 24시간 30분이다. 지역 목록이 모자란 회차는
@@ -172,6 +181,46 @@ schedule_overrides:
     schedule: fuel_collection_job_schedule
     max_gap_hours: 8
     consecutive_failures: 9
+  # 역 편의시설은 1월과 7월에 돈다. 200일은 소유자에게 알린 기준이다.
+  - location: kor-travel-transport
+    schedule: rail_amenity_collection_job_schedule
+    window_days: 200
+
+# 일부러 꺼 둔 schedule. 여기 있으면 long_schedule_off를 내지 않는다. 다시 켤 날이 있으면 until에 적는다. 그날부터 꺼져 있으면 다시 낸다.
+stopped_schedules:
+  - location: kortravelmap.dagster.definitions
+    reason: 숲·산 자료는 forest로 옮긴다. 이전이 끝날 때까지 Map에서 수집하지 않는다(소유자 결정 2026-12-22)
+    schedules:
+      - feature_geometry_knps_records_monthly_schedule
+      - feature_geometry_knps_records_protected_areas_monthly_schedule
+      - feature_place_knps_geosites_monthly_schedule
+      - feature_place_knps_points_monthly_schedule
+      - feature_place_knps_points_campgrounds_monthly_schedule
+      - feature_place_knps_points_restrooms_monthly_schedule
+      - feature_place_knps_points_shelters_monthly_schedule
+      - feature_place_krforest_arboretums_monthly_schedule
+      - feature_place_krforest_recreation_forests_monthly_schedule
+      - feature_place_krforest_welfare_monthly_schedule
+      - feature_place_krmount_points_monthly_schedule
+      - feature_route_krforest_dulle_trails_monthly_schedule
+      - feature_route_krforest_mountain_trails_monthly_schedule
+      - feature_route_krmount_courses_monthly_schedule
+  - location: kortravelmap.dagster.definitions
+    reason: 첫 적재를 확인한 뒤 켠다
+    schedules:
+      - feature_place_datagokr_visiting_breweries_monthly_schedule
+      - feature_place_standard_city_parks_monthly_schedule
+      - feature_place_standard_rural_experience_villages_monthly_schedule
+      - feature_route_tourapi_durunubi_courses_monthly_schedule
+      - place_wikipedia_supplements_monthly_schedule
+  - location: kortravelmap.dagster.definitions
+    reason: 원본을 다시 맞춘 뒤 손으로 적재하고 켠다. 다음 정기 회차(2월 2일) 전에 켜져 있어야 한다
+    until: 2027-02-01
+    schedules: [feature_place_mois_licenses_monthly_schedule]
+  - location: kortravelmap.dagster.definitions
+    reason: 1월 4일 회차는 새 대조 방식을 배포하기 전이라 끈다. 첫 적재를 확인한 뒤 켠다
+    until: 2027-02-01
+    schedules: [feature_place_standard_parking_lots_monthly_schedule]
 
 # location 정지를 감지하면 daemon과 그 location code-server의 스레드 상태를 파일로 남긴다.
 # py-spy가 있으면 Python 스택을, 없으면 /proc의 스레드 상태·커널 대기 지점과 docker 로그 꼬리만 남긴다.

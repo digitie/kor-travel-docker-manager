@@ -49,7 +49,7 @@ class Probes:
     def host(self): return self._host
     def plane_expected(self): return True
     def instigators(self): return []
-    def loaded_crons(self): return {}
+    def loaded_schedules(self): return {}
 
     def runs_since(self, since):
         if not self.launch_failures:
@@ -115,7 +115,7 @@ def test_repository_config_limits_auto_restart_to_n150(config):
 ])
 def test_auto_restart_config_is_validated(config, key, value, message):
     document = json.loads(json.dumps({
-        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "storage": dict(config.storage),
+        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "stopped_schedules": [], "storage": dict(config.storage),
         "rules": {name: dict(item) for name, item in config.rules.items()},
         "diagnostics": dict(config.diagnostics),
         "notifiers": {name: dict(item) for name, item in config.notifiers.items()},

@@ -42,7 +42,7 @@ def _snapshot(alerts: list[Any], started_at: float = -86_400.0) -> pr.Prometheus
 
 def _raw(config: wd.WatchdogConfig) -> dict[str, Any]:
     return json.loads(json.dumps({
-        "version": 1, "interval_seconds": config.interval_seconds, "schedule_overrides": [], "storage": dict(config.storage),
+        "version": 1, "interval_seconds": config.interval_seconds, "schedule_overrides": [], "stopped_schedules": [], "storage": dict(config.storage),
         "rules": {name: dict(value) for name, value in config.rules.items()},
         "diagnostics": dict(config.diagnostics),
         "notifiers": {name: dict(item) for name, item in config.notifiers.items()},
