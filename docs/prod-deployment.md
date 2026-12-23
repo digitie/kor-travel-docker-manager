@@ -1048,7 +1048,8 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
   설정 쓰기 503·저장 키 읽기 실패가 되지 않게). compose는 파일 전체를 보간하므로 키가 없으면 concierge만이 아니라 이 compose를
   쓰는 모든 작업(Map·PinVi·Dagster ensure·재생성, C6c 검증, `activate-*`)이 compose 해석 단계에서 멈춘다. **이 Manager를 올리기 전에** 키를 만들어 넣는다(생성·교체 절차는
   `.env.example` 해당 절). 값을 바꾼 뒤에는 `activate-concierge`로 재생성하고, 옛 key 제거 전에 `ktcctl
-  rotate-provider-keys`를 마친다(Common AC-16).
+  provider-keys rotate`를 마치고 `ktcctl provider-keys rotate --check`가 통과하는지 본다(Common AC-16).
+  떠 있는 concierge가 #372 이전 판이면 `ktcctl rotate-provider-keys`를 쓴다.
 - API의 `KOR_TRAVEL_CONCIERGE_APP_ENV=production` 및
   `KOR_TRAVEL_CONCIERGE_API_AUTH_ENABLED=true`도 root authority다. 둘 중 하나가 local/false이면 C6c 검증이
   API가 unauthenticated default로 내려가는 것을 막기 위해 재생성 전에 중단한다.
