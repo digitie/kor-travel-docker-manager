@@ -29,6 +29,9 @@
 2. 두 아키텍처 이미지를 WSL에서 만든다. amd64와 arm64 각각에서 아래 "섞어 띄우는 시험"을 통과해야 한다.
 3. 지금 떠 있는 host 이미지의 태그를 적고, 되돌리기가 끝날 때까지 지우지 않는다. 지금 설치된 Manager 릴리스도 남겨 둔다.
    그동안 서버에서 `docker system prune --all`을 쓰지 않는다. 쓰지 않는 이미지로 보고 되돌릴 host 이미지까지 지운다.
+4. 앱을 이어서 올린다면 그 앱의 지금 이미지를 tar로 따로 보관한다. Map과 PinVi는 pinset digest도 적는다. 배포가 확정되면 이전 이미지의 태그가 지워져
+   `--prebuilt-only`로 되돌릴 수 없다.
+5. 두 버전이 섞여 도는 동안에는 `dagster.yaml`의 `suspended_runs`를 켜지 않는다. 옛 버전은 새 상태 `SUSPENDED`를 모른다.
 
 ### 순서
 
@@ -39,6 +42,7 @@
    **설치한 뒤 4번을 마칠 때까지 `rebuild-pinned`를 돌리지 않는다.** 돌리면 Map·PinVi 배포가 host까지 함께 바꾼다.
 3. `ktdctl dagster-plane converge --dry-run`에서 `images`가 모두 `ready`이고, 바뀌는 것이 daemon과 webserver뿐인지 본다.
 4. 도는 run이 없고 다음 일정까지 여유가 있을 때 `converge --confirm`을 돌린다. 이 명령은 새 이미지의 storage migrate를 먼저 한 번 돌리고, 성공하면 daemon과 webserver만 다시 만든다. 이번 버전은 새 migration이 없어(두 버전 모두 head `29b539ebc72a`) DB가 바뀌지 않는다.
+   도는 run이 없을 때 하는 까닭은, StartRun을 보내기 직전에 daemon이 멈추면 그 run이 10분 뒤 시작 시간 초과로 실패하기 때문이다.
    migrate는 옛 daemon과 webserver가 떠 있는 채로 돈다. 올릴 때와 되돌릴 때 모두 그 상태에서 성공하는지 아래 시험이 본다.
 
    | converge 결과 | 뜻과 할 일 |
