@@ -122,7 +122,7 @@ def targets_on_host(host: str, config: Mapping[str, Any]) -> tuple[str, ...]:
 
 
 def guard_for(target: str, host: str, config: Mapping[str, Any]) -> Guard:
-    spec = config["targets"][target]
+    spec = config["targets"].get(target) or {}
     if "admin_access" not in spec:
         known = ", ".join(name for name, item in config["targets"].items() if "admin_access" in item)
         raise AdminAccessError(f"{target}에는 관리 화면 등록이 없습니다. 쓸 수 있는 이름: {known}")
@@ -424,9 +424,9 @@ class AdminAccess:
                     wanted = tuple(guard_for(guard.target, host, config) for guard in current.guards)
                     if wanted != current.guards or (proxies is not None and proxies != current.proxies):
                         raise AdminAccessError("등록 정보나 프록시 주소가 바뀌었습니다")
-                except (AdminAccessError, KeyError) as exc:
+                except AdminAccessError as exc:
                     state = "outdated"
-                    problems.append(str(exc) if isinstance(exc, AdminAccessError) else f"등록에 없는 앱: {exc}")
+                    problems.append(str(exc))
             if not self._boot_unit_enabled():
                 problems.append(f"{BOOT_UNIT}이 켜져 있지 않아 재부팅하면 규칙이 사라집니다")
         guarded = {guard.target: guard for guard in current.guards} if current else {}

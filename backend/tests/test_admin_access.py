@@ -324,6 +324,11 @@ def test_status_reports_drift_and_outdated_registration(server: Server) -> None:
     moved["containers"]["one-ui"]["connection"] = "http://{host}:20006"
     assert server.status(config=moved)["state"] == "outdated"
     assert server.status(proxies=("192.0.2.2",))["state"] == "outdated"
+    gone = deepcopy(CONFIG)
+    del gone["targets"]["one"]
+    assert server.status(config=gone)["state"] == "outdated"
+    with pytest.raises(aa.AdminAccessError, match="등록이 없습니다"):
+        server.manager.apply("two", host="alpha", config=gone, proxies=PROXIES)
     server.enabled = False
     assert server.status()["problems"]
     server.enabled, table = True, server.table
