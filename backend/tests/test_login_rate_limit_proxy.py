@@ -147,3 +147,70 @@ def test_readiness_ok_with_exact_proxy_and_secret(
     _install_release(monkeypatch, tmp_path)
     check = _check_login_rate_limit_proxy()
     assert check.state == "ok"
+
+
+def _fail(peer: str, count: int, *, seconds_ago: int = 0) -> None:
+    import datetime
+    from uuid import uuid4
+
+    from kor_travel_docker_manager import database
+    from kor_travel_docker_manager._time import utcnow
+    from kor_travel_docker_manager.models import LoginAuditEvent
+    from kor_travel_docker_manager.services import auth_service
+
+    auth_service._ensure_db()
+    with database.get_db_session() as session:
+        session.add_all(LoginAuditEvent(
+            audit_event_id=str(uuid4()), event_type="login", outcome="denied", reason="invalid_credentials",
+            client_ip_hash=auth_service._hash_value(peer),
+            occurred_at=utcnow() - datetime.timedelta(seconds=seconds_ago),
+        ) for _ in range(count))
+        session.commit()
+
+
+def test_an_unknown_address_is_counted_together_with_a_short_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kor_travel_docker_manager.services import auth_service
+
+    monkeypatch.delenv("KTDM_TRUSTED_PROXY_CIDRS", raising=False)
+    monkeypatch.delenv("KTDM_TRUSTED_PROXY_SECRET", raising=False)
+    peer = "192.0.2.201"
+    behind_proxy = _request(client_ip=peer, headers=[(b"x-forwarded-for", b"198.51.100.5")])
+    _fail(peer, auth_service.LOGIN_FAILURE_LIMIT)
+    # 주소를 아는 접속은 막히지만, 여럿이 함께 쓰는 묶음은 아직 막히지 않는다.
+    assert auth_service.check_login_rate_limit(_request(client_ip=peer)) is not None
+    assert auth_service.check_login_rate_limit(behind_proxy) is None
+    _fail(peer, auth_service.SHARED_LOGIN_FAILURE_LIMIT - auth_service.LOGIN_FAILURE_LIMIT)
+    retry_after = auth_service.check_login_rate_limit(behind_proxy)
+    assert retry_after is not None and 0 < retry_after <= auth_service.SHARED_LOGIN_FAILURE_WINDOW_SECONDS
+    # 다른 접속은 그대로 로그인할 수 있다.
+    assert auth_service.check_login_rate_limit(_request(client_ip="192.0.2.202")) is None
+
+
+def test_the_shared_limit_opens_again_after_its_own_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kor_travel_docker_manager.services import auth_service
+
+    monkeypatch.delenv("KTDM_TRUSTED_PROXY_CIDRS", raising=False)
+    peer = "192.0.2.203"
+    _fail(peer, auth_service.SHARED_LOGIN_FAILURE_LIMIT, seconds_ago=auth_service.SHARED_LOGIN_FAILURE_WINDOW_SECONDS + 1)
+    assert auth_service.check_login_rate_limit(
+        _request(client_ip=peer, headers=[(b"x-forwarded-for", b"198.51.100.5")])) is None
+    assert auth_service.check_login_rate_limit(_request(client_ip=peer)) is not None
+
+
+def test_attempts_from_one_address_are_verified_one_at_a_time() -> None:
+    from kor_travel_docker_manager.services.auth_service import login_attempt
+
+    first, other = _request(client_ip="192.0.2.204"), _request(client_ip="192.0.2.205")
+    with login_attempt(first) as retry_after:
+        assert retry_after is None
+        with login_attempt(first) as overlapped:
+            assert overlapped == 1
+        # 겹친 시도가 끝나도 먼저 온 시도의 자리는 남는다.
+        with login_attempt(first) as still_overlapped:
+            assert still_overlapped == 1
+        with login_attempt(other) as separate:
+            assert separate is None
+    with pytest.raises(RuntimeError), login_attempt(first):
+        raise RuntimeError
+    with login_attempt(first) as after_error:
+        assert after_error is None

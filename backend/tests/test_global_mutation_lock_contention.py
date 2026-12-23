@@ -44,7 +44,7 @@ import stat
 import subprocess
 import textwrap
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -566,7 +566,7 @@ def test_e_the_admin_password_api_answers_409_and_leaves_the_env_bytes(
     monkeypatch.setenv("KTDM_ADMIN_USERNAME", "admin")
     monkeypatch.setenv(ADMIN_PASSWORD_HASH_ENV, current_hash)
     monkeypatch.setenv("KTDM_SESSION_SECRET", "test-session-secret-minimum-32-bytes-value")
-    monkeypatch.setattr(admin_api, "check_login_rate_limit", lambda _request: None)
+    monkeypatch.setattr(admin_api, "login_attempt", lambda _request: nullcontext())
     audit = Mock()
     monkeypatch.setattr(admin_api, "record_login_audit_event", audit)
     before = rehearsal_env.read_bytes()

@@ -8,9 +8,9 @@ from kor_travel_docker_manager.services.auth_service import (
     SESSION_COOKIE_NAME,
     AdminSessionContext,
     admin_username,
-    check_login_rate_limit,
     create_admin_session,
     expire_admin_cookie,
+    login_attempt,
     login_bucket_is_shared_fallback,
     record_login_audit_event,
     require_admin_session,
@@ -32,8 +32,12 @@ class LoginRequest(BaseModel):
 @router.post("/login")
 def login(payload: LoginRequest, request: Request, response: Response):
     require_frontend_origin(request)
+    with login_attempt(request) as retry_after:
+        return _login(payload, request, response, retry_after)
+
+
+def _login(payload: LoginRequest, request: Request, response: Response, retry_after: int | None):
     next_path = sanitize_local_path(payload.next)
-    retry_after = check_login_rate_limit(request)
     if retry_after is not None:
         record_login_audit_event(
             request,
