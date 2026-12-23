@@ -41,6 +41,7 @@ import time
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -48,7 +49,15 @@ import httpx
 
 from kor_travel_docker_manager.services import plane_watchdog_probe as probe_module
 from kor_travel_docker_manager.services._common import dagster_tick_watch as tick_watch
-from kor_travel_docker_manager.services._common.cron_period import cron_period
+from kor_travel_docker_manager.services._common.cron_period import (
+    cron_expressions,
+    cron_fields,
+    cron_fires,
+    cron_for_month,
+    cron_key,
+    cron_period,
+    max_daily_runs,
+)
 from kor_travel_docker_manager.services._common.dagster_diagnostics import has_tick_failure_streak
 from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
@@ -109,9 +118,14 @@ _FEED_OVERLAP_SECONDS = 300
 _SCHEDULE_BACKFILL_LIMIT = 30
 #: `schedule_overrides` 값의 상한. 7일 넘는 간격이나 50회 넘는 연속 실패는 경보를 끄는 것과 같다.
 _OVERRIDE_MAX_GAP_HOURS = 168
-#: `window_days`의 상한. 일 년에 한 번 도는 schedule까지 받는다.
-_OVERRIDE_MAX_WINDOW_DAYS = 400
 _OVERRIDE_MAX_FAILURES = 50
+#: 최대 간격이 이보다 긴 schedule은 몇 달에 한 번 도는 것으로 본다. 한 달에 한 번(최대 31일)은 들지 않는다.
+_SPARSE_GAP_SECONDS = 31 * 86400
+#: 그런 schedule이 며칠 잇달아 도는 한 회차. 실행 사이가 이보다 길면 다른 회차다.
+_SPARSE_ROUND_GAP = _dt.timedelta(days=2)
+#: 한 회차를 놓쳤다고 보기 전에 더 기다리는 시간.
+_SPARSE_SLACK_SECONDS = 4 * 86400
+_KST = _dt.timezone(_dt.timedelta(hours=9))
 #: 긴 창 schedule의 최근 run을 다시 읽는 간격. feed가 이보다 길게(_RETAIN_FEED_HOURS) 남으므로
 #: 두 자료의 합집합은 끊기지 않는다.
 _SCHEDULE_BACKFILL_REFRESH_SECONDS = 6 * 3600
@@ -140,18 +154,10 @@ class ConfigError(ValueError):
 class ScheduleOverride:
     """schedule 하나에만 쓰는 경보 기준(`schedule_overrides`)."""
 
-    #: cron에서 구한 최대 간격이 이보다 짧으면 이 값을 쓴다. `window_seconds`와 둘 중 하나만 있다.
-    max_gap_seconds: float | None
-    #: cron과 무관하게 `schedule_no_success`의 창으로 쓴다.
-    window_seconds: float | None
+    #: cron에서 구한 최대 간격이 이보다 짧으면 이 값을 쓴다.
+    max_gap_seconds: float
     #: 그 schedule의 job에 `consecutive_failures.count` 대신 쓴다.
     consecutive_failures: int
-
-    def window(self, rule: Mapping[str, Any]) -> float:
-        if self.window_seconds is not None:
-            return self.window_seconds
-        assert self.max_gap_seconds is not None
-        return _window_seconds(self.max_gap_seconds, rule)
 
 
 ScheduleOverrides = Mapping[tuple[str, str], ScheduleOverride]
@@ -239,29 +245,24 @@ def _check_mapping(value: Any, keys: Mapping[str, type | tuple[type, ...]], wher
 def _parse_schedule_overrides(items: Any) -> dict[tuple[str, str], ScheduleOverride]:
     if not isinstance(items, list):
         raise ConfigError("schedule_overrides: 목록이어야 합니다")
-    limits = {"max_gap_hours": (0, _OVERRIDE_MAX_GAP_HOURS, 3600), "window_days": (1, _OVERRIDE_MAX_WINDOW_DAYS, 86400)}
     parsed: dict[tuple[str, str], ScheduleOverride] = {}
     for index, raw in enumerate(items):
         where = f"schedule_overrides[{index}]"
-        basis = "window_days" if isinstance(raw, dict) and "window_days" in raw else "max_gap_hours"
-        item = _check_mapping(raw, {"location": str, "schedule": str, basis: (int, float), "consecutive_failures": int},
-                              where)
+        item = _check_mapping(
+            raw, {"location": str, "schedule": str, "max_gap_hours": (int, float), "consecutive_failures": int}, where)
         for key in ("location", "schedule"):
             if not item[key].strip() or item[key] != item[key].strip():
                 raise ConfigError(f"{where}.{key}: 비우거나 앞뒤에 공백을 둘 수 없습니다")
         # nan도 비교에서 걸러진다. float로 바꾸기 전에 보므로 아주 큰 정수도 설정 오류다.
-        low, high, unit = limits[basis]
-        if not low < item[basis] <= high:
-            raise ConfigError(f"{where}.{basis}: {low}보다 크고 {high} 이하여야 합니다")
+        if not 0 < item["max_gap_hours"] <= _OVERRIDE_MAX_GAP_HOURS:
+            raise ConfigError(f"{where}.max_gap_hours: 0보다 크고 {_OVERRIDE_MAX_GAP_HOURS} 이하여야 합니다")
         if not 1 <= item["consecutive_failures"] <= _OVERRIDE_MAX_FAILURES:
             raise ConfigError(f"{where}.consecutive_failures: 1~{_OVERRIDE_MAX_FAILURES}이어야 합니다")
         target = (item["location"], item["schedule"])
         if target in parsed:
             raise ConfigError(f"schedule_overrides: {'/'.join(target)}가 두 번 있습니다")
-        seconds = float(item[basis]) * unit
         parsed[target] = ScheduleOverride(
-            max_gap_seconds=seconds if basis == "max_gap_hours" else None,
-            window_seconds=seconds if basis == "window_days" else None, consecutive_failures=item["consecutive_failures"])
+            max_gap_seconds=float(item["max_gap_hours"]) * 3600, consecutive_failures=item["consecutive_failures"])
     return parsed
 
 
@@ -325,9 +326,6 @@ def parse_config(document: Any) -> WatchdogConfig:
     if not math.isfinite(no_success_rule["grace_minutes"]):
         raise ConfigError("rules.schedule_no_success.grace_minutes: 유한한 수여야 합니다")
     schedule_overrides = _parse_schedule_overrides(document["schedule_overrides"])
-    for (_, name), override in schedule_overrides.items():
-        if override.window_seconds is not None and override.window_seconds <= no_success_rule["grace_minutes"] * 60:
-            raise ConfigError(f"schedule_overrides {name}: window_days가 grace_minutes보다 길어야 합니다")
     _check_analytics_refresh(rules["analytics_refresh_lag"])
     prom_rule = rules["prometheus_alerts"]
     if not 1 <= float(prom_rule["timeout_seconds"]) <= 30:
@@ -423,26 +421,79 @@ def _finite_or_none(value: float | None) -> float | None:
     return value if value is not None and math.isfinite(value) and value >= 0 else None
 
 
-def _tick_view(instigator: Instigator, min_max_gap: float = 0.0) -> tick_watch.InstigatorTicks:
-    """저장소 행 → Common 판정 입력. cron 간격은 Manager(`cron_period`)가 계산해 넣는다.
+@dataclass(frozen=True)
+class _Cadence:
+    """cron이 어느 달에 도는 간격(초)."""
 
-    최대 간격은 `min_max_gap`(`schedule_overrides`)보다 짧게 두지 않는다. cron이 나중에 더 느려지면 cron을 따른다.
+    min_gap: float
+    max_gap: float
+    #: 몇 달에 한 번 도는 schedule만 있다. 한 회차의 첫 실행에서 성공한 뒤 다음 회차가 끝날 때까지와 여유.
+    sparse_window: float | None = None
+    #: 그런 schedule이 하루에 가장 많이 도는 수.
+    sparse_daily_runs: int = 0
+
+
+@lru_cache(maxsize=1024)
+def _cadence(cron: str | None, month: int) -> _Cadence | None:
+    """그달에 도는 간격. 여름과 겨울의 주기가 다른 schedule을 섞어 보지 않는다."""
+
+    whole = cron_period(cron)
+    if cron is None or whole is None:
+        return None
+    if whole.max_gap_seconds > _SPARSE_GAP_SECONDS and (window := _sparse_window(cron)) is not None:
+        return _Cadence(whole.min_gap_seconds, whole.max_gap_seconds, window, max_daily_runs(cron))
+    # 그달의 cron을 일 년 내내 도는 것으로 보고 잰다. 달을 그대로 두면 쉬는 철이 가장 긴 간격이 된다.
+    parts = [part.split() for part in cron_expressions(cron_for_month(cron, month))]
+    if not any(len(part) != 5 or month in cron_fields(" ".join(part)).months for part in parts):
+        return _Cadence(whole.min_gap_seconds, whole.max_gap_seconds)
+    period = cron_period(cron_key([" ".join([*part[:3], "*", *part[4:]]) for part in parts])) or whole
+    return _Cadence(period.min_gap_seconds, period.max_gap_seconds)
+
+
+def _sparse_window(cron: str) -> float | None:
+    """몇 달에 한 번, 며칠만 도는 schedule의 창. 한 회차가 한 달을 넘으면(한 철 내내 돌면) ``None``이다."""
+
+    # `cron_fires`는 한 번에 400일까지 준다. 두 번 이어 읽어 어느 회차도 잘린 채로만 보이지 않게 한다.
+    start, step = _dt.datetime(2026, 1, 1), _dt.timedelta(days=400)
+    rounds: list[list[_dt.datetime]] = []
+    for at in [*cron_fires(cron, start, start + step), *cron_fires(cron, start + step, start + 2 * step)]:
+        if rounds and at - rounds[-1][-1] <= _SPARSE_ROUND_GAP:
+            rounds[-1].append(at)
+        else:
+            rounds.append([at])
+    if max(days[-1] - days[0] for days in rounds).total_seconds() > _SPARSE_GAP_SECONDS:
+        return None
+    longest = max(later[-1] - earlier[0] for earlier, later in zip(rounds, rounds[1:], strict=False))
+    return longest.total_seconds() + _SPARSE_SLACK_SECONDS
+
+
+def _cadences(cron: str | None, *moments: float) -> list[_Cadence]:
+    """그 시각들이 든 달마다의 간격. 달이 바뀐 직후에는 앞 달의 느린 주기도 함께 본다."""
+
+    months = {_dt.datetime.fromtimestamp(moment, _KST).month for moment in moments}
+    return [cadence for month in months if (cadence := _cadence(cron, month)) is not None]
+
+
+def _tick_view(instigator: Instigator, now: float) -> tick_watch.InstigatorTicks:
+    """저장소 행 → Common 판정 입력. cron 간격은 Manager가 계산해 넣는다.
+
+    마지막 tick이 지난달이면 두 달 가운데 느린 쪽으로 본다.
 
     Common은 유한하지 않은 값을 `ValueError`로 거부한다 — 감시 루프가 행 하나 때문에 멈추지 않도록
     유한하지 않은 시각·간격은 "모름"(None)으로 옮긴다(어댑터 책임, Common 모듈 docstring).
     """
 
+    last_tick = _finite_or_none(instigator.last_tick)
     if instigator.type == "SENSOR":
         min_gap, max_gap = _finite_or_none(instigator.min_interval), None
     else:
-        period = cron_period(instigator.cron)
-        min_gap = period.min_gap_seconds if period else None
-        max_gap = max(period.max_gap_seconds if period else 0.0, min_max_gap) or None
-    last_tick = instigator.last_tick
+        cadences = _cadences(instigator.cron, now, now if last_tick is None else last_tick)
+        min_gap = max((item.min_gap for item in cadences), default=None)
+        max_gap = max((item.max_gap for item in cadences), default=None)
     return tick_watch.InstigatorTicks(
         location=instigator.location, name=instigator.name, type=instigator.type or "UNKNOWN",
         status=instigator.status,
-        last_tick=last_tick if last_tick is not None and math.isfinite(last_tick) else None,
+        last_tick=last_tick,
         min_gap_seconds=min_gap, max_gap_seconds=max_gap,
     )
 
@@ -454,7 +505,7 @@ def active_instigators(instigators: Iterable[Instigator], now: float, lookback_h
     실측). 거꾸로 사람이 끈 instigator는 lookback이 지나면 활성에서 빠진다.
     """
 
-    pairs = [(item, _tick_view(item)) for item in instigators]
+    pairs = [(item, _tick_view(item, now)) for item in instigators]
     kept = {id(view) for view in tick_watch.active_instigators([view for _, view in pairs], now, lookback_hours)}
     return [item for item, view in pairs if id(view) in kept]
 
@@ -495,7 +546,7 @@ def evaluate_location_stalls(
     """판정은 Common `location_tick_silences`, 경보 문구·심각도는 Manager 몫이다."""
 
     states = tick_watch.location_tick_silences(
-        [_tick_view(item) for item in instigators], now,
+        [_tick_view(item, now) for item in instigators], now,
         activity_lookback_hours=float(rule["activity_lookback_hours"]),
         min_silence_minutes=float(rule["min_silence_minutes"]),
         cadence_multiplier=float(rule["cadence_multiplier"]),
@@ -519,14 +570,12 @@ def evaluate_location_stalls(
 
 
 def _no_success_view(
-    instigator: Instigator, overrides: ScheduleOverrides, rule: Mapping[str, Any]
+    instigator: Instigator, overrides: ScheduleOverrides, rule: Mapping[str, Any], now: float
 ) -> tick_watch.InstigatorTicks:
-    override = overrides.get((instigator.location, instigator.name))
-    if override is None or override.window_seconds is None:
-        return _tick_view(instigator, (override.max_gap_seconds if override else None) or 0.0)
     # Common은 창을 cycles × 최대 간격 + grace로 센다. 정한 창이 그대로 나오는 간격을 넣는다.
-    gap = (override.window_seconds - float(rule["grace_minutes"]) * 60) / int(rule["cycles"])
-    return replace(_tick_view(instigator), max_gap_seconds=gap)
+    window = _schedule_window(instigator, rule, now, overrides)
+    gap = None if window is None else (window - float(rule["grace_minutes"]) * 60) / int(rule["cycles"])
+    return replace(_tick_view(instigator, now), max_gap_seconds=gap)
 
 
 def _window_seconds(max_gap_seconds: float, rule: Mapping[str, Any]) -> float:
@@ -534,10 +583,27 @@ def _window_seconds(max_gap_seconds: float, rule: Mapping[str, Any]) -> float:
 
 
 def _schedule_window(
-    instigator: Instigator, rule: Mapping[str, Any], overrides: ScheduleOverrides = _NO_OVERRIDES
+    instigator: Instigator, rule: Mapping[str, Any], now: float, overrides: ScheduleOverrides = _NO_OVERRIDES
 ) -> float | None:
-    max_gap = _no_success_view(instigator, overrides, rule).max_gap_seconds
-    return None if max_gap is None else _window_seconds(max_gap, rule)
+    """성공을 찾는 창. 그달의 주기로 정하고, 창이 지난달에 걸치면 두 달 가운데 긴 쪽을 쓴다.
+
+    `schedule_overrides`의 간격보다 짧게 두지 않는다. 몇 달에 한 번 도는 schedule은 3주기를 기다리면 너무 늦으므로
+    한 회차를 놓친 때까지만 기다린다.
+    """
+
+    if instigator.type == "SENSOR":
+        return None
+    override = overrides.get((instigator.location, instigator.name))
+    least = _window_seconds(override.max_gap_seconds, rule) if override else 0.0
+
+    def widest(*moments: float) -> float:
+        windows = [_window_seconds(item.max_gap, rule) if item.sparse_window is None
+                   else min(item.sparse_window, _window_seconds(item.max_gap, rule))
+                   for item in _cadences(instigator.cron, *moments)]
+        return max([least, *windows])
+
+    window = widest(now)
+    return widest(now, now - window) or None
 
 
 def location_recent_tick(instigators: Sequence[Instigator], location: str, since: float) -> float | None:
@@ -565,7 +631,7 @@ def evaluate_schedule_override_targets(
             continue
         own = max((tick for row in instigators if (row.type, row.location, row.name) == ("SCHEDULE", location, name)
                    and (tick := _finite_or_none(row.last_tick)) is not None), default=None)
-        window = override.window(no_success_rule)
+        window = _window_seconds(override.max_gap_seconds, no_success_rule)
         if now - (own if own is not None else active_since.get(location, now)) <= window:
             continue
         findings.append(Finding(
@@ -594,13 +660,23 @@ def _jobs_by_schedule(
 
 
 def consecutive_failure_counts(
-    feed: Iterable[RunRecord], backfill: Mapping[tuple[str, str], ScheduleHistory], overrides: ScheduleOverrides,
+    instigators: Sequence[Instigator], feed: Iterable[RunRecord],
+    backfill: Mapping[tuple[str, str], ScheduleHistory], now: float, rule: Mapping[str, Any],
+    overrides: ScheduleOverrides = _NO_OVERRIDES,
 ) -> dict[tuple[str, str], int]:
-    """(location, job)별로 따로 정한 연속 실패 횟수. 지정은 schedule 이름으로 하고, job은 그 schedule의 run에서 찾는다."""
+    """(location, job)별로 `count`와 다른 연속 실패 횟수. job은 그 schedule의 run에서 찾는다.
 
+    몇 달에 한 번 도는 schedule은 관측 범위에 드는 run이 `count`보다 적을 수 있어, 그 안에 들 수 있는 수로 줄인다.
+    """
+
+    wanted: dict[tuple[str, str], int] = {}
+    for item in instigators:
+        daily = max((cadence.sparse_daily_runs for cadence in _cadences(item.cron, now)), default=0)
+        if item.type == "SCHEDULE" and daily:
+            wanted[(item.location, item.name)] = min(int(rule["count"]), max(2, daily * _RETAIN_FEED_HOURS // 24))
+    wanted.update({key: override.consecutive_failures for key, override in overrides.items()})
     jobs = _jobs_by_schedule(feed, backfill)
-    return {(key[0], job): override.consecutive_failures
-            for key, override in overrides.items() for job in jobs.get(key, ())}
+    return {(key[0], job): count for key, count in wanted.items() for job in jobs.get(key, ())}
 
 
 def schedules_needing_backfill(
@@ -610,7 +686,7 @@ def schedules_needing_backfill(
     """증분 feed가 덮지 못하는 긴 창의 schedule(location, 이름). 판정은 Common `dagster_tick_watch`."""
 
     return tick_watch.schedules_needing_backfill(
-        [_no_success_view(item, overrides, rule) for item in instigators], now, coverage_start,
+        [_no_success_view(item, overrides, rule, now) for item in instigators], now, coverage_start,
         cycles=int(rule["cycles"]), grace_minutes=float(rule["grace_minutes"]), lookback_hours=lookback_hours,
     )
 
@@ -625,7 +701,7 @@ def evaluate_schedule_no_success(
     lookback_hours: float,
     overrides: ScheduleOverrides = _NO_OVERRIDES,
 ) -> list[Finding]:
-    """창 = cycles × 최대 간격(cron, 또는 `schedule_overrides`) + grace. 창 안 종료 run이 있고 성공이 0이면 낸다.
+    """창(`_schedule_window`) 안에 종료 run이 있고 성공이 0이면 낸다.
 
     run은 그 schedule이 띄운 run의 job(같은 location)으로 모은다 — 재실행 run은 schedule tag가
     없을 수 있으나 같은 job이므로 성공으로 센다.
@@ -640,7 +716,7 @@ def evaluate_schedule_no_success(
     for item in active_instigators(instigators, now, lookback_hours):
         if item.type != "SCHEDULE" or not item.location:
             continue
-        window = _schedule_window(item, rule, overrides)
+        window = _schedule_window(item, rule, now, overrides)
         if window is None:
             continue
         key = (item.location, item.name)
@@ -1756,7 +1832,9 @@ class PlaneWatchdog:
                 instigators, now, self.config.rule("tick_failures"), lookback, containers),
             "consecutive_failures": evaluate_consecutive_failures(
                 feed, now, self.config.rule("consecutive_failures"), covered_jobs,
-                consecutive_failure_counts(feed, self._backfill, self.config.schedule_overrides)),
+                consecutive_failure_counts(
+                    instigators, feed, self._backfill, now, self.config.rule("consecutive_failures"),
+                    self.config.schedule_overrides)),
             "launch_failure_streak": evaluate_launch_failure_streak(
                 feed, now, self.config.rule("launch_failure_streak"), containers),
             "launch_failure_rate": evaluate_launch_failures(feed, now, self.config.rule("launch_failure_rate")),

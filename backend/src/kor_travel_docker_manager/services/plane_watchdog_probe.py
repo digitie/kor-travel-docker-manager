@@ -772,7 +772,9 @@ def read_loaded_crons(
         raise ProbeError("공용 webserver 컨테이너를 확인하지 못했습니다")
     try:
         host, port = listen_address({"command": json.loads(text)})
-        with httpx.Client(timeout=_LOADED_CRONS_TIMEOUT_SECONDS, transport=transport) as client:
+        with httpx.Client(
+            timeout=_LOADED_CRONS_TIMEOUT_SECONDS, transport=transport, trust_env=False,
+        ) as client:
             response = client.post(f"http://{host}:{port}/graphql", json={"query": _LOADED_CRONS_QUERY})
         response.raise_for_status()
         return {

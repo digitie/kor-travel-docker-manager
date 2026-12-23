@@ -259,6 +259,7 @@ _FUEL = ("kor-travel-transport", "fuel_collection_job_schedule")
 _FUEL_BEFORE = "0 */8 * * *"
 _FUEL_AFTER = "0,15 0,1,3,8,9,11,16,17,19 * * *"
 _FUEL_WINDOW = 24 * 3600 + 30 * 60
+_NOW = _epoch("2026-12-23T00:00:00Z")
 
 
 def _schedule(name: str, cron: str, *, location: str = _FUEL[0], last_tick: float | None = 0.0) -> pr.Instigator:
@@ -268,17 +269,17 @@ def _schedule(name: str, cron: str, *, location: str = _FUEL[0], last_tick: floa
 @pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER])
 def test_fuel_schedule_keeps_its_window_when_retry_times_join_the_cron(config, cron):
     rule = config.rule("schedule_no_success")
-    assert wd._schedule_window(_schedule(_FUEL[1], cron), rule, config.schedule_overrides) == _FUEL_WINDOW
+    assert wd._schedule_window(_schedule(_FUEL[1], cron), rule, _NOW, config.schedule_overrides) == _FUEL_WINDOW
     # 지정이 없으면 새 cron의 창은 14시간 45분이다 — 이 지정이 필요한 이유.
-    assert wd._schedule_window(_schedule(_FUEL[1], cron), rule) == (
+    assert wd._schedule_window(_schedule(_FUEL[1], cron), rule, _NOW) == (
         _FUEL_WINDOW if cron == _FUEL_BEFORE else 14 * 3600 + 45 * 60)
 
 
 def test_a_slower_cron_wins_over_the_override(config):
     # 정기 주기가 하루 한 번으로 느려지면 지정한 8시간이 아니라 cron을 따른다. 읽지 못한 cron은 지정으로 본다.
     rule, overrides = config.rule("schedule_no_success"), config.schedule_overrides
-    assert wd._schedule_window(_schedule(_FUEL[1], "0 3 * * *"), rule, overrides) == 3 * 86400 + 1800
-    assert wd._schedule_window(_schedule(_FUEL[1], "읽을 수 없음"), rule, overrides) == _FUEL_WINDOW
+    assert wd._schedule_window(_schedule(_FUEL[1], "0 3 * * *"), rule, _NOW, overrides) == 3 * 86400 + 1800
+    assert wd._schedule_window(_schedule(_FUEL[1], "읽을 수 없음"), rule, _NOW, overrides) == _FUEL_WINDOW
 
 
 @pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER, "25 */4 * * *", "*/5 * * * *", "0 3 * * *", "0 4 1 * *", "읽을 수 없음"])
@@ -290,7 +291,7 @@ def test_other_schedules_keep_the_window_their_cron_gives(config, location, name
     rule = config.rule("schedule_no_success")
     period = cron_period(cron)
     expected = None if period is None else 3 * period.max_gap_seconds + 1800
-    assert wd._schedule_window(_schedule(name, cron, location=location), rule, config.schedule_overrides) == expected
+    assert wd._schedule_window(_schedule(name, cron, location=location), rule, _NOW, config.schedule_overrides) == expected
 
 
 @pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER])
@@ -321,20 +322,52 @@ _AMENITY_CRON = "20 4 2-8 1,7 *"
 _DAY = 86400.0
 
 
-def test_amenity_window_is_two_hundred_days_whatever_the_cron_gives(config):
-    rule, overrides = config.rule("schedule_no_success"), config.schedule_overrides
-    # 지정이 없으면 새 cron의 창은 3 × 178일이라 한 회차를 통째로 놓쳐도 1년 반 뒤에야 알린다.
-    assert wd._schedule_window(_schedule(_AMENITY[1], _AMENITY_CRON), rule) == 3 * 178 * _DAY + 1800
-    for cron in (_AMENITY_CRON, "20 4 2-8 * *", "읽을 수 없음"):
-        assert wd._schedule_window(_schedule(_AMENITY[1], cron), rule, overrides) == pytest.approx(200 * _DAY)
+@pytest.mark.parametrize(("cron", "days"), [
+    (_AMENITY_CRON, 194),  # 7월 2일 성공 → 이듬해 1월 8일 190일, 여유 4일
+    ("50 21 12-16 1,4,7,10 *", 100),  # 7월 12일 성공 → 10월 16일 96일, 여유 4일
+    ("0 4 1 1,4,7,10 *", 96),
+    ("50 5,21 * * *", 2 + 1 / 48),  # 앱이 주기를 짧게 바꾸면 곧 3주기로 돌아온다
+    ("20 4 2-8 * *", 75 + 1 / 48),
+    ("0 4 1 * *", 93 + 1 / 48),
+])
+def test_the_window_follows_the_period_the_app_runs(config, cron, days):
+    rule, row = config.rule("schedule_no_success"), _schedule(_AMENITY[1], cron)
+    assert wd._schedule_window(row, rule, _NOW, config.schedule_overrides) == pytest.approx(days * _DAY)
+
+
+_SEASONAL = '["0 * * 5-10 *", "0 */4 * 1-4,11,12 *"]'
+
+
+@pytest.mark.parametrize(("last_at", "now_at", "stalled"), [
+    ("2027-01-10T00:00:00Z", "2027-01-10T04:05:00Z", False),  # 겨울의 4시간 간격은 정상이다
+    ("2027-01-10T00:00:00Z", "2027-01-10T12:05:00Z", True),
+    ("2027-07-10T00:00:00Z", "2027-07-10T03:05:00Z", True),  # 여름에는 3시간이면 멈춘 것이다
+    ("2027-04-30T11:00:00Z", "2027-04-30T15:30:00Z", False),  # 20시에 돈 뒤 5월로 바뀐 00시 30분. 앞 달의 주기로 본다
+])
+def test_seasonal_schedule_is_judged_by_the_period_of_the_month(config, last_at, now_at, stalled):
+    row, now = _schedule("season", _SEASONAL, last_tick=_epoch(last_at)), _epoch(now_at)
+    findings, _ = wd.evaluate_location_stalls([row], now, config.rule("location_tick_stall"))
+    assert bool(findings) is stalled
+
+
+@pytest.mark.parametrize(("cron", "now_at", "hours"), [
+    (_SEASONAL, "2027-01-10T00:00:00Z", 12.5),
+    (_SEASONAL, "2027-07-10T00:00:00Z", 3.5),
+    (_SEASONAL, "2027-04-30T16:00:00Z", 12.5),  # 5월 1일 01시. 창이 4월에 걸친다
+    (_SEASONAL, "2027-04-30T19:00:00Z", 3.5),
+    ("0 * * 5-10 *", "2027-07-10T00:00:00Z", 3.5),  # 여름에만 도는 것도 쉬는 철을 간격으로 세지 않는다
+])
+def test_seasonal_success_window_uses_the_period_of_the_month(config, cron, now_at, hours):
+    rule, now = config.rule("schedule_no_success"), _epoch(now_at)
+    assert wd._schedule_window(_schedule("season", cron), rule, now) == hours * 3600
 
 
 @pytest.mark.parametrize(("now_at", "fires"), [
-    ("2027-07-08T20:00:00Z", False),  # 7월 회차가 모두 실패했다. 1월 성공에서 아직 200일이 아니다
-    ("2027-07-26T19:00:00Z", False),
-    ("2027-07-27T20:00:00Z", True),
+    ("2027-07-08T20:00:00Z", False),  # 7월 회차가 모두 실패했다. 연속 실패가 먼저 알린다
+    ("2027-07-20T19:00:00Z", False),
+    ("2027-07-21T20:00:00Z", True),
 ])
-def test_amenity_alert_fires_two_hundred_days_after_the_last_success(config, now_at, fires):
+def test_amenity_alert_fires_after_a_missed_round(config, now_at, fires):
     rule, now = config.rule("schedule_no_success"), _epoch(now_at)
     success = _epoch("2027-01-07T19:20:00Z")  # 1월 8일 04:20 KST
     july = [_epoch(f"2027-07-{day:02d}T19:20:00Z") for day in range(1, 8)]
@@ -346,7 +379,7 @@ def test_amenity_alert_fires_two_hundred_days_after_the_last_success(config, now
     findings = wd.evaluate_schedule_no_success(
         [row], [], {_AMENITY: pr.ScheduleHistory(runs, 0.0)}, now, start, rule, 24, config.schedule_overrides)
     assert bool(findings) is fires
-    assert not fires or "최근 200.0일 동안" in findings[0].title
+    assert not fires or "최근 194.0일 동안" in findings[0].title
 
 
 _KRIC = (_FUEL[0], "kric_route_collection_job_schedule")
@@ -363,7 +396,6 @@ def test_kric_route_alert_fires_only_after_a_missed_quarter(config, success_at, 
     values = {"job": "kric_route_collection_job", "schedule": _KRIC[1]}
     october = [at for day in range(12, 17) if (at := _epoch(f"2027-10-{day:02d}T12:50:00Z")) <= now]
     row = _schedule(_KRIC[1], _KRIC_CRON, last_tick=october[-1])
-    assert wd._schedule_window(row, rule) > 260 * _DAY  # 지정이 없으면 아홉 달 뒤에야 알린다
     runs = (*_fuel_runs([now - at for at in october], now, **values),
             *_fuel_runs([now - _epoch(success_at)], now, "SUCCESS", **values))
     findings = wd.evaluate_schedule_no_success(
@@ -371,7 +403,7 @@ def test_kric_route_alert_fires_only_after_a_missed_quarter(config, success_at, 
     assert bool(findings) is fires
     # 하루 한 번이라 최근 48시간에는 실패가 두 건까지만 남는다. 그 두 건에서 먼저 알린다.
     feed = [run for run in runs if run.updated >= now - 48 * 3600]
-    counts = wd.consecutive_failure_counts(feed, {}, config.schedule_overrides)
+    counts = wd.consecutive_failure_counts([row], feed, {}, now, config.rule("consecutive_failures"), config.schedule_overrides)
     alerts = wd.evaluate_consecutive_failures(feed, now, config.rule("consecutive_failures"), (), counts)
     assert bool(alerts) is (len(feed) >= 2)
 
@@ -433,9 +465,7 @@ _BAD = {"location": "a", "schedule": "b", "max_gap_hours": 8, "consecutive_failu
         0, -1, -0.5, 168.1, 10**400, float("inf"), float("nan"), True, "8", None)),
     *(([{**_BAD, "consecutive_failures": value}], "consecutive_failures") for value in (
         0, -1, 51, 10**400, 9.0, True, "9", None)),
-    *(([{"location": "a", "schedule": "b", "window_days": value, "consecutive_failures": 5}], "window_days")
-      for value in (0, 1, -1, 400.1, 10**400, float("inf"), float("nan"), True, "200", None)),
-    ([{**_BAD, "window_days": 200}], "키가 다릅니다"),
+    ([{"location": "a", "schedule": "b", "window_days": 200, "consecutive_failures": 5}], "키가 다릅니다"),
     ([_BAD] * 2, "두 번"),
 ])
 def test_config_rejects_broken_schedule_overrides(items, message):
@@ -455,7 +485,7 @@ def test_only_the_named_schedules_job_waits_for_nine_failures(config):
     rule, now = config.rule("consecutive_failures"), 10_000_000.0
 
     def subjects(feed: list[pr.RunRecord], backfill=None) -> list[str]:
-        counts = wd.consecutive_failure_counts(feed, backfill or {}, config.schedule_overrides)
+        counts = wd.consecutive_failure_counts([], feed, backfill or {}, now, rule, config.schedule_overrides)
         return [item.subject for item in wd.evaluate_consecutive_failures(feed, now, rule, (), counts)]
 
     ages = [600.0 * index for index in range(1, 10)]
@@ -887,7 +917,10 @@ def _loaded_crons(body: Any, *, status: int = 200, command: str | None = '["dags
     return pr.read_loaded_crons("webserver", runner=runner, transport=httpx.MockTransport(handler))
 
 
-def test_loaded_crons_come_from_the_shared_webserver():
+def test_loaded_crons_come_from_the_shared_webserver(monkeypatch):
+    client = httpx.Client
+    # 환경 변수의 프록시를 따르면 이 서버 안의 주소를 밖에 묻는다.
+    monkeypatch.setattr(httpx, "Client", lambda **options: client(**options) if options["trust_env"] is False else None)
     body = {"data": {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [
         {"location": {"name": "a"}, "schedules": [{"name": "one", "cronSchedule": "0 3 * * *"}]},
         {"location": {"name": "b"}, "schedules": [
