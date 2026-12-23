@@ -240,7 +240,7 @@ def test_a_rebuild_compares_its_apps_with_the_host_it_will_start(monkeypatch: py
 # --- 앱을 올리는 명령의 목록 ------------------------------------------------------------------------------------
 #
 # 흔한 형태만 찾는다: argv 리스트·튜플(모듈 상수 포함), `append` 같은 호출의 인자, `"docker compose …".split()`, Docker SDK.
-# 한 함수에 명령이 여럿이면 하나라도 경계를 부르는지만 본다. 동적으로 만든 단어는 찾지 못한다.
+# 한 함수에 명령이 여럿이면 하나라도 경계를 부르는지만 본다. 동적으로 만든 단어는 찾지 못하고, `scripts/`의 Python 파일은 보지 않는다.
 
 _ACTIONS = {"up", "create", "run"}
 _SDK = ("containers.run", "containers.create", ".create_container")
@@ -496,4 +496,9 @@ def test_a_second_check_after_stopping_a_service_starts_no_container() -> None:
     docker.calls.clear()
     assert app_versions.Reader(runner=docker).compare("host:1", {"geo": "app:1"}) == []
     assert docker.calls and all("run" not in command for command in docker.calls)
+    # 이미지 ID로 물으면 Docker를 부르지 않는다.
+    [image_id] = [key for key, version in docker.ids.items() if version == "1.13.24"]
+    docker.calls.clear()
+    assert app_versions.Reader(runner=docker).version(image_id) == (1, 13, 24)
+    assert not docker.calls
 

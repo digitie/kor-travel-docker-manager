@@ -3,7 +3,7 @@
 webserver 상태 점검은 앱이 host보다 높으면 실패한다. 앱의 code-server나 공용 plane을 만드는 compose 명령은 모두
 `h1_preflight.assert_render_capabilities`를 지나므로 그 자리에서 `problems`로 본다(ensure·recreate·release candidate·
 concierge activation·pinned 재구축·plane converge). 그 자리를 지나지 않는 새 명령은 시험이 흔한 형태만 찾아낸다
-(`test_dagster_app_versions.py`). 다른 것을 먼저 바꾸는 명령(storage migrate 뒤의 plane, slot을 멈춘 뒤의 재구축)은 그 전에 한 번 더 먼저 본다
+(`test_dagster_app_versions.py`, 한 함수에 명령이 여럿이면 하나만 본다). 다른 것을 먼저 바꾸는 명령(storage migrate 뒤의 plane, slot을 멈춘 뒤의 재구축)은 그 전에 한 번 더 먼저 본다
 (`ComposeService._require_apps_run_on_host`).
 
 - 앱을 만들면 그 이미지를 **떠 있는 host**와, plane을 만들면 새 host를 **붙은 앱 전부**와 비교한다.
@@ -119,6 +119,8 @@ class Reader:
         tag는 먼저 이미지 ID로 바꾸고 버전은 ID로 기억한다. 같은 명령이 서비스를 멈춘 뒤 다시 물어도 컨테이너를 또 띄우지 않는다.
         """
 
+        if image in _CACHE:  # 이미지 ID로 물었고 이미 읽었다.
+            return _CACHE[image]
         found = self.image_id(image)
         if found is None:
             raise VersionUnreadable(image, "이 서버에 이미지가 없음")
@@ -131,7 +133,7 @@ class Reader:
                 found, "-I", "-c", _READ_VERSION,
             )
         except _DockerFailed as exc:
-            # 시간 초과로 docker 명령만 끊기면 컨테이너가 남을 수 있다. 방금 이름을 붙인 것만 지운다.
+            # 시간 초과로 docker 명령만 끊기면 컨테이너가 남을 수 있다. 방금 이름을 붙인 것만 지운다. 이것도 실패하면 남는다.
             with suppress(_DockerFailed):
                 self._call("rm", "--force", name)
             raise VersionUnreadable(image, str(exc)) from exc

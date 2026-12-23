@@ -328,6 +328,21 @@ def test_transient_inspect_failure_is_not_image_not_found() -> None:
     assert len(problems) == 1 and "docker 오류" in problems[0] and "찾을 수 없다" not in problems[0]
 
 
+@pytest.mark.parametrize(("stderr", "missing"), [
+    ("Error response from daemon: No such image: curl:1", True),
+    ("dial unix /var/run/docker.sock: connect: no such file or directory", False),
+    ("failed to connect to the docker API", False),
+])
+def test_an_unreachable_docker_is_not_a_missing_image(stderr: str, missing: bool) -> None:
+    def runner(argv, *, env=None):  # type: ignore[no-untyped-def]
+        return subprocess.CompletedProcess(list(argv), 1, "", stderr)
+
+    render = {"services": {"a": {"image": "curl:1", "healthcheck": {"test": _CURL}}}}
+    [problem] = h1.Preflight(runner=runner, cache={}).missing(render)
+    assert ("찾을 수 없다" in problem) is missing and ("docker 오류" in problem) is not missing
+    assert stderr not in problem
+
+
 def test_cli_may_build_skips_missing_images_with_a_build_section(monkeypatch, capsys) -> None:
     spec = importlib.util.spec_from_file_location(
         "h1_cli_build", _ROOT / "scripts" / "h1-image-capability-preflight.py"

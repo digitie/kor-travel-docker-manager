@@ -274,7 +274,7 @@ class Preflight:
                     parsed = value if isinstance(value, Mapping) else None
                 except ValueError:
                     parsed = None
-            elif completed is not None and (said := str(completed.stderr or "").lower()) and "no such" not in said:
+            elif completed is not None and (said := str(completed.stderr or "").lower()) and "no such image" not in said:
                 raise _Transient(f"docker image inspect 실패(종료 코드 {completed.returncode})")
             self._images[image] = parsed
         return self._images[image]
