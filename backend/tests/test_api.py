@@ -195,6 +195,21 @@ def test_login_rejects_invalid_password_and_records_audit_event():
     assert denied["client_ip_hash"] != forwarded_hash
 
 
+def test_login_audit_names_only_the_registered_account():
+    """아이디 칸에 넣은 글자는 등록된 계정과 같을 때만 기록에 남는다."""
+    client.cookies.clear()
+    for username in ("typed-by-mistake", "admin"):
+        response = client.post("/api/v1/auth/login", json={"username": username, "password": "wrong", "next": "/"})
+        assert response.status_code == 401
+    login_client()
+
+    events = client.get("/api/v1/admin/login-audit-events?event_type=login").json()
+
+    names = [event["attempted_username"] for event in events[:3]]
+    assert names == ["admin", "admin", "다른 아이디"]
+    assert "typed-by-mistake" not in str(events)
+
+
 @patch("kor_travel_docker_manager.api.auth.verify_admin_password")
 def test_login_misconfigured_returns_structured_error_envelope(mock_verify):
     """AUTH_MISCONFIGURED도 bare 문자열이 아니라 { code, message } 봉투여야 한다.
@@ -2819,7 +2834,7 @@ def test_get_disk_usage_returns_plain_language_summary(mock_read):
             "state": "warn",
             "text": "정리 시 약 30.0 GB 확보 가능",
             "detail": "회수 가능한 용량이 큽니다.",
-            "next_action": "sudo -n docker system prune --all --volumes",
+            "next_action": "sudo -n docker system df -v",
         },
     }
 

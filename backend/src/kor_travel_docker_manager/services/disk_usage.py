@@ -175,12 +175,13 @@ def _probe_disk_usage() -> dict[str, Any]:
             # 원시 수치보다 "정리하면 얼마나 확보되나"가 운영자가 쓰는 정보다.
             "text": f"정리 시 약 {_format_bytes(reclaimable_total)} 확보 가능",
             "detail": (
-                "회수 가능한 용량이 큽니다. 디스크가 차면 이미지 빌드와 재구축이 실패합니다."
+                "회수 가능한 용량이 큽니다. 되돌릴 때 쓸 이미지와 볼륨도 여기에 들어 있으니 "
+                "한꺼번에 지우지 말고 목록에서 필요 없는 이미지만 골라 지우세요."
                 if warn
                 else "지금은 여유가 있습니다."
             ),
-            # 정리는 파괴적이므로 화면에서 실행하지 않고 명령만 알려 준다.
-            "next_action": "sudo -n docker system prune --all --volumes" if warn else "",
+            # 지우는 명령은 권하지 않는다. 무엇이 자리를 차지하는지 보는 명령만 알려 준다.
+            "next_action": "sudo -n docker system df -v" if warn else "",
         },
     }
 
