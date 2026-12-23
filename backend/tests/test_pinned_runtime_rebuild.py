@@ -1913,6 +1913,8 @@ def _forward_harness(
         "require_map_bootstrap_admin_ready": mocks.admin_preflight,
     }.items():
         monkeypatch.setattr(compose_service_module, name, replacement)
+    # 되돌리기를 선언하지 않은 PinVi다. 선언한 것은 `test_pinvi_rollback.py`가 본다.
+    monkeypatch.setattr(compose_service_module.pinvi_rollback, "image_labels", lambda _image: {})
     service = ComposeService()
     for name, replacement in {
         "capture_transaction_unlocked": lambda **_kwargs: (transaction, None),
@@ -4867,11 +4869,13 @@ def test_frozen_compose_resolution_rejects_memswap_without_one_mebibyte_headroom
         assert resolve() == candidate
 
 
-@pytest.mark.parametrize(("code", "problems"), [(3, []), (0, []), (0, ["로그인 화면이 열리지 않는다"])])
-def test_the_api_image_decides_how_the_pinvi_is_checked_and_admin_problems_do_not_fail_the_rebuild(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, problems: list[str]
+@pytest.mark.parametrize(("code", "report", "returncode"), [
+    (3, {}, 0), (0, {}, 0), (0, {"admin": ("로그인 화면이 열리지 않는다",)}, 0), (0, {"open": ("관리자 로그인",)}, 3),
+])
+def test_the_api_image_decides_how_the_pinvi_is_checked_and_login_problems_do_not_undo_the_rebuild(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, report: dict[str, tuple[str, ...]], returncode: int
 ) -> None:
-    """읽기 명령이 없는 이미지는 옛 smoke 그대로다. 있으면 그 명령으로 보고, 관리자 쪽만 틀리면 경고하고 커밋한다."""
+    """읽기 명령이 없는 이미지는 옛 smoke 그대로다. 있으면 그 명령으로 보고, 로그인만 틀리면 알리고 커밋한다."""
 
     harness = _forward_harness(monkeypatch, tmp_path)
     module = compose_service_module.pinvi_deploy_check
@@ -4881,12 +4885,12 @@ def test_the_api_image_decides_how_the_pinvi_is_checked_and_admin_problems_do_no
         asked.append(image)
         return code == 0
 
-    def admin(_self: Any, **urls: str) -> list[str]:
+    def admin(_self: Any, **urls: str) -> Any:
         harness.operations.append(("admin", *urls.values()))
-        return problems
+        return module.LoginReport(**report)
 
     monkeypatch.setattr(module, "has_command", has_command)
-    monkeypatch.setattr(module.PinviDeployCheck, "admin_login_problems", admin)
+    monkeypatch.setattr(module.PinviDeployCheck, "logins", admin)
     services = harness.transaction.resolved["services"]
     for name in ("pinvi-api", "pinvi-web"):
         services[name]["container_name"] = f"{name}-latest"
@@ -4904,8 +4908,8 @@ def test_the_api_image_decides_how_the_pinvi_is_checked_and_admin_problems_do_no
         assert read_map.__func__ is module.PinviDeployCheck.read_map and len(admin_calls) == 1
         assert max(i for i, op in enumerate(harness.operations) if op[:1] == ("up",) and "pinvi-web" in op) < admin_calls[0]
         assert not [op for op in harness.operations[admin_calls[0]:] if op[:1] == ("stop",)]
-    shown = [warning for warning in result["warnings"] if "관리자 로그인은 고쳐야 함" in warning]
-    assert len(shown) == len(problems) and all(problem in shown[0] for problem in problems)
+    assert result["success"] is True and result["returncode"] == returncode
+    assert result["warnings"][: len(report)] == module.LoginReport(**report).warnings()
 
 
 def test_an_api_image_that_cannot_be_inspected_stops_the_rebuild_before_anything_is_stopped(

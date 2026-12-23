@@ -613,6 +613,30 @@ def _cmd_pinvi_pair(args: argparse.Namespace) -> int:
     return _emit_process_result(result, json_output=args.json)
 
 
+def _cmd_pinvi_rollback(args: argparse.Namespace) -> int:
+    """마지막 재구축의 PinVi를 바로 앞 이미지로 되돌린다. DB는 그대로 둔다."""
+
+    if args.dry_run == args.confirm:
+        print(
+            "pinvi-pair rollback-pinvi requires exactly one of --dry-run or --confirm "
+            "(no mutation was attempted)",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        result = compose_service.rollback_pinvi(dry_run=args.dry_run)
+    except Exception as exc:  # noqa: BLE001 - every failure leaves a verdict and a scrubbed cause
+        if args.json:
+            print(json.dumps({"status": "failed"}, ensure_ascii=False, indent=2))
+        _emit_failure_detail(exc, label="PinVi rollback failure detail")
+        return 2
+    if not args.json:
+        summary = (f"PinVi {result['outcome']}: {result['from_revision'][:8]} -> {result['to_revision'][:8]}"
+                   f" ({', '.join(result['services'])})\n")
+        result = {**result, "stdout": summary}
+    return _emit_process_result(result, json_output=args.json)
+
+
 def _plane_converge_summary(result: dict[str, Any]) -> str:
     lines = [f"shared Dagster plane: {result.get('outcome')}"]
     drift = result.get("drift") or {}
@@ -2120,6 +2144,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="운영 호스트에서 빌드하지 않고 준비된 이미지로만 배포합니다.",
     )
     pair_rebuild.set_defaults(func=_cmd_pinvi_pair)
+    pair_rollback = pair_subparsers.add_parser(
+        "rollback-pinvi",
+        help=(
+            "마지막 재구축의 PinVi를 바로 앞에 떠 있던 이미지로 되돌립니다(DB 유지). "
+            "새 이미지가 그 버전과의 호환을 선언했을 때만 합니다."
+        ),
+    )
+    pair_rollback.add_argument("--dry-run", action="store_true", help="되돌릴 수 있는지만 봅니다.")
+    pair_rollback.add_argument("--confirm", action="store_true", help="API·웹·ETL을 함께 되돌립니다.")
+    pair_rollback.add_argument("--json", action="store_true", help="JSON으로 출력합니다.")
+    pair_rollback.set_defaults(func=_cmd_pinvi_rollback)
 
     instance_config = subparsers.add_parser(
         "dagster-instance-config", help="호스트 공용 Dagster instance 정본을 조회·준비합니다."

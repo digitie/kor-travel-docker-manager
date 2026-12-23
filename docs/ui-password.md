@@ -72,6 +72,7 @@ Transport와 Forest의 배포 스크립트, 손으로 돌리는 compose는 `ui-p
 | `k ui-password restore <앱> --from <파일> --confirm` | 멈춘 앱의 저장소를 백업으로 되돌리고 모든 로그인을 끝낸다. 백업을 먼저 검사하고, 쓸 수 없으면 지금 저장소를 그대로 둔다 |
 | `k ui-password reset <앱> --confirm` | 비밀번호를 잊었거나 첫 계정으로 들어갈 수 없을 때. 멈춘 앱의 새 비밀번호를 터미널에서 묻고 저장소의 첫 계정만 되살린다. 쓸 수 있는 저장소가 없을 때만 처음 해시와 저장소를 새로 만든다(버전 0) |
 | `k ui-password forget-previous pinvi --confirm` | 켤 때 돌던 이전 이미지로 되돌리는 것을 막는다(3.7) |
+| `k pinvi-pair rollback-pinvi --confirm` | 재구축한 PinVi를 바로 앞 이미지로 되돌린다. `--dry-run`은 되돌릴 수 있는지만 본다(3.7) |
 | `… config --format json \| k ui-password gate <앱>` | Manager 밖의 compose 배포가 부르는 관문. 0 통과, 1 거부, 2 확인 불가 |
 
 Weather의 `WEATHER_UI_PASSWORD`는 Dagster도 쓰므로 지우지 않는다. `prepare`는 `WEATHER_WEB_UI_PASSWORD=`(빈 값)를 더해 웹 컨테이너에서만 평문을 비운다.
@@ -188,9 +189,10 @@ sudo python3 -I scripts/seed-admin-password.py map pinvi     # 해시와 아이�
 # root .env에 아래 표의 값을 넣는다
 k ui-password prepare pinvi --image <새 웹 이미지 ID> --module-image "$(docker inspect -f '{{.Image}}' kor-travel-concierge-ui-latest)" --confirm
 k ui-password enable pinvi --image <새 웹 이미지 ID> --confirm
-k service-release recreate pinvi --group core --only pinvi-api --confirm --wait-timeout 180 --json
-k service-release recreate pinvi --group ui --only pinvi-web --confirm --wait-timeout 180 --json
 ```
+
+`seed-admin-password.py`는 배포나 다른 Manager 명령이 도는 동안 시작하지 않는다. `prepare`는 아이디가 env 파일과 실행 중인 컨테이너에서 다르면 아무것도
+만들지 않고 멈춘다. 맞는 값을 env 파일에 두고 관리 화면을 다시 만든 뒤 한다. PinVi는 `k service-release recreate pinvi --group ui --only pinvi-web --confirm --wait-timeout 180 --json`이다.
 
 | root `.env`의 이름 | 값 |
 |---|---|
@@ -201,11 +203,15 @@ k service-release recreate pinvi --group ui --only pinvi-web --confirm --wait-ti
 
 두 비밀은 비어 있거나 형식이 틀리면 배포를 시작하지 않는다(빈 값은 새 웹 이미지일 때만 막는다). 비밀이 틀려도 PinVi API는 뜨고 관리 기능만 닫힌다.
 
-마지막 두 `recreate`는 지금 이미지에 새 환경 변수와 볼륨을 넣는다. 그 뒤 새 이미지를 **API 먼저, 웹을 바로 이어서** 배포한다
-(`apply-core-candidate pinvi`, [웹 후보 적용](pinvi-web-candidate.md)). 그 사이에는 관리 화면만 닫힌다. 재구축(`pinvi-pair rebuild-pinned`)으로
-배포하면 두 `recreate`는 하지 않아도 된다.
+**배포는 재구축으로 한다**(`pinvi-pair rebuild-pinned`, [docker-management.md §7.7](docker-management.md)). 새 PinVi는 DB도 바꾸므로 이미지만 바꾸는
+`apply-core-candidate pinvi`로는 배포하지 않는다. 재구축이 새 환경 변수와 볼륨도 함께 넣는다. 배포하기 전에 되돌릴 수 있는지 본다. 두 값이 같으면 된다.
 
-**재구축의 확인.** 비밀번호는 쓰지 않는다. API 이미지에 읽기 명령(`pinvi-deploy-check`)이 있으면 컨테이너 안에서 그 명령으로 Map 연결을 보고,
+```bash
+docker image inspect -f '{{index .Config.Labels "io.kor-travel-pinvi.rollback-revision"}}' <새 API 이미지 ID>
+docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' pinvi-api-latest pinvi-web-latest pinvi-dagster-code-server-latest | sort -u
+```
+
+**재구축의 확인.** 비밀번호는 쓰지 않는다. 일반 사용자 쪽은 로그인 화면이 열리는지와 틀린 로그인 한 번이 거절되는지만 본다. API 이미지에 읽기 명령(`pinvi-deploy-check`)이 있으면 컨테이너 안에서 그 명령으로 Map 연결을 보고,
 로그인 화면과 저장소, API와 웹의 비밀은 로그인하지 않고 본다. 명령이 없는 이미지는 `KTDM_C6C_PINVI_ADMIN_EMAIL`과 `KTDM_C6C_PINVI_ADMIN_PASSWORD`로
 로그인해 확인한다. 새 이미지의 준비 명령도 이 둘의 형식을 검사하므로 지우지 않는다.
 
@@ -213,11 +219,27 @@ k service-release recreate pinvi --group ui --only pinvi-web --confirm --wait-ti
 |---|---|
 | 재구축 실패, `PinVi deploy check failed` | PinVi가 Map을 읽지 못한다. 연결, 토큰, 응답 모양 가운데 무엇인지 문구에 나온다 |
 | 재구축 실패, `could not run` | 명령이 있는데 실행되지 않았다. 옛 방식으로 넘어가지 않는다. 이미지를 본다 |
-| 재구축 성공, 경고 "관리자 로그인은 고쳐야 함" | 사용자 화면은 정상이라 되돌리지 않는다. 경고가 가리킨 설정을 고치고 위의 두 `recreate`를 다시 한다 |
+| 재구축 성공, 종료 코드 3, 맨 앞에 "바로 확인" | 틀린 로그인이 통과했다. 그 화면을 닫고 원인을 찾는다. 배포는 끝났고 기록도 남았다 |
+| 재구축 성공, 경고 "일반 사용자 로그인을 확인해야 함" | 문구가 가리킨 화면이나 응답을 본다. "확인하지 못했다"면 틀렸다는 뜻이 아니다. 직접 열어 본다 |
+| 재구축 성공, 경고 "관리자 로그인을 확인해야 함" | 문구가 가리킨 설정을 고치고 `k service-release recreate pinvi`로 `--group core --only pinvi-api`, `--group ui --only pinvi-web`을 차례로 다시 만든다 |
+| 경고 `cannot be undone with rollback-pinvi` | 배포는 됐지만 되돌릴 이미지를 남기지 못했다. 이유가 함께 나온다 |
+
+로그인 확인은 서비스가 뜬 뒤에 하므로 무엇이 나와도 컨테이너를 멈추지 않는다.
 
 확인할 때마다 로그인 기록에 `deploy-check`라는 없는 아이디의 실패가 한 건 남는다. 실제로 로그인되는지는 배포한 뒤 소유자가 한 번 본다.
 
-- **되돌리기.** `enable`은 그때 돌던 이미지의 ID를 켠 기록에 남긴다. 그 이미지로만 되돌릴 수 있고, 변경 기능이 없는 다른 이미지는 관문이 거절한다. 되돌릴 때도
+- **재구축을 되돌리기.** 바로 앞에 떠 있던 이미지로 API, 웹, ETL을 한 번에 되돌린다. DB는 그대로 둔다.
+
+  ```bash
+  k pinvi-pair rollback-pinvi --dry-run
+  k pinvi-pair rollback-pinvi --confirm
+  k service-release adopt pinvi --confirm --replace-current     # 표식을 실행 이미지에 맞춘다
+  ```
+
+  재구축이 이전 이미지를 남겼고, 새 이미지가 그 버전과 DB를 함께 쓸 수 있다고 선언했을 때만 한다. 선언은 PinVi가 이전 코드를 새 DB에서 시험한 뒤
+  API 이미지에 적는다. 그 밖에는 바꾸기 전에 거절하고 이유를 알린다. 재구축이 도중에 실패한 뒤에도 쓸 수 있다. 그때 멈춰 있는 Map은 이번 배포의
+  이미지면 함께 띄운다. 되돌린 뒤 재구축을 다시 하면 새 이미지가 올라간다. 원인을 고치기 전에는 하지 않는다.
+- **이미지 허용.** `enable`은 그때 돌던 이미지의 ID를 켠 기록에 남긴다. 그 이미지로만 되돌릴 수 있고, 변경 기능이 없는 다른 이미지는 관문이 거절한다. 되돌릴 때도
   저장소와 볼륨은 똑같이 검사한다.
 - **이전 이미지로는 관리자가 들어갈 수 없게 되기 전에** `forget-previous pinvi`를 한다. 순서는 새 계정으로 로그인 확인, `forget-previous`, PinVi 일반
   계정의 관리자 권한 빼기다. 그 뒤로는 변경 기능이 있는 이미지만 배포할 수 있고, 다시 켜도 허용은
@@ -270,10 +292,11 @@ sudo grep -rlsE --include='*env*' "^(export )?$KEY=." /opt /home/digitie/apps /h
 | odroid `compose.yml`을 옛 사본으로 | Weather·Geo를 먼저 `disable` | 하지 않는다. 고칠 것만 고친다 |
 
 **Manager를 내리는 순서.** 새 구성으로 만든 관리 화면 컨테이너에는 기능이 꺼져 있어도 경로 변수의 이름이 남는다. 옛 Manager는 그것을 읽지 못해 다음 배포
-후보를 거부한다. 그래서 컨테이너를 옛 구성으로 다시 만들어야 한다. 두 호스트 모두 켠 앱을 먼저 `disable`한다.
+후보를 거부한다. 그래서 컨테이너를 옛 구성으로 다시 만들어야 한다. 두 호스트 모두 켠 앱을 먼저 `disable`한다(PinVi는 아래).
 
-- **n150**: ① 옛 Manager를 설치한다. ② 그 릴리스의 compose로 Map UI(`service-release recreate map --group ui`)와 Concierge(`compose-boundary
-  activate-concierge`)를 다시 만든다.
+- **n150**: ① PinVi는 `disable`할 수 없다. 저장소를 쓰는 이미지로 돌고 있으면 먼저 `rollback-pinvi`로 되돌린다(3.7). `forget-previous`를 했거나 되돌릴
+  수 없으면 PinVi를 아는 릴리스까지만 내린다. ② 옛 Manager를 설치한다. ③ 그 릴리스의 compose로 Map UI(`service-release recreate map --group ui`),
+  PinVi 웹(`service-release recreate pinvi --group ui`), Concierge(`compose-boundary activate-concierge`)를 다시 만든다.
 - **odroid**: ① Transport를 #462 이전 커밋으로 배포하고, `compose.yml`에서 Weather와 Geo patch를 되돌린다(`patch -R`). ② 관리 화면 셋을 다시 만든다.
   ③ 그 다음 Manager를 내린다. 순서가 바뀌면 옛 Manager로는 셋을 다시 만들 수 없다.
 
@@ -328,6 +351,8 @@ k ui-password restore <앱> --from /home/digitie/backups/ui_password/<앱>-<시�
 # 3절의 재생성 명령
 ```
 
+**PinVi는 `restore`와 `reset`을 하는 동안 사용자 화면도 열리지 않는다.** 같은 컨테이너다. 끝나면 바로 다시 만든다.
+
 컨테이너가 이미 지워졌으면 `--image <배포할 이미지 ID>`를 더한다. 볼륨이 없으면 만들고, 있으면 저장소 파일만 바꾼다. 백업은 넣기 전에 앱과 같은 방법으로
 검사한다. 손상됐거나 계정이 다르면 거부하고 지금 저장소를 그대로 둔다. `retire-initial` 뒤에는 버전 0 백업도 거부한다. 그 백업으로는 아무도 로그인할 수 없다.
 
@@ -346,6 +371,9 @@ k ui-password reset <앱> --confirm      # 새 비밀번호를 두 번 묻는다
 
 `reset`은 저장소를 남기고 첫 계정만 고친다. 꺼진 계정은 켜고, 만료된 임시 비밀번호 상태를 풀고, `admin` 권한을 주고, 그 계정의 로그인을 끝낸다. 버전은 1
 올라간다. 더한 계정, 계정 ID, 기록은 그대로다. 앱이 비정상 종료해 저널이 남은 저장소도 되살려 고친다.
+
+읽지 못한 저장소를 덮기 전에는 `reset`과 `restore` 모두 같은 볼륨에 `password.sqlite.broken-<시각>` 사본을 남긴다. 옛 해시가 들어 있으므로 원인을 찾은 뒤
+지운다. 사본을 남기지 못하면 아무것도 바꾸지 않는다.
 
 저장소가 없거나 깨졌을 때만 새로 만든다(버전 0). **그때는 더한 계정이 모두 사라진다.** 쓸 수 있는 백업이 있으면 `restore`를 먼저 한다. 사라진 아이디를
 다른 사람에게 주지 않는다. 저장소의 계정 이름이 설정과 다르거나 표의 모양을 모르면 아무것도 바꾸지 않고 멈춘다.

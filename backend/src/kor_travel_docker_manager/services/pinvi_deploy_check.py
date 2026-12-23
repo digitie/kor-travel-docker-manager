@@ -4,8 +4,8 @@
 
 - Map 연결: API 컨테이너의 `pinvi-deploy-check`가 관리 화면과 같은 함수로 Map을 읽는다. HTTP 주소도 세션도 만들지 않아
   docker를 쓸 수 있는 사람만 부를 수 있다. 실패하면 재구축이 실패한다.
-- 관리자 로그인: 로그인 화면, 비밀번호 저장소, API와 웹이 나누는 비밀을 본다. 여기만 틀리면 사용자 화면은 정상이므로 문제를
-  돌려주기만 하고 재구축을 실패시키지 않는다.
+- 로그인: 관리자 쪽은 로그인 화면, 비밀번호 저장소, API와 웹이 나누는 비밀을, 일반 사용자 쪽은 로그인 화면과 틀린 로그인 한 번을
+  본다. 서비스는 이미 떠 있으므로 결과를 돌려주기만 하고 재구축을 실패시키지 않는다. 확인하지 못한 것은 틀린 것과 나누어 적는다.
 
 이 명령이 없는 이미지(되돌린 이미지 포함)는 `c6c_deployment`의 관리자 로그인 smoke로 확인한다. 어느 쪽인지는 이미지로만
 정한다. 명령이 있는데 실행하지 못한 것을 "없다"로 보지 않는다. 문구에는 값도 명령의 출력도 싣지 않는다.
@@ -17,6 +17,7 @@ import json
 import secrets
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, Final
 
 from kor_travel_docker_manager.services.c6c_deployment import (
@@ -31,6 +32,9 @@ COMMAND: Final = "pinvi-deploy-check"
 COMMAND_FILE: Final = "/app/app/commands/deploy_check.py"
 #: 저장소에 없는 아이디. 로그인 기록에 이 이름의 실패가 한 건 남고, 사람 계정의 실패 횟수는 늘지 않는다.
 PROBE_USERNAME: Final = "deploy-check"
+PROBE_EMAIL: Final = "deploy-check@example.com"
+#: 틀린 로그인이 통과했을 때 재구축 명령의 종료 코드. 배포는 끝났지만 바로 사람이 봐야 한다.
+OPEN_LOGIN_EXIT: Final = 3
 
 _MAP_FAULTS: Final[Mapping[str, str]] = {
     "map_unreachable": "PinVi가 Map에 연결하지 못했다",
@@ -54,6 +58,33 @@ fetch(new URL("/admin/internal/accounts",env("PINVI_API_INTERNAL_URL")||"http://
 """
 
 
+@dataclass(frozen=True)
+class LoginReport:
+    """배포 뒤 로그인 확인. `open`은 틀린 로그인이 통과한 곳이다."""
+
+    open: tuple[str, ...] = ()
+    admin: tuple[str, ...] = ()
+    user: tuple[str, ...] = ()
+
+    def warnings(self) -> list[str]:
+        """사람이 먼저 봐야 하는 것부터."""
+
+        lines = [f"바로 확인: {self.open_text}"] if self.open else []
+        if self.user:
+            lines.append("PinVi 일반 사용자 로그인을 확인해야 함: " + "; ".join(self.user))
+        if self.admin:
+            lines.append("PinVi 관리자 로그인을 확인해야 함(docs/ui-password.md 3.7): " + "; ".join(self.admin))
+        return lines
+
+    @property
+    def open_text(self) -> str:
+        return f"PinVi가 틀린 로그인을 받아들인다({', '.join(self.open)}). 그 화면을 닫고 원인을 찾는다"
+
+
+class _OpenLogin(Exception):
+    """없는 계정으로 로그인됐다."""
+
+
 def has_command(image: str, docker: Docker | None = None) -> bool:
     """API 이미지에 읽기 명령이 있는가. 확인하지 못하면 예외다."""
 
@@ -70,7 +101,7 @@ def has_command(image: str, docker: Docker | None = None) -> bool:
 
 
 class PinviDeployCheck:
-    """한 번의 재구축에서 쓰는 확인. `read_map`을 먼저, `admin_login_problems`를 웹이 뜬 뒤에 부른다."""
+    """한 번의 재구축에서 쓰는 확인. `read_map`을 먼저, `logins`를 웹이 뜬 뒤에 부른다."""
 
     def __init__(self, *, api_container: str, web_container: str, docker: Docker | None = None,
                  sleep: Callable[[float], None] = time.sleep) -> None:
@@ -104,24 +135,31 @@ class PinviDeployCheck:
             f"PinVi deploy check failed: {_MAP_FAULTS.get(reason, 'Map을 읽지 못했다')}"
         )
 
-    def admin_login_problems(self, *, api_url: str, web_url: str) -> list[str]:
-        """관리자 로그인에서 고칠 것. 확인하지 못한 것도 문제로 돌려준다. 예외를 내지 않는다."""
+    def logins(self, *, api_url: str, web_url: str) -> LoginReport:
+        """관리자와 일반 사용자 로그인. 이미 뜬 서비스를 멈추지 않도록 어떤 실패도 예외로 내지 않는다."""
 
-        checks: tuple[tuple[str, Callable[[], str | None]], ...] = (
-            ("API의 관리자 설정", lambda: self._settings(api_url)),
-            ("API와 웹의 비밀", self._shared_secret),
-            ("로그인 화면", lambda: self._page(web_url)),
-            ("로그인", lambda: self._login(web_url)),
+        checks: tuple[tuple[str, str, Callable[[], str | None]], ...] = (
+            ("admin", "API의 관리자 설정", lambda: self._settings(api_url)),
+            ("admin", "API와 웹의 비밀", self._shared_secret),
+            ("admin", "로그인 화면", lambda: self._page(f"{web_url}/admin/login")),
+            ("admin", "관리자 로그인", lambda: self._login(web_url)),
+            ("user", "로그인 화면", lambda: self._page(f"{web_url}/login")),
+            ("user", "일반 사용자 로그인", lambda: self._user_login(api_url)),
         )
-        found: list[str] = []
-        for name, check in checks:
+        found: dict[str, list[str]] = {"open": [], "admin": [], "user": []}
+        for kind, name, check in checks:
             try:
                 problem = check()
+            except _OpenLogin:
+                found["open"].append(name)
+                continue
             except (DeploymentContractError, UiPasswordError):
                 problem = f"{name}: 응답이 없어 확인하지 못했다"
+            except Exception as exc:  # noqa: BLE001 - 확인 코드의 잘못으로 정상 서비스를 멈추지 않는다
+                problem = f"{name}: 확인하지 못했다({type(exc).__name__})"
             if problem is not None:
-                found.append(problem)
-        return found
+                found[kind].append(problem)
+        return LoginReport(**{kind: tuple(items) for kind, items in found.items()})
 
     def _settings(self, api_url: str) -> str | None:
         answer = _request("GET", f"{api_url}/health/admin-login")
@@ -141,8 +179,8 @@ class PinviDeployCheck:
         return f"API와 웹의 비밀이 같은지 확인하지 못했다(HTTP {status or '없음'})"
 
     @staticmethod
-    def _page(web_url: str) -> str | None:
-        status = _request("GET", f"{web_url}/admin/login").status
+    def _page(url: str) -> str | None:
+        status = _request("GET", url).status
         return None if status == 200 else f"로그인 화면이 열리지 않는다(HTTP {status})"
 
     @staticmethod
@@ -159,12 +197,26 @@ class PinviDeployCheck:
         if answer.status == 503:
             return "웹이 비밀번호 저장소를 읽지 못한다"
         if answer.status == 200:
-            return "없는 아이디로 로그인된다. 관리 화면을 닫고 바로 확인한다"
+            raise _OpenLogin
+        return f"로그인이 틀린 비밀번호를 가려내는지 확인하지 못했다(HTTP {answer.status})"
+
+    @staticmethod
+    def _user_login(api_url: str) -> str | None:
+        """없는 메일 주소로 한 번만 로그인해 본다. 비밀번호가 필요 없고 계정에 아무것도 남지 않는다."""
+
+        answer = _request("POST", f"{api_url}/auth/login",
+                          body={"email": PROBE_EMAIL, "password": secrets.token_urlsafe(24)})
+        if answer.status == 401:
+            return None
+        if answer.status == 200:
+            raise _OpenLogin
         return f"로그인이 틀린 비밀번호를 가려내는지 확인하지 못했다(HTTP {answer.status})"
 
 
 def _request(method: str, url: str, *, origin: str | None = None, body: Mapping[str, str] | None = None) -> HttpProbeResponse:
-    headers = {} if origin is None else {"Origin": origin, "Content-Type": "application/json"}
+    headers = {} if body is None else {"Content-Type": "application/json"}
+    if origin is not None:
+        headers["Origin"] = origin
     return _session_request(
         _cookie_opener(follow_redirects=False), url, method=method, headers=headers,
         body=None if body is None else json.dumps(body).encode(), read_error_body=True,

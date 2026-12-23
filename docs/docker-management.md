@@ -1132,6 +1132,13 @@ readiness·image·secret isolation과 C6c smoke가 통과하면 `committed`를 �
 `--adopt-live-databases --reason "..."`로 새 기준으로 받아들인다. 순서 전체는
 [`prod-deployment.md` §8.1](prod-deployment.md)에 있다.
 
+배포가 끝나면 PinVi의 관리자와 일반 사용자 로그인을 비밀번호 없이 확인하고 결과를 `warnings`에 적는다. 틀린 로그인이 통과하면 종료 코드가 3이다.
+그때도 배포는 끝났고 `committed`다.
+
+재구축한 PinVi는 `pinvi-pair rollback-pinvi`로 바로 앞 이미지로 되돌릴 수 있다. DB는 그대로 두며, 새 이미지가 이전 버전과의 호환을 선언했을 때만 한다
+([ui-password.md 3.7](ui-password.md)). 되돌릴 이미지는 state root의 `pinvi-rollback.json`에 적고, 다음 재구축이 이 기록을 바꿀 때까지 이미지 정리에서
+제외한다.
+
 n150에서는 이 명령을 root launcher로 한 번 돌린다(전역 mutation lock·원장 claim·root 0600 결과).
 
 ```bash
@@ -1297,7 +1304,7 @@ backup/restore가 필요해지면 과거 pair/cache state와 독립된 새 primi
 삼지 말고, 정확한 merged trusted Manager release를 먼저 설치한다.
 
 설치 전에는 source revision과 배포 증적만 읽기 전용으로 대조한다. 설치 후에는 top-level
-`pinvi-pair` 도움말에서 `rebuild-pinned`만 노출되는지와 `capture`가 parser 단계에서
+`pinvi-pair` 도움말에서 `rebuild-pinned`와 `rollback-pinvi`만 노출되는지와 `capture`가 parser 단계에서
 거부되는지만 확인한다. 이 확인 전에는 rebuild, C7 attestation, consumer acceptance를
 재개하지 않는다.
 

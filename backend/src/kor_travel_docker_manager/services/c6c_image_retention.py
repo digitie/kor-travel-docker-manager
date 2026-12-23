@@ -92,10 +92,18 @@ def _reference(service: str, image_id: str, topology: RuntimeTopology) -> str:
 def _desired_references(
     generations: Sequence[PinnedRuntimeGeneration],
     topology: RuntimeTopology,
+    keep: Mapping[RuntimeSlot, str] | None = None,
 ) -> dict[str, str]:
+    """`keep`은 generation 밖에서 함께 남길 slot 이미지다(되돌릴 PinVi)."""
+
     desired: dict[str, str] = {}
-    for generation in generations:
-        for service, image_id in _generation_images(generation, topology):
+    kept = tuple(
+        (service, image_id)
+        for slot, image_id in (keep or {}).items()
+        if (service := topology.service(slot)) is not None
+    )
+    for images in (*(_generation_images(generation, topology) for generation in generations), kept):
+        for service, image_id in images:
             reference = _reference(service, image_id, topology)
             previous = desired.setdefault(reference, image_id)
             if previous != image_id:
@@ -148,11 +156,12 @@ def ensure_generation_references(
     *,
     cwd: str,
     topology: RuntimeTopology | None = None,
+    keep: Mapping[RuntimeSlot, str] | None = None,
 ) -> RetentionReport:
     """generation reference를 additive 생성하고 content collision을 거부한다."""
 
     desired = _desired_references(
-        generations, runtime_topology() if topology is None else topology
+        generations, runtime_topology() if topology is None else topology, keep
     )
     created = 0
     for reference, image_id in sorted(desired.items()):
@@ -378,12 +387,13 @@ def reconcile_generation_references(
     *,
     cwd: str,
     topology: RuntimeTopology | None = None,
+    keep: Mapping[RuntimeSlot, str] | None = None,
 ) -> RetentionReport:
     """desired reference를 먼저 보존한 뒤 owned stale tag만 제거한다."""
 
     topology = runtime_topology() if topology is None else topology
-    ensured = ensure_generation_references(generations, cwd=cwd, topology=topology).ensured
-    desired = set(_desired_references(generations, topology))
+    ensured = ensure_generation_references(generations, cwd=cwd, topology=topology, keep=keep).ensured
+    desired = set(_desired_references(generations, topology, keep))
     stale = sorted(_owned_references(cwd=cwd, topology=topology) - desired)
     for reference in stale:
         removed = _run_docker(["image", "rm", reference], cwd=cwd)
@@ -395,7 +405,7 @@ def reconcile_generation_references(
         raise DeploymentContractError(
             "pinned runtime retention reference reconciliation failed"
         )
-    for reference, image_id in _desired_references(generations, topology).items():
+    for reference, image_id in _desired_references(generations, topology, keep).items():
         if _inspect_reference(reference, cwd=cwd) != image_id:
             raise DeploymentContractError(
                 "pinned runtime retained image changed during reconciliation"

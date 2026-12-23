@@ -158,6 +158,7 @@ def site() -> Iterator[SimpleNamespace]:
     state = SimpleNamespace(url="", seen=[], answers={
         "/health/admin-login": (200, {"ready": True}), "/admin/login": (200, {}),
         "/api/auth/login": (401, {"error": "INVALID_CREDENTIALS"}),
+        "/login": (200, {}), "/auth/login": (401, {"error": {"code": "INVALID_CREDENTIALS"}}),
     })
 
     class Handler(BaseHTTPRequestHandler):
@@ -184,17 +185,29 @@ def site() -> Iterator[SimpleNamespace]:
     server.server_close()
 
 
-def _problems(site: SimpleNamespace, *, fault: str | None = None, secret: tuple[int, bytes] = (0, b"422\n")) -> list[str]:
+def _report(
+    site: SimpleNamespace, *, fault: str | None = None, secret: tuple[int, bytes] = (0, b"422\n")
+) -> subject.LoginReport:
     docker = _Docker((0, {**_READS, "admin_login": fault}), secret)
     check = _check(docker)
     check.read_map()
-    found = check.admin_login_problems(api_url=site.url, web_url=site.url)
+    found = check.logins(api_url=site.url, web_url=site.url)
     assert docker.calls[1][:5] == ["docker", "exec", "web", "node", "-e"] and len(docker.calls) == 2
     return found
 
 
-def test_a_working_admin_login_has_no_problem_and_one_wrong_login_is_tried(site: SimpleNamespace) -> None:
-    assert _problems(site) == []
+def _problems(site: SimpleNamespace, **options: Any) -> list[str]:
+    found = _report(site, **options)
+    assert found.open == found.user == ()
+    return list(found.admin)
+
+
+def test_working_logins_have_no_problem_and_each_is_tried_wrongly_once(site: SimpleNamespace) -> None:
+    assert _report(site) == subject.LoginReport() and _report(site).warnings() == []
+    site.seen.clear()
+    _report(site)
+    [user] = [json.loads(entry[3]) for entry in site.seen if entry[1] == "/auth/login"]
+    assert user["email"] == "deploy-check@example.com" and len(user["password"]) >= 24
     logins = [entry for entry in site.seen if entry[1] == "/api/auth/login"]
     assert len(logins) == 1 and logins[0][2] == site.url
     assert json.loads(logins[0][3])["username"] == "deploy-check"
@@ -204,7 +217,6 @@ def test_a_working_admin_login_has_no_problem_and_one_wrong_login_is_tried(site:
     ("/api/auth/login", (503, {"error": "AUTH_UNAVAILABLE"}), "저장소를 읽지 못한다"),
     ("/api/auth/login", (503, {"error": "AUTH_MISCONFIGURED"}), "세션 비밀이나 처음 비밀번호"),
     ("/api/auth/login", (429, {"error": "RATE_LIMITED"}), "확인하지 못했다(HTTP 429)"),
-    ("/api/auth/login", (200, {"ok": True}), "없는 아이디로 로그인된다"),
     ("/admin/login", (500, {}), "로그인 화면이 열리지 않는다"),
     ("/health/admin-login", (404, {}), "확인하지 못했다(HTTP 404)"),
     ("/health/admin-login", (503, {"ready": False}), "설정이 틀렸다"),
@@ -239,8 +251,39 @@ def test_a_wrong_api_setting_is_named_once_and_unknown_kinds_are_not_shown(
     assert len(found) == 1 and message in found[0] and _SENTINEL not in found[0]
 
 
+@pytest.mark.parametrize(("path", "answer", "message"), [
+    ("/auth/login", (500, {}), "확인하지 못했다(HTTP 500)"), ("/auth/login", (429, {}), "확인하지 못했다(HTTP 429)"),
+    ("/login", (502, {}), "로그인 화면이 열리지 않는다"),
+])
+def test_the_user_login_is_reported_apart_from_the_admin(
+    site: SimpleNamespace, path: str, answer: tuple[int, Any], message: str
+) -> None:
+    site.answers[path] = answer
+    found = _report(site)
+    assert found.open == found.admin == () and len(found.user) == 1 and message in found.user[0]
+    assert ["일반 사용자" in line for line in found.warnings()] == [True]
+
+
+@pytest.mark.parametrize(("path", "name"), [("/api/auth/login", "관리자 로그인"), ("/auth/login", "일반 사용자 로그인")])
+def test_a_wrong_login_that_works_comes_before_everything_else(site: SimpleNamespace, path: str, name: str) -> None:
+    site.answers |= {path: (200, {"ok": True}), "/admin/login": (500, {}), "/login": (500, {})}
+    found = _report(site)
+    assert found.open == (name,) and found.warnings()[0].startswith("바로 확인: ") and name in found.warnings()[0]
+    assert len(found.warnings()) == 3 and len([entry for entry in site.seen if entry[1] == path]) == 1
+
+
 def test_no_answer_is_a_problem_for_each_check_and_never_an_exception() -> None:
     check = _check(_Docker((1, b"")))
-    found = check.admin_login_problems(api_url="http://127.0.0.1:9", web_url="http://127.0.0.1:9")
-    assert [text.partition(":")[0] for text in found] == [
-        "API의 관리자 설정", "API와 웹의 비밀이 같은지 확인하지 못했다(HTTP 없음)", "로그인 화면", "로그인"]
+    found = check.logins(api_url="http://127.0.0.1:9", web_url="http://127.0.0.1:9")
+    assert [text.partition(":")[0] for text in found.admin] == [
+        "API의 관리자 설정", "API와 웹의 비밀이 같은지 확인하지 못했다(HTTP 없음)", "로그인 화면", "관리자 로그인"]
+    assert [text.partition(":")[0] for text in found.user] == ["로그인 화면", "일반 사용자 로그인"]
+
+
+def test_a_fault_in_the_check_itself_is_reported_as_not_checked(site: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_args: Any) -> None:
+        raise RuntimeError(_SENTINEL)
+
+    monkeypatch.setattr(subject.PinviDeployCheck, "_login", broken)
+    found = _report(site)
+    assert found.admin == ("관리자 로그인: 확인하지 못했다(RuntimeError)",) and found.open == found.user == ()
