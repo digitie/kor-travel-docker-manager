@@ -8,6 +8,15 @@
   `/api/v1/rules`에 새 규칙이 있는지 본다.
 - [x] 도시철도 노선 순서 경보와 관리 화면 접속 제한 경보는 Manager가 시작할 때 읽는 `config/plane-watchdog.yml`에 있다. 설치하면 바로 돈다.
 
+- [ ] forest 산사태 예보 경보 규칙도 사본이다. 설치 뒤 `prometheus`를 한 번 다시 만든다.
+
+## 2026-12-23 — PinVi 관리자 로그인 분리의 Manager 쪽
+
+- [/] `T-PINVI-ADMIN-LOGIN-20261223` — 저장소 등록, 첫 값 복사, 이전 이미지로 되돌리기 허용은 넣었다. 순서는 [ui-password.md](ui-password.md) §3.7이다.
+  - [ ] PinVi 구현이 끝나면 실제 이미지에서 비밀번호 변경 API의 빌드 파일 경로와 변수 이름을 등록 표와 맞춰 본다.
+  - [ ] PinVi가 더 받을 설정(공개 주소, 프록시 단 수, API와 나누는 내부 비밀)을 compose에 더한다. 이름은 PinVi PR에서 정한다.
+  - [ ] 이전 이미지로 바꿀 때 migration이 돌지 않는지 PinVi 후보 적용과 되돌리기를 격리 환경에서 확인한다.
+
 ## 2026-12-23 — [향후] Weather 교체가 중간에 멈추면 옛 컨테이너 다시 켜기
 
 - [ ] `T-WEATHER-CANDIDATE-RESTORE-20261223` [향후] — Weather 후보 교체는 세 서비스를 먼저 멈춘 뒤 상태 저장, 백업, migration, 새 컨테이너 만들기를 한다.

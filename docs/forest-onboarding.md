@@ -187,7 +187,7 @@ admin config --format json | k ui-password gate forest --image "$ADMIN" &&
   admin up -d --no-build --pull never --wait --wait-timeout 300 forest-api-gateway forest-admin-web
 ```
 
-관문이 0이 아니면 띄우지 않는다. 뜬 뒤 로그인과 버전 0을 확인한다([ui-password.md](ui-password.md) §3.7).
+관문이 0이 아니면 띄우지 않는다. 뜬 뒤 로그인과 버전 0을 확인한다([ui-password.md](ui-password.md) §3.8).
 
 **6. 등록 PR을 병합하고 그 커밋의 Manager를 설치한다**([prod-deployment.md](prod-deployment.md) §2). 먼저 네 컨테이너가 모두 `healthy`인지 본다. 하나라도 아니면
 병합도 설치도 하지 않는다.
