@@ -13,6 +13,7 @@ from collections.abc import Iterator
 
 __all__ = [
     "action_id_var",
+    "actor_scope",
     "actor_var",
     "bind_call_context",
     "request_id_var",
@@ -64,3 +65,17 @@ def bind_call_context(
     finally:
         for var, reset_to in reversed(tokens):
             var.reset(reset_to)
+
+
+@contextlib.contextmanager
+def actor_scope(*, outermost: bool = False) -> Iterator[None]:
+    """요청 하나의 ``actor_var``. 끝나면 들어올 때의 값으로 되돌린다.
+
+    ``outermost``면 이름이 없는 상태로 시작한다. 서버(uvicorn)는 응답의 마지막 조각을 보내는 도중에
+    다음 요청을 준비하고, 그 요청은 앞 요청의 context를 물려받는다. 되돌리기만 하면 늦는다.
+    """
+    previous = actor_var.set(None if outermost else actor_var.get())
+    try:
+        yield
+    finally:
+        actor_var.reset(previous)

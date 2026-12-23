@@ -33,7 +33,6 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable, Mapping
-from typing import TypeAlias
 from urllib.parse import quote, quote_plus
 
 __all__ = [
@@ -77,7 +76,7 @@ _URL_USERINFO = re.compile(r"(?P<head>(?<=[A-Za-z0-9+.\-])://[^:/?#@\s]*:)(?P<pa
 _PERCENT = re.compile(r"%[0-9A-F]{2}")
 
 #: 가릴 원천. key 하나가 여러 값을 가질 수 있어 쌍의 목록도 받는다.
-SecretEnvironment: TypeAlias = Mapping[str, str | None] | Iterable[tuple[str, str | None]]
+SecretEnvironment = Mapping[str, str | None] | Iterable[tuple[str, str | None]]
 
 
 def is_sensitive_env_name(key: str, parts: Iterable[str] = DEFAULT_SENSITIVE_KEY_PARTS) -> bool:

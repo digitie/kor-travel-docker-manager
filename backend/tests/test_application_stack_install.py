@@ -150,8 +150,8 @@ def test_constraint_cannot_override_exact_source_before_activation(tmp_path):
     release = fixture_release(tmp_path)
     path = release / "backend/constraints.txt"
     text = path.read_text()
-    assert "fastapi==0.165.0" in text
-    path.write_text(text.replace("fastapi==0.165.0", "fastapi==0.164.0"))
+    assert "fastapi==0.168.4" in text
+    path.write_text(text.replace("fastapi==0.168.4", "fastapi==0.164.0"))
     result = run_check(release)
     assert result.returncode != 0
     assert "backend source and constraint differ: fastapi" in result.stderr

@@ -16,7 +16,6 @@ schedule tag 역조회는 `idx_run_tags(key, value)`.
 
 from __future__ import annotations
 
-import ast
 import datetime as _dt
 import json
 import math
@@ -33,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from kor_travel_docker_manager.services import standalone_backup
+from kor_travel_docker_manager.services._common.cron_period import cron_key
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -755,12 +755,6 @@ _LOADED_CRONS_QUERY = (
 _LOADED_CRONS_TIMEOUT_SECONDS = 10.0
 
 
-def _cron_text(raw: str) -> str:
-    """GraphQL은 cron이 여럿인 일정을 Python 목록 표기(`['a', 'b']`)로 준다. storage와 같은 JSON 목록으로 바꾼다."""
-
-    return json.dumps(ast.literal_eval(raw)) if raw.startswith("[") else raw
-
-
 def read_loaded_crons(
     webserver: str, *, runner: Runner = subprocess.run, transport: Any = None,
 ) -> dict[tuple[str, str], str]:
@@ -782,13 +776,13 @@ def read_loaded_crons(
             response = client.post(f"http://{host}:{port}/graphql", json={"query": _LOADED_CRONS_QUERY})
         response.raise_for_status()
         return {
-            (node["location"]["name"], schedule["name"]): _cron_text(schedule["cronSchedule"])
+            (node["location"]["name"], schedule["name"]): cron_key(schedule["cronSchedule"])
             for node in response.json()["data"]["repositoriesOrError"]["nodes"]
             for schedule in node["schedules"]
         }
     except httpx.HTTPError as exc:
         raise ProbeError(f"공용 webserver에 일정을 묻지 못했습니다: {type(exc).__name__}") from exc
-    except (AttributeError, KeyError, TypeError, ValueError, SyntaxError) as exc:
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
         raise ProbeError("공용 webserver의 일정 응답 모양이 다릅니다") from exc
 
 

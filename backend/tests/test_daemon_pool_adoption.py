@@ -286,10 +286,10 @@ print(json.dumps(seen))
         assert expected[1] - expected[0] == 240
 
 
-#: backend 사본과 화면은 Common py-v1.10.0, host wheel은 1.11.0이다. 1.13.35를 받는 daemon-pool이 1.11.0에만 있어 host를 먼저 올렸다.
-#: 두 판에서 내용이 다른 사본은 아래가 전부여야 한다. 사본을 host와 같은 판으로 올리면 빈 집합으로 바꾼다.
-_COPIES_COMMON = "dae61aeb842829ba0107a42c097574122fa2cfeb"
-_COPIES_BEHIND_WHEEL = {"health.py", "secret_scrub.py", "yaml_strict.py", "db_backup.py"}
+#: backend 사본은 Common 1.12.0이고 host wheel은 1.11.0이다. host 이미지가 쓰는 모듈은 두 판이 같아 이미지를 바꾸지 않았다.
+#: 두 판에서 내용이 다른 사본은 아래가 전부여야 한다. host wheel을 같은 판으로 올리면 빈 집합으로 바꾼다.
+_COPIES_COMMON = "077057c7506e095b49091d49b3c1cdd9e2ba721b"
+_COPIES_AHEAD_OF_WHEEL = {"context.py", "cron_period.py", "request_id.py"}
 
 
 def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
@@ -301,7 +301,7 @@ def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
     from kor_travel_docker_manager.services import _common, _common_backup
 
     proof = json.loads((_VENDOR / "common-source.json").read_text())
-    behind = set()
+    ahead = set()
     for suffix, module in (("", _common), (".backup", _common_backup)):
         manifest = json.loads((_ROOT / f"kor-travel-common{suffix}.vendored.json").read_text())
         assert manifest["common_commit"] == _COPIES_COMMON
@@ -309,5 +309,5 @@ def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
         for copy in manifest["copies"]:
             source = copy["source"].split("/src/")[1]
             if proof["package_files"][source] != copy["sha256"]:
-                behind.add(Path(source).name)
-    assert behind == _COPIES_BEHIND_WHEEL
+                ahead.add(Path(source).name)
+    assert ahead == _COPIES_AHEAD_OF_WHEEL
