@@ -150,8 +150,8 @@ image="${KTDM_LIVE_E2E_IMAGE:-mcr.microsoft.com/playwright:v${pw_version}-noble}
 # SHA-256(SHASUMS256.txt 값)으로 검증해 쓴다.
 node_version="26.15.1"
 npm_version="12.2.3"
-node_sha256_x64="518674de2b621728a5e4486f5fb3b7d2900bb3cc4aa97969edaa463db99f9778"
-node_sha256_arm64="80a330b35415382878df18d41afbd106ea89bfb3be0087d6608e289a14c5cc7d"
+node_sha256_x64="1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd"
+node_sha256_arm64="445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5"
 if [[ -f "$repo_root/.nvmrc" && "$(tr -d '[:space:]' <"$repo_root/.nvmrc")" != "$node_version" ]]; then
   die "러너 Node $node_version이 .nvmrc와 다릅니다 — 고정 tarball과 SHA-256을 함께 갱신하세요"
 fi

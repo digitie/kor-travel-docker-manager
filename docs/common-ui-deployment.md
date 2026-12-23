@@ -25,7 +25,7 @@ DB·RustFS·다른 target의 시작/정지/재구축·마이그레이션은 실�
    현재 소스 revision·이전 빌드 복구 경로를 읽기 전용으로 확인한다.
 2. 운영 `.env`·`frontend/.env.production`·로컬 override·설정 파일은 보존한다.
    추적 파일만 exact SHA로 갱신하고 운영 비밀을 로컬 테스트 환경으로 복사하지 않는다.
-3. WSL에서 exact SHA의 `frontend`만 `git archive`로 빈 작업 디렉터리에 풀고, Docker `node:26.13.1`·npm 12.0.1
+3. WSL에서 exact SHA의 `frontend`만 `git archive`로 빈 작업 디렉터리에 풀고, Docker `node:26.15.1`·npm 12.2.3
    컨테이너에서 `npm ci`, `npm run check:dependencies`, `npm run type-check`, `npm run lint -- --max-warnings=0`,
    `npm run doctor`, `npm run test`를 확인한다. 운영 박스에서는 `npm ci`·빌드를 하지 않는다.
    공통 vendor tgz·원장·lock의 SHA512가 승인한 후보와 같아야 한다.
