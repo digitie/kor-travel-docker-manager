@@ -863,6 +863,20 @@ def _installer_section(name: str) -> str:
 _NEW, _PREVIOUS, _OLD, _UNUSED = (f"ktdm-release-{digit * 40}" for digit in "abcd")
 
 
+# 실제 docker처럼 `--format`에 적힌 항목만 낸다. 없는 항목을 물으면 실패한다.
+_FAKE_INSPECT = '''import json, re, sys
+template = sys.argv[sys.argv.index("--format") + 1]
+def value(item, path):
+    for key in path.split("."):
+        item = item[key]
+    return item
+for line in open(sys.argv[1], encoding="utf-8"):
+    item = json.loads(line)
+    print(re.sub(r"{{(json )?[.]([A-Za-z.]+)}}",
+                 lambda m: json.dumps(value(item, m[2])) if m[1] else str(value(item, m[2])), template))
+'''
+
+
 class _Host:
     """release 넷(새 것·직전·옛 것 둘)과 설치 root symlink, 가짜 docker를 가진 서버."""
 
@@ -878,6 +892,7 @@ class _Host:
             (self.root / name / ".ktdm-source-revision").write_text("x\n", encoding="utf-8")
         self.app.symlink_to(_NEW if layout == "opt" else self.root / _NEW)
         self.containers: list[dict] = []
+        self.keep_directories = False
 
     def container(self, name: str, *sources: str | Path, held: Sequence[str] = (), **labels: str | Path) -> None:
         """`held`는 도는 컨테이너가 시작할 때 붙인 경로(파일시스템 안의 경로)다. 비우면 멈춘 컨테이너다."""
@@ -889,10 +904,12 @@ class _Host:
                 for number, path in enumerate(held, 10)
             ), encoding="utf-8")
         self.containers.append({
-            "name": f"/{name}",
-            "pid": pid,
-            "mounts": [{"Type": "bind", "Source": str(source)} for source in sources],
-            "labels": {f"com.docker.compose.project.{key}": str(value) for key, value in labels.items()} or None,
+            "Name": f"/{name}",
+            "State": {"Pid": pid},
+            "Mounts": [{"Type": "bind", "Source": str(source)} for source in sources],
+            "Config": {
+                "Labels": {f"com.docker.compose.project.{key}": str(value) for key, value in labels.items()} or None,
+            },
         })
 
     def finish(self, *, previous: str = _PREVIOUS, docker: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -900,16 +917,20 @@ class _Host:
         lines.write_text("".join(json.dumps(item) + "\n" for item in self.containers), encoding="utf-8")
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir()
+        (self.tmp / "inspect.py").write_text(_FAKE_INSPECT, encoding="utf-8")
         fake = bin_dir / "docker"
         # `-a` 없이 부르면 멈춘 컨테이너를 놓친다 — 그때는 빈 목록을 준다.
         fake.write_text("#!/bin/bash\n" + (docker or (
             'case "$1" in\n'
             f'  ps) [[ "$2" == -aq ]] && seq {len(self.containers)}; exit 0 ;;\n'
-            f'  inspect) [[ "$#" -gt 5 ]] || exit 1; cat "{lines}" ;;\n'  # ID가 없으면 실제처럼 실패한다.
+            f'  inspect) [[ "$#" -gt 5 ]] || exit 1; exec "{sys.executable}" "{self.tmp}/inspect.py" "{lines}" "$@" ;;\n'  # ID가 없으면 실제처럼 실패한다.
             "  *) exit 97 ;;\n"
             "esac\n"
         )), encoding="utf-8")
         fake.chmod(0o755)
+        if self.keep_directories:  # 디렉터리를 지우다 끊긴 경우
+            (bin_dir / "rm").write_text('#!/bin/bash\n[[ "$1" != -rf ]] || exit 1\nexec /bin/rm "$@"\n', encoding="utf-8")
+            (bin_dir / "rm").chmod(0o755)
         text = _INSTALLER.read_text(encoding="utf-8")
         finish = text[text.index("finish_install() {") : text.index("if ! ${CLI_ONLY}; then\n# host 파일")]
         script = (
@@ -1028,6 +1049,14 @@ def test_a_single_file_a_running_container_holds_does_not_keep_its_release(host:
     result = host.finish()
     assert result.returncode == 0 and result.stderr == "", result.stderr
     assert host.left() == {_NEW, _PREVIOUS}
+
+
+def test_an_interrupted_removal_leaves_no_revision_marker(host: _Host) -> None:
+    # 표식이 남은 반쪽 트리는 다음 설치가 완성된 release로 알고 다시 쓴다.
+    host.keep_directories = True
+    host.finish()
+    assert (host.root / _OLD).is_dir()
+    assert _OLD not in host.left()
 
 
 def test_nothing_is_removed_when_a_running_container_cannot_be_read(host: _Host) -> None:

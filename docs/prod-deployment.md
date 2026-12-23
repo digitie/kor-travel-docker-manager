@@ -461,8 +461,8 @@ readlink "$K"'
 
 - `umask 077`은 필수다. 재부팅 뒤 lock 파일이 없을 때 0644로 생기면 다른 획득자가 0600·nlink 1이
   아니라며 재부팅 전까지 모든 mutation을 거부한다.
-- 컨테이너는 건드리지 않는다. 이미 붙은 bind는 inode를 쥐고 있어 그대로 돌고, bind 문자열
-  (`/opt/kor-travel-docker-manager/...`)도 바뀌지 않는다.
+- 컨테이너는 건드리지 않는다. 디렉터리 이름만 바뀌므로 이미 붙은 bind는 그대로 돌고, bind 문자열
+  (`/opt/kor-travel-docker-manager/...`)도 바뀌지 않는다. 단 폴더째 붙인 것은 그 release를 지우면 빈다(§3의 7번).
 - 확인: `readlink /opt/kor-travel-docker-manager`, `/health`, `ktdctl pin verify` 0, M05 launcher
   preflight, 같은 pair 수렴(`run-pinned-rebuild-once`)에서 컨테이너 재생성 0(#760을 설치한 뒤 첫 번째만 `pinvi-web` 하나).
 
