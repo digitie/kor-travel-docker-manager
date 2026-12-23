@@ -10,4 +10,5 @@
 - 다른 서버의 앱을 볼 때 등록한 상태 주소(`health_path`)를 부른다. 정상인 API가 첫 주소의 404 때문에 `down`으로 나오던 것을 고쳤다. 상태 주소가 접근을 거부하면 `denied`, 연결 거절은 `refused`로 따로 보인다.
 - 확정한 접속 제한이 사라지거나 달라지면 수집 경보(`admin_access`)가 알린다. `confirm`은 확정본 파일 하나를 바꾸는 순간에 끝나, 중간에 끊겨도 풀리거나 확정된다. `off`는 등록 파일이 없어도 된다.
 - 설치기는 접속 제한 unit이 없는 이전 release도 설치한다. 이미 설치된 unit은 그대로 둔다.
+- `pinvi-api`에 forest의 주소와 토큰(`PINVI_KOR_TRAVEL_FOREST_BASE_URL`, `PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN`)을 넘긴다. 비워 두면 전과 같다. 하나만 있으면 PinVi가 오류 없이 forest를 끈 채 뜨므로, `pinvi-api`를 만드는 명령이 먼저 거절한다. 산사태 예보 안내 스위치(`PINVI_LANDSLIDE_NOTICE_ENABLED`)도 넘기고 기본은 꺼 둔다.
 - `pinvi-web`에 같은 서버의 PinVi API 주소(`PINVI_API_INTERNAL_URL`)를 넘긴다. PinVi 다음 버전의 웹 서버가 첫 화면의 축제 목록을 받을 때 쓴다.

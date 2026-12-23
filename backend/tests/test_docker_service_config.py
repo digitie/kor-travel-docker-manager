@@ -729,6 +729,17 @@ def test_transport_is_direct_and_pinvi_api_only() -> None:
         assert f"{name}={default}" in example
 
 
+def test_forest_is_direct_and_pinvi_api_only() -> None:
+    """비워 두면 꺼진 채 그대로다. 기본 주소를 두면 토큰만 비었을 때 PinVi가 조용히 꺼진다."""
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    example = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    for key, default in (("PINVI_KOR_TRAVEL_FOREST_BASE_URL", ""), ("PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN", ""),
+                         ("PINVI_LANDSLIDE_NOTICE_ENABLED", "false")):
+        assert {name for name, model in services.items() if key in str(model)} == {_PINVI_API_SERVICE}
+        assert services[_PINVI_API_SERVICE]["environment"][key] == f"${{{key}:-{default}}}"
+        assert example.count(f"{key}={default}") == 1
+
+
 def test_pinvi_api_alone_reads_the_weather_detail_read_token() -> None:
     """장소 상세 날씨 직결(Map ADR-135·PinVi ADR-086, weather ADR-107) — 읽기 전용 token 원천
     `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`은 pinvi-api 하나에만 준다. 전환 전 구성도 렌더할 수 있도록 빈 값은 허용한다.

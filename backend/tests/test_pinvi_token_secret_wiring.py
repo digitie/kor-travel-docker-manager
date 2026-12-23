@@ -174,6 +174,48 @@ def test_the_value_is_counted_as_the_container_receives_it() -> None:
     ]
 
 
+_URL, _TOKEN = pinvi_token_secrets.FOREST_URL_ENV, pinvi_token_secrets.FOREST_TOKEN_ENV
+_FOREST = {_URL: "http://forest.test:1", _TOKEN: "f" * 32}
+
+
+@pytest.mark.parametrize("forest", [{}, {_URL: "", _TOKEN: ""}, {_URL: " ", _TOKEN: ""}, _FOREST, {**_FOREST, _TOKEN: " " + "f" * 32}])
+def test_forest_may_be_off_or_fully_set(forest: dict[str, str]) -> None:
+    document = _document(_MCP_VALUE)
+    document["services"][_PINVI_API]["environment"].update(forest)
+    assert pinvi_token_secrets.problems(document, [_PINVI_API]) == []
+
+
+@pytest.mark.real_h1_preflight
+@pytest.mark.parametrize(("forest", "message"), [
+    ({_URL: _FOREST[_URL], _TOKEN: ""}, "must be set together"),
+    ({_TOKEN: _FOREST[_TOKEN]}, "must be set together"),
+    ({**_FOREST, _URL: "forest.test:1"}, f"{_URL} must start with"),
+    ({**_FOREST, _TOKEN: "f" * 31}, f"{_TOKEN} must be 32-512"),
+    ({**_FOREST, _TOKEN: "f" * 20 + " " + "f" * 20}, f"{_TOKEN} must be 32-512"),
+    ({**_FOREST, _TOKEN: "숲" * 40}, f"{_TOKEN} must be 32-512"),
+    *(({**_FOREST, name: _FOREST[_TOKEN]}, f"{_TOKEN} must differ from {name}")
+      for name in pinvi_token_secrets._FOREST_TOKEN_MUST_DIFFER_FROM),
+])
+def test_a_forest_setting_pinvi_would_ignore_or_reject_is_refused(
+    monkeypatch: pytest.MonkeyPatch, images_are_fine: None, forest: dict[str, str], message: str
+) -> None:
+    """하나만 있으면 PinVi는 오류 없이 꺼진 채 뜬다. 다른 앱의 명령은 막지 않는다."""
+
+    monkeypatch.setattr(frozen.subprocess, "run", lambda *a, **k: pytest.fail("compose child started"))
+    document = _document(_MCP_VALUE)
+    document["services"][_PINVI_API]["environment"].update(forest)
+    command = ["docker", "compose", "-f", "-", "up", "-d", "--no-deps", "--no-build"]
+    with pytest.raises(ServiceReleaseError, match=message) as refused:
+        frozen._run_mutation([*command, _PINVI_API], input=json.dumps(document), text=True)
+    assert not [value for value in forest.values() if value and value in str(refused.value)]
+    h1_preflight.assert_render_capabilities([*command, "other-app"], document)
+
+
+def test_the_forest_names_match_the_compose_environment() -> None:
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    assert {_URL, _TOKEN, *pinvi_token_secrets._FOREST_TOKEN_MUST_DIFFER_FROM} <= set(services[_PINVI_API]["environment"])
+
+
 @pytest.mark.parametrize("value", [
     "change-me-32-bytes-minimum-secret",
     "Prefix-CHANGE-ME-" + "x" * 32,

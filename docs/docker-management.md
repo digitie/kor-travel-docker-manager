@@ -684,6 +684,18 @@ prod 전환 순서는 다음과 같다.
   `TRANSPORT_SERVICE_EXPORT_TOKEN`과 일치해야 한다. Map 서비스 토큰과는 분리한다. Map·브라우저·Dagster에
   전달하지 않는다. 빈 값은 렌더 호환용이며 전환 승인이 아니다. 전환 절차는 7.3b를 따른다.
   Map의 다른 공급자가 쓰는 `KRTOUR_MAP_DATA_GO_KR_SERVICE_KEY` 등은 유지한다.
+- Pinvi API만 forest API의 주소와 토큰을 `PINVI_KOR_TRAVEL_FOREST_BASE_URL`과 `PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN`으로 받는다.
+  토큰은 forest의 `FOREST_SERVICE_EXPORT_TOKEN`과 같은 값이다. 32자 이상이고 다른 서비스의 토큰·키와 달라야 한다. 둘 다 비우면 forest는 꺼진다.
+  - `pinvi-api`를 만드는 명령은 하나만 있거나 값이 규칙에 맞지 않으면 바꾸기 전에 거절한다. 다른 앱의 명령은 막지 않는다. 토큰이 forest의 것과
+    같은지는 확인하지 않는다.
+  - **켜기**: 이 배선이 든 Manager를 설치하고 root `.env`에 두 값을 넣은 뒤 `pinvi-api`를 Compose에서 다시 만든다.
+    - `run-pinned-rebuild-once`는 두 값을 넣는다. 같은 pair면 이미지를 빌드하지 않고 설정이 달라진 컨테이너만 다시 만든다.
+    - `service-release apply-core-candidate pinvi`는 실행 중인 환경을 옮기므로 **두 값이 들어가지 않고, 거절하지도 않는다.** 이 경로로 이미지를 바꿨다면
+      `ktdctl service-release recreate pinvi --group core --only pinvi-api --confirm`을 이어서 실행한다. 토큰을 바꿀 때도 같다.
+    - 다시 만들면 실행 중인 환경과 root `.env`의 다른 차이도 함께 들어간다. 먼저 7.5b처럼 비교한다.
+  - 산사태 예보 안내는 `PINVI_LANDSLIDE_NOTICE_ENABLED`로 따로 켠다. 기본은 `false`다. forest의 산사태 첫 수집이 성공한 뒤 `true`로 바꾸고 위와
+    같은 방법으로 `pinvi-api`를 다시 만든다.
+  - 끝나면 컨테이너의 환경에 두 이름이 있고 비어 있지 않은지(값은 출력하지 않는다)와 PinVi에서 숲·산 장소 상세가 열리는지 확인한다.
 - `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`은 Odroid Weather API의 같은 이름 값과 일치해야 하는 읽기 전용
   자격이다. 관리자 자격과 분리한다. N150에서는 pinvi-api만 `PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN`으로
   받는다. 기존 `PINVI_KOR_TRAVEL_WEATHER_BASE_URL`의 `/v1/service/weather/*`에 사용한다.

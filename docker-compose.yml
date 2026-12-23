@@ -2538,6 +2538,12 @@ services:
       # 전환 전에 전용 원천에 Transport export 자격을 설정한다. Map 자격으로 대체하지 않는다.
       PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL: ${PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}
       PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}
+      # 숲·산 장소는 pinvi-api만 forest API에서 직접 읽는다. 둘 다 비면 꺼진다. 하나만 있거나 토큰이 PinVi의 규칙에 맞지 않으면
+      # `pinvi-api`를 만드는 명령이 거절한다(`services/pinvi_token_secrets.py`).
+      PINVI_KOR_TRAVEL_FOREST_BASE_URL: ${PINVI_KOR_TRAVEL_FOREST_BASE_URL:-}
+      PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN: ${PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN:-}
+      # 장소 상세의 산사태 예보 안내. 위 forest 연결과 forest의 산사태 첫 수집이 끝난 뒤 켠다. 이 이름을 모르는 PinVi 버전은 무시한다.
+      PINVI_LANDSLIDE_NOTICE_ENABLED: ${PINVI_LANDSLIDE_NOTICE_ENABLED:-false}
       # Pinvi API만 Weather의 /v1/service/weather/*를 직접 읽는다. 관리자 자격과 분리한다.
       # 기존 배포도 렌더할 수 있도록 빈 값을 허용하되, 전환 전 인증된 조회를 확인한다(docs/docker-management.md 7.3d).
       PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN: ${KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN:-}
