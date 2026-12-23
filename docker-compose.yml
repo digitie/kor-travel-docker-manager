@@ -1755,6 +1755,8 @@ services:
       KTC_UI_PASSWORD_DB:
       KTC_UI_SESSION_SECRET: ${KOR_TRAVEL_CONCIERGE_UI_SESSION_SECRET:?KOR_TRAVEL_CONCIERGE_UI_SESSION_SECRET must be explicitly set}
       KTC_ADMIN_PROXY_SECRET: ${KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET:?KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET must be explicitly set}
+      # 앞단 프록시의 단 수. 새 이름이 비었을 때만 앱이 옛 이름을 읽으므로 기본값을 비워 둔다(docs/docker-management.md "관리 화면의 프록시 단 수").
+      KTC_UI_TRUSTED_PROXY_HOPS: ${KOR_TRAVEL_CONCIERGE_UI_TRUSTED_PROXY_HOPS:-}
       KTC_UI_TRUST_FORWARDED_IPS: ${KOR_TRAVEL_CONCIERGE_UI_TRUST_FORWARDED_IPS:-false}
       KTC_UI_PUBLIC_ORIGINS: ${KOR_TRAVEL_CONCIERGE_UI_PUBLIC_ORIGINS:-}
       NEXT_PUBLIC_API_BASE_URL: ${KOR_TRAVEL_CONCIERGE_UI_PUBLIC_API_BASE_URL:-}
@@ -2019,7 +2021,8 @@ services:
       # 비밀번호 변경 저장소(docs/ui-password.md). 값 없는 선언이라 root `.env`에 줄이 없으면 변수도 없다(꺼짐). 빈 값을 넣지 않는다.
       KOR_TRAVEL_MAP_UI_PASSWORD_DB:
       KOR_TRAVEL_MAP_UI_SESSION_SECRET: ${KOR_TRAVEL_MAP_UI_SESSION_SECRET:?KOR_TRAVEL_MAP_UI_SESSION_SECRET must be explicitly set}
-      # 앞단 리버스 프록시의 단 수. 없으면 0이다(docs/docker-management.md "Map UI 신뢰 프록시").
+      # 앞단 프록시의 단 수. 새 이름이 비었을 때만 앱이 옛 이름을 읽으므로 기본값을 비워 둔다(docs/docker-management.md "관리 화면의 프록시 단 수").
+      KOR_TRAVEL_MAP_UI_TRUSTED_PROXY_HOPS: ${KOR_TRAVEL_MAP_UI_TRUSTED_PROXY_HOPS:-}
       KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS: ${KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS:-0}
       # 실시간 채널 ticket 서명 비밀(common ADR-022) — registry `ops_console.ticket_issuers`·`ticket_verifiers` 파생, 앱마다 하나인 root `.env` 키.
       KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_MAP:-}
@@ -3968,6 +3971,8 @@ services:
       # X-Forwarded-For 스푸핑 경로가 열리고, 동시에 로컬 CSRF 검사가 prod
       # HTTPS origin과 안 맞아 깨진다 — weather 자신의 deploy/compose.n150.yaml
       # 주석이 이 위험을 이미 명시한다).
+      # 새 이름이 비었을 때만 앱이 옛 이름을 읽는다(docs/docker-management.md "관리 화면의 프록시 단 수").
+      WEATHER_UI_TRUSTED_PROXY_HOPS: ${WEATHER_UI_TRUSTED_PROXY_HOPS:-}
       WEATHER_UI_TRUST_PROXY: ${WEATHER_UI_TRUST_PROXY:-}
       WEATHER_UI_PUBLIC_ORIGIN: ${WEATHER_UI_PUBLIC_ORIGIN:-}
     volumes:

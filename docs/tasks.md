@@ -99,6 +99,8 @@
 ## 2026-12-18 — Map UI 신뢰 프록시 단 수 전달(향후, n150 배포 뒤)
 
 - [x] compose `kor-travel-map-ui` env에 `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`를 기본 `0`으로 전달한다([docker-management.md](docker-management.md)).
+- [x] 모든 관리 화면이 함께 쓸 새 이름(`<앱 접두>UI_TRUSTED_PROXY_HOPS`)을 옛 이름과 같이 넘긴다.
+- [ ] 여섯 앱의 배포 이미지가 새 이름을 읽으면 옛 이름을 지운다.
 - 값을 정하는 일은 common [T-517](https://github.com/digitie/kor-travel-common/pull/304)에서 한다.
 
 ## 2026-12-16 — 공용 1.3.0 전환

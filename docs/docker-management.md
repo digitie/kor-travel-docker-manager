@@ -1054,13 +1054,26 @@ Map UI runtime 인증의 `KOR_TRAVEL_MAP_UI_ADMIN_USERNAME`,
 같거나 그 일부여도 허용하지만, Map UI의 exact wiring/runtime equality와 Map UI 밖 username 환경변수 이름
 금지는 유지한다.
 
-#### Map UI 신뢰 프록시 (`KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`)
+#### 관리 화면의 프록시 단 수
 
-앞단 리버스 프록시의 단 수(`0`~`16`)다. Map UI가 요청을 보낸 클라이언트를 가를 때 쓴다. 해석은 공용
-`@kor-travel/ui/admin-request`의 `parseTrustedProxyHops`가 하고, 의미는 geo의 `KTG_UI_TRUSTED_PROXY_HOPS`와 같다. compose는 root `.env`의 값을
-그대로 넘기고 없으면 `0`이다.
+앱이 로그인한 사람의 접속 주소를 정할 때 쓰는 앞단 프록시의 단 수(`0`~`16`)다. 해석은 공용 `@kor-travel/ui/admin-request`의
+`parseTrustedProxyHops`가 한다. 이름은 `<앱 접두>UI_TRUSTED_PROXY_HOPS`로 통일하는 중이고, 모든 앱이 새 이름을 읽을 때까지 옛 이름도 함께 넘긴다.
 
-값은 배포 절차에서 바꾸지 않는다. 관리 화면 전체의 접속 경로와 함께 common [T-517](https://github.com/digitie/kor-travel-common/pull/304)에서 정한다.
+| 앱 | 컨테이너가 받는 이름 | 옛 이름 | 값을 두는 곳 |
+|---|---|---|---|
+| Map | `KOR_TRAVEL_MAP_UI_TRUSTED_PROXY_HOPS` | `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS` | root `.env`의 같은 이름 |
+| Concierge | `KTC_UI_TRUSTED_PROXY_HOPS` | `KTC_UI_TRUST_FORWARDED_IPS` | root `.env`의 `KOR_TRAVEL_CONCIERGE_UI_…` |
+| Weather | `WEATHER_UI_TRUSTED_PROXY_HOPS` | `WEATHER_UI_TRUST_PROXY` | root `.env`의 같은 이름 |
+| Geo | `KTG_UI_TRUSTED_PROXY_HOPS` | 없음 | `KOR_TRAVEL_GEO_UI_ENV_FILE`이 가리키는 파일. compose에는 적지 않는다 |
+| Transport, Forest | `<앱>_UI_TRUSTED_PROXY_HOPS` | `<앱>_UI_TRUST_PROXY` | 각 앱 저장소의 compose와 env 파일 |
+
+- 앱은 새 이름이 비었을 때만 옛 이름을 읽는다. 새 이름이 `0`이면 `0`이 이긴다. 그래서 compose의 기본값은 `0`이 아니라 빈 값이다.
+- 새 이름에 값을 넣기 전에 그 앱의 배포 이미지가 새 이름을 읽는지 본다. 읽지 않는 이미지는 옛 이름만 쓴다.
+- 이미지 후보 배포(`apply-*-candidate`)는 실행 중인 컨테이너의 환경을 그대로 옮긴다. 값을 바꾼 뒤에는 `service-release recreate`로 그 관리 화면을 다시 만든다.
+  Concierge는 `activate-concierge`를 쓴다.
+- 관리 화면에 프록시로만 접속할 수 있는지 확인하기 전에는 0보다 크게 두지 않는다. 배포하면서 값을 함께 바꾸지 않는다.
+- Weather는 운영 호스트의 Compose가 따로 있다. `deploy/ui-proxy-hops/odroid-host-compose.weather.patch`를
+  [ui-password.md §3.1](ui-password.md#31-weather-odroid)과 같은 방법으로 적용한다(백업, `--dry-run`, 적용).
 
 ### 7.7 pinned runtime 배포 (ADR-51 마이그레이션 전진)
 

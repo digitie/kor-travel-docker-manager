@@ -949,6 +949,7 @@ def test_concierge_ui_uses_canonical_production_command_and_auth_allowlist() -> 
             "${KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET:?"
             "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET must be explicitly set}"
         ),
+        "KTC_UI_TRUSTED_PROXY_HOPS": "${KOR_TRAVEL_CONCIERGE_UI_TRUSTED_PROXY_HOPS:-}",
         "KTC_UI_TRUST_FORWARDED_IPS": (
             "${KOR_TRAVEL_CONCIERGE_UI_TRUST_FORWARDED_IPS:-false}"
         ),
@@ -1372,6 +1373,37 @@ def test_map_ui_trust_proxy_headers_is_forwarded_with_a_fail_closed_default() ->
     assert key not in compose["services"][_MAP_UI_SERVICE]["build"]["args"]
     env_example_lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
     assert [line for line in env_example_lines if line.startswith(f"{key}=")] == [f"{key}=0"]
+
+
+@pytest.mark.parametrize(("service", "name", "root_name", "old_name"), [
+    (_MAP_UI_SERVICE, "KOR_TRAVEL_MAP_UI_TRUSTED_PROXY_HOPS", None, "KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS"),
+    ("kor-travel-concierge-ui", "KTC_UI_TRUSTED_PROXY_HOPS", "KOR_TRAVEL_CONCIERGE_UI_TRUSTED_PROXY_HOPS", "KTC_UI_TRUST_FORWARDED_IPS"),
+    ("kor-travel-weather-web", "WEATHER_UI_TRUSTED_PROXY_HOPS", None, "WEATHER_UI_TRUST_PROXY"),
+])
+def test_proxy_hops_go_with_the_old_name_and_stay_empty_by_default(
+    service: str, name: str, root_name: str | None, old_name: str
+) -> None:
+    """앱은 새 이름이 비었을 때만 옛 이름을 읽는다. 기본값이 `0`이면 옛 이름으로 켠 앱이 꺼진다."""
+
+    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    environment = compose["services"][service]["environment"]
+    assert environment[name] == f"${{{root_name or name}:-}}"
+    assert old_name in environment
+    assert [key for key, value in compose["services"].items() if name in (value.get("environment") or {})] == [service]
+
+
+def test_the_geo_ui_takes_its_proxy_hops_from_its_own_env_file() -> None:
+    """compose에 적으면 빈 기본값이 Geo UI env 파일의 값을 가린다."""
+
+    compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    service = compose["services"]["kor-travel-geo-ui"]
+    assert service["env_file"] and "KTG_UI_TRUSTED_PROXY_HOPS" not in service["environment"]
+
+
+def test_the_weather_host_patch_adds_the_same_line() -> None:
+    patch = (_ROOT / "deploy/ui-proxy-hops/odroid-host-compose.weather.patch").read_text(encoding="utf-8")
+    [added] = [line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++")]
+    assert added in (_ROOT / "docker-compose.yml").read_text(encoding="utf-8").splitlines()
 
 
 def test_update_container_config_recreates_with_compose_and_preserves_host_network(
