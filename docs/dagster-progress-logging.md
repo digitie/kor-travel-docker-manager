@@ -68,7 +68,7 @@ sudo /opt/kor-travel-docker-manager/backend/.venv/bin/python -I -m kor_travel_do
 `ktdm-dagster-compute-log-retention@transport.timer`를 활성화한다.
 
 타이머는 매일 09:50(KST)에 시작하고 부하를 나누려고 최대 20분을 무작위로 늦춘다
-(2026-12-23 소유자 결정으로 09:00에서 옮김). 템플릿은 release 폴더를 가리키는
+(2026-12-23 소유자 결정으로 09:00(KST)에서 옮김). 템플릿은 release 폴더를 가리키는
 링크라서 Manager를 설치하면 내용이 바뀔 수 있다. 설치 뒤 `systemctl show`의
 `NeedDaemonReload`가 `yes`이면 `systemctl daemon-reload`를 한 번 실행한다.
 

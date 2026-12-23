@@ -85,7 +85,7 @@ target 이름이 가리키는 100단위 대역(`12200-12299`/`12300-12399`/`1240
 
 weather Web(`kor-travel-weather-web`)은 weather 대역(`14100-14199`)의 `+5`(`14105`)가 아니라
 `12205`에서 듣는다(2026-10-08 소유자 결정). OPNsense HAProxy의 weather backend가
-`192.168.1.14:12205`를 가리키고, 소유자는 HAProxy 쪽을 그대로 두기로 했다. `12205`는 ADR-48이
+이 포트를 가리키고, 소유자는 HAProxy 쪽을 그대로 두기로 했다. `12205`는 ADR-48이
 Grafana를 `12104`로 옮기며 비운 자리다(`gra` 대역 안이지만 Grafana는 더 이상 거기 없다).
 값은 `KOR_TRAVEL_WEATHER_WEB_PORT`의 기본값이다. host 모드에서는 `ports:`가 버려지므로
 compose가 이미지 CMD(`--port 14105`)를 같은 모양으로 덮어 이 변수로 포트를 넘긴다 —
@@ -211,7 +211,7 @@ cutover 뒤 롤백 안전망으로 compose에 남아 있었다. 그날 n150 실�
 
 ## 호스트 규칙 (ADR-58 accepted; `hosts:`·workspace 필터·소비자 origin 구현됨 — 공개 backend 전환은 T-MGR-06)
 
-ADR-58은 geo·weather·transport와 그들의 PostgreSQL·Dagster plane을 odroid(`192.168.1.13`)로 옮기되
+ADR-58은 geo·weather·transport와 그들의 PostgreSQL·Dagster plane을 odroid로 옮기되
 **이 문서의 포트는 하나도 바꾸지 않는다**는 것을 결정했다. geo·weather·transport는 2026-10-14~15 registry
 `host: odroid`로 이미 옮겼다(map·pinvi·conc는 n150에 그대로) — 호스트가 둘이 된 지금 아래 규칙이 적용된다.
 
@@ -219,18 +219,16 @@ ADR-58은 geo·weather·transport와 그들의 PostgreSQL·Dagster plane을 odro
   (RustFS)·`12103`(cAdvisor)·`12901`/`12905`(Manager)를 **각각** 가진다. 충돌이 아니다 — 같은 역할의
   인스턴스가 호스트마다 하나다.
 - **`host = hosts[<target.host>].addr`, 같은 호스트 안 참조는 `127.0.0.1`.** 주소의 정본은
-  registry의 `hosts:` 절이다 — 이 문서에 적힌 `.13`/`.14`는 그 파생값의 **예시**이지 정본이 아니다.
-  n150의 Map/PinVi가 odroid의 geo/transport/weather를 부를 때만 `http://<hosts[odroid].addr>:<소비자 포트>`
-  (오늘 값 `192.168.1.13`)이며, 그 값은 Manager compose env 기본값(커밋된 파생물, `bindings.md` B-6)에서 나온다.
+  registry의 `hosts:` 절이다. 이 문서에는 주소를 적지 않는다.
+  n150의 Map/PinVi가 odroid의 geo/transport/weather를 부를 때만 `http://<hosts[odroid].addr>:<소비자 포트>`이며, 그 값은 Manager compose env 기본값(커밋된 파생물, `bindings.md` B-6)에서 나온다.
   **소비자 포트는 2026-10-14 소유자가 odroid에서 공개 대역으로 통일했다**: geo `12501`(불변), weather **`12201`**
   (n150의 `14101`이 아니다), transport는 backend `14001`이 아니라 **API gateway `12301`**(gateway가
-  `/v1/service/exports/*`를 n150 `192.168.1.14`에만 연다). 그래서 아래 "포트를 바꾸지 않는다"는 이 세 소비자
+  `/v1/service/exports/*`를 n150에만 연다). 그래서 아래 "포트를 바꾸지 않는다"는 이 세 소비자
   origin에는 적용되지 않는다(ADR-58 "잠정 시행(2026-10-14)").
 - **호스트가 바뀌어도 포트는 바꾸지 않는다.** 포트 재배정이 필요해 보이면 그것은 호스트 규칙이 아니라
   이 문서의 대역 규칙 문제다.
 - **바인드 주소도 바꾸지 않는다.** RustFS `0.0.0.0`, exporter `0.0.0.0`, Manager `0.0.0.0`, loopback
-  전용(`11000`·`11002`·code-server gRPC)은 그대로다. host network라 포트는 방화벽 경계가 아니므로(ADR-48)
-  경계는 인증·CIDR·**odroid 호스트 방화벽**이다.
+  전용(`11000`·`11002`·code-server gRPC)은 그대로다. host network라 바인드 주소는 접속 경계가 아니다(ADR-48).
 
 ### odroid 점유 포트 × 우리 포트 집합 — 충돌 0 (2026-10-13 실측, TCP+UDP)
 
@@ -256,9 +254,8 @@ ADR-58은 geo·weather·transport와 그들의 PostgreSQL·Dagster plane을 odro
   이 좌표를 없다고 보고한다.
   n150 Prometheus가 `cadvisor-odroid`·`node-odroid` job(`labels: host=odroid`)으로 수집한다 —
   `config/prometheus/prometheus.yml`의 주소는 2026-10-16부터 registry 파생물이다(T-MGR-04 — job 이름은 컨테이너 id
-  `cadvisor`·`kor-travel-node-exporter`, 호스트는 `host` label). **odroid 방화벽은 아직 없다**
-  (INPUT ACCEPT — `prod-deployment.md` §9.1 단계 7 미실시): exporter 집합의 "n150 addr만" 경계(아래 표)는 그 단계 전까지
-  성립하지 않는다. cAdvisor의 노출 수준은 n150과 같고(`0.0.0.0:12103`, privileged), node_exporter는 새 표면이다(읽기 전용).
+  `cadvisor`·`kor-travel-node-exporter`, 호스트는 `host` label). cAdvisor와 node_exporter는
+  읽기 전용 지표만 낸다.
 - n150: **2026-12-12 ADR-73부터 둔다**(공용 운영 콘솔의 호스트 PSI·디스크 원천, kor-travel-common ops-console Q3). 2026-10-16
   T-MGR-04 판단(Manager compose에 넣지 않는다 — 호스트 `/` bind가 C6c 후보 계약 bind 경계의 예외)은 그대로이고, odroid와 같은
   **호스트 측 stack**으로 둔다: 정본 파일은 저장소 `deploy/host-monitoring/compose-mon.yml`, registry `node` target `host: all`, 중앙
@@ -269,40 +266,31 @@ ADR-58은 geo·weather·transport와 그들의 PostgreSQL·Dagster plane을 odro
 n150의 읽기 전용 nginx(`kor-travel-prometheus-query-gateway`, `prom` target). 앱 API(운영 콘솔 leader)가 호스트·컨테이너 지표를 고정
 PromQL로 읽는 유일한 경로다 — `/api/v1/query`·`/api/v1/query_range`만 `127.0.0.1:12102`(Prometheus 자체는 2026-12-12부터 loopback 전용·lifecycle
 API 없음 — LAN·공개 host 없음)로 넘기고, 출발지는 loopback + 운영 콘솔 앱이 도는
-다른 호스트의 addr(오늘 odroid `192.168.1.13`, registry 파생)만 허용한다. 공개 host 없음. 계약은 `docs/ops-console-prerequisites.md` §2.
-odroid 방화벽(아래 집합)은 이 포트와 무관하다(n150 쪽 포트이고, 경계는 gateway의 출발지 허용 목록이다).
+다른 호스트의 addr(registry 파생)만 허용한다. 공개 host 없음. 계약은 `docs/ops-console-prerequisites.md` §2.
 
 ### plane별 공개 host (계획)
 
 | plane | gateway | 공개 host |
 |---|---|---|
-| n150 공용 plane | `192.168.1.14:11001` | `dagster.digitie.mywire.org`(불변) |
-| odroid plane | `192.168.1.13:11001` | 소유자 결정 §14-4 — `weather-dagster.`/`geo-dagster.` 재사용(지금은 ADR-54 redirect) 또는 새 이름. `KTDM_PROD_URL_DAGSTER`는 호스트마다 **다른 값** |
+| n150 공용 plane | `n150:11001` | `dagster.digitie.mywire.org`(불변) |
+| odroid plane | `odroid:11001` | 소유자 결정 §14-4 — `weather-dagster.`/`geo-dagster.` 재사용(지금은 ADR-54 redirect) 또는 새 이름. `KTDM_PROD_URL_DAGSTER`는 호스트마다 **다른 값** |
 
-HAProxy backend 전환표(geo/weather/transport/pr → `.13`)는 `prod-deployment.md` §9.4.
+HAProxy backend 전환표는 `prod-deployment.md` §9.4.
 
-### odroid 호스트 방화벽 집합 (계획 — 정책 (가): 우리 포트만 제한, 그 외는 accept)
+### 포트를 부르는 곳
 
-앱 관리 화면 포트의 제한은 두 서버 모두 [admin-access.md](admin-access.md)가 정본이고 `ktdctl admin-access`로 켠다. 아래 표의 나머지는 계획이다.
+앱 관리 화면 포트의 접속 제한은 [admin-access.md](admin-access.md)가 정본이다. 다른 포트에 제한을 더할 때는 아래에 적은 곳이 계속 닿아야 한다.
+중앙 Prometheus가 수집하는 주소는 registry 파생물 `config/prometheus/prometheus.yml`이 정본이다(B-8).
 
-중앙 Prometheus(n150)가 odroid에서 수집하는 주소는 registry 파생물 `config/prometheus/prometheus.yml`이 정본이다(B-8) — 이 표의 n150
-허용은 그 job 집합과 같아야 한다: geo-api `12501`·geo-ui `12505`·cAdvisor `12103`·node_exporter `12106`·weather code-server `12203`
-(2026-10-17 T-MGR-04r). weather 자체 Prometheus(`14104`)는 odroid에 없어 federate job을 두지 않았다.
-
-| 집합 | 포트 | 허용 소스 |
+| 집합 | 포트 | 부르는 곳 |
 |---|---|---|
-| consumer/공개 API | `12501`, `12201`(weather — 2026-10-14 통일, 옛 `14101`), `12301`(transport API gateway — n150 소비자는 backend `14001`이 아니라 이것을 부른다) | n150 addr + HAProxy(OPNsense) LAN addr(§14-6) — 그 외 LAN drop |
-| HAProxy 웹 backend | `12505`, `12205`, `14002`, `12301`, `12305`, `11001` | HAProxy addr만 — **예외: `12505`는 n150 addr도**(중앙 Prometheus가 geo-ui `/api/metrics`를 수집한다, T-MGR-04r) |
-| exporter | `12103`, node_exporter(`12106`), `12203`(weather code-server metrics — odroid 통일 포트, 옛 `14103`), `12901` | n150 addr만 |
-| 관리 | `22`(키만), `12905`(§14-29 — (가) backend만이면 odroid에 리스너 없음, **추천**) | 22: LAN(키만은 sshd 설정); 12905: (나)일 때만 n150 addr + 운영자 PC addr(§14-5) — 그때는 `12901`도 같은 소스에 열어야 대시보드가 자기 API에 닿는다 |
-| 로컬 전용 | `11000`, `11002`, `12503`/`12206`/`12306`(code-server gRPC — odroid 실측, 옛 `14106`/`14005`), `12101`/`12105` | LAN 유입 drop(bind는 서비스별로 다름 — 바꾸지 않는다) |
-| 로컬 전용 | `12304` ([Transport 전용 Valkey](#odroid-transport-전용-valkey)) | Odroid `127.0.0.1` 전용. 외부 허용 규칙 없음 |
-| 로컬 전용 | `12204` (Weather Valkey, `kor-travel-weather-valkey`) | `127.0.0.1` 바인딩. Weather API와 Dagster 상세 상태 writer가 사용한다. [Weather ADR-107](https://github.com/digitie/kor-travel-weather/blob/46e67fcd24b5a24b3b1bbdb621cc399cf80031e9/docs/adr/107-detail-state-valkey.md) |
-| 보존 서비스(Plex·Samba·webvnc 등 TCP+UDP) | 열거하지 않음 | **정책 accept(변경 0)** — 기본 DROP + 허용 열거(나)는 누락이 곧 Plex 검색·NetBIOS 단절이라 소유자가 원할 때만(§14-28) |
+| 소비자·공개 API | `12501`, `12201`, `12301`(transport API gateway) | 소비자 앱이 도는 서버, 앞단 프록시 |
+| 웹 | `12505`, `12205`, `14002`, `12301`, `12305`, `11001` | 앞단 프록시. `12505`는 중앙 Prometheus도 수집한다 |
+| exporter | `12103`, `12106`, `12203`, `12901` | 중앙 Prometheus |
+| 로컬 전용 | `11000`, `11002`, `12503`·`12206`·`12306`(code-server gRPC), `12101`·`12105` | 같은 서버 |
+| 로컬 전용 | `12304`([Transport 전용 Valkey](#odroid-transport-전용-valkey)), `12204`([Weather Valkey](https://github.com/digitie/kor-travel-weather/blob/46e67fcd24b5a24b3b1bbdb621cc399cf80031e9/docs/adr/107-detail-state-valkey.md)) | 같은 서버(`127.0.0.1` 바인딩) |
 
-두 안 공통: `flush ruleset` 금지(`table inet ktm`만 flush — 기본 `/etc/nftables.conf`의 `flush ruleset`은 Docker nat/filter를
-지워 bridge 컨테이너(Plex 등)의 포트 공개를 죽인다), `nftables.service` enable 시 docker.service보다 먼저인지 확인, 재부팅
-전후 `nc` 매트릭스 + `iptables -t nat -S DOCKER` 존재 단언. n150 방화벽에 새 inbound는 없다.
+nftables 규칙을 넣을 때 `flush ruleset`을 쓰지 않는다. Docker의 표까지 지워 bridge 컨테이너의 포트 공개가 끊긴다. 자기 표만 바꾼다.
 
 ## 변경 절차
 

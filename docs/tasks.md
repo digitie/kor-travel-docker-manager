@@ -1,10 +1,12 @@
 ## 2026-12-23 — 관리 화면 접속 제한과 프록시 단 수
 
-설계와 명령은 [admin-access.md](admin-access.md)다. 소유자가 여섯 앱의 관리 화면 포트까지 승인했다.
+설계, 명령, 켜는 순서는 [admin-access.md](admin-access.md)다.
 
-- [ ] 병합과 두 서버 설치
-- [ ] 앱마다 하나씩: 제한 → 확인 → `confirm` → 프록시 단 수 → 가짜 헤더 확인. 순서는 weather, geo, transport, forest, concierge, Map
-- [ ] 여섯 앱이 끝나면 범위를 넓힐지 소유자에게 묻는다
+## 2026-12-23 — 다음 Manager 설치 뒤 할 일
+
+- [ ] geo 백업 경보는 규칙 사본이라 설치만으로 켜지지 않는다. [weather-alerting.md](weather-alerting.md) §5의 명령으로 `prometheus`를 한 번 다시 만들고
+  `/api/v1/rules`에 새 규칙이 있는지 본다.
+- [x] 도시철도 노선 순서 경보와 관리 화면 접속 제한 경보는 Manager가 시작할 때 읽는 `config/plane-watchdog.yml`에 있다. 설치하면 바로 돈다.
 
 ## 2026-12-23 — [향후] Weather 교체가 중간에 멈추면 옛 컨테이너 다시 켜기
 
