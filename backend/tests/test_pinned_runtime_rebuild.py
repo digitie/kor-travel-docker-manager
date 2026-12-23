@@ -3081,6 +3081,19 @@ def test_each_migration_waits_for_a_backup_that_started_meanwhile(
     assert order == ["wait map_application", "map", "wait pinvi", "migrate"]
 
 
+def test_a_restart_waits_for_both_backups_before_it_drops_the_databases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _forward_harness(monkeypatch, tmp_path)
+    order: list[str] = []
+    harness.mocks.dump_wait.side_effect = lambda runtime: order.append(f"wait {runtime.role}")
+    harness.mocks.reset.side_effect = lambda *_args, **_kwargs: order.append("reset")
+
+    harness.service.rebuild_pinned_runtime(restart_reason="start over")
+
+    assert order[:3] == ["wait map_application", "wait pinvi", "reset"]
+
+
 def test_an_absent_pinvi_database_is_created_before_the_map_migrates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

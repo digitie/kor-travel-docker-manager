@@ -7054,7 +7054,9 @@ class ComposeService:
             all_one_shot_containers_absent=True,
         )
 
-        wait_for_database_dump(runtimes[0])
+        # `restart`는 바로 아래에서 PinVi DB도 지우므로 두 백업을 모두 기다린다.
+        for runtime in runtimes if restart else runtimes[:1]:
+            wait_for_database_dump(runtime)
         # PostgreSQL instance는 판정 전에 readiness만 봤다. 재구축은 그것을 띄우거나 다시 만들지
         # 않는다(R3) — 판정과 migration 사이에 cluster가 바뀔 자리를 만들지 않는다.
         if restart:
