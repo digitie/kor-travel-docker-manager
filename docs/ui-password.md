@@ -185,17 +185,35 @@ PinVi의 새 웹 이미지는 이 저장소로 관리자를 확인한다. 그 �
 ```bash
 cd /opt/kor-travel-docker-manager
 sudo python3 -I scripts/seed-admin-password.py map pinvi     # 해시와 아이디만 옮긴다. 이미 있으면 바꾸지 않고 끝난다
-# root .env에 PINVI_ADMIN_UI_SESSION_SECRET을 새 난수로 넣는다. 다른 앱의 값을 쓰지 않는다
+# root .env에 아래 표의 값을 넣는다
 k ui-password prepare pinvi --image <새 웹 이미지 ID> --module-image "$(docker inspect -f '{{.Image}}' kor-travel-concierge-ui-latest)" --confirm
 k ui-password enable pinvi --image <새 웹 이미지 ID> --confirm
+k service-release recreate pinvi --group core --only pinvi-api --confirm --wait-timeout 180 --json
 k service-release recreate pinvi --group ui --only pinvi-web --confirm --wait-timeout 180 --json
 ```
 
-마지막 명령은 지금 이미지에 새 환경 변수와 볼륨을 넣는다. 그 뒤 새 이미지를 [후보 적용](pinvi-web-candidate.md)으로 배포한다.
+| root `.env`의 이름 | 값 |
+|---|---|
+| `PINVI_ADMIN_UI_SESSION_SECRET` | 32자 이상의 새 난수(`openssl rand -hex 32`). 다른 앱의 값을 쓰지 않는다 |
+| `PINVI_ADMIN_PROXY_SECRET` | 32자 이상의 새 난수. 위의 값과 다르다. API와 웹이 함께 받으므로 바꾸면 둘을 다시 만든다 |
+| `PINVI_ADMIN_UI_PUBLIC_ORIGINS` | 관리 화면을 여는 공개 주소. `https://`부터 적고 끝에 `/`를 붙이지 않는다. 여럿이면 쉼표로 나눈다 |
+| `PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS` | 비워 둔다. 켜는 기준은 [docker-management.md](docker-management.md)의 "관리 화면의 프록시 단 수"다 |
+| `KTDM_C6C_PINVI_ADMIN_UI_PASSWORD` | 재구축이 끝에서 관리 화면에 로그인해 볼 비밀번호. 컨테이너에는 들어가지 않는다 |
+
+두 비밀은 비어 있거나 짧으면 배포를 시작하지 않는다(빈 값은 새 웹 이미지일 때만 막는다).
+
+마지막 두 `recreate`는 지금 이미지에 새 환경 변수와 볼륨을 넣는다. 그 뒤 새 이미지를 **API 먼저, 웹을 바로 이어서** 배포한다
+(`apply-core-candidate pinvi`, [웹 후보 적용](pinvi-web-candidate.md)). 그 사이에는 관리 화면만 닫힌다. 재구축(`pinvi-pair rebuild-pinned`)으로
+배포하면 두 `recreate`는 하지 않아도 된다.
+
+**재구축이 쓰는 비밀번호.** 재구축은 무엇도 멈추기 전에 `KTDM_C6C_PINVI_ADMIN_UI_PASSWORD`를 저장소와 맞춰 보고, 다르면 멈춘다. 그래서 관리 화면에서
+비밀번호를 바꾸면 이 값도 바꾼다. 계정을 따로 더해 쓰려면 `KTDM_C6C_PINVI_ADMIN_UI_USERNAME`에 그 아이디를 적는다. 그 계정에는 `admin` 권한이 있어야 하고,
+임시 비밀번호를 먼저 바꿔 둔다.
 
 - **되돌리기.** `enable`은 그때 돌던 이미지의 ID를 켠 기록에 남긴다. 그 이미지로만 되돌릴 수 있고, 변경 기능이 없는 다른 이미지는 관문이 거절한다. 되돌릴 때도
   저장소와 볼륨은 똑같이 검사한다.
-- **이전 이미지로는 관리자가 들어갈 수 없게 되기 전에** `forget-previous pinvi`를 한다. 그 뒤로는 변경 기능이 있는 이미지만 배포할 수 있고, 다시 켜도 허용은
+- **이전 이미지로는 관리자가 들어갈 수 없게 되기 전에** `forget-previous pinvi`를 한다. 순서는 새 계정으로 로그인 확인, `forget-previous`, PinVi 일반
+  계정의 관리자 권한 빼기다. 그 뒤로는 변경 기능이 있는 이미지만 배포할 수 있고, 다시 켜도 허용은
   되살아나지 않는다.
 - 복사는 한 번뿐이다. 그 뒤 한쪽에서 바꾼 비밀번호는 다른 쪽에 가지 않는다.
 - PinVi는 끌 수 없다(`disable` 거부).

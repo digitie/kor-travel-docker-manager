@@ -2437,6 +2437,8 @@ services:
       # MCP 토큰 서명 키. 32자 이상이고 접속 토큰 키와 달라야 한다. `:?`를 쓰지 않는다 — 다른 앱의 명령까지 멈춘다.
       # 이 서비스를 만들 때만 Manager가 검사한다(`services/pinvi_token_secrets.py`). 빈 값이면 PinVi도 시작하지 않는다.
       PINVI_MCP_JWT_SECRET: ${PINVI_MCP_JWT_SECRET:-}
+      # 관리 화면의 웹 서버가 보낸 요청인지 확인하는 비밀. pinvi-web과 같은 값이다. 비면 관리 API가 닫힌다.
+      PINVI_ADMIN_PROXY_SECRET: ${PINVI_ADMIN_PROXY_SECRET:-}
       PINVI_RESEND_API_KEY: ${PINVI_RESEND_API_KEY:-}
       # 메일 발신 주소(PinVi #720). 비우면 PinVi가 개발용 기본값 `Pinvi <noreply@send.pinvi.local>`을 쓰고 Resend가 403으로
       # 거절한다(빈 값 = 기본값은 PinVi `config.py` validator). root `.env`에 Resend에서 verified인 도메인 주소를 둔다. 비밀 아님.
@@ -2635,6 +2637,9 @@ services:
       PINVI_ADMIN_UI_PASSWORD_HASH: ${PINVI_ADMIN_UI_PASSWORD_HASH:-}
       PINVI_ADMIN_UI_PASSWORD_DB:
       PINVI_ADMIN_UI_SESSION_SECRET: ${PINVI_ADMIN_UI_SESSION_SECRET:-}
+      PINVI_ADMIN_UI_PUBLIC_ORIGINS: ${PINVI_ADMIN_UI_PUBLIC_ORIGINS:-}
+      PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS: ${PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS:-}
+      PINVI_ADMIN_PROXY_SECRET: ${PINVI_ADMIN_PROXY_SECRET:-}
     volumes:
     - type: volume
       source: kor-travel-pinvi-ui-auth

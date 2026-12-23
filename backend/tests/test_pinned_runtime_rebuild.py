@@ -4862,3 +4862,48 @@ def test_frozen_compose_resolution_rejects_memswap_without_one_mebibyte_headroom
             resolve()
     else:
         assert resolve() == candidate
+
+
+@pytest.mark.parametrize("admin_ui", [True, False])
+def test_the_pinvi_web_is_up_before_the_smoke_only_when_the_smoke_signs_in_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin_ui: bool
+) -> None:
+    harness = _forward_harness(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        compose_service_module.ComposeService, "_require_pinvi_admin_smoke_login", staticmethod(lambda *_a: admin_ui)
+    )
+    harness.mocks.smoke.side_effect = lambda *_a, **_k: harness.operations.append(("smoke",))
+
+    assert harness.service.rebuild_pinned_runtime()["outcome"] == "deployed"
+
+    ups = [index for index, op in enumerate(harness.operations) if op[:1] == ("up",) and "pinvi-web" in op]
+    assert (ups[0] < harness.operations.index(("smoke",))) is admin_ui
+    assert harness.mocks.smoke.call_args.kwargs["admin_ui"] is admin_ui
+
+
+@pytest.mark.parametrize(("found", "password", "problem", "message"), [
+    (True, "", None, "비어 있다"),
+    (True, "stale-secret", "비밀번호가 다르다", "비밀번호가 다르다"),
+    (None, "stale-secret", None, "could not be inspected"),
+])
+def test_a_pinvi_admin_login_that_cannot_work_stops_the_rebuild_before_anything_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, found: bool | None, password: str, problem: str | None, message: str
+) -> None:
+    """smoke는 Map·PinVi를 멈춘 뒤에 돈다. 관리 화면에서 비밀번호만 바꿨으면 둘 다 멈춘 채 끝난다."""
+
+    store = compose_service_module.ui_password_store
+    harness = _forward_harness(monkeypatch, tmp_path)
+    monkeypatch.setattr(store.Docker, "has_route", lambda *_a: found)
+    monkeypatch.setattr(store, "problems", lambda *_a, **_k: [])
+    monkeypatch.setattr(store, "login_problem", lambda *_a, **_k: problem)
+    smoke = SimpleNamespace(pinvi_admin_ui_username="admin", pinvi_admin_ui_password=password)
+    monkeypatch.setattr(
+        compose_service_module, "load_c6c_deployment_config_from_environment", lambda _values: SimpleNamespace(smoke=smoke)
+    )
+
+    with pytest.raises(DeploymentContractError, match=message) as raised:
+        harness.service.rebuild_pinned_runtime()
+
+    assert not password or password not in str(raised.value)
+    assert not [op for op in harness.operations if op[:1] in {("stop",), ("up",)}]
+    harness.mocks.smoke.assert_not_called()

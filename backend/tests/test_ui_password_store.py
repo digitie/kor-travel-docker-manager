@@ -219,7 +219,7 @@ _PINVI_VOLUME = "kor-travel-odroid_kor-travel-pinvi-ui-auth"
 
 
 def _pinvi(image: str, **env: str | None) -> dict[str, Any]:
-    document = _document(env, app=_PINVI, volume=_PINVI_VOLUME)
+    document = _document(dict.fromkeys(_PINVI.secrets, "s" * 32) | env, app=_PINVI, volume=_PINVI_VOLUME)
     document["services"]["pinvi-web"]["image"] = image
     return document
 
@@ -248,6 +248,10 @@ def test_pinvi_goes_back_only_to_the_image_it_came_from(_host: Any, _records: Pa
     assert routes == {"/"}
     [check] = [call for call in daemon.calls if store._CHECK in call and "sha256:new" in call][-1:]
     assert _PINVI.route in check
+    # 로그인에 꼭 필요한 값이 비면 새 이미지만 막는다.
+    for name in _PINVI.secrets:
+        assert name in _gate(_pinvi("sha256:new", **{name: ""}), daemon)[0]
+        assert _gate(_pinvi("sha256:live", **{name: ""}), daemon) == []
     daemon.state = {"error": "owner"}
     assert _gate(_pinvi("sha256:live"), daemon)
     daemon.state = {"error": "route"}  # 다른 이미지는 저장소 검사가 기능을 본다

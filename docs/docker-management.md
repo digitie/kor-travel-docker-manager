@@ -1084,6 +1084,7 @@ Map UI runtime 인증의 `KOR_TRAVEL_MAP_UI_ADMIN_USERNAME`,
 | Map | `KOR_TRAVEL_MAP_UI_TRUSTED_PROXY_HOPS` | `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS` | root `.env`의 같은 이름 |
 | Concierge | `KTC_UI_TRUSTED_PROXY_HOPS` | `KTC_UI_TRUST_FORWARDED_IPS` | root `.env`의 `KOR_TRAVEL_CONCIERGE_UI_…` |
 | Weather | `WEATHER_UI_TRUSTED_PROXY_HOPS` | `WEATHER_UI_TRUST_PROXY` | root `.env`의 같은 이름 |
+| PinVi | `PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS` | 없음 | root `.env`의 같은 이름 |
 | Geo | `KTG_UI_TRUSTED_PROXY_HOPS` | 없음 | `KOR_TRAVEL_GEO_UI_ENV_FILE`이 가리키는 파일. compose에는 적지 않는다 |
 | Transport, Forest | `<앱>_UI_TRUSTED_PROXY_HOPS` | `<앱>_UI_TRUST_PROXY` | 각 앱 저장소의 compose와 env 파일 |
 
