@@ -183,8 +183,8 @@ class Docker:
     """대상 daemon 하나에 대한 읽기·일회용 컨테이너 호출."""
 
     def __init__(self, prefix: Sequence[str] = ("docker",), *, env: Mapping[str, str] | None = None,
-                 runner: Runner = _runner) -> None:
-        self._prefix, self._env, self._run = list(prefix), env, runner
+                 runner: Runner | None = None) -> None:
+        self._prefix, self._env, self._run = list(prefix), env, runner or _runner
 
     def call(self, *argv: str, input: bytes | None = None) -> subprocess.CompletedProcess[Any]:
         try:
@@ -309,8 +309,12 @@ def _service_problem(app: RotationApp, service: Mapping[str, Any], document: Map
         return f"켠 기록을 읽지 못했다({type(exc).__name__})"
     volume = _mounted_volume(app, service, document, project)
     if path is None:
-        if record is None and (not app.required or (
-                app.switched and not docker.has_route(app, str(service.get("image") or "")))):
+        needed: bool | None = app.required
+        if record is None and app.switched:
+            needed = docker.has_route(app, str(service.get("image") or ""))
+            if needed is None:
+                return "이미지에 비밀번호 변경 기능이 있는지 확인하지 못했다. 그 이미지가 이 서버에 있는지 본다"
+        if record is None and not needed:
             return _left_store_problem(app, env, docker, volume or (f"{project}_{app.volume_suffix}" if project else None), service)
         if record is None and app.switched:
             return f"이 이미지는 관리자 비밀번호 저장소가 있어야 한다. ktdctl ui-password prepare {app.app}부터 한다"

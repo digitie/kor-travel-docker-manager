@@ -134,10 +134,17 @@ def _ensure_preflight_is_not_run_by_default(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.fixture(autouse=True)
-def _no_enabled_ui_password_apps(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
-    """운영 호스트에서 시험을 돌려도 실제로 켠 비밀번호 저장소 기록(docs/ui-password.md)을 읽지 않는다."""
-    from kor_travel_docker_manager.services import ui_password_rotation
+def _no_enabled_ui_password_apps(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """운영 호스트에서 시험을 돌려도 실제로 켠 비밀번호 저장소 기록(docs/ui-password.md)을 읽지 않는다.
 
+    관문이 부르는 docker도 기본은 볼륨이 없고 이미지에 변경 기능이 없는(종료 코드 3) 대역이다. 진짜 docker는 통합 시험만 쓴다.
+    """
+    from kor_travel_docker_manager.services import ui_password_rotation, ui_password_store
+
+    if not request.path.stem.endswith("_integration"):
+        monkeypatch.setattr(ui_password_store, "_runner", lambda argv, **_: subprocess.CompletedProcess(argv, 3, b"", b""))
     monkeypatch.setattr(ui_password_rotation, "RECORD_ROOT", tmp_path_factory.getbasetemp() / "no-ui-password-records")
 
 

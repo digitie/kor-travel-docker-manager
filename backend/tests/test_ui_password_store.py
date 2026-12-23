@@ -230,6 +230,10 @@ def test_pinvi_needs_a_store_only_for_an_image_that_uses_it() -> None:
     assert _gate(_pinvi("sha256:before", PINVI_ADMIN_UI_PASSWORD_DB=None), daemon) == []
     [refused] = _gate(_pinvi("sha256:after", PINVI_ADMIN_UI_PASSWORD_DB=None), daemon)
     assert "prepare pinvi" in refused and "PinVi 웹 전체" in refused
+    # 이미지를 돌려 보지 못하면 필요 없다고 보지 않는다.
+    unknown = store.Docker(runner=lambda argv, **_: subprocess.CompletedProcess(argv, 125, b"", b""))
+    [refused] = store.problems(_pinvi("sha256:gone", PINVI_ADMIN_UI_PASSWORD_DB=None), ["pinvi-web"], docker=unknown)
+    assert "확인하지 못했다" in refused
 
 
 def test_pinvi_goes_back_only_to_the_image_it_came_from(_host: Any, _records: Path) -> None:
