@@ -29,6 +29,11 @@ class LoginRequest(BaseModel):
     next: str | None = Field(default="/", max_length=500)
 
 
+def _audited_username(username: str) -> str:
+    """로그인 기록에 적을 아이디(Common 관리자 표준 AC-20). 아이디 칸에 잘못 넣은 비밀번호가 기록에 남지 않게 한다."""
+    return admin_username() if username.strip() == admin_username() else "다른 아이디"
+
+
 @router.post("/login")
 def login(payload: LoginRequest, request: Request, response: Response):
     require_frontend_origin(request)
@@ -43,7 +48,7 @@ def _login(payload: LoginRequest, request: Request, response: Response, retry_af
             request,
             event_type="login",
             outcome="denied",
-            attempted_username=payload.username,
+            attempted_username=_audited_username(payload.username),
             reason="rate_limited",
             next_path=next_path,
             # 신뢰되지 않은 프록시 뒤 공유 버킷이면 이 잠금이 외부 DoS일 수 있음을
@@ -69,7 +74,7 @@ def _login(payload: LoginRequest, request: Request, response: Response, retry_af
             request,
             event_type="login",
             outcome="failed",
-            attempted_username=payload.username,
+            attempted_username=_audited_username(payload.username),
             reason="misconfigured",
             next_path=next_path,
         )
@@ -85,7 +90,7 @@ def _login(payload: LoginRequest, request: Request, response: Response, retry_af
             request,
             event_type="login",
             outcome="denied",
-            attempted_username=payload.username,
+            attempted_username=_audited_username(payload.username),
             reason="invalid_credentials",
             next_path=next_path,
         )
@@ -103,7 +108,7 @@ def _login(payload: LoginRequest, request: Request, response: Response, retry_af
         request,
         event_type="login",
         outcome="succeeded",
-        attempted_username=payload.username,
+        attempted_username=_audited_username(payload.username),
         reason="authenticated",
         next_path=next_path,
         session_id_hash=session.session_id_hash,
