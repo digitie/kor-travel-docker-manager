@@ -126,8 +126,7 @@ sudo install -d -m 750 -o 10001 -g 10001 "${APP:?}/backups"      # 앱이 백업
   - `DATABASE_URL`의 비밀번호는 1번의 `KOR_TRAVEL_FOREST_SHARED_APP_PASSWORD`와 같은 값이다.
   - `KOR_TRAVEL_DAGSTER_SHARED_APP_PASSWORD`는 Manager root `.env`의 같은 이름과 같은 값이다.
   - `FOREST_ADMIN_WRITE_TOKEN`은 반드시 새로 만들어 넣는다(`openssl rand -hex 32`). 비우면 앱은 뜨지만 관리 화면의 조회와 실행이 모두 막힌다.
-  - `FOREST_UI_TRUST_PROXY=true`를 넣는다. 로그인 시도를 클라이언트 주소마다 제한한다. 앞단 프록시(HAProxy)가 `X-Forwarded-For`를 다시 쓰는 것을
-    설정에서 확인한 뒤에 켜고, 띄운 뒤 10번에서 한 번 더 본다. 확인 전에는 `false`로 둔다. 그때는 전체를 합쳐 제한한다.
+  - `FOREST_UI_TRUST_PROXY`는 앞단 프록시 설정을 확인한 뒤에 바꾼다. 확인하는 방법은 10번에 있다.
   - `FOREST_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID`는 비워 둔다. 나중에 넣는 방법은 4.1절에 있다.
   - `FOREST_UI_PASSWORD`는 비워 둔다. 5번이 해시를 작은따옴표로 감싸 넣는다. 손으로 넣을 때도 감싼다. 안 감싸면 compose가 `$` 뒤를 지운다.
   - 운영 콘솔 값은 아래 표대로 넣는다. 넣지 않아도 앱은 뜨지만 운영 화면의 지표와 실시간 표시가 비어 있다.
@@ -293,7 +292,7 @@ check "$API" 12401 /health
 
 두 줄이 모두 비어 있으면 확인한 것이 아니다. 앱이 떠 있는지 먼저 본다.
 
-**프록시 설정 확인.** `FOREST_UI_TRUST_PROXY=true`로 띄웠으면 앞단 프록시가 `X-Forwarded-For`를 다시 쓰는지 본다. n150과 다른 망(예: 휴대전화 테더링)에 붙은
+**프록시 설정 확인.** `FOREST_UI_TRUST_PROXY`를 바꿨으면 앞단 프록시가 클라이언트 주소를 바르게 넘기는지 본다. n150과 다른 망(예: 휴대전화 테더링)에 붙은
 PC에서 문서용 주소를 넣어 한 번 틀리게 로그인한다. 401이 나와야 한다.
 
 ```bash
@@ -302,7 +301,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 ```
 
 관리 화면의 설정 > 로그인 기록에서 방금 남은 실패의 "클라이언트"를 본다. 그 PC의 실제 바깥 주소면 맞다. 넣은 주소가 그대로면 프록시 설정이
-다르다. n150에서 `.env.prod`의 값을 `false`로 바꾸고 `admin up -d --no-build --pull never --no-deps forest-admin-web`으로 관리 웹을 다시 만든 뒤 프록시 설정을 고친다.
+다르다. n150에서 `.env.prod`의 값을 되돌리고 `admin up -d --no-build --pull never --no-deps forest-admin-web`으로 관리 웹을 다시 만든 뒤 프록시 설정을 고친다.
 
 되돌리기: 6번 전이면 앱 컨테이너만 내린다. 6번 뒤면 켠 일정과 센서를 끄고, forest 등록을 되돌린 Manager를 설치하고 7번의 수렴을 다시 한 뒤, 앱 컨테이너를 내린다.
 순서를 바꾸면 공용 Dagster가 없는 코드 서버를 기다린다.

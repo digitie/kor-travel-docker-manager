@@ -996,7 +996,8 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
   옛 이미지를 `prebuilt`로만).
 - Map과 geo의 관리 화면에서 저장한 외부 API 키의 암호화 키도 root `.env`에 앱마다 하나씩 둔다.
   - `KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY`: Map API와 Dagster code-server만 같은 값을 받는다. 바꾸면 두 컨테이너를 함께 다시 만든다.
-  - `KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY`: geo API만 `KTG_CREDENTIAL_ENCRYPTION_KEY`로 받는다.
+  - `KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY`: geo API만 `KTG_CREDENTIAL_ENCRYPTION_KEY`로 받는다. 이 줄은 Manager compose로 geo를
+    띄울 때만 쓰인다. odroid의 geo는 서버 고유 compose에서 돌므로 그쪽 `kor-travel-geo-api`에 `KTG_CREDENTIAL_ENCRYPTION_KEY`를 직접 넣는다.
   - 둘 다 선택 값이다. 없어도 compose와 기동은 멈추지 않고 키 저장만 503으로 거절된다. 만들기와 교체는 `.env.example`을 따른다.
 - provider 키 DB 저장 암호화 key(Concierge `KTC_CREDENTIAL_ENCRYPTION_KEY`, Common `secrets`)의 정본도 root `.env`
   하나다: `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY`. compose가 API·MCP·Dagster code-server 셋에 같은 값을 넘기고
