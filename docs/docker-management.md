@@ -267,7 +267,7 @@ installer가 만든 release 아래 실행(`.ktdm-source-revision` 존재; `servi
 |---|---|
 | `ensure`·`start`·`restart`·`db-backup`·`pin`·C6c 재구축 | `KTDM_HOST ∈ target의 host 집합`일 때만(`all`은 항상). 아니면 `target geo is on host odroid`로 거부 |
 | `stop`·`logs`·`status`(로컬) | **로컬 소켓에 그 컨테이너명이 조회되면** host 무관 — 옛 스택 해체용. 판정은 Docker SDK 조회 성공 여부(효과 기반, label 없음) |
-| `status`(원격 target) | `connection`이 `http(s)://`인 항목은 **전부** HTTP probe → `up`(2xx/3xx) / `down`(비정상 응답) / `unreachable`(connect timeout·거부); `http(s)://`가 아닌 항목(설명 문자열·gRPC·DB)은 `remote(not probed)`. registry에 방화벽 개방 필드는 없다 — odroid의 HAProxy 전용 포트(`12505`·`12205`·`14002`·`12301`·`12305`·`11001`, `ports.md` 방화벽 집합)는 n150에서 `unreachable`이 **정상**(거짓 빨강 아님) |
+| `status`(원격 target) | `connection`이 `http(s)://`인 항목은 **전부** HTTP probe(`health_path`가 있으면 그 주소) → `up`(2xx/3xx) / `auth`(401·403, 떠 있고 로그인 필요) / `down`(404·5xx 등) / `refused`(연결 거절) / `unreachable`(시간 초과 등); `http(s)://`가 아닌 항목(설명 문자열·gRPC·DB)은 `remote(not probed)`. registry에 방화벽 개방 필드는 없다 — odroid의 HAProxy 전용 포트(`12505`·`12205`·`14002`·`12301`·`12305`·`11001`, `ports.md` 방화벽 집합)는 다른 서버의 Manager를 허용하지 않으면 `refused`나 `unreachable`이 **정상**(거짓 빨강 아님) |
 | `targets validate` | 전체 구문 + 자기 호스트 좌표(`--check-coordinates`) + consumer origin 기대값(R2) 대조 + 설치된 `workspace.<host>.yaml` sha256[:16] == digest env(효과) + `--json` |
 
 R4의 직접 소유권은 조회용 `containers` 합집합이 아니라 target의 실행 `services`와 기존 init 선언에서 파생한다.
@@ -281,6 +281,12 @@ R4의 직접 소유권은 조회용 `containers` 합집합이 아니라 target�
 조회하고 redirect·재시도·본문 읽기를 하지 않는다. HTTP `up`은 Docker `running`이 아니며 metrics와 로컬 config를
 제공하지 않는다. UI의 로컬 제어·inspect·설정도 비활성화한다. gRPC·DB·설명 문자열은 `remote`(미관측)이고,
 `unreachable`은 방화벽 구성에서도 정상적으로 생길 수 있는 연결 관측 결과다. 추가 계정·SSH agent·원격 쓰기는 없다.
+
+원격 항목은 앱에 실제로 있는 상태 주소를 `containers.<이름>.health_path`에 적어 그 주소로 본다. 로그인이 필요한 주소를 부르려고
+토큰이나 비밀번호를 넣지 않는다. 상태 주소가 없으면 `connection`을 그대로 부르고, 401·403은 떠 있는 것으로 본다. 404는 등록이
+틀렸을 수 있어 `down`이다. `refused`는 앱이 멈췄을 때와 접속 제한에 막혔을 때 똑같이 나온다. 그 서버에서 컨테이너를 먼저 보고,
+떠 있으면 접속 제한을 본다.
+
 HTTPX 런타임 지원 범위는 `>=0.28.1,<0.29.0`이며 CI의 `httpx==0.28.1`과 일치한다.
 trusted offline 설치의 해당 host/Python/아키텍처 wheelhouse에도 이 범위의 HTTPX와 전이 의존성이 필요하다.
 기존 venv의 시험 통과나 backend wheel 생성만으로 새 설치의 resolver 성공을 판단하지 않는다.

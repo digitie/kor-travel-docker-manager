@@ -929,6 +929,17 @@ def test_public_browser_path_requires_a_path(path):
         _validate_targets_config(config, label="fixture")
 
 
+@pytest.mark.parametrize(("connection", "path"), [
+    ("http://{host}:1", "health"), ("http://{host}:1", "//example.org"), ("http://{host}:1", "/health?key=x"),
+    ("http://{host}:1", 1), ("http://{host}:1", "/a b"), ("postgresql://db", "/health"), ("gRPC service", "/health"),
+])
+def test_a_health_path_is_a_plain_path_next_to_an_http_connection(connection: str, path: Any) -> None:
+    config = _minimal_valid_config()
+    config["containers"]["geo_db"].update(connection=connection, health_path=path)
+    with pytest.raises(registry_module.TargetsConfigError, match="health_path"):
+        _validate_targets_config(config, label="fixture")
+
+
 @pytest.mark.parametrize("links", [[], {"web": "OTHER_ENV"}, {"web": None}])
 def test_observed_public_url_metadata_is_not_an_arbitrary_env_reader(links):
     config = _minimal_valid_config()

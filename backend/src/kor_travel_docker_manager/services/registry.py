@@ -901,6 +901,14 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
             raise TargetsConfigError(
                 f"{label} containers.{container_id}.metrics_interval: must be like 30s or 1m next to metrics_path"
             )
+        health_path = spec.get("health_path")
+        if health_path is not None and (
+            not isinstance(health_path, str) or not re.fullmatch(r"/[A-Za-z0-9._~/-]*", health_path)
+            or health_path.startswith("//") or not re.match(r"https?://", str(spec["connection"]))
+        ):
+            raise TargetsConfigError(
+                f"{label} containers.{container_id}.health_path: must be an absolute path next to an http connection"
+            )
 
     seen_aliases: dict[str, str] = {}
     for target_id, spec in targets.items():
@@ -1213,6 +1221,8 @@ _ALLOWED_CONTAINER_FIELDS: Final = frozenset(
         "prod_url_path",
         "expected_ports",
         "external_project",
+        # 다른 서버의 Manager가 HTTP로 볼 상태 주소(`services/remote_status.py`). 없으면 `connection`을 그대로 부른다.
+        "health_path",
         "metrics_enabled",
         "metrics_path",
         "metrics_port",

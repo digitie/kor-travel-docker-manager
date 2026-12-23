@@ -107,6 +107,7 @@ containers:
     role: geocoder-api
     display_name: Kor Travel Geo API
     connection: http://{host}:12501
+    health_path: /v1/healthz
     # 중앙 Prometheus 수집(T-MGR-04): `metrics_path`가 있는 컨테이너마다 job 하나를 registry에서 파생한다
     # (`services/prometheus_targets.py`, `config/prometheus/prometheus.yml`은 커밋된 파생물).
     metrics_path: /metrics
@@ -120,6 +121,7 @@ containers:
     role: geocoder-ui
     display_name: Kor Travel Geo Web UI
     connection: http://{host}:12505
+    health_path: /login
     metrics_path: /api/metrics
     prod_url_env: KTDM_PROD_URL_GEO
     expected_ports:
@@ -153,6 +155,7 @@ containers:
     role: concierge-api
     display_name: Kor Travel Concierge API
     connection: http://{host}:12601
+    health_path: /health
     metrics_enabled: true
     metrics_path: /metrics
     prod_url_env: KTDM_PROD_URL_CONCIERGE_API
@@ -181,6 +184,7 @@ containers:
     role: concierge-ui
     display_name: Kor Travel Concierge Web UI
     connection: http://{host}:12605
+    health_path: /login
     prod_url_env: KTDM_PROD_URL_CONCIERGE
     expected_ports:
       - "12605:12605"
@@ -190,6 +194,7 @@ containers:
     role: map-api
     display_name: Kor Travel Map API
     connection: http://{host}:12701
+    health_path: /health
     metrics_enabled: true
     metrics_path: /metrics
     metrics_bearer_secret: kor-travel-map-metrics-token
@@ -203,6 +208,7 @@ containers:
     role: map-ui
     display_name: Kor Travel Map Web UI
     connection: http://{host}:12705
+    health_path: /login
     prod_url_env: KTDM_PROD_URL_MAP
     expected_ports:
       - "12705:12705"
@@ -235,6 +241,7 @@ containers:
     role: pinvi-api
     display_name: PinVi API
     connection: http://{host}:12801
+    health_path: /health
     # PinVi `/metrics`(prometheus_client, 인증 없음) — route별 요청 시간(T-READ-MGR-02).
     metrics_path: /metrics
     prod_url_env: KTDM_PROD_URL_PINVI_API
@@ -301,6 +308,7 @@ containers:
     role: metrics-exporter
     display_name: cAdvisor 컨테이너 메트릭 Exporter
     connection: http://{host}:12103
+    health_path: /healthz
     metrics_path: /metrics
     # scrape마다 cAdvisor가 /metrics 전체를 직렬화한다(2026-12-12 I1 odroid 실측: label 제거 전 평균 1.36초, 뒤 0.42초).
     # 컨테이너 수치는 용량·추세 확인용이고 이를 쓰는 rule·대시보드가 없어 30초 해상도로 충분하다 — 직렬화 횟수를 반으로 줄인다.
@@ -319,6 +327,7 @@ containers:
     role: prometheus-query-gateway
     display_name: Prometheus 읽기 전용 질의 gateway
     connection: http://{host}:12107
+    health_path: /health
     expected_ports:
       - "12107:12107"
   kor-travel-node-exporter:
@@ -344,6 +353,7 @@ containers:
     # odroid 실측 포트(2026-10-17, odroid `kor-travel-odroid` stack의 uvicorn `--port 12201` — 2026-10-14 통일 포트). n150 시절
     # Manager compose 기본값은 `14101`이다(weather가 n150에서 돌 때의 값).
     connection: "http://{host}:12201"
+    health_path: /health
     # 중앙 Prometheus가 weather 경보 규칙(`config/prometheus/rules/kor-travel-weather.yml`)을 평가하려고 직접 수집한다(ADR-70 —
     # weather 자체 Prometheus 14104·federate 계획을 대신한다). `/metrics`는 bearer 토큰을 요구한다(없으면 401, 2026-12-03 n150에서
     # 실측) — 토큰은 root `.env` `KOR_TRAVEL_WEATHER_METRICS_TOKEN`(odroid weather API와 같은 값)에서 compose secret으로만 들어간다.
@@ -401,6 +411,7 @@ containers:
     role: weather-web
     display_name: Kor Travel Weather 웹
     connection: "http://{host}:12205"
+    health_path: /login
     expected_ports:
       - "12205:12205"
     prod_url_env: KTDM_PROD_URL_WEATHER
@@ -412,6 +423,7 @@ containers:
     role: dagster-shared-gateway
     display_name: 공용 Dagster 게이트웨이
     connection: "http://{host}:11001 (Basic Auth, /health만 무인증)"
+    health_path: /health
     prod_url_env: KTDM_PROD_URL_DAGSTER
     expected_ports:
       - "11001:11001"
@@ -436,6 +448,7 @@ containers:
     role: transport-backend
     display_name: Kor Travel Transport 백엔드
     connection: "http://{host}:12302"
+    health_path: /health
     metrics_enabled: false  # T-509: 앱 배포 후 수집 전환
     metrics_path: /v1/ops/metrics
     # 유가와 저장 키 상태를 매번 DB에서 조회한다. 전환 뒤에도 전역 주기의 두 배 간격으로 수집한다.
@@ -465,6 +478,7 @@ containers:
     role: transport-fuel-api-gateway
     display_name: 공개 유가 API 게이트웨이
     connection: "http://{host}:12307"
+    health_path: /health
     prod_url_env: KTDM_PROD_URL_FUEL_API
     prod_url_path: /health
     expected_ports: ["12307:12307"]
@@ -484,6 +498,7 @@ containers:
     role: forest-backend
     display_name: Kor Travel Forest 백엔드
     connection: "http://{host}:12402"
+    health_path: /health
     metrics_enabled: true
     metrics_path: /v1/ops/metrics
     # 데이터셋 나이와 저장 키 상태를 수집마다 DB에서 읽는다. 전역 주기의 두 배 간격으로 수집한다.

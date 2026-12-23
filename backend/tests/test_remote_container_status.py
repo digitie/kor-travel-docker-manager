@@ -1,5 +1,7 @@
 """원격 HTTP 관측은 로컬 Docker 상태나 변경 권한이 아니다."""
 
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -10,8 +12,6 @@ from kor_travel_docker_manager.services import registry
 
 @pytest.fixture
 def remote_registry(monkeypatch, tmp_path):
-    from pathlib import Path
-
     import yaml
 
     root = Path(__file__).resolve().parents[2]
@@ -34,9 +34,9 @@ def test_missing_remote_container_is_observed_not_reported_as_local_absent(remot
         raise RuntimeError("offline")
     monkeypatch.setattr(service, "_get_client", (lambda: SimpleNamespace(containers=SimpleNamespace(get=missing, list=lambda **kwargs: []))) if docker_available else unavailable)
     monkeypatch.setattr(module, "get_compose_config", lambda: {})
-    observed = []
+    observed = {}
     def probe(connections):
-        observed.extend(connections)
+        observed.update(connections)
         return {name: "up" for name in connections}
     monkeypatch.setattr(module, "probe_remote_connections", probe, raising=False)
     entries = {entry["id"]: entry for entry in service.get_containers_status()}
@@ -44,7 +44,8 @@ def test_missing_remote_container_is_observed_not_reported_as_local_absent(remot
     assert remote["status"] == "up"
     assert remote["remote"] is True
     assert "metrics" not in remote and "config" not in remote
-    assert "kor-travel-geo-api" in observed
+    assert observed["kor-travel-geo-api"].endswith(":12501/v1/healthz")
+    assert observed["kor-travel-weather-web"].endswith(":12205/login")
     assert entries["kor-travel-shared-postgresql"]["status"] == ("not_created" if docker_available else "offline")
 
 
@@ -93,7 +94,7 @@ def test_remote_http_observation_reads_no_body_redirect_auth_or_environment_prox
         "ok": "https://example.invalid/ok", "redirect": "https://example.invalid/redirect",
         "bad": "https://example.invalid/unauthorized", "grpc": "gRPC service",
     }, transport=httpx.MockTransport(handle)))
-    assert result == {"ok": "up", "redirect": "up", "bad": "down", "grpc": "remote"}
+    assert result == {"ok": "up", "redirect": "up", "bad": "auth", "grpc": "remote"}
     assert len(requests) == len(closed) == 3
     assert all(request.method == "GET" and "authorization" not in request.headers for request in requests)
 
@@ -172,3 +173,73 @@ def test_remote_status_uses_one_registry_snapshot(remote_registry, monkeypatch):
     monkeypatch.setattr(module, "probe_remote_connections", lambda values: {name: "remote" for name in values})
     assert service.get_containers_status()
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("code", "state"), [
+    (200, "up"), (204, "up"), (302, "up"), (401, "auth"), (403, "auth"),
+    (400, "down"), (404, "down"), (429, "down"), (500, "down"), (502, "down"), (503, "down"),
+])
+def test_only_a_login_demand_counts_as_running_among_error_answers(code: int, state: str) -> None:
+    import asyncio
+
+    import httpx
+
+    from kor_travel_docker_manager.services.remote_status import _probe_connections
+
+    transport = httpx.MockTransport(lambda _request: httpx.Response(code))
+    assert asyncio.run(_probe_connections({"app": "http://example.invalid"}, transport=transport)) == {"app": state}
+    # 주소가 여럿이면 하나가 정상이어도 나쁜 쪽을 따른다.
+    mixed = httpx.MockTransport(lambda request: httpx.Response(code if request.url.path == "/b" else 200))
+    connection = "http://example.invalid/a http://example.invalid/b"
+    assert asyncio.run(_probe_connections({"app": connection}, transport=mixed)) == {"app": state}
+
+
+def test_a_refused_port_is_told_apart_from_a_server_that_does_not_answer() -> None:
+    import asyncio
+    import socket
+
+    import httpx
+
+    from kor_travel_docker_manager.services.remote_status import (
+        _probe_connections,
+        probe_remote_connections,
+    )
+
+    with socket.socket() as reserved:  # 열지 않은 포트: 진짜 소켓의 거절이 끝까지 전달되는지 본다.
+        reserved.bind(("127.0.0.1", 0))
+        address = f"http://127.0.0.1:{reserved.getsockname()[1]}/health"
+        assert probe_remote_connections({"app": address}) == {"app": "refused"}
+
+    def fail(error: Exception) -> dict[str, str]:
+        def handle(_request: httpx.Request) -> httpx.Response:
+            raise error
+        return asyncio.run(_probe_connections({"app": "http://example.invalid"}, transport=httpx.MockTransport(handle)))
+
+    for error in (httpx.ConnectTimeout("t"), httpx.ReadTimeout("t"), httpx.ConnectError("no route"), httpx.ReadError("r")):
+        assert fail(error) == {"app": "unreachable"}
+
+
+def test_a_health_path_keeps_only_the_first_origin() -> None:
+    from kor_travel_docker_manager.services.remote_status import health_url
+
+    assert health_url("http://192.0.2.1:11001 (Basic Auth, /health만 무인증)", "/health") == "http://192.0.2.1:11001/health"
+    assert health_url("http://192.0.2.1:12602/mcp", None) == "http://192.0.2.1:12602/mcp"
+    assert health_url("gRPC service", None) == "gRPC service"
+
+
+def test_registered_health_paths_match_what_compose_checks() -> None:
+    """compose의 상태 점검과 같은 경로여야 한다. 한쪽만 바뀌면 정상인 앱이 `down`으로 보인다."""
+
+    import yaml
+
+    compose = yaml.safe_load((Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text(encoding="utf-8"))
+    config = registry.load_targets_config()
+    compared = {}
+    for name, spec in config["containers"].items():
+        service = compose["services"].get(spec["compose_service"], {})
+        test = " ".join(map(str, (service.get("healthcheck") or {}).get("test") or []))
+        urls = re.findall(r"http://(?:127\.0\.0\.1|localhost):(?:\$\{[^}]+\}|\d+)(/[A-Za-z0-9._/-]*)", test)
+        if "health_path" in spec and not spec.get("external_project") and urls:
+            compared[name] = (spec["health_path"], urls[0])
+    assert all(registered == checked for registered, checked in compared.values()), compared
+    assert {"kor-travel-geo-api", "kor-travel-weather-api", "kor-travel-weather-web", "kor-travel-map-api"} <= set(compared)

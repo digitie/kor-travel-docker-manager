@@ -52,7 +52,7 @@ from kor_travel_docker_manager.services.registry import (
     get_project_root,
     require_local_container,
 )
-from kor_travel_docker_manager.services.remote_status import probe_remote_connections
+from kor_travel_docker_manager.services.remote_status import health_url, probe_remote_connections
 from kor_travel_docker_manager.services.secret_scrub import (
     is_sensitive_key,
     redact_value_credentials,
@@ -275,10 +275,12 @@ def _public_url(spec: dict[str, Any]) -> str | None:
     return value.rstrip("/") + "/" + path.lstrip("/") if path else value
 
 
-def _observe_remote_containers(entries: list[dict[str, Any]], remote_ids: set[str]) -> list[dict[str, Any]]:
+def _observe_remote_containers(
+    entries: list[dict[str, Any]], remote: dict[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
     missing = {
-        entry["id"]: entry["connection"] for entry in entries
-        if entry["id"] in remote_ids and entry["status"] in {"not_created", "offline"}
+        entry["id"]: health_url(entry["connection"], remote[entry["id"]].get("health_path")) for entry in entries
+        if entry["id"] in remote and entry["status"] in {"not_created", "offline"}
     }
     observations = probe_remote_connections(missing)
     for index, entry in enumerate(entries):
@@ -802,8 +804,8 @@ class DockerService:
         config = registry.load_targets_config()
         selected = registry.current_host(config)
         managed = _managed_containers(config=config, selected=selected)
-        remote_ids = {
-            name for name in managed
+        remote = {
+            name: managed[name] for name in managed
             if (owners := container_hosts(name, config)) and selected not in owners
         }
 
@@ -842,7 +844,7 @@ class DockerService:
                         },
                     }
                 )
-            return _observe_remote_containers(status_list, remote_ids)
+            return _observe_remote_containers(status_list, remote)
 
         # 프로젝트 이름은 문서당 한 번만 유도한다 — 컨테이너마다 부르면 92KB YAML을
         # 다시 파싱한다(적대 리뷰 2026-09-18 라운드4 F-01: 98ms → 1917ms).
@@ -891,7 +893,7 @@ class DockerService:
                         "id": key,
                         "name": cname,
                         "docker_id": str(container.attrs.get("Id") or ""),
-                        "observed_only": bool(spec.get("observed_only") or key in remote_ids),
+                        "observed_only": bool(spec.get("observed_only") or key in remote),
                         "health": container.attrs.get("State", {}).get("Health", {}).get("Status"),
                         "observed_host": selected,
                         "network_mode": container.attrs.get("HostConfig", {}).get("NetworkMode"),
@@ -979,10 +981,10 @@ class DockerService:
                     }
                 )
         for row in status_list:
-            row.setdefault("observed_only", bool(observed.get(row["id"], {}).get("observed_only") or row["id"] in remote_ids))
+            row.setdefault("observed_only", bool(observed.get(row["id"], {}).get("observed_only") or row["id"] in remote))
             row.setdefault("observed_host", selected)
             row["inventory_complete"] = inventory_complete
-        return _observe_remote_containers(status_list, remote_ids)
+        return _observe_remote_containers(status_list, remote)
 
     @invalidates_status
     def control_container(self, container_id: str, action: str) -> dict[str, Any]:

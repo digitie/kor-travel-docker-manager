@@ -1,6 +1,7 @@
 """registry connection의 원격 HTTP 응답만 관측한다. Docker 상태/변경 권한은 추정하지 않는다."""
 
 import asyncio
+import errno
 import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit
@@ -9,12 +10,43 @@ import httpx
 
 _PROBE_SECONDS = 2.0
 _PARALLEL_PROBES = 4
+#: 나쁜 순서. 주소가 여럿이면 가장 나쁜 것을 그 항목의 상태로 본다.
+_WORST_FIRST = ("unreachable", "refused", "down", "auth", "up")
 
 
 def _http_urls(connection: str) -> list[str]:
     if not connection.startswith(("http://", "https://")):
         return []
     return list(dict.fromkeys(re.findall(r"https?://[^\s,;]+", connection)))
+
+
+def health_url(connection: str, health_path: str | None) -> str:
+    """등록한 상태 주소. 없으면 connection의 주소를 그대로 쓴다."""
+
+    urls = _http_urls(connection)
+    if health_path is None or not urls:
+        return connection
+    parsed = urlsplit(urls[0])
+    return f"{parsed.scheme}://{parsed.netloc}{health_path}"
+
+
+def _refused(error: BaseException | None) -> bool:
+    """서버까지 갔지만 그 포트가 거절했는가. httpx는 원래 오류를 `__cause__`나 `__context__`에 둔다."""
+
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, OSError) and error.errno == errno.ECONNREFUSED:
+            return True
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def _response_state(status_code: int) -> str:
+    if 200 <= status_code < 400:
+        return "up"
+    # 로그인을 요구하는 것도 앱이 답한 것이다. 없는 주소(404)는 등록이 틀렸을 수 있어 정상으로 보지 않는다.
+    return "auth" if status_code in {401, 403} else "down"
 
 
 async def _probe_connections(
@@ -37,19 +69,17 @@ async def _probe_connections(
                     # body를 읽지 않고 header만 관측한다. 느린 header도 socket 연산별
                     # timeout을 연장하며 무한 대기하지 않도록 전체 예산으로 감싼다.
                     async with asyncio.timeout(timeout_seconds), client.stream("GET", url) as response:
-                        return "up" if 200 <= response.status_code < 400 else "down"
-                except (TimeoutError, httpx.HTTPError, ValueError):
+                        return _response_state(response.status_code)
+                except (TimeoutError, httpx.HTTPError, ValueError) as exc:
                     # raw 예외에는 URL/인증값이 있을 수 있으므로 응답·로그에 복사하지 않는다.
-                    return "unreachable"
+                    return "refused" if _refused(exc) else "unreachable"
 
         urls = list(dict.fromkeys(url for values in endpoints.values() for url in values))
         values = await asyncio.gather(*(probe(url) for url in urls))
         observations = dict(zip(urls, values, strict=True))
     return {
         name: (
-            "remote" if not urls else
-            "unreachable" if any(observations[url] == "unreachable" for url in urls) else
-            "down" if any(observations[url] == "down" for url in urls) else "up"
+            min((observations[url] for url in urls), key=_WORST_FIRST.index) if urls else "remote"
         )
         for name, urls in endpoints.items()
     }

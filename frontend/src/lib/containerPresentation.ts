@@ -79,8 +79,10 @@ const STATUS_LABELS: Record<string, string> = {
   dead: '비정상 종료',
   error: '오류',
   up: '원격 응답 정상',
+  auth: '원격 응답 정상(로그인 필요)',
   down: '원격 응답 오류',
-  unreachable: '원격 연결 불가',
+  refused: '원격 접속 거절(앱이 멈췄거나 접속이 제한됨)',
+  unreachable: '원격 서버에 닿지 않음',
   remote: '원격(미관측)',
 };
 
@@ -120,13 +122,13 @@ export const roleLabel = (role: string | null | undefined): string => {
 
 export const getStatusConfig = (status: string) => {
   const s = status.toLowerCase();
-  if (s === 'running' || s === 'up') {
+  if (s === 'running' || s === 'up' || s === 'auth') {
     return {
       dotClass: 'bg-ok animate-pulse',
       textClass: 'text-ok font-semibold',
       rowClass: 'bg-card hover:bg-subtle',
     };
-  } else if (s === 'exited' || s === 'offline' || s === 'down') {
+  } else if (s === 'exited' || s === 'offline' || s === 'down' || s === 'refused') {
     return {
       dotClass: 'bg-danger',
       textClass: 'text-danger font-semibold',
