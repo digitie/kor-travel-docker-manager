@@ -66,6 +66,7 @@
   "overrides": {
     "lightningcss": "$lightningcss",
     "@radix-ui/react-focus-scope": "$@radix-ui/react-focus-scope",
-    "postcss": "8.5.32"
+    "postcss": "8.5.32",
+    "minimatch": "11.0.21"
   }
 }
