@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 관리 화면 접속 제한(docs/admin-access.md)을 진짜 nftables와 systemd로 본다. 개발 PC 전용이다(운영 서버에서 돌리지 않는다).
-# systemd가 도는 컨테이너 하나를 서버로, 다른 컨테이너 셋을 프록시·상대 서버·그 밖의 PC로 쓴다. 약 8분 걸린다.
+# systemd가 도는 컨테이너 하나를 서버로, 다른 컨테이너 셋을 프록시·상대 서버·그 밖의 PC로 쓴다. 약 12분 걸린다.
 #   scripts/admin-access-isolated-e2e [시험이 끝나도 남기려면 KEEP=1]
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -156,6 +156,36 @@ check "명령이 죽어도 규칙은 걸려 있음" "${BOTH}" "$(screen)"
 sleep 185
 check "명령이 죽어도 시간이 되면 풀림" "${ONE}" "$(screen)"
 
+# confirm이 도중에 죽는 경우. 어디서 죽든 타이머가 끝나면 풀리거나 확정돼야 한다.
+die_in_confirm() { # die_in_confirm <죽일 자리: before = 확정본을 바꾸기 직전, after = 바꾼 직후>
+  on sh -c 'python - "$1" <<"P" || true
+import os, sys
+where = sys.argv[1]
+sys.argv = ["x", "confirm"]
+from kor_travel_docker_manager.services import admin_access as a
+real = a.os.replace
+def replace(source, target):
+    if where == "after":
+        real(source, target)
+    os._exit(9)
+a.os.replace = replace
+exec(open("/srv/app/e2e.py").read())
+P' sh "$1"
+}
+aa apply two
+die_in_confirm before
+check "confirm이 확정 직전에 죽음: 아직 막힘" "${BOTH}" "$(screen)"
+sleep 185
+check "confirm이 확정 직전에 죽음: 시간이 되면 풀림" "${ONE}" "$(screen)"
+check "confirm이 확정 직전에 죽음: status 정상" 0 "$(rc aa status)"
+aa apply two
+die_in_confirm after
+sleep 185
+check "confirm이 확정 직후에 죽음: 시간이 지나도 막힘" "${BOTH}" "$(screen)"
+check "confirm이 확정 직후에 죽음: status 정상" 0 "$(rc aa status)"
+docker restart "${RUN}-server" >/dev/null; wait_up
+check "confirm이 확정 직후에 죽음: 재부팅 뒤에도 막힘" "${BOTH}" "$(screen)"
+
 on nft delete table inet ktdm_admin_access
 check "규칙이 사라지면 status가 알림" 1 "$(rc aa status)"
 aa apply two; aa confirm
@@ -167,4 +197,10 @@ check "off 전부" "${OPEN}" "$(screen)"
 docker restart "${RUN}-server" >/dev/null; wait_up
 check "off는 재부팅 뒤에도 유지" "${OPEN}" "$(screen)"
 check "off를 두 번 해도 정상" 0 "$(rc aa off)"
+
+# 등록 파일이 없는 곳에서 실제 명령으로 푼다(이 컨테이너에는 config가 없다).
+aa apply one; aa confirm
+check "등록 파일이 없으면 status는 확인 불가" 2 "$(rc on ktdctl admin-access status)"
+check "등록 파일이 없어도 off all" 0 "$(rc on ktdctl admin-access off all)"
+check "off all 뒤 모두 열림" "${OPEN}" "$(screen)"
 exit "${FAILED}"

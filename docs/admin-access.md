@@ -9,7 +9,7 @@
 
 | 접속하는 곳 | 어디서 정하는가 |
 |---|---|
-| 서버 자신 | 항상 허용 |
+| 서버 자신 | 항상 허용. host 네트워크로 도는 컨테이너도 여기에 든다. bridge 네트워크의 컨테이너가 서버 주소로 부르는 것은 아니다 |
 | 도메인 접속을 넘겨 주는 앞단 프록시 | root `.env`의 `KTDM_ADMIN_ACCESS_PROXY_ADDRS` |
 | 다른 Manager 서버 | 화면이 registry의 컨테이너로 등록된 앱만. 그 서버의 Manager가 상태를 보고 Prometheus가 수집한다. 주소는 `hosts` |
 
@@ -17,6 +17,7 @@
 - SSH, 공개 웹, API, 모니터링 포트는 검사하지 않는다. 등록된 다른 포트를 관리 화면으로 적으면 설정 검증이 거부한다.
 - 전용 표 `inet ktdm_admin_access` 하나만 쓴다. Docker와 다른 방화벽의 표는 읽지도 바꾸지도 않는다.
 - 앱이 host 네트워크일 때만 맞다. bridge 네트워크로 포트를 publish하는 앱은 이 규칙을 지나지 않는다.
+- 관리 화면을 서버 주소로 부르는 컨테이너는 host 네트워크여야 한다. bridge 컨테이너는 자기 주소로 들어와 막힌다.
 - PC에서 직접 봐야 하면 `ssh -L <PC 포트>:127.0.0.1:<화면 포트> <서버>`를 쓴다.
 
 등록만 해서는 아무것도 막히지 않는다. 아래 `apply`와 `confirm`을 해야 걸린다.
@@ -30,8 +31,8 @@
 | `ktdctl admin-access plan <앱>` | 넣을 규칙을 출력만 한다. 서버 주소가 나오므로 공개된 곳에 옮기지 않는다 |
 | `ktdctl admin-access apply <앱>` | 확정된 앱에 이 앱을 더해 넣는다. 3분 안에 `confirm`하지 않으면 확정된 규칙으로 돌아간다 |
 | `ktdctl admin-access confirm` | 넣은 규칙을 확정한다. 재부팅 뒤에도 유지된다 |
-| `ktdctl admin-access off [<앱>]` | 그 앱(이름이 없으면 전부)의 제한을 바로 풀고 푼 채로 둔다. 확인을 기다리던 규칙도 함께 푼다 |
-| `ktdctl admin-access status [--json]` | 걸린 규칙이 확정본과 같은지 본다. 종료 코드 0 정상, 1 확인 필요, 2 확인 불가 |
+| `ktdctl admin-access off [<앱>]` | 그 앱(이름이 없거나 `all`이면 전부)의 제한을 바로 풀고 푼 채로 둔다. 확인을 기다리던 규칙도 함께 푼다. 등록 파일이 없거나 깨져도 된다 |
+| `ktdctl admin-access status [--json]` | 걸린 규칙이 확정본과 같은지 본다. 종료 코드 0 정상, 1 확인 필요, 2 확인 불가. 같은 판정을 수집 경보 `admin_access`가 계속 한다([plane-watchdog.md](plane-watchdog.md) §3.5) |
 
 ## 3. 앱 하나 켜기
 
@@ -55,9 +56,11 @@
 | 증상 | 할 일 |
 |---|---|
 | 도메인 화면이 열리지 않는다 | `off <앱>`. 앞단이 다른 주소로 접속하는지 본다 |
+| 수집 경보 "관리 화면 접속 제한" | `status`를 보고 아래를 따른다. 바로 고치지 못하면 그 앱의 프록시 단 수를 먼저 되돌린다 |
 | `status`가 `drift` | 다른 도구가 규칙을 지웠거나 바꿨다. `apply <앱>`과 `confirm`으로 다시 넣는다. `nftables.service`나 `ufw`를 켰는지 본다 |
 | `status`가 `outdated` | 포트, 서버 주소, 프록시 주소가 바뀌었다. 확정된 앱 하나에 `apply`와 `confirm`을 하면 전체가 새 값으로 바뀐다 |
 | `apply`가 "켜져 있지 않아" | `systemctl is-enabled ktdm-admin-access.service`. Manager 설치기가 켠다 |
+| 확정본이 깨져 `off <앱>`이 실패한다 | `off`로 전부 풀고 남길 앱을 다시 `apply`, `confirm`한다 |
 | `ktdctl`이 실행되지 않는다 | `nft delete table inet ktdm_admin_access`로 바로 풀고, `rm /var/lib/kor-travel-docker-manager/admin-access/confirmed.nft`로 재부팅 뒤에도 풀린 채로 둔다 |
 
 이 기능이 없는 Manager로 되돌려도 확정한 규칙은 그대로 남는다. 되돌리기 전에 `off`를 하거나 위의 마지막 줄을 쓴다.
@@ -68,9 +71,10 @@
   규칙을 넣는다. 규칙 파일은 한 transaction이라 일부만 들어가지 않는다. 명령이나 SSH가 중간에 끊겨도 타이머가 되돌린다.
 - 확정본은 `/var/lib/kor-travel-docker-manager/admin-access/confirmed.nft` 하나다. 부팅 때 `ktdm-admin-access.service`가 네트워크보다 먼저 넣는다.
   부팅과 자동 해제는 Python을 쓰지 않는다.
-- 되돌리는 규칙을 넣지 못하면 표를 지운다. 막힌 채로 남기지 않는다.
+- 타이머는 끝날 때 그 확정본을 넣고, 없거나 넣지 못하면 표를 지운다. 막힌 채로 남기지 않는다.
+- `confirm`은 확정본을 바꾸는 한 순간에 끝난다. 그 전에 끊기면 타이머가 풀고, 그 뒤에 끊기면 타이머가 같은 규칙을 다시 넣는다.
 
 ## 6. 시험
 
-`scripts/admin-access-isolated-e2e`가 개발 PC의 컨테이너에서 진짜 nftables와 systemd로 본다(약 8분). 프록시, 다른 서버, 그 밖의 PC,
-IPv6 접속, 자동 해제, 재부팅, 두 번 적용, 중간 실패, `off`를 확인한다. 규칙이나 unit을 바꾸면 다시 돌린다.
+`scripts/admin-access-isolated-e2e`가 개발 PC의 컨테이너에서 진짜 nftables와 systemd로 본다(약 12분). 프록시, 다른 서버, 그 밖의 PC,
+IPv6 접속, 자동 해제, 재부팅, 두 번 적용, 중간 실패, `confirm` 도중 중단, `off`를 확인한다. 규칙이나 unit을 바꾸면 다시 돌린다.

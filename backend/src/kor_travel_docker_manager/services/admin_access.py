@@ -5,7 +5,8 @@
 
 - 포트와 상대 서버는 registry(`targets.*.admin_access`, `hosts`)에서, 앞단 프록시 주소는 root `.env`에서 온다.
 - `apply`는 되돌릴 타이머를 **먼저** 건 다음 규칙을 넣는다. `confirm`하지 않으면 확정된 규칙으로 돌아간다.
-- 확정본은 그대로 `nft -f`에 넣을 수 있는 파일 하나다. 부팅과 자동 해제는 Python 없이 그 파일만 쓴다.
+- 확정본은 그대로 `nft -f`에 넣을 수 있는 파일 하나다. 부팅과 자동 해제는 Python 없이 그 파일만 쓴다. 그래서 `confirm`은
+  그 파일을 바꾸는 한 순간에 끝난다. 그 전에 끊기면 타이머가 풀고, 그 뒤에 끊기면 타이머가 새 규칙을 다시 넣는다.
 """
 
 from __future__ import annotations
@@ -141,7 +142,12 @@ def proxies_from_env(value: str) -> tuple[str, ...]:
         found = {ipaddress.ip_address(item.strip()) for item in value.split(",") if item.strip()}
     except ValueError as exc:
         raise AdminAccessError(f"{PROXY_ENV}: 쉼표로 구분한 IP 주소만 받습니다(대역은 안 됩니다)") from exc
-    if any(item.is_unspecified or item.is_loopback or item.is_multicast or item.is_link_local for item in found):
+    # IPv4를 IPv6로 감싼 주소(::ffff:…)는 규칙에 넣어도 IPv4로 온 접속과 맞지 않아 프록시가 막힌다.
+    if any(
+        item.is_unspecified or item.is_loopback or item.is_multicast or item.is_link_local or item.is_reserved
+        or getattr(item, "ipv4_mapped", None) or getattr(item, "scope_id", None)
+        for item in found
+    ):
         raise AdminAccessError(f"{PROXY_ENV}: 프록시 한 대를 가리키는 주소가 아닙니다")
     if not found:
         raise AdminAccessError(f"root .env의 {PROXY_ENV}가 비어 있습니다. 비면 도메인 접속도 막히므로 멈춥니다")
@@ -151,16 +157,13 @@ def proxies_from_env(value: str) -> tuple[str, ...]:
 # --- 규칙 파일 ------------------------------------------------------------------
 
 
-def _delete_table() -> str:
-    # 없는 표를 지우면 오류이므로 먼저 만든다. 한 파일은 한 transaction이라 중간 상태가 보이지 않는다.
-    return f"table inet {TABLE}\ndelete table inet {TABLE}\n"
+#: 없는 표를 지우면 오류이므로 먼저 만든다. 한 번에 넣는 명령은 한 transaction이라 중간 상태가 보이지 않는다.
+_DELETE_TABLE: Final = f"table inet {TABLE}; delete table inet {TABLE}"
 
 
-def render(rules: Ruleset | None) -> str:
-    """`nft -f`에 그대로 넣는 문서. 규칙이 없으면 표를 지우는 문서다."""
+def render(rules: Ruleset) -> str:
+    """`nft -f`에 그대로 넣는 문서."""
 
-    if rules is None or not rules.guards:
-        return _delete_table()
     allowed = [f"    {'ip6' if ':' in proxy else 'ip'} saddr {proxy} accept" for proxy in rules.proxies]
     allowed += [
         f"    ip saddr {peer} tcp dport {guard.port} accept" for guard in rules.guards for peer in guard.peers
@@ -168,7 +171,8 @@ def render(rules: Ruleset | None) -> str:
     ports = ", ".join(str(port) for port in sorted({guard.port for guard in rules.guards}))
     return "\n".join([
         _STATE_PREFIX + json.dumps(asdict(rules), separators=(",", ":")),
-        _delete_table() + f"table inet {TABLE} {{",
+        *_DELETE_TABLE.split("; "),
+        f"table inet {TABLE} {{",
         "  counter blocked { }",
         "  chain input {",
         "    type filter hook input priority filter - 10; policy accept;",
@@ -230,8 +234,10 @@ class AdminAccess:
         self._dir = state_dir
         self._confirmed = state_dir / "confirmed.nft"
         self._pending = state_dir / "pending.nft"
-        self._rollback = state_dir / "rollback.nft"
         self._runner = runner
+
+    def has_confirmed(self) -> bool:
+        return self._confirmed.exists()
 
     def _checked(self, *argv: str) -> str:
         done = self._runner(argv)
@@ -271,6 +277,9 @@ class AdminAccess:
         except BaseException:
             Path(temporary).unlink(missing_ok=True)
             raise
+        self._sync_directory()
+
+    def _sync_directory(self) -> None:
         directory = os.open(self._dir, os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.fsync(directory)
@@ -309,19 +318,24 @@ class AdminAccess:
             raise AdminAccessError("자동 해제 타이머를 멈추지 못했습니다")
 
     def _arm_timer(self) -> None:
-        # 확정본을 못 넣으면 표를 지운다. 막힌 채로 남기지 않는 쪽을 고른다.
+        # 확정본이 없거나 못 넣으면 표를 지운다. 막힌 채로 남기지 않는 쪽을 고른다.
         self._checked(
             "/usr/bin/systemd-run", "--quiet", "--collect", f"--unit={ROLLBACK_UNIT}", f"--on-active={HOLD_SECONDS}",
             "--timer-property=AccuracySec=1s", "/bin/sh", "-c",
-            f'{_NFT} -f "$1" || {_NFT} delete table inet {TABLE}', "sh", str(self._rollback),
+            f'[ -e "$1" ] && {_NFT} -f "$1" || {_NFT} "{_DELETE_TABLE}"', "sh", str(self._confirmed),
         )
         if not self._timer_active():
             raise AdminAccessError("자동 해제 타이머가 걸리지 않았습니다")
 
+    def _restore(self) -> None:
+        """확정본을 넣는다. 확정본이 없으면 표를 지운다."""
+
+        self._checked(_NFT, *(("-f", str(self._confirmed)) if self.has_confirmed() else (_DELETE_TABLE,)))
+
     def _revert(self) -> None:
         """확정된 규칙으로 되돌린다. 되돌리지 못하면 타이머를 남겨 둔 채 알린다."""
 
-        self._checked(_NFT, "-f", str(self._rollback))
+        self._restore()
         self._stop_timer()
         self._pending.unlink(missing_ok=True)
 
@@ -345,12 +359,10 @@ class AdminAccess:
                 waiting = self._load(self._pending)
                 names = ", ".join(g.target for g in waiting.guards) if waiting else "?"
                 raise AdminAccessError(f"확인을 기다리는 규칙이 있습니다({names}). confirm하거나 풀릴 때까지 기다리세요")
-            confirmed = self._load(self._confirmed)
             rules = self.proposed(target, host=host, config=config, proxies=proxies)
             rules = Ruleset(rules.guards, rules.proxies, int(time.time()) + HOLD_SECONDS)
             self._write(self._pending, render(rules))
             expected = self._expected(self._pending)
-            self._write(self._rollback, render(confirmed))
             self._stop_timer()
             try:
                 self._arm_timer()
@@ -367,17 +379,19 @@ class AdminAccess:
             rules = self._load(self._pending)
             if rules is None or not self._timer_active():
                 raise AdminAccessError("확인을 기다리는 규칙이 없습니다. 시간이 지나 이미 풀렸으면 apply부터 다시 하세요")
-            expected = self._expected(self._pending)
-            self._stop_timer()
+            expected, kept = self._expected(self._pending), Ruleset(rules.guards, rules.proxies)
             try:
-                # 타이머를 멈추기 직전에 풀렸을 수 있다. 지금 걸린 것이 확인한 그 규칙일 때만 확정한다.
+                # 지금 걸린 것이 확인한 그 규칙일 때만 확정한다.
                 if self._live() != expected:
                     raise AdminAccessError("확인하기 전에 규칙이 풀렸거나 바뀌었습니다. apply부터 다시 하세요")
-                kept = Ruleset(rules.guards, rules.proxies)
                 self._write(self._confirmed, render(kept))
             except BaseException:
                 self._revert()
                 raise
+            # 여기서부터 확정됐다. 타이머도 이 파일을 넣으므로 끊겨도 같은 규칙이다.
+            self._stop_timer()
+            if self._live() != expected:  # 파일을 바꾸는 사이에 타이머가 옛 규칙을 넣었다.
+                self._restore()
             self._pending.unlink(missing_ok=True)
             return kept
 
@@ -395,9 +409,9 @@ class AdminAccess:
                 rest = tuple(guard for guard in confirmed.guards if guard.target != target) if confirmed else ()
                 left = Ruleset(rest, confirmed.proxies) if confirmed and rest else None
             # 파일부터 바꾼다. 여기서 끊겨도 타이머와 다음 부팅이 모두 푼 쪽으로 간다.
-            self._write(self._rollback, render(left))
             if left is None:
                 self._confirmed.unlink(missing_ok=True)
+                self._sync_directory()
             else:
                 self._write(self._confirmed, render(left))
             self._revert()
@@ -447,6 +461,20 @@ class AdminAccess:
                 for name in _ordered([*targets_on_host(host, config), *guarded])
             ],
         }
+
+
+def current_status(manager: AdminAccess) -> dict[str, Any]:
+    """이 서버의 등록과 root `.env`로 본 `status`. 명령과 수집 경보(plane_watchdog)가 함께 쓴다."""
+
+    config = registry.load_targets_config()
+    try:
+        proxies, note = proxies_from_env(registry.root_env_value(PROXY_ENV)), None
+    except AdminAccessError as exc:
+        proxies, note = None, str(exc)
+    result = manager.status(host=registry.current_host(config), config=config, proxies=proxies)
+    if note and any(item["limited"] for item in result["targets"]):
+        result["problems"].append(note)
+    return result
 
 
 def _ordered(names: Iterable[str]) -> list[str]:

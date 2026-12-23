@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from kor_travel_docker_manager import admin_access_cli
 from kor_travel_docker_manager.services import admin_access as aa
@@ -82,6 +83,12 @@ class Server:
                 self.timer = None
             return done()
         assert name == "nft"
+        if action == aa._DELETE_TABLE:
+            self.events.append("clear")
+            if self.fail == "clear":
+                return done(1, err="Error: could not process rule")
+            self.table = None
+            return done()
         if action == "-f":
             self.events.append(Path(argv[2]).name)
             if self.fail == Path(argv[2]).name:
@@ -96,9 +103,8 @@ class Server:
 
     def fire(self) -> None:
         """시간이 지나 타이머가 돈다."""
-        assert self.timer
-        self.timer = None
-        self.table = self._table(str(self.dir / "rollback.nft"))
+        assert self.timer and self.timer[-1] == str(self.dir / "confirmed.nft")
+        self.reboot()
 
     def reboot(self) -> None:
         self.timer = None
@@ -162,7 +168,8 @@ def test_guard_refuses_other_targets_and_hosts(target: str, message: str) -> Non
         aa.guard_for(target, "alpha", CONFIG)
 
 
-@pytest.mark.parametrize("value", ["", " , ", "192.0.2.0/24", "proxy.example.org", "0.0.0.0", "::", "127.0.0.1", "224.0.0.1", "fe80::1"])
+@pytest.mark.parametrize("value", ["", " , ", "192.0.2.0/24", "proxy.example.org", "0.0.0.0", "::", "127.0.0.1", "224.0.0.1", "fe80::1",
+                                   "::ffff:192.0.2.1", "255.255.255.255", "240.0.0.1", "2001:db8::1%eth0"])
 def test_proxy_addresses_must_name_one_machine(value: str) -> None:
     with pytest.raises(aa.AdminAccessError):
         aa.proxies_from_env(value)
@@ -192,11 +199,6 @@ def test_rules_touch_only_the_admin_ports_of_our_own_table() -> None:
         'iif "lo" accept', "ip saddr 192.0.2.1 accept", "ip6 saddr 2001:db8::1 accept",
         "ip saddr 192.0.2.20 tcp dport 20005 accept", "counter name blocked reject with tcp reset",
     ]
-
-
-@pytest.mark.parametrize("rules", [None, aa.Ruleset((), PROXIES)])
-def test_no_guard_renders_a_table_removal(rules: aa.Ruleset | None) -> None:
-    assert aa.render(rules) == "table inet ktdm_admin_access\ndelete table inet ktdm_admin_access\n"
 
 
 # --- 적용, 확정, 해제 -----------------------------------------------------------------
@@ -263,10 +265,80 @@ def test_a_failure_midway_returns_to_the_confirmed_rules(server: Server, step: s
 
 def test_the_timer_stays_when_the_return_itself_fails(server: Server) -> None:
     server.apply("one")
-    server.fail = "rollback.nft"
+    server.fail = "clear"
     with pytest.raises(aa.AdminAccessError):
         server.manager.off()
     assert server.timer is not None
+
+
+class Killed(BaseException):
+    """명령이 그 자리에서 죽는다."""
+
+
+def _confirm_killed_at(server: Server, step: int) -> bool:
+    """`confirm`이 부작용(명령 실행, 파일 바꾸기)을 `step`번째 하려는 순간 죽는다. 끝까지 갔으면 참이다."""
+
+    calls, real_replace = 0, aa.os.replace
+
+    def count() -> None:
+        nonlocal calls
+        calls += 1
+        if calls >= step:  # 죽은 뒤에는 뒷정리도 돌지 않는다.
+            raise Killed
+
+    def run(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        count()
+        return server(argv)
+
+    def replace(source: Any, target: Any) -> None:
+        count()
+        real_replace(source, target)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(server.manager, "_runner", run)
+        patch.setattr(aa.os, "replace", replace)
+        try:
+            server.manager.confirm()
+        except Killed:
+            return False
+    return True
+
+
+@pytest.mark.parametrize("confirmed_before", [False, True])
+def test_a_confirm_killed_at_any_step_ends_released_or_confirmed(tmp_path: Path, confirmed_before: bool) -> None:
+    """어디서 죽어도 타이머가 끝나면 걸린 규칙과 확정본이 같고, 재부팅해도 그대로다."""
+
+    ends, finished, step = set(), False, 0
+    while not finished:
+        step += 1
+        server = Server(tmp_path / str(step))
+        if confirmed_before:
+            server.apply("one")
+            server.manager.confirm()
+        server.apply("two")
+        finished = _confirm_killed_at(server, step)
+        if server.timer:
+            server.fire()
+        assert server.status()["problems"] == [], step
+        ends.add(tuple(server.limited()))
+        before = server.table
+        server.reboot()
+        assert server.table == before
+    assert step > 5
+    assert ends == ({("one",), ("one", "two")} if confirmed_before else {(), ("two",)})
+
+
+def test_a_timer_that_fires_while_confirming_does_not_win(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    server.apply("one")
+    write = server.manager._write
+
+    def late(path: Path, text: str) -> None:
+        server.table = None  # 확정본이 바뀌기 직전에 타이머가 옛 상태로 돌렸다.
+        write(path, text)
+
+    monkeypatch.setattr(server.manager, "_write", late)
+    server.manager.confirm()
+    assert server.limited() == ["one"] and server.status()["state"] == "on"
 
 
 def test_rules_that_differ_from_the_file_are_not_kept(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -364,10 +436,32 @@ def test_cli_prints_no_address_and_maps_exit_codes(
     server.table = None
     assert run("status", "--json") == 1
     assert run("apply", "far") == 2 and run("off", "two") == 2
-    assert run("off") == 0
+    assert run("off", "all") == 0 and run("off") == 0
     assert not any(address in "".join(capsys.readouterr()) for address in ("192.0.2.1", "192.0.2.20"))
     monkeypatch.setattr(admin_access_cli.os, "geteuid", lambda: 1000, raising=False)
     assert run("status") == 2
+
+
+@pytest.mark.parametrize("error", [TargetsConfigError("broken"), FileNotFoundError("gone"), yaml.YAMLError("broken")])
+@pytest.mark.parametrize("words", [["off"], ["off", "all"], ["off", "ONE"]])
+def test_off_needs_no_registration_file(
+    server: Server, monkeypatch: pytest.MonkeyPatch, error: Exception, words: list[str]
+) -> None:
+    from kor_travel_docker_manager import cli
+
+    server.apply("one")
+    server.manager.confirm()
+
+    def broken() -> Any:
+        raise error
+
+    monkeypatch.setattr(registry, "load_targets_config", broken)
+    monkeypatch.setattr(cli, "list_targets", broken)
+    monkeypatch.setattr(admin_access_cli.admin_access, "AdminAccess", lambda: server.manager)
+    monkeypatch.setattr(admin_access_cli.os, "geteuid", lambda: 0, raising=False)
+    assert cli.main(["admin-access", *words]) == 0
+    assert server.table is None and not (server.dir / "confirmed.nft").exists()
+    assert cli.main(["admin-access", "status"]) == 2
 
 
 def test_boot_unit_loads_exactly_the_confirmed_file_and_is_installed() -> None:
