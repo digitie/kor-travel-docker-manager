@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from kor_travel_docker_manager.services.docker_service import _redact_env_pair
@@ -57,29 +58,38 @@ def test_the_seoul_open_data_key_reaches_every_service_that_runs_file_data() -> 
     assert not missing, f"{_SEOUL_OPEN_DATA_KEY}를 못 받는 서비스: {missing}"
 
 
-#: 관리 화면에서 저장한 외부 API 키의 암호화 키. 저장하는 API와 읽는 code-server만 받는다.
-_ENCRYPTION_KEY = "KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY"
+#: 관리 화면에서 저장한 외부 API 키의 암호화 키: root `.env` 이름 → (컨테이너 안 이름, 받는 서비스).
+#: 키를 저장하거나 읽는 서비스만 받는다.
+_ENCRYPTION_KEYS = {
+    "KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY": (
+        "KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY",
+        {"kor-travel-map-api", "kor-travel-map-dagster-code-server"},
+    ),
+    "KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY": ("KTG_CREDENTIAL_ENCRYPTION_KEY", {"kor-travel-geo-api"}),
+}
 
 
-def test_the_encryption_key_reaches_only_the_map_api_and_code_server_with_an_empty_default() -> None:
-    """두 곳의 값이 다르면 저장한 키를 풀지 못하고, 필수 값이면 이 키가 없는 host의 compose 전체가 멈춘다."""
+@pytest.mark.parametrize("source", _ENCRYPTION_KEYS)
+def test_an_encryption_key_reaches_only_its_readers_with_an_empty_default(source: str) -> None:
+    """받는 곳의 값이 다르면 저장한 키를 풀지 못하고, 필수 값이면 이 키가 없는 host의 compose 전체가 멈춘다."""
 
+    name, readers = _ENCRYPTION_KEYS[source]
     text = _COMPOSE.read_text(encoding="utf-8")
-    services = yaml.safe_load(text)["services"]
     received = {
-        name: service["environment"][_ENCRYPTION_KEY]
-        for name, service in services.items()
-        if _ENCRYPTION_KEY in (service.get("environment") or {})
+        service: spec["environment"][name]
+        for service, spec in yaml.safe_load(text)["services"].items()
+        if name in (spec.get("environment") or {})
     }
-    source = f"${{{_ENCRYPTION_KEY}:-}}"
-    assert received == {"kor-travel-map-api": source, "kor-travel-map-dagster-code-server": source}
+    assert received == dict.fromkeys(readers, f"${{{source}:-}}")
     # 다른 이름·build arg·command로도 나가지 않는다.
-    assert text.count(f"${{{_ENCRYPTION_KEY}") == 2
+    assert text.count(f"${{{source}") == len(readers)
 
 
-def test_the_encryption_key_is_redacted(tmp_path: Path) -> None:
+@pytest.mark.parametrize("source", _ENCRYPTION_KEYS)
+def test_an_encryption_key_is_redacted(source: str, tmp_path: Path) -> None:
     value = "k" * 43 + "="
-    assert value not in _redact_env_pair(f"{_ENCRYPTION_KEY}={value}")
+    for name in (source, _ENCRYPTION_KEYS[source][0]):
+        assert value not in _redact_env_pair(f"{name}={value}")
     env_path = tmp_path / ".env"
-    env_path.write_text(f"{_ENCRYPTION_KEY}={value}\n", encoding="utf-8")
+    env_path.write_text(f"{source}={value}\n", encoding="utf-8")
     assert scrub_failure_text(f"failure {value}", env_path) == f"failure {REDACTED}"

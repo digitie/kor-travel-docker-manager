@@ -1387,6 +1387,9 @@ services:
       KTG_RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?RUSTFS_SECRET_KEY must be explicitly set}
       KTG_RUSTFS_LOCAL_IMPORT_ROOTS: /data
       KTG_VWORLD_API_KEY: ${KOR_TRAVEL_GEO_VWORLD_API_KEY:-}
+      # 관리 화면에서 저장한 외부 API 키의 암호화 키(Common AC-16). 외부 주소 조회를 하는 API만 받는다. 비면 저장만 503으로
+      # 거절되고 기존 환경 변수 키를 그대로 쓴다.
+      KTG_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY:-}
       # geo #726: 옛 시도 이름 주소를 VWorld에 묻는 하루 상한(0이면 이 조회만 끔)과 한 번의 시간 상한(초).
       KTG_VWORLD_AUTO_DAILY_LIMIT: ${KOR_TRAVEL_GEO_VWORLD_AUTO_DAILY_LIMIT:-5000}
       KTG_VWORLD_AUTO_TIMEOUT_SECONDS: ${KOR_TRAVEL_GEO_VWORLD_AUTO_TIMEOUT_SECONDS:-2}

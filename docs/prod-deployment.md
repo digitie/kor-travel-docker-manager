@@ -994,9 +994,10 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
   build 때 박힌 키로 동작하지만, `build` 모드로 쓰면 컨테이너 안 재빌드가 옛 이름을 찾아 지도가 "키 없음"이 된다. 반대로
   옛 Manager에 T-212 이후 이미지를 쓰면 두 모드 모두 "키 없음"이다. 되돌릴 때는 둘을 함께 되돌린다(또는 Manager는 두고
   옛 이미지를 `prebuilt`로만).
-- Map 관리 화면에서 저장한 외부 API 키의 암호화 키는 root `.env`의 `KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY` 하나다. compose가 Map API와
-  Dagster code-server에만 같은 값을 넘긴다. 선택 값이라 없어도 compose와 기동은 멈추지 않고, Map이 키 저장만 503으로 거절한다.
-  만들기와 교체는 `.env.example`의 해당 절을 따른다. 바꾸면 두 컨테이너를 함께 다시 만든다.
+- Map과 geo의 관리 화면에서 저장한 외부 API 키의 암호화 키도 root `.env`에 앱마다 하나씩 둔다.
+  - `KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY`: Map API와 Dagster code-server만 같은 값을 받는다. 바꾸면 두 컨테이너를 함께 다시 만든다.
+  - `KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY`: geo API만 `KTG_CREDENTIAL_ENCRYPTION_KEY`로 받는다.
+  - 둘 다 선택 값이다. 없어도 compose와 기동은 멈추지 않고 키 저장만 503으로 거절된다. 만들기와 교체는 `.env.example`을 따른다.
 - provider 키 DB 저장 암호화 key(Concierge `KTC_CREDENTIAL_ENCRYPTION_KEY`, Common `secrets`)의 정본도 root `.env`
   하나다: `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY`. compose가 API·MCP·Dagster code-server 셋에 같은 값을 넘기고
   (alembic one-shot은 API 서비스로 `docker compose run`하므로 같은 값), concierge 저장소 `.env`의 같은 이름을 덮는다 —
