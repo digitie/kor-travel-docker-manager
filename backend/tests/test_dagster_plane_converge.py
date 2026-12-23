@@ -250,9 +250,9 @@ def test_odroid_converge_captures_the_whole_document_not_the_n150_pinned_scope(
     (validation,) = validations
     assert validation["service_scope"] is None
     expected = yaml.safe_load(compose.read_text())
-    alias = "kor-travel-map-metrics-token"
-    del expected["secrets"][alias]
-    expected["services"]["prometheus"]["secrets"].remove({"source": alias, "target": alias})
+    for alias in ("kor-travel-map-metrics-token", "kor-travel-forest-metrics-token"):
+        del expected["secrets"][alias]
+        expected["services"]["prometheus"]["secrets"].remove({"source": alias, "target": alias})
     assert validation["candidate"] == expected
     assert not harness.state.compose_calls
 
@@ -1076,11 +1076,11 @@ def test_odroid_plane_excludes_only_the_central_map_reference(monkeypatch: pytes
     monkeypatch.setenv("KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT", str(root))
     monkeypatch.setattr(compose_service_module, "current_host", lambda config: "odroid")
     document = yaml.safe_load((root / "docker-compose.yml").read_text())
-    alias = "kor-travel-map-metrics-token"
+    aliases = ("kor-travel-map-metrics-token", "kor-travel-forest-metrics-token")
     environment = {
         spec["environment"]: "synthetic"
         for name, spec in document["secrets"].items()
-        if "environment" in spec and name != alias
+        if "environment" in spec and name not in aliases
     }
     assert "TRANSPORT_METRICS_TOKEN" not in environment
 
@@ -1097,13 +1097,17 @@ def test_odroid_plane_excludes_only_the_central_map_reference(monkeypatch: pytes
     with pytest.raises(ComposeCandidateContractError, match="weather-metrics-token environment is unresolved"):
         validate(projected)
 
-    document["services"]["other"] = {"secrets": [alias]}
-    with pytest.raises(ComposeCandidateContractError, match="consumer"):
-        compose_service_module._odroid_plane_document(document)
-    del document["services"]["other"]
-    document["secrets"][alias] = {"environment": "UNEXPECTED"}
-    with pytest.raises(ComposeCandidateContractError, match="declaration"):
-        compose_service_module._odroid_plane_document(document)
+    for alias in aliases:
+        document["services"]["other"] = {"secrets": [alias]}
+        with pytest.raises(ComposeCandidateContractError, match=f"consumer: {alias}"):
+            compose_service_module._odroid_plane_document(document)
+        del document["services"]["other"]
+        declared = document["secrets"][alias]
+        document["secrets"][alias] = {"environment": "UNEXPECTED"}
+        with pytest.raises(ComposeCandidateContractError, match=f"declaration: {alias}"):
+            compose_service_module._odroid_plane_document(document)
+        document["secrets"][alias] = declared
+    compose_service_module._odroid_plane_document(document)
     monkeypatch.setattr(compose_service_module, "current_host", lambda config: "n150")
     with pytest.raises(ComposeCandidateContractError, match="host"):
         compose_service_module._odroid_plane_document(document)
@@ -1121,8 +1125,8 @@ def test_plane_scrape_exception_follows_registry_ownership(monkeypatch: pytest.M
     monkeypatch.setattr(compose_service_module, "load_targets_config", lambda: config)
     monkeypatch.setattr(compose_service_module, "current_host", lambda _: "edge")
     projected = compose_service_module._odroid_plane_document(document)
-    assert "kor-travel-map-metrics-token" not in projected["secrets"]
-    for name in ("weather", "map", "pinvi"):
+    assert not projected["secrets"].keys() & set(("kor-travel-map-metrics-token", "kor-travel-forest-metrics-token"))
+    for name in ("weather", "map", "pinvi", "forest"):
         with monkeypatch.context() as patcher:
             patcher.setitem(config["targets"][name], "host", "all")
             with pytest.raises(compose_service_module.ComposeCandidateContractError, match="host"):

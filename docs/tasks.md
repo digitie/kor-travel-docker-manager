@@ -1,7 +1,35 @@
+## 2026-12-23 — [향후] 재구축 전 DB 버전 확인 다듬기
+
+- [ ] `T-REBUILD-PRECHECK-20261223` [향후] — 재구축이 앱을 멈추기 전에 DB 버전을 보는 확인([배포 문서](prod-deployment.md) §8.1)을 다듬는다.
+  - [ ] Alembic 버전 표는 있는데 비어 있는 DB를 거부할 때 원인을 문구에 적는다.
+  - [ ] 후보 이미지 안에서 도는 확인 코드를 대역 없이 실행하는 시험을 더한다.
+
+## 2026-12-23 — 컨테이너가 쓰는 옛 release를 설치기가 지우던 문제
+
+- [ ] `T-RELEASE-GC-BIND-20261223` — 설치기가 옛 release를 지울 때 그 폴더를 쓰는 컨테이너를 보지 않던 문제.
+  - [x] 지우기 전 확인: 컨테이너가 쓰는 release는 남기고 이름을 알린다. 설치 root를 거쳐 폴더를 붙인 도는 컨테이너도 본다. Docker에서 확인하지 못하면 지우지 않는다([설치 절차](prod-deployment.md) §3).
+  - [x] Prometheus 재생성 명령에 설치 root 경로를 적는다([경보 규칙](weather-alerting.md) §5).
+  - [ ] [향후] 공용 볼륨에 bind 옵션으로 붙인 경로도 본다. 지금은 마운트 원본과 도는 컨테이너의 폴더만 본다.
+  - [ ] [향후] 옛 release를 지우다 실패하면 설치가 종료 코드 1로 끝나고 남은 할 일(`NEXT:`) 안내가 빠진다. 설치는 성공으로 끝내고 알리기만 한다.
+  - [ ] [향후] 40자리 SHA가 아닌 `ktdm-release-*` 폴더는 정리 대상에서 뺀다. symlink도 뺀다. 링크가 활성 release를 가리키면 지우기 전에 표식을 없애는 줄이 링크를 따라가 활성 release의 표식을 지운다.
+  - [ ] [향후] 컨테이너가 조회 중에 사라져 확인에 실패하면 한 번 더 조회한다.
+  - [ ] [향후] 이 확인이 없는 옛 설치기로 되돌리면 옛 release를 바로 지운다. 되돌릴 때 새 설치기를 쓰도록 강제할지 정한다.
+  - [ ] [향후] 상시 확인: 원본이 없어진 bind를 가진 컨테이너를 운영 화면 "사전 점검"에 표시한다.
+
 ## 2026-12-23 — [향후] 백업 이력 화면에 "수동" 표시
 
 - [ ] `T-BACKUP-MANUAL-LABEL-20261223` [향후] — 자동으로 백업하지 않는 role(지금은 forest)을 관리 화면의 백업 이력에 "수동"으로 표시한다. 지금은 신선도
   표에서 빠지기만 해, 일부러 껐는지 등록을 잊었는지 화면으로는 알 수 없다.
+
+## 2026-12-23 — Manager의 Common을 UI 1.9.0과 Python 1.11.0으로 맞추기
+
+- [ ] `T-COMMON-190-20261223` — 공용 Dagster host 이미지만 Common Python 1.11.0이고 backend 사본과 화면은 1.10.0·1.7.4다. Dagster 1.13.35를 받는
+  코드가 1.11.0에만 있어 host를 먼저 올렸다. 화면, Node, TypeScript, backend 고정 버전을 한 PR로 올린다.
+  - [ ] 화면에서 뒤로 가기, 알림, 대화상자의 동작이 달라지는 곳을 확인한다.
+  - [ ] 두 서버의 오프라인 wheelhouse와 Node 런타임을 먼저 준비한다.
+  - [ ] `test_common_copy_pins_match_the_vendored_wheel_proof`를 "사본과 host wheel은 같은 Common 커밋"으로 되돌리고
+    `_COPIES_COMMON`, `_COPIES_BEHIND_WHEEL`과 `test_path_presence.py`의 xfail을 지운다.
+  - [ ] `disk_usage.py`의 화면 안내가 권하는 `docker system prune --all --volumes`를 되돌릴 이미지와 볼륨을 지우지 않는 방법으로 바꾼다.
 
 ## 2026-12-23 — n150 이미지 load 때 서버 전체가 느려지는 문제
 
@@ -29,6 +57,7 @@
   - [ ] 켜기 직전에 접속 최고를 다시 재기. 62를 넘으면 먼저 여유를 만든다([접속 예산](pg-connection-budget.md) §3.3)
   - [ ] 등록 켜기(같은 문서 2~4절)
   - [ ] amd64 이미지 확인, 배포, 지표·경보, 되돌리기 연습
+  - [ ] 공개 지도 띄우기와 표식 등록([순서](forest-onboarding.md) 6절). 선행: 숲·산 이전(forest #36) 배포, 첫 수집, 공개 도메인용 지도 키
   - [ ] [향후] 멈춘 앱과 공용 Dagster 고장을 나눠 보이기: 지금은 등록된 코드 서버가 하나만 멈춰도 공용 daemon과 webserver가 `unhealthy`가 되고,
     `~/preflight.sh`가 관계없는 Map·PinVi 재구축까지 막는다. 재구축 코드는 자기 위치만 보므로 막는 것은 preflight뿐이다. forest 등록과는 따로 정한다.
 
@@ -128,6 +157,7 @@
   못 찾아 "degraded 아님"으로 열린다 ② feature operation sensor가 30일 넘게 멈춘 뒤 anchor run이 지워져 있으면 복구 경로가 없다
   ③ code_location 태그·커서 조회의 계획기 오추정(1,435 vs 18,214) — 질의 형태 또는 `run_tags(key, value)` 확장 통계(Dagster 소유 표라 Manager
   storage 준비 단계에서 할지 결정).
+
 ## 2026-12-12 — H1 healthcheck 인터프리터 제거
 
 - [ ] **배포 순서(Codex)**: 1단계(HTTP curl·init)는 geo·weather·map·concierge H1 A 이미지(curl 포함) 배포 → 이 compose. Manager 경로의
@@ -279,8 +309,8 @@
 - [x] **n150 적용**(2026-11-27): Manager `311853a` 설치(`pin verify`=0, 직전 `0fc669c`) → 같은 pair(Map `6beaae7d`·PinVi `1ed42639`) pinned 재구축(회전 건너뜀, D1 40/40·D2 11 passed) → pinvi-api env에 세 이름, providers google `enabled: true`, start `redirect_uri` = 공개 API origin의 `/auth/oauth/google/callback`, Google authorize가 로그인 화면까지 진행(redirect_uri 오류 없음), web 로그인 화면에 "Google로 계속하기".
 - [ ] **소유자**: 실제 Google 로그인 1회, Google Cloud 콘솔 승인된 리디렉션 URI 확인(docker-management.md 7.5c).
 - [ ] Naver·Kakao 로그인: 키를 받을 때 배선(Kakao REST key는 Kakao Local도 켠다).
-- [ ] 후속(PinVi): callback base 형식 validator(https·localhost 아님·끝 `/` 없음). Manager: `PINVI_RATE_LIMIT_CLIENT_IP_HEADER` 미배선 —
-  앞단 proxy 뒤에서 OAuth rate limit(IP당 분당 10)이 한 버킷으로 묶이는지 확인.
+- [ ] 후속(PinVi): callback base 형식 validator(https·localhost 아님·끝 `/` 없음). Manager: 앞단 주소
+  `PINVI_API_FORWARDED_ALLOW_IPS`를 배선했다([#770](https://github.com/digitie/kor-travel-docker-manager/pull/770)). 배포 확인표에 따라 확인한다.
 
 ## 2026-11-26 — Concierge UI 지도 키를 실행 env 이름으로 (Concierge T-212)
 

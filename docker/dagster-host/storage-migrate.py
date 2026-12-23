@@ -7,8 +7,8 @@ webserver·daemon·code-server의 run worker가 빠진 table을 암묵 생성해
 storage마다 alembic upgrade와 데이터 migration(run storage `migrate`, event log `reindex_assets`,
 schedule storage `migrate`)을 할 뿐 **빈 DB에 기본 table을 만들지 않는다** — 그래서 두 단계다.
 
-1. bootstrap: 같은 `dagster.yaml`을 `should_autocreate_tables`만 켠 채로 읽어 Dagster 1.13.24 /
-   dagster-postgres 0.29.24의 storage 생성자를 부른다. 생성자는 **그 storage의 주 table이 없을 때만**
+1. bootstrap: 같은 `dagster.yaml`을 `should_autocreate_tables`만 켠 채로 읽어 Dagster 1.13.35 /
+   dagster-postgres 0.29.35의 storage 생성자를 부른다. 생성자는 **그 storage의 주 table이 없을 때만**
    (`runs` / `event_logs` / `schedules`·`jobs` 둘 다) 전체 table을 만들고 alembic head를 stamp한 뒤
    그 storage의 데이터 migration·reindex를 돈다. 주 table이 있으면 run storage가 `instance_info`만
    빠졌을 때 만들 뿐 아무것도 하지 않는다 — 주 table만 있고 나머지가 빠진 DB는 여기서 고쳐지지

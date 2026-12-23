@@ -27,7 +27,12 @@ import httpx
 import yaml
 from dotenv import dotenv_values
 
-from kor_travel_docker_manager.services import h1_preflight, pinvi_token_secrets, ui_password_store
+from kor_travel_docker_manager.services import (
+    h1_preflight,
+    pinvi_front_address,
+    pinvi_token_secrets,
+    ui_password_store,
+)
 from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
 )
@@ -421,29 +426,31 @@ def _pinned_runtime_compose_scope(
 
 
 def _odroid_plane_document(document: Mapping[str, Any]) -> dict[str, Any]:
-    """Odroid plane 전용. 전체 C6c 서비스는 유지하고 다른 호스트의 Map 수집 참조 한 쌍만 뺀다."""
+    """Odroid plane 전용. 전체 C6c 서비스는 유지하고 다른 호스트에만 있는 앱의 수집 참조만 뺀다."""
     from kor_travel_docker_manager.services.prometheus_targets import prometheus_host
 
     config = load_targets_config()
     selected = current_host(config)
     central = prometheus_host(config)
-    # Weather가 이 호스트에 있고 Map·PinVi와 중앙 수집기가 다른 한 호스트에 있는 배치에 한정한다.
+    # Weather가 이 호스트에 있고 Map·PinVi·forest와 중앙 수집기가 다른 한 호스트에 있는 배치에 한정한다.
     if (
         selected == central
         or target_hosts("weather", config) != {selected}
-        or target_hosts("map", config) != {central}
-        or target_hosts("pinvi", config) != {central}
+        or any(target_hosts(target, config) != {central} for target in ("map", "pinvi", "forest"))
     ):
         raise ComposeCandidateContractError("unexpected plane or Prometheus host")
-    alias = "kor-travel-map-metrics-token"
-    mount = {"source": alias, "target": alias}
+    aliases = {
+        "kor-travel-map-metrics-token": "KOR_TRAVEL_MAP_API_METRICS_TOKEN",
+        "kor-travel-forest-metrics-token": "FOREST_METRICS_TOKEN",
+    }
     candidate = deepcopy(dict(document))
     if not isinstance(candidate.get("services"), dict) or not isinstance(candidate.get("secrets"), dict):
         raise ComposeCandidateContractError("missing plane services or secrets")
-    if candidate["secrets"].get(alias) != {"environment": "KOR_TRAVEL_MAP_API_METRICS_TOKEN"}:
-        raise ComposeCandidateContractError("unexpected Map scrape secret declaration")
+    for alias, environment in aliases.items():
+        if candidate["secrets"].get(alias) != {"environment": environment}:
+            raise ComposeCandidateContractError(f"unexpected scrape secret declaration: {alias}")
     # 다른 소비자나 동적 source가 있으면 참조를 제거하지 않는다.
-    consumers = []
+    consumers: dict[str, list[tuple[str, Any]]] = {alias: [] for alias in aliases}
     for name, service in candidate["services"].items():
         if not isinstance(service, Mapping) or not isinstance(service.get("secrets", []), list):
             raise ComposeCandidateContractError("invalid plane service secrets")
@@ -451,15 +458,17 @@ def _odroid_plane_document(document: Mapping[str, Any]) -> dict[str, Any]:
             source = item.get("source") if isinstance(item, Mapping) else item
             if not isinstance(source, str) or "$" in source:
                 raise ComposeCandidateContractError("ambiguous plane secret reference")
-            if source == alias:
-                consumers.append((name, item))
-    if consumers != [("prometheus", mount)]:
-        raise ComposeCandidateContractError("unexpected Map scrape secret consumer")
+            if source in consumers:
+                consumers[source].append((name, item))
+    mounts = [{"source": alias, "target": alias} for alias in aliases]
+    for mount in mounts:
+        if consumers[mount["source"]] != [("prometheus", mount)]:
+            raise ComposeCandidateContractError(f"unexpected scrape secret consumer: {mount['source']}")
     prometheus = candidate["services"]["prometheus"]
     candidate["services"]["prometheus"] = {
-        **prometheus, "secrets": [item for item in prometheus["secrets"] if item != mount],
+        **prometheus, "secrets": [item for item in prometheus["secrets"] if item not in mounts],
     }
-    candidate["secrets"] = {k: v for k, v in candidate["secrets"].items() if k != alias}
+    candidate["secrets"] = {k: v for k, v in candidate["secrets"].items() if k not in aliases}
     return candidate
 
 
@@ -2583,6 +2592,53 @@ def _run_pinned_runtime_static_command(
             + command_output_tail("stdout", completed.stdout)
         )
     return completed.stdout
+
+
+#: 후보 이미지 안에서 그 이미지의 Alembic 기록이 인자로 받은 버전을 담는지 답한다. DB에는 접속하지 않는다.
+_CANDIDATE_KNOWS_REVISION_CODE: Final = (
+    "import sys\n"
+    "from alembic.config import Config\n"
+    "from alembic.script import ScriptDirectory\n"
+    "history = ScriptDirectory.from_config(Config('alembic.ini')).walk_revisions()\n"
+    "print('known' if sys.argv[1] in {item.revision for item in history} else 'unknown')\n"
+)
+
+
+def _require_candidate_knows_live_schemas(
+    runtimes: Sequence[DatabaseRuntime],
+    candidate: PinnedRuntimeGeneration,
+) -> None:
+    """DB가 이미 후보보다 앞서 있으면 런타임을 멈추기 **전에** 거부한다.
+
+    배포는 앞으로만 간다. 옛 이미지는 자기가 모르는 버전의 DB를 올리지 못하는데, 그것을 migration 단계에서 알면
+    런타임이 내려간 채 끝나고 다시 돌려도 같다. DB가 없거나 한 번도 migration되지 않았으면 볼 것이 없다.
+    """
+
+    heads = candidate.schema_heads
+    for runtime, slot in zip(runtimes, ("map_api", "pinvi_api"), strict=True):
+        if read_database_identity(runtime) is None or not schema_revision_table_exists(runtime):
+            continue
+        live = read_database_schema_revision(runtime)
+        if live == heads[runtime.role]:
+            continue
+        try:
+            answer = _run_pinned_runtime_static_command(
+                candidate.image_ids[slot],
+                ("-I", "-c", _CANDIDATE_KNOWS_REVISION_CODE, live),
+                label=f"{runtime.role} schema history",
+                entrypoint="/usr/local/bin/python",
+            ).strip()
+        except DeploymentContractError as exc:
+            raise DeploymentContractError(
+                f"{exc}; could not tell whether the candidate image contains {runtime.role} revision {live} "
+                "(nothing was stopped or changed) - run again, and if it repeats check the image against "
+                "docs/prod-deployment.md section 8.1"
+            ) from exc
+        if answer != "known":
+            raise DeploymentContractError(
+                f"{runtime.role} database is at {live}, which the candidate image does not contain; "
+                "deploy an image that contains this revision (nothing was stopped or changed)"
+            )
 
 
 def _build_map_application_300_images(
@@ -5480,6 +5536,13 @@ class ComposeService:
                     raise DeploymentContractError(
                         "PinVi token secrets are not ready in the root .env: " + "; ".join(token_problems)
                     )
+                front_problems = pinvi_front_address.problems(
+                    prebuild_transaction.resolved, (pinvi_front_address.PINVI_API,)
+                )
+                if front_problems:
+                    raise DeploymentContractError(
+                        "PinVi front addresses are not valid in the root .env: " + "; ".join(front_problems)
+                    )
             with _rebuild_stage("external_prerequisites"):
                 self._require_services_ready(
                     _PINNED_RUNTIME_EXTERNAL_PREREQUISITES,
@@ -5706,6 +5769,8 @@ class ComposeService:
 
             # 전체 경로가 DB 앞에서 거부할 상태라면 런타임을 멈추기 **전에** 읽기만으로 거부한다.
             # 결박은 각 단계 안의 같은 판정이다 — 여기서는 멈춘 뒤의 거부를 앞당길 뿐이다.
+            if restart is None:
+                _require_candidate_knows_live_schemas(runtimes, candidate)
             if restart is not None:
                 # `--restart`의 R2(이름·허용 소유자·Map 소유자 배타성). 리셋 뒤에는 Map fresh
                 # bootstrap이 instance admin으로 돈다(S1).

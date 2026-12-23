@@ -12,6 +12,7 @@ import pytest
 import yaml
 from docker.errors import NotFound
 
+from kor_travel_docker_manager import service_release_cli as release_cli
 from kor_travel_docker_manager.services import (
     compose_service,
     core_candidate_profile,
@@ -26,6 +27,7 @@ from kor_travel_docker_manager.services import (
 )
 from kor_travel_docker_manager.services import persistent_dagster_state as dagster_state
 from kor_travel_docker_manager.services.plane_watchdog_probe import Instigator
+from kor_travel_docker_manager.services.service_release import ServiceReleaseError, _profile
 
 _REPO = Path(__file__).resolve().parents[2]
 _BAND = range(12400, 12500)
@@ -40,10 +42,11 @@ def test_forest_uses_its_own_port_band() -> None:
     config = registry.load_targets_config()
     bands = {name: spec.get("port_band") for name, spec in config["targets"].items()}
     assert bands["prom"] == "12100-12199"
-    assert {name for name, band in bands.items() if band == "12400-12499"} == {"forest"}
+    assert {name for name, band in bands.items() if band == "12400-12499"} == {"forest", "forest-public"}
     external = config["targets"]["forest"]["dagster"]["external"]
     ports = [*_ports(config, "forest"), external["port"]]
     assert sorted(ports) == [12402, 12406]
+    assert _ports(config, "forest-public") == {12407, 12408}
     others = {port for name in config["targets"] if not name.startswith("forest")
               and not config["targets"][name].get("include") for port in _ports(config, name)}
     assert not others & set(_BAND)
@@ -135,7 +138,7 @@ def test_only_the_forest_row_changes_when_forest_is_absent_or_stopped(
 
 
 def test_stopped_forest_containers_without_a_registered_row_disappear(monkeypatch: pytest.MonkeyPatch) -> None:
-    """등록된 줄은 백엔드뿐이다. 나머지 셋은 도는 동안에만 보이고, 멈추면 "멈춤"이 아니라 줄이 사라진다."""
+    """앱에서 등록된 줄은 백엔드뿐이다. 나머지 셋은 도는 동안에만 보이고, 멈추면 "멈춤"이 아니라 줄이 사라진다."""
 
     config = registry.load_targets_config()
     monkeypatch.setenv("KTDM_HOST", "n150")
@@ -168,14 +171,17 @@ def test_stopped_forest_containers_without_a_registered_row_disappear(monkeypatc
         return {row["name"] for row in service._collect_containers_status()
                 if row["name"].startswith("kor-travel-forest-")}
 
-    assert names("running") == {backend, *rest}
-    assert names("exited") == {backend}
+    # 공개 지도는 따로 등록해, 띄우기 전이나 내린 뒤에도 줄이 남는다.
+    public = config["containers"]["kor-travel-forest-public"]["name"]
+    assert names("running") == {backend, public, *rest}
+    assert names("exited") == {backend, public}
 
 
 @pytest.mark.parametrize(("target", "services"), [
     ("forest", ["backend"]),
     ("transport", ["backend", "frontend"]),
     ("fuel", ["fuel-api-gateway", "fuel-web"]),
+    ("forest-public", ["forest-public"]),
     ("node", ["node-exporter"]),
 ])
 def test_status_asks_only_for_services_in_the_registered_compose_files(
@@ -199,10 +205,34 @@ def test_status_asks_only_for_services_in_the_registered_compose_files(
 
 def test_all_still_starts_nothing_of_forest() -> None:
     config = registry.load_targets_config()
-    assert "forest" not in registry.target_sequence_for_target("all")
+    assert not {"forest", "forest-public"} & set(registry.target_sequence_for_target("all"))
     for name in config["targets"]:
         if name != "forest":
             assert "forest" not in registry.target_sequence_for_target(name)
+
+
+def test_the_public_map_is_one_container_apart_from_the_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """공개 지도를 내리거나 바꿔도 수집과 관리 화면의 표식은 그대로다."""
+
+    config = registry.load_targets_config()
+    monkeypatch.setenv(registry.PROJECT_ROOT_ENV, str(tmp_path))
+    monkeypatch.setenv("KTDM_HOST", "n150")
+    assert registry.target_hosts("forest-public", config) == {"n150"}
+    group, = registry.service_groups_for_target("forest-public", runtime_only=True)
+    assert group.external.project == "kor-travel-forest-public" != registry.external_project_for_target("forest").project
+    assert group.external.working_dir != registry.external_project_for_target("forest").working_dir
+    assert "dagster" not in config["targets"]["forest-public"] and "ops_console" not in config["targets"]["forest-public"]
+    declaration = release_cli._declaration("forest-public", config)
+    profile = _profile(release_cli._profile("forest-public", declaration, []))
+    folder = "/home/digitie/apps/kor-travel-forest-public"
+    assert profile["groups"] == {"public": {
+        "project": "kor-travel-forest-public", "working_dir": folder,
+        "config_files": [f"{folder}/docker-compose.forest-public.yml"], "env_file": f"{folder}/.env",
+        "runtime_services": ["forest-public"], "oneshot_images": {}}}
+    release_cli._check_roles(profile, declaration)
+    monkeypatch.setenv("KTDM_HOST", "odroid")
+    with pytest.raises(ServiceReleaseError, match="호스트"):
+        release_cli._declaration("forest-public", config)
 
 
 def _instigator(location: str, last_tick: float | None, status: str = "RUNNING") -> Instigator:

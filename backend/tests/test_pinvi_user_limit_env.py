@@ -35,3 +35,17 @@ def test_pinvi_user_limit_json_survives_resolved_compose(raw: str | None) -> Non
     actual = json.loads(completed.stdout)["services"]["pinvi-api"]["environment"][_SETTING]
     assert actual == (raw or "{}")
     assert json.loads(actual) == json.loads(raw or "{}")
+
+
+@pytest.mark.parametrize(
+    ("name", "default"),
+    [
+        ("PINVI_RATE_LIMIT_ENABLED", "true"),
+        ("PINVI_RATE_LIMIT_LOGIN_IP_PER_MINUTE", "30"),
+        ("PINVI_RATE_LIMIT_LOGIN_EMAIL_FAILURES", "60"),
+    ],
+)
+def test_pinvi_rate_limit_settings_reach_the_api(name: str, default: str) -> None:
+    source = yaml.safe_load(_COMPOSE.read_text(encoding="utf-8"))
+    assert source["services"]["pinvi-api"]["environment"][name] == f"${{{name}:-{default}}}"
+    assert f"{name}={default}" in (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()

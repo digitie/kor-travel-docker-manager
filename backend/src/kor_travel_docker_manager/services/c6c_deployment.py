@@ -4176,7 +4176,7 @@ def _validate_metrics_credential_distinctness(
     values: Mapping[str, str],
     error_type: type[DeploymentContractError],
 ) -> None:
-    names = (_MAP_METRICS_TOKEN_ENV, "TRANSPORT_METRICS_TOKEN", "KOR_TRAVEL_WEATHER_METRICS_TOKEN")
+    names = (_MAP_METRICS_TOKEN_ENV, "TRANSPORT_METRICS_TOKEN", "KOR_TRAVEL_WEATHER_METRICS_TOKEN", "FOREST_METRICS_TOKEN")
     for first, second in combinations(names, 2):
         left, right = values.get(first), values.get(second)
         if left and right and hmac.compare_digest(left.encode(), right.encode()):
@@ -8082,7 +8082,14 @@ def _validate_candidate_external_resource_references(
 
     `environment:`가 어느 변수를 가리켜도 되는지는 여기서 보지 않는다 — 설치된 릴리스 compose의 같은 자리와
     대조하는 파생 규칙이 본다(ADR-51 결정 5). 종전의 이름 스캔은 정상 선언 셋만 하드코딩으로 면제했다.
+
+    운영에서는 Prometheus가 받는 수집 토큰이 빈 값이어도 거부한다. 비면 수집이 모두 거절되는데 배포는 성공으로 끝난다.
     """
+    prometheus = services.get("prometheus")
+    scrape_secrets: set[object] = set()
+    if environment.get("KTDM_DEPLOYMENT_ENVIRONMENT") == "production" and isinstance(prometheus, Mapping):
+        for item in prometheus.get("secrets") or ():
+            scrape_secrets.add(item.get("source") if isinstance(item, Mapping) else item)
     for collection_name in ("secrets", "configs"):
         collection = document.get(collection_name)
         if collection is None:
@@ -8104,6 +8111,15 @@ def _validate_candidate_external_resource_references(
                 if environment.get(environment_name) is None:
                     raise ComposeCandidateContractError(
                         f"compose candidate {collection_name}.{alias} environment is unresolved"
+                    )
+                if (
+                    collection_name == "secrets"
+                    and alias in scrape_secrets
+                    and not environment[environment_name].strip()
+                ):
+                    raise ComposeCandidateContractError(
+                        f"compose candidate secrets.{alias}: {environment_name} is empty; "
+                        "set it in the root .env before Prometheus can collect"
                     )
             external = source.get("external")
             is_external = external is not None and external is not False

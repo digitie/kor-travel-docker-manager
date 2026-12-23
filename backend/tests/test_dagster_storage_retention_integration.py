@@ -1,4 +1,4 @@
-"""공용 Dagster storage 보존 정리(ADR-66)를 **실제 PostgreSQL·Dagster 1.13.24 storage** 위에서 돌린다.
+"""공용 Dagster storage 보존 정리(ADR-66)를 **실제 PostgreSQL·Dagster 1.13.35 storage** 위에서 돌린다.
 
 단위 시험(`test_dagster_storage_retention.py`)은 흐름과 SQL 모양만 본다. 여기서는 Dagster 자신의 API로 run·event·
 asset materialization·observation·instigator·tick을 만들고 나이를 SQL로 되돌린 뒤 정리를 돌려

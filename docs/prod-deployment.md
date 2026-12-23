@@ -324,7 +324,14 @@ installer가 하는 일은 이것뿐이다(순서대로).
 6. `ktdm-backend`를 멈추고 symlink를 넘기고 다시 띄운 뒤, **그 유닛의 프로세스**가 `/health` 200을
    내는지 60초 기다린다. 멈춘 뒤 넘기는 이유는 실행 중인 backend가 새 release의 모듈을 섞어 읽지 않게
    하려는 것이다. 프론트엔드는 재기동하지 않는다(§4).
-7. 건강하면 새 release와 직전 release만 남기고 다른 `/opt/ktdm-release-*`를 지운다.
+7. 건강하면 새 release와 직전 release만 남기고 다른 `/opt/ktdm-release-*`를 지운다. 단 컨테이너(멈춘 것 포함)의 마운트
+   원본이나 compose 라벨(`config_files`·`working_dir`·`environment_file`)이 가리키는 release와, 도는 컨테이너가 시작할 때 폴더째 붙여
+   아직 붙잡고 있는 release(`/proc/<pid>/mountinfo`)는 지우지 않고 stderr에
+   `kept old release <이름>: still used by <컨테이너>`를 낸다. 그 컨테이너를 설치 root 경로로 다시 만들면 다음 설치가 지운다.
+   Docker에서 확인하지 못하면 아무것도 지우지 않는다. 어느 쪽이든 설치는 성공이다. 이미 설치된 sha를 다시 설치하면 정리를 건너뛴다.
+   파일 하나만 붙인 컨테이너는 세지 않는다. 지워도 도는 동안 내용이 남고, 다음 시작은 새 release의 파일을 붙인다.
+   설치 root 경로로 붙인 컨테이너도 다시 만들기 전에는 시작할 때의 release를 본다. 설정이나 규칙을 바꾼 release를 설치했으면
+   reload가 아니라 다시 만든다. 중앙 Prometheus는 [경보 규칙](weather-alerting.md) §5의 2단계로 한다.
 
 ```bash
 SHA=<exact-40-hex-merged-commit>
@@ -394,7 +401,8 @@ sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl pin rebind-executio
 sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl pin verify; echo $?   # 0
 ```
 
-**롤백은 옛 sha를 다시 설치하는 것이다.** 지금 clone의 installer로 옛 sha를 설치한다. 직전 release는
+**롤백은 옛 sha를 다시 설치하는 것이다.** clone을 옛 sha로 옮기지 않고 지금 clone의 installer로 옛 sha를 설치한다. 옛 installer는
+컨테이너가 쓰는 release를 보지 않고 지울 수 있다. 직전 release는
 남아 있으므로 빌드 없이 표식을 재사용하고, 지금의 `.env`를 앞으로 복사하고, 그 release의 유닛을
 다시 설치한다. 실행 레지스트리도 옛 revision으로 다시 묶는다.
 
@@ -453,8 +461,8 @@ readlink "$K"'
 
 - `umask 077`은 필수다. 재부팅 뒤 lock 파일이 없을 때 0644로 생기면 다른 획득자가 0600·nlink 1이
   아니라며 재부팅 전까지 모든 mutation을 거부한다.
-- 컨테이너는 건드리지 않는다. 이미 붙은 bind는 inode를 쥐고 있어 그대로 돌고, bind 문자열
-  (`/opt/kor-travel-docker-manager/...`)도 바뀌지 않는다.
+- 컨테이너는 건드리지 않는다. 디렉터리 이름만 바뀌므로 이미 붙은 bind는 그대로 돌고, bind 문자열
+  (`/opt/kor-travel-docker-manager/...`)도 바뀌지 않는다. 단 폴더째 붙인 것은 그 release를 지우면 빈다(§3의 7번).
 - 확인: `readlink /opt/kor-travel-docker-manager`, `/health`, `ktdctl pin verify` 0, M05 launcher
   preflight, 같은 pair 수렴(`run-pinned-rebuild-once`)에서 컨테이너 재생성 0(#760을 설치한 뒤 첫 번째만 `pinvi-web` 하나).
 
@@ -986,6 +994,10 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
   build 때 박힌 키로 동작하지만, `build` 모드로 쓰면 컨테이너 안 재빌드가 옛 이름을 찾아 지도가 "키 없음"이 된다. 반대로
   옛 Manager에 T-212 이후 이미지를 쓰면 두 모드 모두 "키 없음"이다. 되돌릴 때는 둘을 함께 되돌린다(또는 Manager는 두고
   옛 이미지를 `prebuilt`로만).
+- Map과 geo의 관리 화면에서 저장한 외부 API 키의 암호화 키도 root `.env`에 앱마다 하나씩 둔다.
+  - `KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY`: Map API와 Dagster code-server만 같은 값을 받는다. 바꾸면 두 컨테이너를 함께 다시 만든다.
+  - `KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY`: geo API만 `KTG_CREDENTIAL_ENCRYPTION_KEY`로 받는다.
+  - 둘 다 선택 값이다. 없어도 compose와 기동은 멈추지 않고 키 저장만 503으로 거절된다. 만들기와 교체는 `.env.example`을 따른다.
 - provider 키 DB 저장 암호화 key(Concierge `KTC_CREDENTIAL_ENCRYPTION_KEY`, Common `secrets`)의 정본도 root `.env`
   하나다: `KOR_TRAVEL_CONCIERGE_CREDENTIAL_ENCRYPTION_KEY`. compose가 API·MCP·Dagster code-server 셋에 같은 값을 넘기고
   (alembic one-shot은 API 서비스로 `docker compose run`하므로 같은 값), concierge 저장소 `.env`의 같은 이름을 덮는다 —
@@ -1049,8 +1061,12 @@ API/MCP/Dagster 이미지 선택은 그대로 유지할 수 있지만 재생성 
 |---|---|---|
 | Concierge, PinVi | Manager의 `docker-compose.yml` | 새 Manager 설치 |
 | Weather | 운영 호스트에 따로 둔 Compose | 아래 patch 적용 |
-| Transport의 웹 세 개 | Transport 저장소의 Compose와 그 배포 사본 | 세 웹의 Compose를 모두 새 명령으로 바꾸기(Transport 배포 문서) |
+| Transport의 웹 네 개(공개 웹 포함) | Transport 저장소의 Compose와 그 배포 사본 | 네 웹의 Compose를 모두 새 명령으로 바꾸기(Transport 배포 문서). 공개 웹은 `docker-compose.shared.yml`의 `frontend`다 |
 | Map, Geo | 이미지의 기본 명령 | 없음 |
+
+Transport의 core 배포(`apply-core-candidate`)는 backend, code-server와 함께 공개 웹도 바꾼다. 그래서 core를 배포하기 전에 운영 폴더의
+`docker-compose.shared.yml`부터 새것으로 바꾼다. 실행 파일만 담은 이미지(transport #467 이후)를 옛 Compose로 띄우면 공개 웹이 재시작을 되풀이한다.
+그 전 이미지는 옛 Compose로도 뜬다. 운영 폴더에서 `grep -c server.js docker-compose.shared.yml`이 1 이상이면 새 Compose다.
 
 Weather는 Manager를 설치한 뒤 `deploy/web-start/odroid-host-compose.weather.patch`를 [ui-password.md §3.1](ui-password.md#31-weather-odroid)과 같은
 방법으로 적용한다(백업, `--dry-run`, 적용). 백업 이름은 `compose.yml.before-web-start`로 한다. #760의 patch를 이미 적용했으면 그것을 `patch -R`로 먼저 뺀다.
@@ -1155,6 +1171,10 @@ old image, old manifest를 candidate authority로 쓰지 않는다. source는
    비교한다. `committed`이고 같은 pair·같은 image·같은 DB identity·같은 head면 빌드·migration·정지 없이
    떠 있어야 할 것만 맞추고 끝난다(`outcome: converged`). 지난 배포가 본 DB identity와 지금 DB가 다르면
    아무것도 바꾸기 전에 거부한다 — `--adopt-live-databases` 또는 `--restart`로만 넘어간다.
+   DB 버전이 후보 이미지의 마이그레이션 기록에 없으면(옛 이미지로 되돌리는데 DB가 이미 앞선 경우)
+   이때도 멈추기 전에 거부한다. 그 버전을 담은 이미지로 배포해야 한다. 이 검사는 두 앱의 API 이미지에 직접 물으므로
+   이미지에 `/usr/local/bin/python`, 작업 폴더의 `alembic.ini`, `alembic` 패키지가 있어야 한다. 하나라도 없으면 DB 버전이
+   head와 다를 때 배포가 거부된다(이때도 아무것도 멈추지 않는다).
 4. **전진** — `deploy-status.json`을 `in_progress`로 쓰고 runtime과 one-shot writer를 멈춘다.
    `--restart`면 여기서 세 DB를 지운다. 없는 DB만 만들고, Map application schema one-shot·Dagster storage
    migration·PinVi admin bootstrap을 멱등으로 돌린 뒤 각 head를 Manager가 DB에서 직접 읽어 candidate
@@ -1654,6 +1674,9 @@ gateway, rustfs, prometheus, grafana, cadvisor, 그리고 `activate-concierge`�
   명령(`up -d --no-deps kor-travel-dagster-gateway`, 상태 없는 nginx라 수 초) 또는 UI 재생성. 로그는 지금 4 KB다.
 - rustfs·prometheus·grafana·cadvisor: Manager 경로 없음 — 손 명령(`up -d --no-deps <service>`) 또는 UI 재생성(rustfs는
   데이터 볼륨 유지, Prometheus·Grafana는 데이터 디렉터리 유지).
+
+손 명령의 `--project-directory`·`--env-file`·`-f`에는 설치 root(`/opt/kor-travel-docker-manager`)의 전체 경로를 쓴다. 설치 root로 옮긴 뒤 상대
+경로로 실행하면 compose가 release 실제 경로로 풀어 컨테이너를 그 release에 묶을 수 있다.
 
 **odroid는 이 파일을 쓰지 않는다**(2026-11-03 읽기 전용 확인 — `kor-travel-docker-manager` project 컨테이너가 0개).
 geo·weather·공용 PostgreSQL·공용 Dagster plane은 `kor-travel-odroid` project(`/opt/kor-travel-odroid/compose.yml`과

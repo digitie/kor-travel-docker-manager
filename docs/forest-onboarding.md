@@ -15,13 +15,13 @@ forest 등록은 저장소에서 **켜져 있다.** 이 등록은 **forest 컨�
 | 백업 | `standalone_backup.BACKUP_ROLES`, `scripts/run-standalone-backup.sh`, 백업 이력 화면의 주기표 |
 | 코드 서버 상태 볼륨 정책, 배포 프로필 | `persistent_dagster_state.py`, `core_candidate_profile.py` |
 
-지표 수집은 꺼져 있다(5절). 공개 웹과 공개 API는 등록하지 않았다(6절). forest는 RustFS와 Valkey를 쓰지 않는다. 앱이 갖는 볼륨은 코드 서버
+중앙 Prometheus가 지표를 수집하고 경보를 평가한다(5절). 공개 지도는 앱과 따로 등록했다(6절). forest는 RustFS와 Valkey를 쓰지 않는다. 앱이 갖는 볼륨은 코드 서버
 상태와 관리자 비밀번호 둘이다.
 
 ## 2. 켜기 전에 있어야 하는 것
 
 1. 배포할 forest 커밋이 병합됐고 CI를 통과했다. 수집 일정 3개와 재실행 센서 `forest_collection_rerun`은 정지 상태로,
-   나머지 센서 4개는 켜진 상태로 등록된다. 일정은 Map이 forest의 자료로 바꾼 뒤에 켜고, 첫 일정을 켤 때 재실행 센서도 함께 켠다.
+   나머지 센서 4개는 켜진 상태로 등록된다. 일정은 Map이 forest의 자료로 바꾼 뒤에 켜고, 일정을 켤 때 재실행 센서도 함께 켠다.
 2. 소유자가 HAProxy 대상을 n150으로 맞췄다: `forest` → 12405, `forest-api` → 12401. Dagster 화면은 기존 공용 화면
    (`KTDM_PROD_URL_DAGSTER`)을 함께 쓰므로 forest 전용 주소가 없다. 맞게 가는지는 4절의 도메인 확인으로 본다.
 3. n150의 12400~12499를 듣는 프로세스가 없다. PinVi의 `PINVI_PROMETHEUS_PORT` 기본값(12401)과 concierge의 `MCP_PORT` 기본값(12402)을 바꿨다.
@@ -213,7 +213,7 @@ k dagster-plane converge --confirm
 코드 서버가 뜨면 암호화 키를 셸에서 지운다. 그 뒤에 `core`를 다시 쓰려면 3번의 키 줄부터 다시 돌린다.
 
 공용 Dagster 화면에 `kor-travel-forest` 위치가 보이는지 확인한다. 일정 3개와 센서 `forest_collection_rerun`은 정지, 나머지 센서 4개
-(`forest_worker_recovery`와 `forest_infra_retry_…` 3개)는 켜짐이어야 한다. 첫 일정을 켤 때 재실행 센서도 함께 켠다. 꺼 두면 실패한 수집이 예약한
+(`forest_worker_recovery`와 `forest_infra_retry_…` 3개)는 켜짐이어야 한다. 일정을 켤 때 재실행 센서도 함께 켠다. 꺼 두면 실패한 수집이 예약한
 시각에 다시 돌지 않는다.
 
 **8. 지금 도는 이미지를 표식으로 등록한다.** 이 뒤부터 배포는 4.1절의 방법으로 한다.
@@ -226,6 +226,7 @@ printf '%s\n' "${SHA:?}" | tee .release-sha .forest-admin-release-sha >/dev/null
 ```
 
 **9. 확인하고 백업을 시험한다.** `k targets validate --check-coordinates`와 `k ops-monitor provision --target forest`를 돌린다.
+공개 지도를 띄우기 전에는(6절) 앞의 명령이 종료 코드 1로 끝난다. 출력이 `forest-public`의 `working_dir` 한 줄뿐이면 예상한 결과다. 다른 줄이 있으면 고친다.
 
 **forest DB는 자동으로 백업하지 않는다**(소유자 결정 2026-12-23). 수집한 자료는 원천에서 다시 받을 수 있다.
 관리 화면에서 저장한 제공자 키는 수집으로 돌아오지 않는다. DB를 잃으면 키를 다시 넣어야 한다.
@@ -256,8 +257,8 @@ f list forest
 2. 숲길 코스, 숲길 지점을 같은 방법으로 차례로 실행한다. 앞의 것이 성공한 뒤에 다음을 실행한다. 지점이 제공자의 504로 실패하면 같은 날 다시 실행한다. 받은 페이지부터 이어받는다.
 3. 공용 Dagster에서 세 실행의 위치가 `kor-travel-forest`인지, 다른 앱의 일정이 그대로 도는지 본다.
 
-일정은 **Map이 그 원천의 직접 수집을 끄고 forest의 자료로 바꾼 것을 확인한 뒤**, 배포 담당이 관리 화면의 운영 콘솔에서 켠다. 휴양림(매월 4일), 숲길 지점(15일), 숲길 코스(16일)
-순서로 하나씩 켜고, 켠 일정이 예약한 날에 성공한 뒤 다음을 켠다. 첫 일정을 켤 때 센서 `forest_collection_rerun`도 켠다.
+세 실행이 모두 성공하면 배포 담당이 관리 화면의 운영 콘솔에서 일정 세 개와 센서 `forest_collection_rerun`을 함께 켠다. Map의 전환은 기다리지 않는다. 켜는 순간에는 수집하지
+않고 다음 정기 시각부터 돈다.
 
 **첫 수집 전에 백엔드를 고쳐야 하면** 위 이유로 `apply-core-candidate`를 쓸 수 없다. 새 커밋과 새 백엔드 이미지로 3번과 4번을 다시 하고(`ADMIN`은 지금 도는
 관리 웹 이미지 그대로), 아래처럼 바뀐 이미지를 등록한다. `--replace-current`가 없으면 전에 등록한 이미지와 다르다고 거절한다. 끝나면 암호화 키를 셸에서 지운다.
@@ -321,7 +322,12 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 - forest의 `scripts/deploy-prod.sh`는 `DEPLOY_MODE=deploy`를 거절한다. 코드 서버에 상태 볼륨이 붙어 있기 때문이다.
 - `apply-core-candidate`는 migration을 돌리지 않고, DB가 후보의 최신 revision이 아니면 멈춘다. 스키마를 바꾸는 배포는 일정을 멈추고 실행이 끝난 뒤,
   새 이미지로 `migrate`를 먼저 한 번 돌린다. 3번의 준비를 새 커밋으로 다시 한 셸에서 `core run --rm --no-deps migrate`다. 끝나면 암호화 키를 셸에서 지운다.
-- 일정이나 센서가 늘거나 줄어든 배포는 교체 뒤 검사에서 거절된다. 데이터셋을 더하는 배포 전에 Transport처럼 이름을 허용할지 먼저 정한다.
+- 일정이나 센서가 늘거나 줄어든 배포는 교체 뒤 검사에서 거절된다. 이름을 코드(`service_release_core_candidate.py`)에 적은 것만 받는다. 지금 받는 것은
+  숲·산 이전(forest #36)의 작업 12개뿐이다. 일정은 정지로, 재시도 센서는 켜진 채로 24개가 한꺼번에 생겨야 한다. 배포한 뒤 forest의 것은 32개(일정 15, 센서 17)다.
+- 그 배포는 forest의 일정과 센서를 멈추고 도는 실행이 끝난 뒤 `migrate`(`0002_place_ids`)와 `apply-core-candidate`를 **바로 이어서** 한다. 그 사이에 이전
+  백엔드가 다시 시작하면 뜨지 않는다. `converge`나 다른 컨테이너 변경을 겹치지 않는다.
+- 그 배포 뒤에는 24개가 없는 이전 이미지로 `apply-core-candidate`를 쓸 수 없다. 스키마도 바뀌어 이전 이미지는 그대로는 뜨지 않는다. 고친 이미지로 나아가는 것이
+  기본이다. 교체가 거절된 직후이고 Map 번호를 이어받기 전이면 아래처럼 손으로 되돌릴 수 있다.
 - 백엔드와 코드 서버의 환경은 도는 컨테이너의 값이 그대로 옮겨 간다. `.env.prod`를 고쳐도 이 명령으로는 반영되지 않는다.
 - `FOREST_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID`를 나중에 넣으면 센서가 하나 늘어 위 명령으로는 바꿀 수 없다. forest의 일정과 센서를 멈추고
   도는 실행이 끝난 뒤 `.env.prod`를 고치고, 3번의 준비를 한 셸에서 7번의 `core up … dagster-code-server`로 코드 서버를 손수 다시 만든다. 다음 배포부터
@@ -329,6 +335,33 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 - `service-release recreate forest --group core`는 쓰지 않는다. Manager root `.env`의 암호화 키를 읽지 않아, 저장한 제공자 키를 풀지 못하게 된다.
 - 관리 웹 스크립트는 `verify forest --ui-password-gated`와 `ui-password gate forest`를 부른다. 둘 중 하나라도 통과하지 못하면 컨테이너를 바꾸지 않는다
   ([ui-password.md](ui-password.md) §1).
+
+**숲·산 이전 배포 뒤의 `restore`.** `scripts/dagster-forest-quiesce.py restore`는 되돌리기를 마치고도 종료 코드 2로 끝난다. 새로 생긴 24개가 저장한 목록에 없기 때문이다.
+오류가 "instigator 집합이 snapshot과 다르다"뿐이면 예상한 결과다. 다른 오류가 함께 있으면 되돌리지 못한 것이 있다. 어느 쪽이든 `status`로 전에 있던 일정 3개와
+센서 5개가 멈추기 전 상태인지 직접 확인한다.
+
+**숲·산 이전 배포가 거절됐을 때 이전 이미지로 되돌리기.** Map 번호를 이어받은 뒤에는 쓰지 않는다. 이어받은 번호가 지워진다. 컨테이너가 바뀌기 전에 거절됐으면
+원인을 고쳐 다시 하고, 다시 할 수 없을 때만 되돌린다. 3번의 준비를 **새** 커밋으로 한 셸에서 두 컨테이너를 멈추고 스키마를 내린다.
+
+```bash
+core stop backend dagster-code-server
+core run --rm --no-deps migrate alembic downgrade 0001_initial
+```
+
+이어서 3번의 준비를 **이전** 커밋(`SHA`)으로 다시 하고 띄운다. `$APP`의 파일도 이전 커밋의 것으로 되돌린다. `ADMIN`은 지금 도는 관리 웹 이미지 그대로다.
+
+```bash
+core up -d --no-build --pull never --no-deps --wait --wait-timeout 1200 backend dagster-code-server
+core exec -T backend alembic current     # 0001_initial (head)
+MIGRATE="$(docker image inspect -f '{{.Id}}' "$BACKEND_RUNTIME_IMAGE")"
+k service-release adopt forest --confirm --replace-current --oneshot-image "migrate=${MIGRATE:?}"
+k service-release verify forest --ui-password-gated --json
+printf '%s\n' "${SHA:?}" > .release-sha
+unset KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY
+```
+
+코드 서버를 멈춘 때부터 6분 안에 끝낸다. 넘기면 공용 Dagster가 `unhealthy`로 보인다. 공용 Dagster에 forest의 일정 3개와 센서 5개가 보이면
+`scripts/dagster-forest-quiesce.py restore`로 멈추기 전 상태로 되돌린다.
 
 **실행 상태 기록(`--receipt`) 예시.** forest는 처음부터 볼륨을 쓰므로 `version`은 2이고 `state.seed`를 넣지 않는다. 넣으면 거절된다. 이미지만 되돌릴
 때도 같은 모양이다. 파일은 root 소유, 권한 600으로 둔다.
@@ -361,7 +394,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 ```
 
 - `schema_revisions`는 배포할 커밋의 최신 revision이다. DB도 같아야 한다.
-- `instigators`에는 forest만이 아니라 공용 Dagster의 **모든 위치**의 일정과 센서를 지금 상태로 적는다. forest의 것은 8개(일정 3, 센서 5)이고
+- `instigators`에는 forest만이 아니라 공용 Dagster의 **모든 위치**의 일정과 센서를 지금 상태로 적는다. forest의 것은 8개(일정 3, 센서 5. 숲·산 이전을 배포한 뒤에는 32개)이고
   배포할 때 모두 `STOPPED`여야 한다. 켜져 있는 센서 4개도 멈춘다. 멈추고, 실행이 끝나기를 기다리고, 배포 뒤 되돌리는 도구는 forest의
   `scripts/dagster-forest-quiesce.py`다. 멈추기 전에 저장하는
   `snapshot`의 `instigators`를 그대로 옮겨도 된다. Manager는 forest의 것을 적힌 상태와 상관없이 `STOPPED`로 기대한다.
@@ -370,25 +403,84 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 
 ## 5. 지표와 경보
 
-앱이 며칠 안정된 뒤 따로 켠다. 대상이 없는데 수집을 켜면 `up == 0` 경보가 울린다.
+중앙 Prometheus가 forest 백엔드의 `/v1/ops/metrics`를 30초마다 읽고 forest의 규칙을 평가한다. 데이터셋이 45일 넘게 갱신되지 않으면
+`KorTravelForestSourceStale`(주의)이 매일 요약에 실린다. 규칙의 정본은 forest 저장소의 `deploy/prometheus/alerts.yml`이고
+`config/prometheus/rules/kor-travel-forest.yml`은 그 사본이다([갱신 절차](weather-alerting.md)).
 
-1. 앱의 `FOREST_METRICS_TOKEN`과 Manager root `.env`에 같은 값을 넣는다. 다른 앱의 토큰과 달라야 한다.
-2. `config/docker-targets.yml`의 `kor-travel-forest-backend`에 아래 네 줄을 넣는다. compose의 Prometheus secret, `config/prometheus/prometheus.yml`,
-   `services/prometheus_stage.py`의 `TARGETS`·`CREDENTIALS`, CI의 가짜 secret 목록에도 forest를 더한다. 빠뜨리면 CI가 떨어진다.
+**이 순서를 지킨다.** 토큰이 없거나 비어 있으면 Manager의 compose 검사가 거부하고, 앱이 준비되기 전에 수집을 켜면 `KorTravelForestScrapeDown`(위험)이 울린다.
 
-   ```yaml
-   metrics_enabled: true
-   metrics_path: /v1/ops/metrics
-   metrics_interval: 30s
-   metrics_bearer_secret: kor-travel-forest-metrics-token
-   ```
-
-3. 규칙은 forest 저장소의 `deploy/prometheus/alerts.yml`에서 가져온다. forest에 없는 지표를 보는 규칙은 옮기지 않는다.
+1. 다른 앱과 겹치지 않는 난수를 만들어 forest 환경 파일의 `FOREST_METRICS_TOKEN`에 넣고 `PROMETHEUS_METRICS_ENABLED=true`로 둔다. 값은 화면이나 명령 인자에 남기지 않는다.
+2. 백엔드를 `core up -d --no-build --pull never --no-deps --wait backend`로 다시 만든다(4절 3번의 준비를 한 셸). `apply-core-candidate`는 도는 컨테이너의 환경을 옮기므로
+   `.env.prod`만 고치면 반영되지 않는다. 새 규칙이 보는 지표를 내는 forest도 배포한다. 토큰을 주면 200, 틀린 토큰이면 401, 토큰이 없으면 404이고,
+   `forest_source_last_success_age_seconds`가 나오는지 본다.
+3. 같은 값을 n150의 Manager root `.env`의 `FOREST_METRICS_TOKEN`에 넣는다. odroid에는 넣지 않는다.
+4. 이 구성이 든 Manager를 설치하고 `prometheus`만 다시 만든다([적용 순서](weather-alerting.md)). 새 대상이 `up`이고 forest 경보가 없는지 본다.
 
 plane 감시([plane-watchdog.md](plane-watchdog.md))는 등록된 위치를 스스로 찾으므로 따로 더할 것이 없다. transport 전용 항목
 `analytics_refresh_lag`만 forest에 적용되지 않는다.
 
-## 6. 공개 웹과 공개 API
+## 6. 공개 지도
 
-숲·산 공개 지도를 구현할 때까지 **띄우지도, 시험하지도, 등록하지도 않는다**(소유자 결정 2026-12-22). `12407`, `12408`은 [ports.md](ports.md)에 예약만 했다.
-상태 확인, 감시, 경보, 배포 대상, 비밀번호 준비 어디에도 들어 있지 않다. `fr`, `fr-api` 도메인은 공개 지도를 구현한 뒤에 확인한다.
+`12407`(읽기 전용 API)과 `12408`(지도)을 컨테이너 하나(`forest-public`)가 맡는다. 앱과 다른 Compose project(`kor-travel-forest-public`)라 따로 켜고 끈다.
+이미지 만들기, 설정값의 뜻, 공개하기 전에 볼 것의 정본은 forest의
+[배포 런북 "공개 지도"](https://github.com/digitie/kor-travel-forest/blob/main/docs/runbooks/deployment.md#공개-지도)다. 여기에는 서버에서 하는 순서만 적는다.
+
+**있어야 하는 것**
+
+1. 공개 조회(`/v1/public/`)가 있는 백엔드가 떠 있고, 공개하는 자료의 첫 수집이 모두 끝났다.
+2. Map 번호를 이어받았다(forest 런북 "장소 번호").
+3. 관리 화면과 같은 VWorld 브라우저 키로 만든 이미지가 있다.
+4. HAProxy가 `fr` → 12408, `fr-api` → 12407로 보낸다. 컨테이너가 없으면 두 도메인은 503이다.
+
+**띄우기.** n150의 `digitie` 셸에서 한다. `SHA`는 이미지를 만든 forest 커밋이다.
+
+```bash
+PUB=/home/digitie/apps/kor-travel-forest-public
+install -d -m 755 "${PUB:?}"
+install -m 644 <그 커밋의 docker-compose.forest-public.yml> "${PUB:?}/docker-compose.forest-public.yml"
+install -m 600 /dev/null "${PUB:?}/.env"      # 아래 네 줄을 적는다
+cd "${PUB:?}"
+docker compose --env-file .env -f docker-compose.forest-public.yml up -d --no-build --pull never --wait --wait-timeout 120
+```
+
+| `.env` | 값 |
+|---|---|
+| `FOREST_MAP_IMAGE` | `kor-travel-forest-public:rel-<커밋 앞 12자>` |
+| `FOREST_MAP_WEB_ORIGIN`, `FOREST_MAP_API_ORIGIN` | 두 공개 주소. 끝에 `/`를 붙이지 않는다 |
+| `FOREST_MAP_TRUSTED_PROXY` | HAProxy가 n150에 접속할 때의 주소. 도메인으로 한 번 접속한 뒤 `docker logs kor-travel-forest-forest-api-gateway-1`의 마지막 줄에서 본다 |
+
+`.env`에는 비밀값이 없다. 관리 토큰, DB 주소, 지도 키를 넣지 않는다. 지도 키는 이미지에 들어 있다.
+
+**확인.** 도메인 확인은 개발 PC에서 한다.
+
+```bash
+curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:12408/                        # 200
+curl -fsS http://127.0.0.1:12407/v1/public/sources | head -c 200                          # 자료 목록
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:12407/v1/admin/me               # 404
+curl -fsS -o /dev/null -w '%{http_code}\n' https://<fr 도메인>/                            # 200
+curl -fsS -o /dev/null -w '%{http_code}\n' https://<fr-api 도메인>/v1/public/sources       # 200
+docker logs --tail 3 kor-travel-forest-public-forest-public-1                             # n150. 맨 앞 주소가 접속한 사람의 주소인가
+```
+
+- 마지막 줄의 주소가 모두 같으면 `FOREST_MAP_TRUSTED_PROXY`가 틀린 것이다. 모든 사람이 속도 제한을 함께 쓰므로 고치고 다시 띄운다.
+- n150의 포트는 되는데 도메인이 503이면 HAProxy가 다른 서버나 포트를 가리키는 것이다. 소유자가 고친다.
+- 휴대전화로 `fr`을 열어 지도 타일이 보이는지 본다. 타일만 비면 지도 키 없이 만든 이미지인지 먼저 본다.
+
+**등록.** Manager root `.env`에 `KTDM_PROD_URL_FOREST_MAP`을 넣고 표식을 만든다.
+
+```bash
+k service-release adopt forest-public --confirm
+k service-release verify forest-public --json
+```
+
+**감시.** 관리 화면에 한 줄로 보인다. 등록했으므로 멈추거나 없어도 줄이 남는다. 컨테이너의 상태 확인은 지도와 API gateway가 응답하는지만 본다. 자료를 읽지 못하는 것은
+백엔드의 문제라 `/v1/public/sources`의 응답(503)으로 본다. 자동 알림은 없다. 알림은 5절의 지표 수집을 켤 때 함께 더한다.
+
+**바꾸기와 되돌리기.** DB와 수집에는 영향이 없다.
+
+| 하려는 것 | 방법 |
+|---|---|
+| 새 이미지로 | `.env`의 `FOREST_MAP_IMAGE`를 바꾸고 같은 `up` 명령. 그 뒤 `k service-release adopt forest-public --confirm --replace-current` |
+| 직전 이미지로 | `FOREST_MAP_IMAGE`를 직전 태그로 되돌리고 같은 `up` 명령. 직전 이미지는 다음 배포가 안정될 때까지 지우지 않는다 |
+| 공개를 멈추기 | `docker compose --env-file .env -f docker-compose.forest-public.yml down`. 두 도메인은 503이 된다 |
+| 앱의 백엔드를 되돌리기 | 먼저 공개를 멈춘다. 이전 백엔드에는 공개 조회가 없어 지도가 비어 보인다 |

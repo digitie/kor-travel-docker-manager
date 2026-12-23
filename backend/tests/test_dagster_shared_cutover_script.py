@@ -429,9 +429,25 @@ def test_the_instigator_and_version_guards_run_before_the_fence() -> None:
     assert version < text.index('PHASE="f-precheck"') < fence
 
 
-@pytest.mark.parametrize(("image", "host", "ok"), [("1.13.24", "1.13.24", True), ("1.13.25", "1.13.24", False), ("", "1.13.24", False)])
-def test_a_sibling_image_with_another_dagster_than_the_plane_is_refused(image: str, host: str, ok: bool) -> None:
-    """H1: 형제 이미지의 dagster가 공용 plane과 다르면 펜스 전에 멈춘다(높으면 공용 webserver가 버전 상한으로 내려간다)."""
+@pytest.mark.parametrize(("image", "host", "ok"),
+    [
+        ("1.13.24", "1.13.24", True),  # 같은 버전
+        ("1.13.24", "1.13.35", True),  # patch가 낮음
+        ("1.13.9", "1.13.35", True),  # 글자 순서가 아니라 숫자로 비교한다
+        ("1.13.36", "1.13.35", False),  # patch가 높음
+        ("1.13.35", "1.13.9", False),
+        ("1.12.40", "1.13.35", False),  # minor가 다름
+        ("1.14.0", "1.13.35", False),
+        ("2.13.24", "1.13.35", False),
+        ("", "1.13.35", False),  # 못 읽음
+        ("1.13.24", "", False),
+        ("1.13.35rc1", "1.13.35", False),  # 사전 배포 버전
+        ("1.13.24", "1.13.35rc1", False),
+        ("1.13.24+local", "1.13.35", False),
+    ],
+)
+def test_a_sibling_image_the_plane_cannot_run_is_refused(image: str, host: str, ok: bool) -> None:
+    """H1: 형제 이미지의 dagster가 공용 plane보다 높거나 minor가 다르면 펜스 전에 멈춘다. host를 먼저 올리므로 낮은 패치는 받는다."""
 
     fakes = (
         f'docker() {{ printf "%s" "{image}"; }}\n'
@@ -439,7 +455,7 @@ def test_a_sibling_image_with_another_dagster_than_the_plane_is_refused(image: s
         "say() { echo \"$*\"; }\n"
     )
     result = subprocess.run(
-        ["bash", "-c", fakes + _bash_function("dagster_versions_match") + "dagster_versions_match img"],
+        ["bash", "-c", fakes + _bash_function("dagster_runs_on_host") + _bash_function("dagster_versions_match") + "dagster_versions_match img"],
         capture_output=True, text=True, check=False,
     )
     assert (result.returncode == 0) is ok, result.stdout + result.stderr

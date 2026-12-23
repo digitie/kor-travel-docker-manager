@@ -1,0 +1,87 @@
+# source: kor-travel-forest@cd8fdba1acb09dff74dcca5601d910d1dd9f26b3 deploy/prometheus/alerts.yml
+groups:
+  - name: kor-travel-forest
+    rules:
+      - alert: KorTravelForestScrapeDown
+        expr: |
+          up{job="kor-travel-forest-backend"} == 0
+          unless on(host) up{job="kor-travel-node-exporter"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Forest backend metrics scrape target is down"
+          description: "{{ $labels.job }} on {{ $labels.host }} has not been scraped for 5 minutes (backend down, LAN or firewall, or metrics token mismatch)."
+
+      - alert: KorTravelForestApi5xxRatio
+        expr: |
+          (
+            sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics",status=~"5.."}[5m]))
+            / sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics"}[5m]))
+          ) > 0.05
+          and on()
+          sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics"}[5m])) > 0.05
+          and on()
+          sum(increase(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics",status=~"5.."}[10m])) >= 5
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Forest backend is returning many server errors"
+          description: "More than 5% of non-health requests ended 5xx over 5 minutes, with at least 5 errors in 10 minutes."
+
+      - alert: KorTravelForestApi5xxPresent
+        expr: |
+          sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics",status=~"5.."}[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Forest backend has been returning server errors"
+          description: "5xx responses have been observed for at least 10 minutes."
+
+      - alert: KorTravelForestSecretUnreadable
+        expr: |
+          max by (code) (forest_secret_unreadable{job="kor-travel-forest-backend"}) == 1
+        for: 5m
+        keep_firing_for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Forest cannot read a stored provider key"
+          description: "Stored provider keys are unreadable with code {{ $labels.code }} (SECRET_KEY_MISSING: encryption key not configured; SECRET_DECRYPT_FAILED: key list cannot decrypt a stored value). Collection that needs the key fails until it is restored."
+
+      - alert: KorTravelForestSecretStateUnknown
+        expr: |
+          absent(forest_secret_unreadable{job="kor-travel-forest-backend"})
+          and on(job) up{job="kor-travel-forest-backend"} == 1
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Forest has not reported provider key status"
+          description: "The backend is reachable but key readability is unknown. Check the provider_keys operation in forest_metrics_errors_total."
+
+      # 원천은 모두 한 달에 한 번 이하의 간격으로 받는다. 45일은 정기 수집 한 번과 2주의 여유다. 내보내기는 93일에 멈춘다
+      # (`forest_source_stale_threshold_seconds`). 한 번도 성공하지 않은 원천은 지표가 없어 보지 않는다.
+      - alert: KorTravelForestSourceStale
+        expr: |
+          max by (source) (forest_source_last_success_age_seconds{job="kor-travel-forest-backend"}) > 3888000
+        for: 1h
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "A Forest dataset has not been refreshed for 45 days"
+          description: "{{ $labels.source }} last succeeded {{ $value | humanizeDuration }} ago; it is collected monthly. Check that its schedule and forest_collection_rerun are on, then the last run of its job. Exports stop at 93 days."
+
+      - alert: KorTravelForestSourceStateUnknown
+        expr: |
+          absent(forest_source_last_success_age_seconds{job="kor-travel-forest-backend"})
+          and on(job) up{job="kor-travel-forest-backend"} == 1
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Forest has not reported dataset freshness"
+          description: "The backend is reachable but no dataset age is reported, which would silence KorTravelForestSourceStale. Check the source_freshness operation in forest_metrics_errors_total."
