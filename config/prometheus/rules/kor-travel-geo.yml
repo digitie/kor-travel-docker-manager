@@ -1,4 +1,4 @@
-# source: kor-travel-geo@183a0dbe53b6b00c0b06d6e03676acb1a009f5eb deploy/prometheus/alerts.yml
+# source: kor-travel-geo@f21d41ef20165a735a63a5701c29b77afb509e53 deploy/prometheus/alerts.yml
 # kor-travel-geo 경보 규칙 — 정본.
 #
 # 평가는 n150 중앙 Prometheus(Manager ADR-70)다. odroid에는 Prometheus가 없다. Manager 저장소가 이 파일을
@@ -69,3 +69,22 @@ groups:
         annotations:
           summary: "Geo API 서버 오류율 상승"
           description: "점검과 지표 요청을 제외한 5분 오류율이 5%를 넘고 최근 10분간 오류가 5건 이상인 상태가 10분 지속됐다."
+
+      # 백업 일정이 멈추면 실패한 run도 없어 다른 경보가 울리지 않는다(T-337). 되돌릴 수 있는 마지막 백업의 나이를 본다.
+      # 기준은 관리 화면의 `stale`(`backup_stale_after`)과 같다: 간격 + min(간격, 3일). 매일이면 48시간, 한 달이면 약 33일.
+      # 정기 백업이 꺼져 있거나 API가 막 떠서 아직 갱신 전이면 간격이 0이라 고르지 않는다.
+      - alert: GeoBackupStale
+        expr: |
+          time() - ktg_backup_latest_available_timestamp_seconds{job="kor-travel-geo-api"}
+          > (ktg_backup_schedule_interval_seconds{job="kor-travel-geo-api"} > 0)
+          + clamp_max(ktg_backup_schedule_interval_seconds{job="kor-travel-geo-api"}, 259200)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Geo DB 백업이 오래됨"
+          description: >-
+            사용할 수 있는 마지막 백업이 정해 둔 간격에 여유(간격만큼, 최대 3일)를 더한 것보다 오래됐다. 백업이 하나도 없을 때도 운다.
+            확인: (1) Dagster `scheduled_backup` 일정이 켜져 있는지, (2) 최근 `db_backup` 실행 결과,
+            (3) `GET /v1/admin/backups/scheduled/status`의 `reason`.
+            절차는 docs/runbooks/backup-schedule.md.
