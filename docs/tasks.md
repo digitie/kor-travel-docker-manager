@@ -303,7 +303,8 @@
 - [ ] **소유자**: 실제 Google 로그인 1회, Google Cloud 콘솔 승인된 리디렉션 URI 확인(docker-management.md 7.5c).
 - [ ] Naver·Kakao 로그인: 키를 받을 때 배선(Kakao REST key는 Kakao Local도 켠다).
 - [ ] 후속(PinVi): callback base 형식 validator(https·localhost 아님·끝 `/` 없음). Manager: `PINVI_RATE_LIMIT_CLIENT_IP_HEADER` 미배선 —
-  앞단 proxy 뒤에서 OAuth rate limit(IP당 분당 10)이 한 버킷으로 묶이는지 확인.
+  앞단 proxy 뒤에서 OAuth rate limit(IP당 분당 10)이 한 버킷으로 묶이는지 확인. 2026-12-23: 헤더 이름 대신 앞단 주소
+  `PINVI_API_FORWARDED_ALLOW_IPS`를 배선했다([#770](https://github.com/digitie/kor-travel-docker-manager/pull/770)). 값을 적용한 뒤의 확인이 남았다.
 
 ## 2026-11-26 — Concierge UI 지도 키를 실행 env 이름으로 (Concierge T-212)
 

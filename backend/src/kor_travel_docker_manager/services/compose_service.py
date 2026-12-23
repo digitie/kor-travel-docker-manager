@@ -27,7 +27,12 @@ import httpx
 import yaml
 from dotenv import dotenv_values
 
-from kor_travel_docker_manager.services import h1_preflight, pinvi_token_secrets, ui_password_store
+from kor_travel_docker_manager.services import (
+    h1_preflight,
+    pinvi_front_address,
+    pinvi_token_secrets,
+    ui_password_store,
+)
 from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
 )
@@ -5479,6 +5484,13 @@ class ComposeService:
                 if token_problems:
                     raise DeploymentContractError(
                         "PinVi token secrets are not ready in the root .env: " + "; ".join(token_problems)
+                    )
+                front_problems = pinvi_front_address.problems(
+                    prebuild_transaction.resolved, (pinvi_front_address.PINVI_API,)
+                )
+                if front_problems:
+                    raise DeploymentContractError(
+                        "PinVi front addresses are not valid in the root .env: " + "; ".join(front_problems)
                     )
             with _rebuild_stage("external_prerequisites"):
                 self._require_services_ready(
