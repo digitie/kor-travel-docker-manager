@@ -455,7 +455,7 @@ def test_host_install_preflight_rejects_dependency_before_external_read(
 
 
 @pytest.mark.parametrize("host", ["n150", "odroid"])
-def test_central_scrape_keys_follow_install_host(monkeypatch, host):
+def test_central_scrape_keys_follow_install_host(monkeypatch, tmp_path, host):
     from kor_travel_docker_manager.services.c6c_deployment import (
         _validate_candidate_external_resource_references,
     )
@@ -477,17 +477,22 @@ def test_central_scrape_keys_follow_install_host(monkeypatch, host):
     assert "TRANSPORT_METRICS_TOKEN" not in env
     keys = {"KOR_TRAVEL_MAP_API_METRICS_TOKEN": "map", "FOREST_METRICS_TOKEN": "forest"}
     assert keys.keys() & env.keys() == (keys.keys() if host == "n150" else set())
+    blanks = dict.fromkeys(env, "")
+    _validate_candidate_external_resource_references(projected, services=projected["services"], environment=blanks)
+    # 설치된 release는 배포 대상에 Prometheus가 있으면 토큰을 요구한다.
+    (tmp_path / ".ktdm-source-revision").write_text("0" * 40)
+    monkeypatch.setenv("KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT", str(tmp_path))
     _validate_candidate_external_resource_references(projected, services=projected["services"], environment=env)
+    if host == "odroid":
+        _validate_candidate_external_resource_references(projected, services=projected["services"], environment=blanks)
     if host == "n150":
         for key, app in keys.items():
             missing = {name: value for name, value in env.items() if name != key}
             with pytest.raises(module.ComposeCandidateContractError, match=f"{app}-metrics-token environment is unresolved"):
                 _validate_candidate_external_resource_references(projected, services=projected["services"], environment=missing)
             for blank in ("", "  "):
-                empty = {**env, key: blank}
-                _validate_candidate_external_resource_references(projected, services=projected["services"], environment=empty)
-                with pytest.raises(module.ComposeCandidateContractError, match=f"{app}-metrics-token: {key} is empty"):
-                    _validate_candidate_external_resource_references(
-                        projected, services=projected["services"],
-                        environment={**empty, "KTDM_DEPLOYMENT_ENVIRONMENT": "production"},
-                    )
+                for mode in ("local", "rehearsal", "production"):
+                    with pytest.raises(module.ComposeCandidateContractError, match=f"{app}-metrics-token: {key} is empty"):
+                        _validate_candidate_external_resource_references(
+                            projected, services=projected["services"], environment={**env, key: blank, "KTDM_DEPLOYMENT_ENVIRONMENT": mode},
+                        )

@@ -8083,11 +8083,12 @@ def _validate_candidate_external_resource_references(
     `environment:`가 어느 변수를 가리켜도 되는지는 여기서 보지 않는다 — 설치된 릴리스 compose의 같은 자리와
     대조하는 파생 규칙이 본다(ADR-51 결정 5). 종전의 이름 스캔은 정상 선언 셋만 하드코딩으로 면제했다.
 
-    운영에서는 Prometheus가 받는 수집 토큰이 빈 값이어도 거부한다. 비면 수집이 모두 거절되는데 배포는 성공으로 끝난다.
+    설치된 release의 배포 대상에 Prometheus가 있으면, 그것이 받는 수집 토큰이 빈 값이어도 거부한다. 비면 수집이 모두
+    거절되는데 배포는 성공으로 끝난다. 개발 checkout은 토큰 없이도 띄운다.
     """
     prometheus = services.get("prometheus")
     scrape_secrets: set[object] = set()
-    if environment.get("KTDM_DEPLOYMENT_ENVIRONMENT") == "production" and isinstance(prometheus, Mapping):
+    if isinstance(prometheus, Mapping) and registry_module.root_env_operating():
         for item in prometheus.get("secrets") or ():
             scrape_secrets.add(item.get("source") if isinstance(item, Mapping) else item)
     for collection_name in ("secrets", "configs"):
