@@ -183,6 +183,8 @@ k ui-password enable forest --image <같은 이미지 ID> --confirm
 
 PinVi의 새 웹 이미지는 이 저장소로 관리자를 확인한다. 그 이미지를 배포하기 **전에** 아래를 마친다. 첫 비밀번호와 아이디는 Map의 것을 서버 안에서 복사한다.
 
+**표식부터 맞춘다**(3.3의 확인과 `adopt map`, `adopt pinvi`). 재구축은 표식을 새로 쓰지 않으므로, 앞서 Map을 재구축했으면 `prepare`가 거절한다. PinVi를 재구축한 뒤에도 한 번 더 맞춘다.
+
 ```bash
 cd /opt/kor-travel-docker-manager
 sudo python3 -I scripts/seed-admin-password.py map pinvi     # 해시와 아이디만 옮긴다. 이미 있으면 바꾸지 않고 끝난다
