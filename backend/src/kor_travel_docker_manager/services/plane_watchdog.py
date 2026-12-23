@@ -50,12 +50,9 @@ import httpx
 from kor_travel_docker_manager.services import plane_watchdog_probe as probe_module
 from kor_travel_docker_manager.services._common import dagster_tick_watch as tick_watch
 from kor_travel_docker_manager.services._common.cron_period import (
-    cron_expressions,
-    cron_fields,
     cron_fires,
-    cron_for_month,
-    cron_key,
     cron_period,
+    cron_season,
     max_daily_runs,
 )
 from kor_travel_docker_manager.services._common.dagster_diagnostics import has_tick_failure_streak
@@ -511,11 +508,8 @@ def _cadence(cron: str | None, month: int) -> _Cadence | None:
         return None
     if whole.max_gap_seconds > _SPARSE_GAP_SECONDS and (window := _sparse_window(cron)) is not None:
         return _Cadence(whole.min_gap_seconds, whole.max_gap_seconds, window, max_daily_runs(cron))
-    # 그달의 cron을 일 년 내내 도는 것으로 보고 잰다. 달을 그대로 두면 쉬는 철이 가장 긴 간격이 된다.
-    parts = [part.split() for part in cron_expressions(cron_for_month(cron, month))]
-    if not any(len(part) != 5 or month in cron_fields(" ".join(part)).months for part in parts):
-        return _Cadence(whole.min_gap_seconds, whole.max_gap_seconds)
-    period = cron_period(cron_key([" ".join([*part[:3], "*", *part[4:]]) for part in parts])) or whole
+    # 그달에 돌지 않으면(쉬는 철) 한 해 전체의 간격을 쓴다.
+    period = cron_season(cron, _dt.datetime(2026, month, 1)) or whole
     return _Cadence(period.min_gap_seconds, period.max_gap_seconds)
 
 

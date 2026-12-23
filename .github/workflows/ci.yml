@@ -25,10 +25,10 @@ jobs:
   fragments:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@077057c7506e095b49091d49b3c1cdd9e2ba721b
+    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@921bb02bf8ca8affde867f4aa4f0e4ead1f6c512
     with:
       name: 작업 기록 조각
-      common-ref: 077057c7506e095b49091d49b3c1cdd9e2ba721b
+      common-ref: 921bb02bf8ca8affde867f4aa4f0e4ead1f6c512
       config: docs/fragments.toml
 
   # backend `services/_common/` 사본이 고정 Common 커밋 원본과 바이트가 같은지(kor-travel-common.vendored.json).
@@ -36,19 +36,19 @@ jobs:
   vendored-copies:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@077057c7506e095b49091d49b3c1cdd9e2ba721b
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@921bb02bf8ca8affde867f4aa4f0e4ead1f6c512
     with:
       name: Common 사본 동기화
-      common-ref: 077057c7506e095b49091d49b3c1cdd9e2ba721b
+      common-ref: 921bb02bf8ca8affde867f4aa4f0e4ead1f6c512
       manifest: kor-travel-common.vendored.json
 
   vendored-backup:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@077057c7506e095b49091d49b3c1cdd9e2ba721b
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@921bb02bf8ca8affde867f4aa4f0e4ead1f6c512
     with:
       name: Common 백업 사본 동기화
-      common-ref: 077057c7506e095b49091d49b3c1cdd9e2ba721b
+      common-ref: 921bb02bf8ca8affde867f4aa4f0e4ead1f6c512
       manifest: kor-travel-common.backup.vendored.json
 
   backend:

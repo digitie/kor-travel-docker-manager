@@ -9,7 +9,8 @@
 """cron 식에서 연속 실행 사이 간격, 기간 안의 실행 시각, 하루 최대 실행 수를 구한다(표준 라이브러리만).
 
 `cron_period`는 정체 감시(`kortravelcommon.stall`, "k주기 동안 성공이 없다",
-"N분간 tick이 없다")가 주기의 길이만 필요할 때 쓴다. 시각대는 받지 않는다 — 일광 절약 시간이 없는
+"N분간 tick이 없다")가 주기의 길이만 필요할 때 쓴다. 계절마다 주기가 다르거나 쉬는 달이 있는 일정은
+`cron_season`을 쓴다. 시각대는 받지 않는다 — 일광 절약 시간이 없는
 시각대(한국)에서는 간격이 시각대와 무관하다. DST가 있는 시각대의 전환일 간격은 반영하지 않는다.
 
 지원: Dagster(croniter)가 받는 5필드 표준식(`*`·목록·범위·`/` 간격·월/요일 영문 약자,
@@ -26,12 +27,12 @@ from __future__ import annotations
 import datetime as _dt
 import json
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 __all__ = [
-    "CronFields", "CronPeriod", "cron_expressions", "cron_fields", "cron_fires", "cron_for_month",
-    "cron_key", "cron_period", "max_daily_runs",
+    "CronFields", "CronPeriod", "CronSeason", "cron_expressions", "cron_fields", "cron_fires",
+    "cron_key", "cron_period", "cron_season", "max_daily_runs",
 ]
 
 _ALIASES = {
@@ -54,7 +55,10 @@ _DOW_NAMES = {
 _REFERENCE = _dt.datetime(2026, 1, 1)
 #: 연 1회 미만 식(2월 29일 등)은 간격을 정할 수 없다 — 지평 안에서 실행이 둘 미만이면 None이다.
 _HORIZON_DAYS = 400
+#: 간격은 두 해를 본다. 한 해 남짓이면 여름에만 도는 일정의 겨울(10월 말~다음 해 5월)이 빠진다.
+_GAP_DAYS = 740
 _DAY_MINUTES = 24 * 60
+_EVERY_MONTH = frozenset(range(1, 13))
 
 
 #: 입력 상한. 감시 루프가 손상된 저장값 하나 때문에 오래 돌지 않게 한다.
@@ -66,6 +70,16 @@ _MAX_EXPRESSIONS = 16
 class CronPeriod:
     """연속 실행 사이 간격(초)의 최소·최대."""
 
+    min_gap_seconds: float
+    max_gap_seconds: float
+
+
+@dataclass(frozen=True)
+class CronSeason:
+    """지금 철의 실행 간격. `cron_season`이 준다."""
+
+    #: 이 간격으로 돌기 시작한 달의 1일 0시(현지 시각). 늦었는지는 마지막 성공과 이 시각 중 늦은 쪽부터 센다.
+    starts_at: _dt.datetime
     min_gap_seconds: float
     max_gap_seconds: float
 
@@ -200,24 +214,12 @@ def cron_expressions(raw: str) -> list[str]:
     return _expressions(raw)
 
 
-def cron_for_month(raw: str, month: int) -> str:
-    """계절마다 주기가 다른 일정에서 그달에 도는 cron만 남긴다. 그달에 돌지 않으면 그대로다.
-
-    지연 판정은 가장 긴 간격을 쓴다. 이 함수로 거르지 않으면 여름의 1시간 주기도 겨울의
-    4시간 기준으로 본다.
-    """
-    active = [
-        part for part in _expressions(raw)
-        if len(fields := part.split()) != 5
-        or month in _parse_field(fields[3], 1, 12, _MONTH_NAMES)
-    ]
-    return cron_key(active or _expressions(raw))
-
-
-def _days(parts: Sequence[CronFields]) -> Iterable[tuple[int, tuple[int, ...]]]:
+def _days(
+    parts: Sequence[CronFields], days: int = _HORIZON_DAYS,
+) -> Iterable[tuple[int, tuple[int, ...]]]:
     """도는 날마다 (며칠째, 그날 도는 분). 날마다 같은 식이 돌면 같은 목록을 다시 쓴다."""
     minutes: dict[tuple[int, ...], tuple[int, ...]] = {(): ()}
-    for offset in range(_HORIZON_DAYS):
+    for offset in range(days):
         day = _REFERENCE + _dt.timedelta(days=offset)
         active = tuple(index for index, part in enumerate(parts) if part.on(day))
         if active not in minutes:
@@ -229,20 +231,12 @@ def _days(parts: Sequence[CronFields]) -> Iterable[tuple[int, tuple[int, ...]]]:
             yield offset, minutes[active]
 
 
-def cron_period(raw: str | None) -> CronPeriod | None:
-    """연속 실행 간격의 최소·최대(초). 해석할 수 없거나 실행이 둘 미만이면 ``None``."""
-
-    if not raw or not isinstance(raw, str) or len(raw) > _MAX_RAW_CHARS:
-        return None
-    try:
-        parts = [cron_fields(expression) for expression in _expressions(raw)]
-    except ValueError:
-        return None
+def _period(parts: Sequence[CronFields]) -> CronPeriod | None:
     # 하루 안의 간격은 같은 날끼리 한 번만 보고, 날을 넘는 간격은 이어진 두 날의 끝과 처음으로 본다.
     gaps: set[int] = set()
     inside: set[tuple[int, ...]] = set()
     previous: int | None = None
-    for offset, minutes in _days(parts):
+    for offset, minutes in _days(parts, _GAP_DAYS):
         if minutes not in inside:
             inside.add(minutes)
             gaps.update(b - a for a, b in zip(minutes, minutes[1:], strict=False))
@@ -252,6 +246,67 @@ def cron_period(raw: str | None) -> CronPeriod | None:
     if not gaps:
         return None
     return CronPeriod(min_gap_seconds=min(gaps) * 60.0, max_gap_seconds=max(gaps) * 60.0)
+
+
+def _parse(raw: str) -> list[CronFields]:
+    if not isinstance(raw, str) or not raw.strip() or len(raw) > _MAX_RAW_CHARS:
+        raise ValueError("cron 식이 비었거나 너무 깁니다.")
+    return [cron_fields(expression) for expression in _expressions(raw)]
+
+
+def cron_period(raw: str | None) -> CronPeriod | None:
+    """**한 해 전체**에서 연속 실행 간격의 최소·최대(초). 쉬는 달의 긴 간격도 센다.
+
+    지금 늦었는지는 이 값이 아니라 `cron_season`으로 본다. 여름에만 도는 일정의 최대는 반년이다.
+    해석할 수 없거나 실행이 둘 미만이면 ``None``.
+    """
+    try:
+        return _period(_parse(raw or ""))
+    except ValueError:
+        return None
+
+
+def cron_season(raw: str, at: _dt.datetime) -> CronSeason | None:
+    """``at``이 든 달의 실행 간격. 그달에 돌지 않는 일정이면 ``None``(지금은 돌지 않는 때).
+
+    지금 늦었는지, 멈췄는지를 볼 때 쓴다. 여름 1시간, 겨울 4시간인 일정은 7월에 1시간, 1월에
+    4시간이다. 5~10월에만 도는 일정은 7월에 1시간, 1월에 ``None``이다::
+
+        season = cron_season(cron, now)
+        late = season is not None and (
+            now - max(last_success, season.starts_at)
+        ).total_seconds() > season.max_gap_seconds + grace
+
+    ``starts_at``부터 세므로 쉬는 달이나 앞 철이 섞이지 않는다. 철이 바뀐 직후에 거짓 경보가 나지
+    않고, 새 철의 첫 회차를 놓치면 한 간격 뒤에 안다.
+
+    **몇 달에 한 번 도는 일정에는 쓰지 않는다.** 분기 첫 달에만 도는 일정은 놓쳐도 다음 달이면
+    ``None``이 되어 잊는다. `cron_fires`로 지난 회차를 구해 그 뒤에 성공했는지 본다
+    (`docs/architecture/schedule-settings.md`의 "지연 판정과 경보").
+
+    ``at``은 `cron_fires`처럼 시간대가 없는 현지 시각이다. 해석할 수 없는 식은 ``ValueError``다.
+    """
+    if at.tzinfo is not None:
+        raise ValueError("시간대가 없는 현지 시각을 받습니다.")
+    parts = _parse(raw)
+
+    def running(month: int) -> tuple[int, ...]:
+        return tuple(index for index, part in enumerate(parts) if month in part.months)
+
+    active = running(at.month)
+    if not active:
+        return None
+    # 그달의 cron이 일 년 내내 돈다고 보고 잰다. 달의 처음과 끝도 이 간격을 넘지 않는다.
+    period = _period([replace(parts[index], months=_EVERY_MONTH) for index in active])
+    if period is None:
+        raise ValueError("실행 간격을 정할 수 없습니다.")
+    start = at.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    for _ in range(11):
+        before = (start - _dt.timedelta(days=1)).replace(day=1)
+        if running(before.month) != active:
+            break
+        start = before
+    return CronSeason(start, period.min_gap_seconds, period.max_gap_seconds)
 
 
 def cron_fires(raw: str, start: _dt.datetime, end: _dt.datetime) -> list[_dt.datetime]:
@@ -278,7 +333,5 @@ def cron_fires(raw: str, start: _dt.datetime, end: _dt.datetime) -> list[_dt.dat
 
 def max_daily_runs(raw: str) -> int:
     """하루에 가장 많이 실행되는 날의 실행 수. 400일 안에 한 번도 실행되지 않으면 0이다."""
-    if not isinstance(raw, str) or not raw.strip() or len(raw) > _MAX_RAW_CHARS:
-        raise ValueError("cron 식이 비었거나 너무 깁니다.")
-    parts = [cron_fields(expression) for expression in _expressions(raw)]
+    parts = _parse(raw)
     return max((len(minutes) for _, minutes in _days(parts)), default=0)

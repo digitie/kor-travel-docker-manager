@@ -7,7 +7,7 @@
 
 backend는 kor-travel-common 패키지에 의존하지 않는다(test_application_stack_install). 대신 원본
 파일을 그대로 옮겨 두고 SHA-256으로 고정한다. 원본은
-kor-travel-common@077057c7506e095b49091d49b3c1cdd9e2ba721b(py-v1.12.0)의
+kor-travel-common@921bb02bf8ca8affde867f4aa4f0e4ead1f6c512(py-v1.12.0)의
 packages/py/kor-travel-common/src/kortravelcommon/ 아래 파일이다. `context.py`·`request_id.py`는
 원본의 `ops/` 아래에 있다 — `request_id.py`의 `from .context import`가 그대로 풀리도록 같은
 디렉터리에 둔다. `client_ip.py`는 원본의 `web/` 아래에 있다. 나머지는 같은 이름의 최상위 파일이다. `yaml_strict.py`는 PyYAML을,
@@ -28,7 +28,7 @@ _SHA256 = {
     "backoff.py": "490684c8ae7fb4d12ec61a462204f0cd6daa0cbf93e653c0b3349021c69bbced",
     "client_ip.py": "4bf783f6aa1926283d8da2f43b61fd58911db34176f243bf76baf9b014cfc96a",
     "context.py": "d90a0aa7d10880ea9a4072b945171b4faf7493c2947cf07ff35d793ef601d77b",
-    "cron_period.py": "9d0babf7553d950118f0dfaf06094f2a9f68ead12a8ccc092cadbbc728ce234e",
+    "cron_period.py": "a0c53ee64d490ef25449637f7d4db158eba67614d8ae9264af6595a5fffada2c",
     "dagster_deploy_runs.py": "521768d8c7dfe11bee4a613c3bd1b2308a73c859f85b75f060b61e39448c0649",
     "dagster_diagnostics.py": "3e753768bb6e3c69a02d7f4ad4ee74de0e039b0a3aa5c8a11987aa18df1dde1f",
     "dagster_tick_watch.py": "762dabaa6c7aad7643f4c2823cda101570762a5d67cdb3e7fec4575bef4be3ee",
