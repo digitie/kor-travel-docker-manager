@@ -1853,6 +1853,7 @@ def test_compose_failure_phase_forwards_command_stderr_and_returncode(
     ("arguments", "logs", "expected"),
     [
         (("up", "-d"), "api-1 | settings refused\n", b"boom\n--- container logs (tail) ---\napi-1 | settings refused"),
+        (("--profile", "etl", "up"), "etl-1 | refused\n", b"boom\n--- container logs (tail) ---\netl-1 | refused"),
         (("up", "-d"), "", b"boom"),
         (("up", "-d"), None, b"boom"),
         (("run", "--rm", "job"), "api-1 | unrelated\n", b"boom"),
@@ -1887,9 +1888,11 @@ def test_a_failed_start_keeps_the_logs_of_the_containers_that_cleanup_removes(
         )
     assert caught.value.returncode == 1
     assert caught.value.stderr == expected
-    assert len(log_commands) == (1 if arguments[0] == "up" else 0)
+    assert len(log_commands) == (1 if "up" in arguments else 0)
     for command in log_commands:
-        assert command[-4:] == ("logs", "--no-color", "--tail", "60") and "m05i-map" in command
+        profile = arguments[: arguments.index("up")]
+        assert command[-4 - len(profile):] == (*profile, "logs", "--no-color", "--tail", "60")
+        assert "m05i-map" in command
 
 
 def test_a_real_failing_command_leaves_its_stderr_without_any_flag() -> None:

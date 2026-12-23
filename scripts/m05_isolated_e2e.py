@@ -907,7 +907,9 @@ def _compose(
                 diagnostic=error.diagnostic,
                 returncode=error.returncode,
                 stderr=(
-                    _with_container_logs(error.stderr, compose=compose, cwd=root)
+                    _with_container_logs(
+                        error.stderr, compose=[*compose, *arguments[: arguments.index("up")]], cwd=root
+                    )
                     if "up" in arguments
                     else error.stderr
                 ),
