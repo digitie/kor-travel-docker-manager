@@ -14,6 +14,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import MappingProxyType, ModuleType, SimpleNamespace
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
@@ -482,7 +483,7 @@ def test_pinvi_receipt_transport_phase_is_not_collapsed_into_timeout(
 
     with pytest.raises(driver._PhaseError, match="m05_pinvi_receipt_http_failed"):
         driver._wait_for_pinvi_receipt(
-            api_url="http://127.0.0.1:13701",
+            web_url="http://127.0.0.1:13701",
             opener=object(),
             event_id="00000000-0000-0000-0000-000000000000",
         )
@@ -509,10 +510,28 @@ def test_pinvi_receipt_non_applied_status_is_terminal(
 
     with pytest.raises(driver._PhaseError, match=phase):
         driver._wait_for_pinvi_receipt(
-            api_url="http://127.0.0.1:13701",
+            web_url="http://127.0.0.1:13701",
             opener=object(),
             event_id="00000000-0000-0000-0000-000000000000",
         )
+
+
+def test_pinvi_admin_api_is_read_through_the_admin_web(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PinVi 관리 API는 관리 화면의 로그인과 프록시를 거쳐야만 열린다."""
+
+    driver = _driver()
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    def record(url: str, **kwargs: Any) -> dict[str, object]:
+        seen.append((url, kwargs))
+        return {"data": {"status": "applied", "receipt": {"impact_count": 1}}}
+
+    monkeypatch.setattr(driver, "_http_json", record)
+    opener = driver._pinvi_admin_web_opener("http://127.0.0.1:12805/", username="a@example.com", password="p")
+    assert driver._wait_for_pinvi_receipt(web_url="http://127.0.0.1:12805", opener=opener, event_id="e" * 32) == 1
+    (login, sent), (receipt, read) = seen
+    assert login == "http://127.0.0.1:12805/api/auth/login" and sent["headers"] == {"Origin": "http://127.0.0.1:12805"}
+    assert receipt.startswith("http://127.0.0.1:12805/api/admin-proxy/admin/") and read["opener"] is sent["opener"]
 
 
 def test_execution_registry_gate_precedes_the_m05_ledger_claim() -> None:
@@ -2207,7 +2226,7 @@ def test_pinvi_receipt_wait_retries_only_the_not_yet_arrived_window(
     monkeypatch.setattr(driver, "_http_json", not_ready_then_applied)
     assert (
         driver._wait_for_pinvi_receipt(
-            api_url="http://127.0.0.1:20001", opener=None, event_id="e" * 32
+            web_url="http://127.0.0.1:20001", opener=None, event_id="e" * 32
         )
         == 3
     )
@@ -2222,7 +2241,7 @@ def test_pinvi_receipt_wait_retries_only_the_not_yet_arrived_window(
     monkeypatch.setattr(driver, "_http_json", forbidden)
     with pytest.raises(driver._PhaseError, match="m05_pinvi_receipt_http_failed"):
         driver._wait_for_pinvi_receipt(
-            api_url="http://127.0.0.1:20001", opener=None, event_id="e" * 32
+            web_url="http://127.0.0.1:20001", opener=None, event_id="e" * 32
         )
     assert attempts["n"] == 1
 
@@ -2231,7 +2250,7 @@ def test_pinvi_receipt_wait_retries_only_the_not_yet_arrived_window(
     )
     with pytest.raises(driver._PhaseError, match="m05_pinvi_receipt_blocked"):
         driver._wait_for_pinvi_receipt(
-            api_url="http://127.0.0.1:20001", opener=None, event_id="e" * 32
+            web_url="http://127.0.0.1:20001", opener=None, event_id="e" * 32
         )
 
     source = (

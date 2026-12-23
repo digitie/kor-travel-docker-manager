@@ -542,6 +542,11 @@ class _FakeDockerHost:
             return self._image(driver, args)
         if verb == "run":
             return self._run(driver, args)
+        if verb == "exec":
+            # 관리자 저장소는 PinVi 웹이 뜬 뒤 그 볼륨에 만든다.
+            assert args[-2:-1] == (driver._PINVI_ADMIN_STORE,) and args[-1].endswith("@example.com")
+            self.timeline.append("exec:pinvi-admin-store")
+            return ""
         raise AssertionError(f"unexpected docker verb: {args!r}")
 
     def _ps_all(self, args: tuple[str, ...]) -> str:
@@ -1393,6 +1398,13 @@ class _FakeHttpService:
                     "oauth_identities": [],
                 }
             )
+        if path == "/api/auth/login":
+            self.timeline.append("pinvi:admin-login")
+            expected = json.loads(self.bootstrap_path.read_text(encoding="utf-8"))
+            assert request.get_header("Origin") == request.full_url.removesuffix(path)
+            if body != {"username": expected["email"], "password": expected["password"]}:
+                raise HTTPError(request.full_url, 401, "Unauthorized", {}, None)  # type: ignore[arg-type]
+            return _envelope({"user_id": USER_ID, "username": expected["email"], "roles": ["admin"]})
         if path == "/trips":
             self.timeline.append("pinvi:seed-trip")
             assert body["title"], "seed trip에는 제목이 있어야 한다"
@@ -1434,7 +1446,7 @@ class _FakeHttpService:
                     "resolved_at": None,
                 }
             )
-        if path == f"/admin/feature-reference-reconciliations/{EVENT_ID}":
+        if path == f"/api/admin-proxy/admin/feature-reference-reconciliations/{EVENT_ID}":
             self.timeline.append("pinvi:receipt")
             assert self.decided, "PinVi receipt는 Map 결정 이후에만 존재한다"
             return _envelope(
@@ -1934,6 +1946,7 @@ def test_full_happy_path_calls_external_commands_in_the_expected_order(
         "compose:pinvi:ps[app-web]",
         "compose:pinvi:ps[app-dagster]{etl}",
         "compose:map:ps[frontend]",
+        "exec:pinvi-admin-store",
         "attest:m04",
         "run:fixture",
         "attest:live",
@@ -1959,12 +1972,12 @@ def test_full_happy_path_http_contract_order(harness: _Harness) -> None:
         "pinvi:seed-poi",
         "map:case",
         "map:decision",
-        "pinvi:login",
+        "pinvi:admin-login",
         "pinvi:receipt",
     ]
-    # Map admin / PinVi 모두 loopback publish 포트 하나로만 접근한다.
+    # Map admin은 loopback publish 포트 하나, PinVi는 API와 관리 웹의 두 포트로만 접근한다.
     assert len(harness.http.map_ports) == 1
-    assert len(harness.http.pinvi_ports) == 1
+    assert len(harness.http.pinvi_ports) == 2
 
 
 def test_full_happy_path_uses_rendered_image_references(harness: _Harness) -> None:

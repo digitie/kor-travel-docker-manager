@@ -139,6 +139,14 @@ _COMPOSE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 # receipt 대기 창을 **같은 상수**에서 파생시킨다 — 두 곳에 따로 적으면 창이
 # 주기보다 짧아져 receipt가 아직 없는 순간에 단발 실패한다(정합성 스윕 high).
 _PINVI_RECONCILIATION_POLL_SECONDS = 1
+#: PinVi 관리자 로그인의 저장소와 그것을 만드는 코드. 운영에서는 `ktdctl ui-password prepare pinvi`가 한다.
+_PINVI_ADMIN_STORE = "/var/lib/kor-travel/pinvi-ui/auth/password.sqlite"
+_PINVI_ADMIN_STORE_INIT = """
+import {mkdirSync} from "node:fs"; import {dirname} from "node:path";
+import {initializePasswordStore} from "@kor-travel/ui/admin-password-rotation";
+const [path,username]=process.argv.slice(1); process.umask(0o077);
+mkdirSync(dirname(path),{recursive:true,mode:0o700}); initializePasswordStore(path,username);
+"""
 # 워커가 lease→apply→ACK→receipt까지 가는 데 허용할 여유 주기 수.
 _PINVI_RECEIPT_READINESS_ATTEMPTS = 30
 # m04/m05 attestation이 검사·실행하는 Playwright runner의 핀 digest. body에서
@@ -1351,7 +1359,7 @@ def _map_headers(secret: str) -> dict[str, str]:
     }
 
 
-def _pinvi_admin_opener(api_url: str, *, email: str, password: str) -> Any:
+def _pinvi_user_opener(api_url: str, *, email: str, password: str) -> Any:
     if not email or not password:
         _fail("pinvi_auth_invalid")
     opener = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
@@ -1364,9 +1372,32 @@ def _pinvi_admin_opener(api_url: str, *, email: str, password: str) -> Any:
             failure_phase="pinvi_login_http_failed",
         )
     )
-    roles = login.get("roles")
-    if not isinstance(roles, list) or "admin" not in roles:
+    if not isinstance(login.get("roles"), list):
         _fail("pinvi_auth_invalid")
+    return opener
+
+
+def _prepare_pinvi_admin_store(*, web_container: str, username: str) -> None:
+    """떠 있는 PinVi 웹의 새 볼륨에 관리자 저장소를 만든다. 비밀번호는 env의 처음 해시로 확인한다."""
+
+    _command(
+        "/usr/bin/docker", "exec", "--workdir", "/app", web_container, "node", "--input-type=module", "-e",
+        _PINVI_ADMIN_STORE_INIT, _PINVI_ADMIN_STORE, username,
+    )
+
+
+def _pinvi_admin_web_opener(web_url: str, *, username: str, password: str) -> Any:
+    """PinVi 관리 화면에 로그인한다. 관리 API는 이 세션으로 웹의 `/api/admin-proxy`를 거쳐야만 열린다."""
+
+    origin = web_url.rstrip("/")
+    opener = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
+    _http_json(
+        f"{origin}/api/auth/login",
+        headers={"Origin": origin},
+        body={"username": username, "password": password},
+        opener=opener,
+        failure_phase="pinvi_admin_login_http_failed",
+    )
     return opener
 
 
@@ -1617,7 +1648,7 @@ def _resolve_m05_case(
         _fail("m05_case_invalid")
 
 
-def _wait_for_pinvi_receipt(*, api_url: str, opener: Any, event_id: str) -> int:
+def _wait_for_pinvi_receipt(*, web_url: str, opener: Any, event_id: str) -> int:
     """PinVi detail 계약의 `applied`만 성공으로 수용하고 나머지는 즉시 종료한다.
 
     Map decision commit과 PinVi worker의 다음 polling 사이에는 receipt도
@@ -1629,7 +1660,7 @@ def _wait_for_pinvi_receipt(*, api_url: str, opener: Any, event_id: str) -> int:
     """
 
     endpoint = (
-        f"{api_url.rstrip('/')}/admin/feature-reference-reconciliations/{event_id}"
+        f"{web_url.rstrip('/')}/api/admin-proxy/admin/feature-reference-reconciliations/{event_id}"
     )
     for attempt in range(_PINVI_RECEIPT_READINESS_ATTEMPTS):
         try:
@@ -3637,6 +3668,11 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
                     f"PINVI_MIGRATOR_DB_PASSWORD={_random_secret()}",
                     f"PINVI_JWT_SECRET_KEY={_random_secret()}",
                     f"PINVI_MCP_JWT_SECRET={_random_secret()}",
+                    f"PINVI_ADMIN_UI_USERNAME={bootstrap_email}",
+                    f"PINVI_ADMIN_UI_PASSWORD_HASH={_pbkdf2_password_hash(admin_password).replace('$', '$$')}",
+                    f"PINVI_ADMIN_UI_PASSWORD_DB={_PINVI_ADMIN_STORE}",
+                    f"PINVI_ADMIN_UI_SESSION_SECRET={_random_secret()}",
+                    f"PINVI_ADMIN_PROXY_SECRET={_random_secret()}",
                     f"PINVI_API_PORT={ports['pinvi_api']}",
                     f"PINVI_WEB_PORT={ports['pinvi_web']}",
                     f"PINVI_RUSTFS_PORT={ports['pinvi_rustfs']}",
@@ -3939,11 +3975,12 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
         )
         pinvi_api_url = f"http://127.0.0.1:{ports['pinvi_api']}"
         pinvi_web_url = f"http://127.0.0.1:{ports['pinvi_web']}"
-        admin_opener = _pinvi_admin_opener(
+        user_opener = _pinvi_user_opener(
             pinvi_api_url, email=bootstrap_email, password=admin_password
         )
+        _prepare_pinvi_admin_store(web_container=pinvi_web, username=bootstrap_email)
         feature_request_id = _pinvi_submit_m04_fixture(
-            api_url=pinvi_api_url, opener=admin_opener, transaction=transaction
+            api_url=pinvi_api_url, opener=user_opener, transaction=transaction
         )
         m04_environment = {
             "PINVI_M04_LIVE_EMAIL": bootstrap_email,
@@ -4011,7 +4048,7 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
         # 중심 단언이 공허하게 참이 된다.
         seeded_references = _seed_pinvi_feature_reference(
             api_url=pinvi_api_url,
-            opener=_pinvi_admin_opener(
+            opener=_pinvi_user_opener(
                 pinvi_api_url, email=bootstrap_email, password=admin_password
             ),
             feature_id=manual_feature_id,
@@ -4023,9 +4060,9 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
             provider_feature_id=fixture["provider_feature_id"],
         )
         impact_count = _wait_for_pinvi_receipt(
-            api_url=pinvi_api_url,
-            opener=_pinvi_admin_opener(
-                pinvi_api_url, email=bootstrap_email, password=admin_password
+            web_url=pinvi_web_url,
+            opener=_pinvi_admin_web_opener(
+                pinvi_web_url, username=bootstrap_email, password=admin_password
             ),
             event_id=event_id,
         )
