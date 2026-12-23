@@ -740,6 +740,23 @@ def test_forest_is_direct_and_pinvi_api_only() -> None:
         assert example.count(f"{key}={default}") == 1
 
 
+def test_every_service_key_of_the_map_api_can_be_rotated_without_a_stop() -> None:
+    """서버끼리 쓰는 키마다 다음 키를 Map API만 받는다. 비우면 지금 키만 통한다."""
+
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    environment = services["kor-travel-map-api"]["environment"]
+    example = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    #: 관리 화면과만 나누는 키와 지표 토큰은 Map이 다음 키를 받지 않는다.
+    single = {"KOR_TRAVEL_MAP_API_METRICS_TOKEN", "KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256"}
+    keys = {name for name in environment if re.fullmatch(r"KOR_TRAVEL_MAP_API_\w+_TOKEN(_SHA256)?", name)} - single
+    assert len(keys) == 9
+    for key in keys:
+        assert environment[f"{key}_NEXT"] == f"${{{key}_NEXT:-}}"
+        assert {name for name, service in services.items() if f"{key}_NEXT" in str(service)} == {"kor-travel-map-api"}
+        assert example.count(f"{key}_NEXT=") == 1
+        assert is_sensitive_key(f"{key}_NEXT")
+
+
 def test_pinvi_api_alone_reads_the_weather_detail_read_token() -> None:
     """장소 상세 날씨 직결(Map ADR-135·PinVi ADR-086, weather ADR-107) — 읽기 전용 token 원천
     `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`은 pinvi-api 하나에만 준다. 전환 전 구성도 렌더할 수 있도록 빈 값은 허용한다.

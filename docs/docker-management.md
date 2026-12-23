@@ -935,6 +935,13 @@ manager `.env`의 `PINVI_KOR_TRAVEL_MAP_CURATION_SNAPSHOT_TOKEN`과
   Compose preflight가 container mutation 전에 중단한다. T-VN-40 rollout receipt가 pending인 동안
   빈 pair는 legacy compatible-pair를 위해 허용한다.
 
+**키를 멈추지 않고 바꾸기**: Map API는 서버끼리 쓰는 키마다 이름 뒤에 `_NEXT`를 붙인 다음 키를 하나 더 받는다. 이 이름을 읽지 않는
+이전 Map 이미지에서는 아무 일도 하지 않는다. 비우면 지금 키만 통한다.
+
+1. `KOR_TRAVEL_MAP_API_<이름>_NEXT`에 새 키를 넣고 Map API를 다시 만든다. `_SHA256_NEXT`에는 새 키의 SHA-256을 넣는다.
+2. 지금 키를 새 키로 바꾸고 Map API와 PinVi를 다시 만든다. SHA-256으로 받는 키는 PinVi 쪽 원문만 바꾸면 Manager가 다시 구한다.
+3. `_NEXT`를 비우고 Map API를 다시 만든다.
+
 ### 7.5a PinVi 예약 알림 planner 키와 내부 URL (2026-11-24)
 
 PinVi 예약 Telegram 알림은 code-server의 매분 schedule이 PinVi API의 내부 경계(`/internal/telegram/plan`,
