@@ -10,7 +10,8 @@ backend는 kor-travel-common 패키지에 의존하지 않는다(test_applicatio
 kor-travel-common@077057c7506e095b49091d49b3c1cdd9e2ba721b(py-v1.12.0)의
 packages/py/kor-travel-common/src/kortravelcommon/ 아래 파일이다. `context.py`·`request_id.py`는
 원본의 `ops/` 아래에 있다 — `request_id.py`의 `from .context import`가 그대로 풀리도록 같은
-디렉터리에 둔다. 나머지는 같은 이름의 최상위 파일이다. `yaml_strict.py`는 PyYAML을, `validation.py`는 pydantic-core를 쓴다(둘 다 기존 의존성).
+디렉터리에 둔다. `client_ip.py`는 원본의 `web/` 아래에 있다. 나머지는 같은 이름의 최상위 파일이다. `yaml_strict.py`는 PyYAML을,
+`validation.py`는 pydantic-core를, `client_ip.py`는 Starlette을 쓴다(모두 기존 의존성).
 나머지는 표준 라이브러리만 쓴다. `secret_scrub.py`는 Manager `services/secret_scrub.py`가
 Common으로 승격된 것이고, Manager 쪽 파일은 `.env` 읽기·앱 key 조각·파생 토큰만 남긴 얇은 층이다.
 dagster-host wheel은 다른 커밋일 수 있다. 내용이 다른 사본은 그 시험의 목록이 전부여야 한다.
@@ -25,6 +26,7 @@ from pathlib import Path
 _SHA256 = {
     "auth.py": "ccb33fe448934723aa6840a3068eda9ba2f0f31c0dfb82c07f4ceaf6f58ec932",
     "backoff.py": "490684c8ae7fb4d12ec61a462204f0cd6daa0cbf93e653c0b3349021c69bbced",
+    "client_ip.py": "4bf783f6aa1926283d8da2f43b61fd58911db34176f243bf76baf9b014cfc96a",
     "context.py": "d90a0aa7d10880ea9a4072b945171b4faf7493c2947cf07ff35d793ef601d77b",
     "cron_period.py": "9d0babf7553d950118f0dfaf06094f2a9f68ead12a8ccc092cadbbc728ce234e",
     "dagster_deploy_runs.py": "521768d8c7dfe11bee4a613c3bd1b2308a73c859f85b75f060b61e39448c0649",

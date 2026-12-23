@@ -21,6 +21,7 @@ from kor_travel_docker_manager import database
 from kor_travel_docker_manager._time import utcnow
 from kor_travel_docker_manager.models import AdminSession, Base, LoginAuditEvent
 from kor_travel_docker_manager.services._common.auth import constant_time_equal, peer_in_networks
+from kor_travel_docker_manager.services._common.client_ip import parse_ip
 from kor_travel_docker_manager.services._common.origins import normalize_origin
 from kor_travel_docker_manager.services._common.request_id import current_request_id
 
@@ -54,6 +55,8 @@ _login_buckets_in_use: set[str | None] = set()
 _login_buckets_lock = threading.Lock()
 #: 저장하지 못한 로그인 실패의 때. 저장이 안 되는 동안에도 로그인 제한이 이어지게 함께 센다.
 _unrecorded_failures: dict[str | None, list[datetime.datetime]] = {}
+#: 저장하지 못한 로그인 성공의 때. 그 전의 실패는 저장된 것도 더 세지 않는다.
+_unrecorded_successes: dict[str | None, datetime.datetime] = {}
 _login_records_lock = threading.Lock()
 
 
@@ -280,7 +283,9 @@ def check_login_rate_limit(request: Request) -> int | None:
             .order_by(LoginAuditEvent.occurred_at.desc())
             .limit(1)
         ).first()
-        effective_start = max(window_start, last_success) if last_success else window_start
+        with _login_records_lock:
+            unrecorded_success = _unrecorded_successes.get(client_hash)
+        effective_start = max(filter(None, (window_start, last_success, unrecorded_success)))
         failure_times = session.scalars(
             select(LoginAuditEvent.occurred_at)
             .where(
@@ -350,9 +355,20 @@ def record_login_result(request: Request, *, event_type: str, outcome: str, reas
         logger.error("로그인 기록을 저장하지 못했습니다(%s, %s): %s", event_type, reason, type(exc).__name__)
         if event_type == "login" and reason in LOGIN_FAILURE_REASONS:
             _remember_unrecorded_failure(client_hash)
+        elif event_type == "login" and outcome == "succeeded":
+            _remember_unrecorded_success(client_hash)
     if event_type == "login" and outcome == "succeeded":
         with _login_records_lock:
             _unrecorded_failures.pop(client_hash, None)
+
+
+def _remember_unrecorded_success(client_hash: str | None) -> None:
+    now = utcnow()
+    window_start = now - datetime.timedelta(seconds=LOGIN_FAILURE_WINDOW_SECONDS)
+    with _login_records_lock:
+        for key in [key for key, at in _unrecorded_successes.items() if at <= window_start]:
+            del _unrecorded_successes[key]
+        _unrecorded_successes[client_hash] = now
 
 
 def _remember_unrecorded_failure(client_hash: str | None) -> None:
@@ -442,7 +458,12 @@ def record_login_audit_event(
             )
         )
         session.commit()
-        _prune_login_audit_events(session)
+        try:
+            _prune_login_audit_events(session)
+        except SQLAlchemyError as exc:
+            # 기록은 이미 저장됐다. 정리는 다음 기록 때 다시 한다.
+            session.rollback()
+            logger.error("오래된 로그인 기록을 정리하지 못했습니다: %s", type(exc).__name__)
 
 
 def _login_audit_max_rows() -> int:
@@ -599,14 +620,11 @@ def _client_ip_hash(request: Request) -> str | None:
 def _client_bucket(client_ip: str) -> str:
     """한 접속자로 셀 묶음. IPv4는 주소 하나, IPv6는 한 회선이 받는 `/64`다(Common `clientIpBucket`과 같은 규칙)."""
 
-    try:
-        address = ipaddress.ip_address(client_ip)
-    except ValueError:
+    address = parse_ip(client_ip)
+    if address is None:
         return client_ip
     if address.version == 4:
         return str(address)
-    if address.ipv4_mapped is not None:
-        return str(address.ipv4_mapped)
     return str(ipaddress.ip_network((int(address), 64), strict=False))
 
 

@@ -256,6 +256,9 @@ def test_attempts_from_one_address_are_verified_one_at_a_time() -> None:
     ("2001:db8:1:2::1", "2001:db8:1:3::1", False),
     ("::ffff:198.51.100.5", "198.51.100.5", True),
     ("198.51.100.5", "198.51.100.6", False),
+    ("198.51.100.5:51234", "198.51.100.5", True),
+    ("[2001:db8:1:2::1]:51234", "2001:db8:1:2::2", True),
+    ("[2001:db8:1:2::1]", "2001:db8:1:3::1", False),
     ("testclient", "testclient", True),
 ])
 def test_one_visitor_is_one_ipv4_address_or_one_ipv6_network(left: str, right: str, same: bool) -> None:
@@ -321,6 +324,48 @@ def test_wrong_passwords_are_always_recorded_because_the_limit_counts_them() -> 
         _login_result(visitor, "invalid_credentials")
     assert _reasons(visitor) == ["invalid_credentials"] * LOGIN_FAILURE_LIMIT
     assert check_login_rate_limit(visitor) is not None
+
+
+def test_a_saved_failure_counts_once_when_the_cleanup_after_it_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    from kor_travel_docker_manager.services import auth_service
+
+    visitor = _request(client_ip="192.0.2.54")
+    _record("192.0.2.54", [])
+
+    def broken(_session) -> None:
+        raise OperationalError("delete", {}, Exception("locked"))
+
+    monkeypatch.setattr(auth_service, "_prune_login_audit_events", broken)
+    for _ in range(auth_service.LOGIN_FAILURE_LIMIT):
+        assert auth_service.check_login_rate_limit(visitor) is None
+        _login_result(visitor, "invalid_credentials")
+    assert auth_service.check_login_rate_limit(visitor) is not None
+    assert _reasons(visitor) == ["invalid_credentials"] * auth_service.LOGIN_FAILURE_LIMIT
+
+
+def test_a_login_that_worked_clears_saved_failures_even_when_it_cannot_be_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    from kor_travel_docker_manager.services import auth_service
+
+    visitor, other = _request(client_ip="192.0.2.55"), _request(client_ip="192.0.2.56")
+    for request in (visitor, other):
+        _record(request.client.host, [])
+        for _ in range(auth_service.LOGIN_FAILURE_LIMIT - 1):
+            _login_result(request, "invalid_credentials")
+
+    def broken(*_args, **_kwargs):
+        raise OperationalError("insert", {}, Exception("disk full"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(auth_service, "record_login_audit_event", broken)
+        _login_result(visitor, "authenticated")
+    for request in (visitor, other):
+        _login_result(request, "invalid_credentials")
+    assert auth_service.check_login_rate_limit(visitor) is None
+    assert auth_service.check_login_rate_limit(other) is not None
 
 
 def test_a_record_that_cannot_be_saved_changes_neither_the_result_nor_the_limit(
