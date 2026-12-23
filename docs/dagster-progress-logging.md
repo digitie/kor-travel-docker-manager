@@ -67,6 +67,11 @@ sudo /opt/kor-travel-docker-manager/backend/.venv/bin/python -I -m kor_travel_do
 `deploy/systemd`에 있는 두 템플릿을 호스트에 설치하고
 `ktdm-dagster-compute-log-retention@transport.timer`를 활성화한다.
 
+타이머는 매일 09:50(KST)에 시작하고 부하를 나누려고 최대 20분을 무작위로 늦춘다
+(2026-12-23 소유자 결정으로 09:00에서 옮김). 템플릿은 release 폴더를 가리키는
+링크라서 Manager를 설치하면 내용이 바뀔 수 있다. 설치 뒤 `systemctl show`의
+`NeedDaemonReload`가 `yes`이면 `systemctl daemon-reload`를 한 번 실행한다.
+
 다른 프로젝트는 `config/docker-targets.yml`의 `dagster_compute_log_retention`에
 기존 core release 그룹에 속한 코드 서버 서비스, 컨테이너의 Python 경로와 모듈을 등록한다.
 전용 볼륨은 [Manager의 상태 볼륨 정책](service-current-release.md#이후-교체와-다른-프로젝트-채택)을 사용한다. 모듈은 `--dry-run`과 `--apply`를 지원하고

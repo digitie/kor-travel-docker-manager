@@ -2,7 +2,7 @@
 Description=Daily Kor Travel Dagster compute-log retention (%i)
 
 [Timer]
-OnCalendar=daily
+OnCalendar=*-*-* 09:50:00 Asia/Seoul
 RandomizedDelaySec=20m
 Persistent=true
 
