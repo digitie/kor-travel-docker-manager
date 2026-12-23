@@ -12,7 +12,7 @@ from kor_travel_docker_manager.services.auth_service import (
     expire_admin_cookie,
     login_attempt,
     login_bucket_is_shared_fallback,
-    record_login_audit_event,
+    record_login_result,
     require_admin_session,
     require_frontend_origin,
     revoke_admin_session,
@@ -44,7 +44,7 @@ def login(payload: LoginRequest, request: Request, response: Response):
 def _login(payload: LoginRequest, request: Request, response: Response, retry_after: int | None):
     next_path = sanitize_local_path(payload.next)
     if retry_after is not None:
-        record_login_audit_event(
+        record_login_result(
             request,
             event_type="login",
             outcome="denied",
@@ -70,7 +70,7 @@ def _login(payload: LoginRequest, request: Request, response: Response, retry_af
     if result == "misconfigured":
         # 실패 사유 'misconfigured'/'invalid_credentials' 감사 행을 check_login_rate_limit 가
         # durable 카운트로 집계하므로 별도 실패 카운터 기록이 필요 없다.
-        record_login_audit_event(
+        record_login_result(
             request,
             event_type="login",
             outcome="failed",
@@ -86,7 +86,7 @@ def _login(payload: LoginRequest, request: Request, response: Response, retry_af
             },
         )
     if result != "ok":
-        record_login_audit_event(
+        record_login_result(
             request,
             event_type="login",
             outcome="denied",
@@ -104,7 +104,7 @@ def _login(payload: LoginRequest, request: Request, response: Response, retry_af
 
     old_session_hash = revoke_admin_session(request.cookies.get(SESSION_COOKIE_NAME), request)
     session = create_admin_session(request, response, admin_username())
-    record_login_audit_event(
+    record_login_result(
         request,
         event_type="login",
         outcome="succeeded",
@@ -125,7 +125,7 @@ def logout(request: Request, response: Response):
     # 유효 서명된 세션 쿠키가 제시된 경우에만 감사 행을 남긴다. 쿠키 없는/위조된 미인증
     # 호출이 logout으로 감사 테이블을 무제한 적재하는 것을 막는다.
     if session_hash is not None:
-        record_login_audit_event(
+        record_login_result(
             request,
             event_type="logout",
             outcome="succeeded",

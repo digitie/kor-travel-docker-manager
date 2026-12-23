@@ -210,6 +210,17 @@ def test_login_audit_names_only_the_registered_account():
     assert "typed-by-mistake" not in str(events)
 
 
+def test_login_and_logout_work_while_records_cannot_be_saved():
+    from sqlalchemy.exc import OperationalError
+
+    failure = OperationalError("insert", {}, Exception("disk full"))
+    with patch("kor_travel_docker_manager.services.auth_service.record_login_audit_event", side_effect=failure):
+        login_client()
+        assert client.get("/api/v1/auth/me").status_code == 200
+        assert client.post("/api/v1/auth/logout").status_code == 200
+    assert client.get("/api/v1/auth/me").status_code == 401
+
+
 @patch("kor_travel_docker_manager.api.auth.verify_admin_password")
 def test_login_misconfigured_returns_structured_error_envelope(mock_verify):
     """AUTH_MISCONFIGURED도 bare 문자열이 아니라 { code, message } 봉투여야 한다.

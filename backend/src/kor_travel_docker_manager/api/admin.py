@@ -19,6 +19,7 @@ from kor_travel_docker_manager.services.auth_service import (
     login_attempt,
     login_bucket_is_shared_fallback,
     record_login_audit_event,
+    record_login_result,
 )
 from kor_travel_docker_manager.services.public_api_key_service import (
     create_public_api_key,
@@ -159,7 +160,7 @@ def _change_admin_password(
     payload: AdminPasswordChangeRequest, request: Request, session: AdminSessionContext, retry_after: int | None,
 ):
     if retry_after is not None:
-        record_login_audit_event(
+        record_login_result(
             request,
             event_type="login",
             outcome="denied",
@@ -182,7 +183,7 @@ def _change_admin_password(
             new_password=payload.new_password,
         )
     except AdminPasswordError as exc:
-        record_login_audit_event(
+        record_login_result(
             request,
             # 잘못된 현재 비밀번호만 로그인 카운터에 합류시킨다. 나머지 거부는 자격증명
             # 추측이 아니므로 브루트포스 카운터를 오염시키면 안 된다.
@@ -202,7 +203,7 @@ def _change_admin_password(
             detail={"code": exc.code, "message": str(exc)},
         ) from exc
     # 비밀번호도 해시도 `.env` 경로도 감사에 넣지 않는다 — detail에는 상관관계 ID만 남는다.
-    record_login_audit_event(
+    record_login_result(
         request,
         event_type="admin_password",
         outcome="succeeded",
