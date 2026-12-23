@@ -1,5 +1,7 @@
+import configparser
 import json
 from contextlib import contextmanager, nullcontext
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -137,3 +139,11 @@ def test_only_project_lease_is_held_during_the_sweep(config, daemon, monkeypatch
     daemon.exec_start.side_effect = start
     assert retention.run(config, "example", apply=True)["ok"] is True
     assert held == []
+
+
+def test_timer_runs_daily_at_0950_kst() -> None:
+    path = Path(__file__).resolve().parents[2] / "deploy/systemd/ktdm-dagster-compute-log-retention@.timer"
+    timer = configparser.ConfigParser()
+    timer.read(path, encoding="utf-8")
+    assert timer["Timer"]["OnCalendar"] == "*-*-* 09:50:00 Asia/Seoul"
+    assert timer["Timer"]["Persistent"] == "true"
