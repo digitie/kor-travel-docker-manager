@@ -30,6 +30,7 @@ import docker
 
 from kor_travel_docker_manager import service_release_cli as entry
 from kor_travel_docker_manager.services import core_candidate_profile as profiles
+from kor_travel_docker_manager.services import dagster_app_versions as app_versions
 from kor_travel_docker_manager.services import persistent_dagster_state as persistent
 from kor_travel_docker_manager.services import runtime_pin_registry as pin_registry
 from kor_travel_docker_manager.services import service_release as release
@@ -569,11 +570,10 @@ def _no_worker(cid: str, lease_fd: int, location: str, **probe_options: Any) -> 
 
 
 def _active_statuses(records: list[dict], config: dict) -> tuple[str, ...]:
-    version = _graphql("{version}", records, config).get("version")
-    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version) if isinstance(version, str) else None
-    if match is None:
+    version = app_versions.parse_version(_graphql("{version}", records, config).get("version"))
+    if version is None:
         raise ServiceReleaseError("공용 Dagster 버전을 확인할 수 없습니다")
-    return (*_ACTIVE, "SUSPENDED") if tuple(map(int, match.groups())) >= _SUSPENDED_SINCE else _ACTIVE
+    return (*_ACTIVE, "SUSPENDED") if version >= _SUSPENDED_SINCE else _ACTIVE
 
 
 def _no_active_run(records: list[dict], config: dict, location: str) -> None:

@@ -78,6 +78,11 @@ def archive_bytes(path):
     return stream.getvalue()
 
 
+def code_server_command(location):
+    """실제 compose의 code-server 모양 — 버전 비교가 여기서 어느 앱인지 읽는다."""
+    return ["dagster", "code-server", "start", "-m", "fixture.definitions", "--location-name", location]
+
+
 def _core_case(scenario, monkeypatch, service):
     """`service`의 배포 프로필과 registry 선언으로 만든 운영 모양. transport와 forest가 같은 코드를 지난다."""
     s = scenario
@@ -267,6 +272,7 @@ def _core_case(scenario, monkeypatch, service):
             for name, r in s.records.items()
         }
     }
+    s.resolved["services"]["dagster-code-server"]["command"] = code_server_command(deploy.location)
     monkeypatch.setattr(core.os, "geteuid", lambda: 0)
 
     @contextmanager

@@ -27,6 +27,7 @@ import httpx
 import yaml
 from dotenv import dotenv_values
 
+from kor_travel_docker_manager.services import dagster_app_versions as app_versions
 from kor_travel_docker_manager.services import (
     h1_preflight,
     pinvi_front_address,
@@ -197,6 +198,7 @@ from kor_travel_docker_manager.services.runtime_topology import (
     installed_location_owners,
     installed_pinned_infrastructure,
     installed_shared_dagster_plane,
+    is_shared_plane_service,
     listen_address,
     read_host_workspace,
     runtime_topology,
@@ -2553,6 +2555,16 @@ _SHARED_PLANE_WORKSPACE_QUERY: Final = (
 )
 
 
+def _rendered_plane_image(resolved: Mapping[str, Any]) -> str | None:
+    """render의 공용 webserver 이미지. 공용 plane이 없는 render면 ``None``."""
+
+    services = resolved.get("services")
+    for service in services.values() if isinstance(services, Mapping) else ():
+        if isinstance(service, Mapping) and not service.get("profiles") and is_shared_plane_service(service):
+            return str(service.get("image") or "") or None
+    return None
+
+
 def _run_pinned_runtime_static_command(
     image_id: str,
     command: Sequence[str],
@@ -4885,12 +4897,14 @@ class ComposeService:
                     capture_output=capture_output,
                 )
             return build_result
-        result = self._run_frozen_recovery(
-            args,
-            transaction=transaction,
-            mutation_capability=_PINNED_RUNTIME_REBUILD_MUTATION_CAPABILITY,
-            capture_output=capture_output,
-        )
+        # 앱을 먼저 올리고 plane을 뒤에 맞춘다. 앱은 이 재구축이 띄울 host와 비교한다(바꾸기 전에 이미 한 번 봤다).
+        with app_versions.planned_host(_rendered_plane_image(transaction.resolved)):
+            result = self._run_frozen_recovery(
+                args,
+                transaction=transaction,
+                mutation_capability=_PINNED_RUNTIME_REBUILD_MUTATION_CAPABILITY,
+                capture_output=capture_output,
+            )
         if result["success"]:
             return result
         # 원인 원문을 싣는다(ADR-51 잃는 보장 G). one-shot `run`은 원인(migration
@@ -5705,7 +5719,7 @@ class ComposeService:
             self._require_shared_plane_releases_own_targets(topology, runtime_transaction)
             # plane을 다시 만들 것이면 그 이미지가 이 호스트에 받아져 있어야 한다(ADR-67 — 운영 박스는 빌드하지 않는다).
             # 아래 두 경로 모두 slot을 멈추거나 올린 **뒤에** plane을 수렴하므로, 거부는 여기서 무엇도 바꾸기 전에 한다.
-            self._require_shared_plane_images_ready(topology, runtime_transaction)
+            self._require_shared_plane_images_ready(topology, runtime_transaction, expected_images)
             # 비밀번호 저장소가 준비되지 않은 관리 화면은 `up`에서도 막히지만, 그때는 이미 slot을 멈춘 뒤다.
             store_problems = ui_password_store.problems(
                 runtime_transaction.resolved, (*topology.runtime_services, *companions)
@@ -6049,8 +6063,12 @@ class ComposeService:
         self,
         topology: RuntimeTopology,
         runtime_transaction: ComposeTransactionSnapshot,
+        expected_images: Mapping[str, str],
     ) -> None:
         """재구축이 공용 plane을 다시 만들 것이면, 쓸 이미지가 받아져 있는지 **바꾸기 전에** 본다(읽기 전용, ADR-67).
+
+        앱과 host의 Dagster 버전도 여기서 본다. plane이 그대로면 이번에 바뀌는 앱만, 다시 만들면 붙은 앱 전부를 본다.
+        ``expected_images``(서비스 → 새 이미지)에 든 앱은 지금 도는 것이 아니라 새 이미지로 비교한다.
 
         `_converge_shared_dagster_plane`과 같은 판정(멈춘 daemon은 멈춘 채 — webserver만)으로 재생성 대상을 정하고,
         그 대상과 one-shot의 이미지를 `_recreate_shared_plane`과 같은 검사에 건다. plane이 render와 같으면 보지 않는다.
@@ -6065,11 +6083,42 @@ class ComposeService:
         )
         keep_stopped = daemon is not None and not daemon["running"] and not daemon["restarting"]
         if self._shared_plane_current(plane, services, keep_daemon_stopped=keep_stopped):
+            self._require_apps_run_on_host(
+                plane, services, replacing=expected_images, only_replacing=True
+            )
             return
         names = (plane.webserver,) if keep_stopped else plane.services
         self._require_prebuilt_plane_images(
             services, (*_completed_oneshot_dependencies(services, names), *names)
         )
+        self._require_apps_run_on_host(plane, services, replacing=expected_images)
+
+    @staticmethod
+    def _require_apps_run_on_host(
+        plane: SharedDagsterPlane,
+        services: Mapping[str, Any],
+        *,
+        replacing: Mapping[str, str] | None = None,
+        only_replacing: bool = False,
+    ) -> None:
+        """plane에 붙은 앱의 Dagster가 render의 host보다 높으면 거부하고 **먼저 내려야 할 앱**을 알린다.
+
+        `up` 자체도 같은 것을 본다(`dagster_app_versions.problems`). 여기서는 그 앞의 일(storage migrate, slot 멈추기)
+        전에 먼저 본다. ``replacing``(서비스 → 새 이미지)에 든 앱은 지금 도는 것이 아니라 새 이미지로 비교한다.
+        """
+
+        owners = installed_location_owners()
+        apps = {
+            family.target: image
+            for family in owners.values()
+            if family.shared and (image := (replacing or {}).get(family.code_server)) is not None
+        }
+        reader = app_versions.Reader()
+        if not only_replacing:
+            apps = app_versions.attached_apps(reader, owners, known=apps)
+        problems = reader.compare(services[plane.webserver]["image"], apps, raising_apps=only_replacing)
+        if problems:
+            raise DeploymentContractError(". ".join(problems))
 
     def _recreate_shared_plane(
         self, plane: SharedDagsterPlane, services: Mapping[str, Any], *,
@@ -6095,6 +6144,7 @@ class ComposeService:
         names = (plane.webserver,) if keep_daemon_stopped else plane.services
         oneshots = _completed_oneshot_dependencies(services, names)
         self._require_prebuilt_plane_images(services, (*oneshots, *names))
+        self._require_apps_run_on_host(plane, services)
         for oneshot in oneshots:
             self._run_pinned_runtime_rebuild_compose(
                 ["run", "--rm", "--no-deps", oneshot],
@@ -6168,7 +6218,8 @@ class ComposeService:
           않는다 — 그때는 실패로 서비스별 상태를 돌려준다.
 
         ``dry_run``이면 같은 검사를 거쳐 무엇이 다른지(`would_recreate`·`current`·`current_not_healthy`)와 health(한 번
-        관측, 기다리지 않음)를 돌려주고 아무것도 바꾸지 않는다. 보기만 하므로 종료 코드는 항상 0이다. 결과에는 늘
+        관측, 기다리지 않음)를 돌려주고 아무것도 바꾸지 않는다. 결과를 돌려주면 종료 코드는 0이고, 앱의 Dagster가 새 host보다
+        높거나 버전을 읽지 못하면 `--confirm`과 똑같이 거부한다(`_require_apps_run_on_host`). 결과에는 늘
         `health`와 `remaining_drift`(재생성하지 않았으면 `{}`)가 있다. dry-run 결과의 `images`는 재생성할 것일 때 그
         서비스마다 `ready` 또는 거부 사유다(이미지·Common env) — 운영 박스는 빌드하지 않으므로(ADR-67) 옮긴 이미지가 맞게 들어왔는지
         `--confirm` 전에 본다.
@@ -6209,6 +6260,11 @@ class ComposeService:
                 "drift": drift,
                 "dry_run": dry_run,
             }
+            # 다시 만들 것이면 쓸 이미지가 이 호스트에 받아져 있는가(ADR-67 — 빌드하지 않는다). 아니면 `{}`.
+            images = self._plane_image_readiness(plane, services) if dry_run and any(drift.values()) else {}
+            if images and all(state == "ready" for state in images.values()):
+                # host 버전은 받은 이미지에서만 읽는다. 아직 없으면 위 `images`가 까닭을 알린다.
+                self._require_apps_run_on_host(plane, services)
             recreated = any(drift.values()) and not dry_run
             if recreated:
                 self._recreate_shared_plane(plane, services, transaction=transaction)
@@ -6218,7 +6274,7 @@ class ComposeService:
             healthy = all(state == "healthy" for state in health.values())
             remaining = self._shared_plane_drift(plane, services) if recreated else {}
             if dry_run:
-                # 보기만 한다 — 판정은 운영자가 한다. 종료 코드는 항상 0이다.
+                # 보기만 한다 — 판정은 운영자가 한다. 종료 코드는 0이다.
                 outcome = "would_recreate" if any(drift.values()) else "current"
                 return {
                     **result,
@@ -6227,11 +6283,7 @@ class ComposeService:
                     "outcome": outcome if healthy or outcome == "would_recreate" else f"{outcome}_not_healthy",
                     "health": health,
                     "remaining_drift": remaining,
-                    # 재생성할 것이면 쓸 이미지가 이 호스트에 받아져 있는가(ADR-67 — 빌드하지 않는다). 아니면 `{}`.
-                    "images": (
-                        self._plane_image_readiness(plane, services)
-                        if outcome == "would_recreate" else {}
-                    ),
+                    "images": images,
                 }
             converged = healthy and not any(remaining.values())
             outcome = "recreated" if recreated else "current"
