@@ -749,6 +749,9 @@ class FakeProbes:
         self.now = 0.0
         self.instigator_source = lambda now: []
         self.run_source = lambda since, now: []
+        # 공용 webserver가 읽어 둔 cron. 글자면 읽지 못한 이유다.
+        self.crons: dict[tuple[str, str], str] | str = {}
+        self.cron_reads = 0
         self.schedule_source = lambda schedules: {}
         self.storage_error: str | None = None
         self.captures: list[str] = []
@@ -787,6 +790,12 @@ class FakeProbes:
         if self.storage_error:
             raise pr.ProbeError(self.storage_error)
         return self.instigator_source(self.now)
+
+    def loaded_crons(self):
+        self.cron_reads += 1
+        if isinstance(self.crons, str):
+            raise pr.ProbeError(self.crons)
+        return self.crons
 
     def runs_since(self, since):
         return self.run_source(since, self.now)
@@ -832,6 +841,70 @@ def _watchdog(config, probes: FakeProbes, sent: list[dict[str, Any]] | None = No
         settings = {**config.notifiers["webhook"], "enabled": True}
         watchdog._notifier = wd.WebhookNotifier(settings, host="test-host", transport=httpx.MockTransport(handler))
     return watchdog
+
+
+def test_changed_schedule_is_judged_by_the_loaded_cron(config):
+    """storage 행에는 일정을 켤 때의 매시간 cron이 남아 있고, 앱은 그 뒤 하루 한 번으로 바꿨다."""
+
+    probes = FakeProbes()
+    probes.now = 1_795_500_000.0
+    ticked = probes.now - 5 * 3600
+    probes.instigator_source = lambda now: [_schedule("daily", "0 * * * *", location="app", last_tick=ticked)]
+    watchdog = _watchdog(config, probes)
+
+    def stalled() -> tuple[bool, str]:
+        watchdog.evaluate_once()
+        payload = watchdog.status_payload()
+        detail = next(item["detail"] for item in payload["checks"] if item["rule"] == "location_tick_stall")
+        return any(alert["rule"] == "location_tick_stall" for alert in payload["alerts"]), detail
+
+    probes.crons = "닿지 못했습니다"
+    firing, detail = stalled()  # 읽은 적이 없으면 storage 행으로 본다
+    assert firing and "닿지 못했습니다" in detail
+    probes.crons = {("app", "daily"): "0 3 * * *", ("other", "daily"): "* * * * *"}
+    assert stalled() == (False, "") == stalled()
+    assert probes.cron_reads == 2  # 읽었으면 잠시 다시 묻지 않는다
+    probes.now += wd._LOADED_CRONS_REFRESH_SECONDS
+    probes.crons = "닿지 못했습니다"
+    firing, detail = stalled()  # 다시 못 읽어도 마지막 값을 쓴다
+    assert not firing and "닿지 못했습니다" in detail
+    probes.crons = {}  # 그 앱의 코드 위치만 읽히지 않는다
+    assert stalled() == (False, "")
+    probes.now += wd._LOADED_CRONS_REFRESH_SECONDS
+    probes.crons = {("app", "daily"): "*/30 * * * *"}
+    assert stalled()[0]
+
+
+def _loaded_crons(body: Any, *, status: int = 200, command: str | None = '["dagster-webserver", "-h", "127.0.0.1", "-p", "11002"]'):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "http://127.0.0.1:11002/graphql"
+        return httpx.Response(status, json=body)
+
+    def runner(argv, **_):
+        assert argv[:2] == ["docker", "inspect"] and argv[-1] == "webserver"
+        return subprocess.CompletedProcess(argv, 0 if command else 1, command or "", "")
+
+    return pr.read_loaded_crons("webserver", runner=runner, transport=httpx.MockTransport(handler))
+
+
+def test_loaded_crons_come_from_the_shared_webserver():
+    body = {"data": {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [
+        {"location": {"name": "a"}, "schedules": [{"name": "one", "cronSchedule": "0 3 * * *"}]},
+        {"location": {"name": "b"}, "schedules": [
+            {"name": "season", "cronSchedule": "['0 * * 5-10 *', '0 */4 * 1-4,11,12 *']"}]}]}}}
+    loaded = _loaded_crons(body)
+    assert loaded[("a", "one")] == "0 3 * * *"
+    assert wd.cron_period(loaded[("b", "season")]).max_gap_seconds == 4 * 3600
+
+
+@pytest.mark.parametrize("bad", [
+    {"body": {}, "status": 500}, {"body": []}, {"body": {"data": None, "errors": [{}]}},
+    {"body": {"data": {"repositoriesOrError": {"__typename": "PythonError"}}}},
+    {"body": {}, "command": None}, {"body": {}, "command": "[]"},
+])
+def test_unreadable_loaded_crons_are_a_probe_error(bad):
+    with pytest.raises(pr.ProbeError):
+        _loaded_crons(bad.pop("body"), **bad)
 
 
 def _access(state: str, *problems: str) -> dict[str, Any]:

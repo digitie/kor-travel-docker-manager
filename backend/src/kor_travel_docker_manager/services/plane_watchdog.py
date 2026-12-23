@@ -115,6 +115,10 @@ _OVERRIDE_MAX_FAILURES = 50
 #: 긴 창 schedule의 최근 run을 다시 읽는 간격. feed가 이보다 길게(_RETAIN_FEED_HOURS) 남으므로
 #: 두 자료의 합집합은 끊기지 않는다.
 _SCHEDULE_BACKFILL_REFRESH_SECONDS = 6 * 3600
+#: 공용 webserver가 읽어 둔 일정의 cron을 다시 묻는 간격. 실패하면 다음 평가에서 다시 묻는다.
+_LOADED_CRONS_REFRESH_SECONDS = 600
+#: cron으로 창이나 임계를 정하는 규칙.
+_CRON_RULES = ("location_tick_stall", "schedule_no_success", "schedule_override_unused")
 #: 사전집계 규칙이 연속 횟수 외에 더 읽는 run 수(태그 없는 실패 run을 건너뛰고도 연속을 셀 여유).
 _ANALYTICS_RUN_MARGIN = 8
 #: 질의가 job의 최근 종료 run 30행만 읽으므로(`plane_watchdog_probe._TAGGED_JOB_RUNS_SQL`) 연속 + 여유가 그 안에 들어야 한다.
@@ -1327,6 +1331,7 @@ class WebhookNotifier:
 class Probes(Protocol):
     def plane_expected(self) -> bool: ...
     def instigators(self) -> list[Instigator]: ...
+    def loaded_crons(self) -> dict[tuple[str, str], str]: ...
     def runs_since(self, since: float) -> list[RunRecord]: ...
     def schedule_runs(self, schedules: Sequence[tuple[str, str]]) -> dict[tuple[str, str], ScheduleHistory]: ...
     def tagged_job_runs(
@@ -1393,6 +1398,18 @@ class HostProbes:
 
     def instigators(self) -> list[Instigator]:
         return self._storage.instigators()
+
+    def loaded_crons(self) -> dict[tuple[str, str], str]:
+        from kor_travel_docker_manager.services import registry
+
+        try:
+            names = [spec["name"] for spec in registry.load_targets_config()["containers"].values()
+                     if spec.get("role") == "dagster-shared-webserver"]
+        except Exception as exc:  # noqa: BLE001 - registry를 못 읽어도 다른 측정은 이어 간다
+            raise ProbeError(f"registry에서 공용 webserver를 찾지 못했습니다: {type(exc).__name__}") from exc
+        if len(names) != 1:
+            raise ProbeError("registry의 공용 webserver가 하나가 아닙니다")
+        return probe_module.read_loaded_crons(names[0])
 
     def runs_since(self, since: float) -> list[RunRecord]:
         return self._storage.runs_since(since)
@@ -1556,6 +1573,9 @@ class PlaneWatchdog:
         #: `schedule_overrides`의 location이 도는 것을 이 프로세스가 이어서 보기 시작한 때. 멈추면 지운다.
         self._override_active_since: dict[str, float] = {}
         self._backfill_at: dict[tuple[str, str], float] = {}
+        #: 읽어 둔 일정의 cron. 다시 읽지 못한 일정은 마지막 값을 쓴다.
+        self._loaded_crons: dict[tuple[str, str], str] = {}
+        self._loaded_crons_at = float("-inf")
         self._storage_failures = 0
         self._prometheus_failures = 0
         self._admin_access_failures = 0
@@ -1672,7 +1692,7 @@ class PlaneWatchdog:
         enabled = [rule for rule in _STORAGE_RULES if self.config.enabled(rule)]
         lookback = float(self.config.rule("location_tick_stall")["activity_lookback_hours"])
         try:
-            instigators = self._probes.instigators()
+            instigators, cron_note = self._with_loaded_crons(self._probes.instigators(), now)
             if self._coverage_start is None:
                 self._coverage_start = now - float(self.config.storage["bootstrap_hours"]) * 3600
                 since = self._coverage_start
@@ -1753,9 +1773,27 @@ class PlaneWatchdog:
             observed.add(rule)  # "해당 없음"도 관측이다 — 이 plane에 그 job이 없으면 남은 경보는 풀린다.
             findings.extend(produced[rule])
             if own is None:
-                checks[rule] = CheckState(rule, "firing" if produced[rule] else "ok",
-                                          f"{len(produced[rule])}건" if produced[rule] else "")
+                notes = [f"{len(produced[rule])}건" if produced[rule] else "", cron_note if rule in _CRON_RULES else ""]
+                checks[rule] = CheckState(rule, "firing" if produced[rule] else "ok", " · ".join(filter(None, notes)))
         return observed
+
+    def _with_loaded_crons(self, instigators: list[Instigator], now: float) -> tuple[list[Instigator], str]:
+        """storage 행의 cron을 실제로 읽힌 일정의 cron으로 바꾼다. 못 읽었으면 그 사실을 함께 돌려준다.
+
+        storage 행은 일정을 켤 때의 cron을 담아, 앱이 나중에 바꾼 주기를 모른다. 못 읽어도 판정은 이어 간다 —
+        마지막으로 읽은 값을 쓰고, 읽은 적이 없는 일정만 storage 행의 값을 쓴다.
+        """
+
+        assert self._probes is not None
+        note = ""
+        if now - self._loaded_crons_at >= _LOADED_CRONS_REFRESH_SECONDS:
+            try:
+                self._loaded_crons.update(self._probes.loaded_crons())
+                self._loaded_crons_at = now
+            except ProbeError as exc:
+                note = f"일정의 지금 주기를 읽지 못해 전에 읽은 주기로 봅니다: {exc}"
+        return [replace(item, cron=self._loaded_crons.get((item.location, item.name), item.cron))
+                if item.type == "SCHEDULE" else item for item in instigators], note
 
     def _analytics_round(
         self, now: float, checks: dict[str, CheckState], instigators: Sequence[Instigator], lookback_hours: float,

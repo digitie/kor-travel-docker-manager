@@ -37,7 +37,7 @@ rules:
     activity_lookback_hours: 24
 
   # schedule별 "k주기 동안 SUCCESS 없음". 창 = cycles × 최대 간격 + grace.
-  # 간격은 cron에서 구하고, 아래 schedule_overrides의 값보다 짧으면 그 값을 쓴다.
+  # 간격은 공용 webserver가 읽어 둔 일정의 cron에서 구하고, 아래 schedule_overrides의 값보다 짧으면 그 값을 쓴다.
   # 창 안에 종료 run이 있는데 성공이 0이면 낸다. 감사: 특보 이벤트 11-18 07:05부터 100% 실패.
   schedule_no_success:
     enabled: true

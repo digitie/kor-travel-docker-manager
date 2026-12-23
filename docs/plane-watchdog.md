@@ -47,6 +47,10 @@ healthcheck는 healthy였다(평소 fd 13~24개).
 - **활성 instigator**: 한 번이라도 tick했고, RUNNING이거나 `activity_lookback_hours` 안에 tick한 것. DB의 status만 믿지 않는다 —
   odroid transport schedule은 instigator 행이 STOPPED인데 5분마다 tick한다(2026-11-24 실측). 반대로 사람이 모든 instigator를
   끈 location은 lookback 동안 정지 경보가 날 수 있다(R4 같은 전수 정지 창). 의도된 정지면 무시한다.
+- **schedule의 cron**: 공용 webserver가 지금 읽어 둔 정의에서 10분마다 읽는다. storage의 상태 행에는 일정을 켤 때의 cron이 남아, 앱이 화면에서
+  바꾼 주기를 모른다. 읽지 못하면 마지막으로 읽은 값을 쓰고, 읽은 적이 없을 때만 상태 행의 값을 쓴다. 이때 cron을 쓰는 규칙의 점검 상태에
+  이유를 적는다. 주기를 짧게 바꾼 직후에는 새 주기로 바로 판정한다. 도는 것이 그 schedule 하나뿐인 location이면 다음 회차까지
+  정지 경보가 날 수 있다.
 - **schedule의 job**: schedule tag(`dagster/schedule_name`)가 붙은 가장 최근 run의 job이다. 성공은 그 job의 **모든 run**(수동·요청
   실행 포함)에서 센다 — schedule tag가 붙은 run만 보면 11-16 수동 성공이 있는 MCST job을 잘못 울린다(실측).
 - **창이 feed보다 긴 schedule**(일·월 단위, 재기동 직후의 유가)은 그 job의 최근 종료 run 30개를 6시간마다 따로 읽는다. 창의 앞부분을 모르면

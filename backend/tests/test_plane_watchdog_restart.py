@@ -49,6 +49,7 @@ class Probes:
     def host(self): return self._host
     def plane_expected(self): return True
     def instigators(self): return []
+    def loaded_crons(self): return {}
 
     def runs_since(self, since):
         if not self.launch_failures:

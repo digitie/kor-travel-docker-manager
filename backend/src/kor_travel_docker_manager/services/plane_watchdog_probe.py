@@ -4,6 +4,7 @@
   **읽기 전용 트랜잭션**(`BEGIN READ ONLY`, statement·lock timeout)에서 질의한다(질의마다 exec하지 않는다 —
   `PsqlSession`). 비밀번호·DSN을 읽지 않는다 — 컨테이너 안 local socket과 `POSTGRES_USER`만 쓴다(백업
   primitive와 같은 경로).
+- 일정의 cron은 storage가 아니라 공용 webserver가 읽어 둔 정의에서 얻는다(`read_loaded_crons`).
 - 호스트의 디스크(statvfs), IO 압력(PSI), Dagster 컨테이너 프로세스의 열린 fd 수와 nofile 한도
   (`/proc`, Manager는 root로 돈다)를 읽는다.
 
@@ -15,6 +16,7 @@ schedule tag 역조회는 `idx_run_tags(key, value)`.
 
 from __future__ import annotations
 
+import ast
 import datetime as _dt
 import json
 import math
@@ -54,6 +56,7 @@ class Instigator:
     status: str  # RUNNING | STOPPED | DECLARED_IN_CODE
     name: str
     location: str
+    #: storage 행의 값은 일정을 켤 때 적힌 것이라 옛 값일 수 있다. 판정 전에 `read_loaded_crons`의 값으로 바꾼다.
     cron: str | None
     min_interval: float | None
     last_tick: float | None  # epoch 초(UTC)
@@ -743,6 +746,50 @@ def read_io_pressure(path: str = "/proc/pressure/io") -> dict[str, dict[str, flo
             return parse_pressure(handle.read())
     except FileNotFoundError:
         return None
+
+
+_LOADED_CRONS_QUERY = (
+    "{repositoriesOrError{__typename ... on RepositoryConnection"
+    "{nodes{location{name} schedules{name cronSchedule}}}}}"
+)
+_LOADED_CRONS_TIMEOUT_SECONDS = 10.0
+
+
+def _cron_text(raw: str) -> str:
+    """GraphQL은 cron이 여럿인 일정을 Python 목록 표기(`['a', 'b']`)로 준다. storage와 같은 JSON 목록으로 바꾼다."""
+
+    return json.dumps(ast.literal_eval(raw)) if raw.startswith("[") else raw
+
+
+def read_loaded_crons(
+    webserver: str, *, runner: Runner = subprocess.run, transport: Any = None,
+) -> dict[tuple[str, str], str]:
+    """공용 webserver가 지금 읽어 둔 일정의 cron. 열쇠는 (location, 일정 이름)이다.
+
+    location을 읽지 못한 앱은 결과에 없다. 물을 수 없거나 응답 모양이 다르면 ``ProbeError``.
+    """
+
+    import httpx
+
+    from kor_travel_docker_manager.services.runtime_topology import listen_address
+
+    text = _docker_text(["inspect", "--format", "{{json .Config.Cmd}}", webserver], runner)
+    if text is None:
+        raise ProbeError("공용 webserver 컨테이너를 확인하지 못했습니다")
+    try:
+        host, port = listen_address({"command": json.loads(text)})
+        with httpx.Client(timeout=_LOADED_CRONS_TIMEOUT_SECONDS, transport=transport) as client:
+            response = client.post(f"http://{host}:{port}/graphql", json={"query": _LOADED_CRONS_QUERY})
+        response.raise_for_status()
+        return {
+            (node["location"]["name"], schedule["name"]): _cron_text(schedule["cronSchedule"])
+            for node in response.json()["data"]["repositoriesOrError"]["nodes"]
+            for schedule in node["schedules"]
+        }
+    except httpx.HTTPError as exc:
+        raise ProbeError(f"공용 webserver에 일정을 묻지 못했습니다: {type(exc).__name__}") from exc
+    except (AttributeError, KeyError, TypeError, ValueError, SyntaxError) as exc:
+        raise ProbeError("공용 webserver의 일정 응답 모양이 다릅니다") from exc
 
 
 @dataclass(frozen=True)

@@ -403,7 +403,7 @@ unset KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY
 ## 5. 지표와 경보
 
 중앙 Prometheus가 forest 백엔드의 `/v1/ops/metrics`를 30초마다 읽고 forest의 규칙을 평가한다. 데이터셋이 45일 넘게 갱신되지 않으면
-`KorTravelForestSourceStale`(주의)이 매일 요약에 실린다. 규칙의 정본은 forest 저장소의 `deploy/prometheus/alerts.yml`이고
+`KorTravelForestSourceStale`(주의)이 매일 요약에 실린다. 산사태 예보는 계절별 주기에 맞춘 `KorTravelForestLandslideForecastStale`(주의)이 따로 본다. 규칙의 정본은 forest 저장소의 `deploy/prometheus/alerts.yml`이고
 `config/prometheus/rules/kor-travel-forest.yml`은 그 사본이다([갱신 절차](weather-alerting.md)).
 
 **이 순서를 지킨다.** 토큰이 없거나 비어 있으면 Manager의 compose 검사가 거부하고, 앱이 준비되기 전에 수집을 켜면 `KorTravelForestScrapeDown`(위험)이 울린다.
