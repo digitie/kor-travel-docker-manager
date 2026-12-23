@@ -981,7 +981,10 @@ _DUMP_POLL_SECONDS: Final = 5.0
 
 
 def database_dump_running(runtime: DatabaseRuntime) -> bool:
-    """이 DB를 지금 `pg_dump`가 읽고 있는가. 누가 띄운 백업이든 서버의 접속 목록으로 본다."""
+    """이 DB를 지금 백업이 읽고 있는가. 누가 띄운 백업이든 서버의 접속 목록으로 본다.
+
+    `ktdb`는 `db-restore create`가 쓰는 공용 백업 엔진의 접속 이름이다.
+    """
 
     _validate_runtime(runtime)
     output = _run_checked(
@@ -995,7 +998,7 @@ def database_dump_running(runtime: DatabaseRuntime) -> bool:
             "--command",
             (
                 "SELECT count(*) > 0 FROM pg_catalog.pg_stat_activity "
-                f"WHERE application_name = 'pg_dump' AND datname = '{runtime.database_name}'"
+                f"WHERE application_name IN ('pg_dump', 'ktdb') AND datname = '{runtime.database_name}'"
             ),
         ],
         label=f"{runtime.role} running dump",

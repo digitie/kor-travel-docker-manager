@@ -675,7 +675,7 @@ def test_a_running_dump_is_read_from_the_server_for_that_database_only(
     assert database_runtime.database_dump_running(runtime) is True
     assert database_runtime.database_dump_running(runtime) is False
     query = runner.call_args.args[0][-1]
-    assert "application_name = 'pg_dump'" in query
+    assert "application_name IN ('pg_dump', 'ktdb')" in query
     assert f"datname = '{runtime.database_name}'" in query
 
 
