@@ -25,7 +25,7 @@ from kor_travel_docker_manager.services import ui_password_store as store
 
 pytestmark = pytest.mark.skipif(not hasattr(os, "geteuid"), reason="POSIX 소유권과 권한을 쓴다")
 
-_NODE = "node:26.13.1-trixie-slim"
+_NODE = "node:26.15.1-trixie-slim"
 _APP = rotation.BY_APP["weather"]
 _ENV_HASH = "pbkdf2_sha256$600000$" + "S" * 22 + "$" + "D" * 43
 _PASSWORD = "새로 정한 비밀번호 $2'"

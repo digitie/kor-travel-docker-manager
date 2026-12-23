@@ -289,8 +289,8 @@ R4의 직접 소유권은 조회용 `containers` 합집합이 아니라 target�
 틀렸을 수 있어 `down`이다. `refused`는 앱이 멈췄을 때와 접속 제한에 막혔을 때 똑같이 나온다. 그 서버에서 컨테이너를 먼저 보고,
 떠 있으면 접속 제한을 본다.
 
-HTTPX 런타임 지원 범위는 `>=0.28.1,<0.29.0`이며 CI의 `httpx==0.28.1`과 일치한다.
-trusted offline 설치의 해당 host/Python/아키텍처 wheelhouse에도 이 범위의 HTTPX와 전이 의존성이 필요하다.
+HTTPX는 `backend/constraints.txt`에 고정한 버전만 쓴다. 런타임과 CI가 같은 값을 설치한다.
+trusted offline 설치의 해당 host/Python/아키텍처 wheelhouse에도 그 HTTPX와 전이 의존성이 필요하다.
 기존 venv의 시험 통과나 backend wheel 생성만으로 새 설치의 resolver 성공을 판단하지 않는다.
 
 **consumer origin(R2).** 형제 서비스 주소는 registry에서 계산한 값과 Compose 기본값이 같아야 한다.
@@ -537,7 +537,7 @@ registry는 현재 pin뿐 아니라 **재시도가 금지된 pinset 목록**(`bl
 | `GET` | `/api/v1/pinned-rebuild/preflight` | 재구축을 지금 시작할 수 있는지의 판정(관측 전용). 현재 execution의 terminal 여부는 root `pin verify`로만 확인할 수 있어 `can_start`는 늘 false다(공개 generation 판정은 ADR-51 D-1에서 없어졌다). `.env`의 배포 모드가 rehearsal/rebuildable이 아니면 `MODE_NOT_REBUILDABLE` 차단, 모드를 읽지 못하면 `MODE_UNVERIFIABLE`(확인 불가)이다. 상태는 `ok`·`blocked`·`unverified` 셋이다(journal 재개 경고 `warnings`/`attention`은 ADR-51 B3에서 없어졌다). **실행 route가 아니다** — 재구축은 root를 요구하므로 payload는 차단 사유와 실행할 명령만 준다 |
 | `GET` | `/api/v1/source-status` | 설치 기록·작업 사본·실행 중 이미지·계약 일치·환경 완결성(관측 전용) |
 | `GET` | `/api/v1/system/disk-usage` | `docker system df`를 사람 말로 번역. 정리(prune)는 파괴적이라 CLI에만 있다 |
-| `GET` | `/api/v1/admin/login-audit-events` | 관리자 로그인·로그아웃 감사 이벤트 |
+| `GET` | `/api/v1/admin/login-audit-events` | 관리자 로그인·로그아웃 감사 이벤트. 아이디는 등록된 계정과 같을 때만 적고, 다르면 `다른 아이디`로 적는다 |
 | `GET/POST/DELETE` | `/api/v1/admin/public-api-keys...` | public API key 관리 |
 | `POST` | `/api/v1/admin/password` | 관리자 비밀번호 회전(`current_password`·`new_password`). `.env` 단일 키만 다시 쓰고 재기동 없이 즉시 적용되며 응답은 `{"ok": true}`다. 배포가 재개하지 않으므로 재구축 journal 가드·승인 입력은 없다 — `GET /api/v1/admin/password/preflight`와 `acknowledge_pinned_rebuild_invalidation`은 ADR-51 B3에서 지웠다 |
 | `WS` | `/api/v1/ws/status`, `/api/v1/ws/logs/{container_id}` | 상태·로그 실시간 스트림 |

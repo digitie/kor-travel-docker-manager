@@ -867,11 +867,11 @@ sudo rm -rf /run/lock/kor-travel-docker-manager   # 진행 중인 mutation이 �
    ```
 2. **운영 env 사본(WSL).** 운영 박스의 `frontend/.env.production`을 화면에 출력하지 않고 작업 디렉터리에 0600 사본으로
    가져온다(예: `umask 077` 뒤 ssh로 받아 파일로 리다이렉트). 값을 로그·터미널에 내지 않는다.
-3. **빌드(WSL Docker).** `frontend/package.json`의 `engines`와 같은 Node `26.13.1`·npm `12.0.1`에서 한다
+3. **빌드(WSL Docker).** `frontend/package.json`의 `engines`와 같은 Node `26.15.1`·npm `12.2.3`에서 한다
    (`.npmrc`가 engine-strict라 패치 버전이 달라도 `npm ci`가 실패한다).
    ```bash
-   docker run --rm --platform linux/amd64 -v <작업 디렉터리>/frontend:/app -w /app node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 bash -c '
-     npm install --global npm@12.0.1 &&
+   docker run --rm --platform linux/amd64 -v <작업 디렉터리>/frontend:/app -w /app node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e bash -c '
+     npm install --global npm@12.2.3 &&
      npm ci --engine-strict &&
      npm run check:dependencies &&
      npm run build'          # = next build
