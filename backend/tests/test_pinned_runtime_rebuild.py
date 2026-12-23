@@ -2743,6 +2743,29 @@ def test_a_database_ahead_of_the_candidate_is_refused_before_the_runtime_stops(
     assert harness.mocks.static_command.call_args.args[0] == harness.candidate.image_ids[slot]
 
 
+def test_an_image_that_cannot_answer_is_refused_before_the_runtime_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    previous = _committed_status(_candidate_generation(), map_revision="0" * 40)
+    harness = _forward_harness(monkeypatch, tmp_path, previous=previous)
+    harness.live["heads"]["map_application"] = "earlier"
+    answer = harness.mocks.static_command.side_effect
+
+    def broken(image_id: str, command: Sequence[str], **kwargs: object) -> str:
+        if "-I" in command:
+            raise DeploymentContractError("static inspection failed (exit 1)")
+        return answer(image_id, command, **kwargs)
+
+    harness.mocks.static_command.side_effect = broken
+
+    with pytest.raises(DeploymentContractError, match="exit 1.*earlier.*nothing was stopped") as captured:
+        harness.service.rebuild_pinned_runtime()
+
+    assert _mutating_operations(harness) == []
+    assert read_deploy_status(harness.status_path) == previous
+    assert compose_service_module.rebuild_failure_stage(captured.value) is None
+
+
 def test_a_database_behind_the_candidate_is_asked_of_the_image_and_deployed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

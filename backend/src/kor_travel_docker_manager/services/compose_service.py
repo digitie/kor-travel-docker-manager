@@ -2612,12 +2612,19 @@ def _require_candidate_knows_live_schemas(
         live = read_database_schema_revision(runtime)
         if live == heads[runtime.role]:
             continue
-        answer = _run_pinned_runtime_static_command(
-            candidate.image_ids[slot],
-            ("-I", "-c", _CANDIDATE_KNOWS_REVISION_CODE, live),
-            label=f"{runtime.role} schema history",
-            entrypoint="/usr/local/bin/python",
-        ).strip()
+        try:
+            answer = _run_pinned_runtime_static_command(
+                candidate.image_ids[slot],
+                ("-I", "-c", _CANDIDATE_KNOWS_REVISION_CODE, live),
+                label=f"{runtime.role} schema history",
+                entrypoint="/usr/local/bin/python",
+            ).strip()
+        except DeploymentContractError as exc:
+            raise DeploymentContractError(
+                f"{exc}; could not tell whether the candidate image contains {runtime.role} revision {live} "
+                "(nothing was stopped or changed) - run again, and if it repeats check the image against "
+                "docs/prod-deployment.md section 8.1"
+            ) from exc
         if answer != "known":
             raise DeploymentContractError(
                 f"{runtime.role} database is at {live}, which the candidate image does not contain; "
