@@ -14,6 +14,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
+from kor_travel_docker_manager.services.docker_service import _redact_env_pair
+from kor_travel_docker_manager.services.secret_scrub import REDACTED, scrub_failure_text
+
 _COMPOSE = Path(__file__).resolve().parents[2] / "docker-compose.yml"
 
 
@@ -50,3 +55,31 @@ def test_the_seoul_open_data_key_reaches_every_service_that_runs_file_data() -> 
     assert with_data_go_kr, "data.go.kr 키를 받는 서비스가 하나도 없다"
     missing = sorted(with_data_go_kr - _services_declaring(_SEOUL_OPEN_DATA_KEY))
     assert not missing, f"{_SEOUL_OPEN_DATA_KEY}를 못 받는 서비스: {missing}"
+
+
+#: 관리 화면에서 저장한 외부 API 키의 암호화 키. 저장하는 API와 읽는 code-server만 받는다.
+_ENCRYPTION_KEY = "KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY"
+
+
+def test_the_encryption_key_reaches_only_the_map_api_and_code_server_with_an_empty_default() -> None:
+    """두 곳의 값이 다르면 저장한 키를 풀지 못하고, 필수 값이면 이 키가 없는 host의 compose 전체가 멈춘다."""
+
+    text = _COMPOSE.read_text(encoding="utf-8")
+    services = yaml.safe_load(text)["services"]
+    received = {
+        name: service["environment"][_ENCRYPTION_KEY]
+        for name, service in services.items()
+        if _ENCRYPTION_KEY in (service.get("environment") or {})
+    }
+    source = f"${{{_ENCRYPTION_KEY}:-}}"
+    assert received == {"kor-travel-map-api": source, "kor-travel-map-dagster-code-server": source}
+    # 다른 이름·build arg·command로도 나가지 않는다.
+    assert text.count(f"${{{_ENCRYPTION_KEY}") == 2
+
+
+def test_the_encryption_key_is_redacted(tmp_path: Path) -> None:
+    value = "k" * 43 + "="
+    assert value not in _redact_env_pair(f"{_ENCRYPTION_KEY}={value}")
+    env_path = tmp_path / ".env"
+    env_path.write_text(f"{_ENCRYPTION_KEY}={value}\n", encoding="utf-8")
+    assert scrub_failure_text(f"failure {value}", env_path) == f"failure {REDACTED}"
