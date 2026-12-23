@@ -2,6 +2,7 @@ import asyncio
 import errno
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -219,6 +220,8 @@ from kor_travel_docker_manager.services.trusted_install import (
 #: metadata DB를 migrate했다)는 없다 — Map Dagster storage는 공용 `dagster_shared`이고 그 schema는
 #: `kor-travel-dagster-storage-migrate`(`ensure dagster`의 init step)가 올린다. 그 DB가 막힌 뒤 이 순서에
 #: 남아 있던 그 one-shot이 Map·PinVi를 멈춘 다음 실패했다(2026-10-03 22:51Z, platform-topology.md §7 4단계).
+logger = logging.getLogger(__name__)
+
 _PINNED_RUNTIME_ONESHOT_WRITERS = (
     "kor-travel-map-db-role-bootstrap",
     _MAP_APPLICATION_SCHEMA_SERVICE,
@@ -5825,6 +5828,7 @@ class ComposeService:
                 companions=companions,
                 runtimes=runtimes,
                 restart=restart is not None,
+                unfinished=previous is not None and previous.state != "committed",
                 warnings=warnings,
             )
 
@@ -5939,6 +5943,7 @@ class ComposeService:
         companions: Mapping[str, RuntimeSlot],
         runtimes: tuple[DatabaseRuntime, DatabaseRuntime],
         restart: bool,
+        unfinished: bool,
         warnings: list[str],
     ) -> None:
         """떠 있는 PinVi를 멈추기 전에 되돌릴 이미지를 기록하고 태그로 남긴다(`pinvi_rollback`).
@@ -5955,12 +5960,14 @@ class ComposeService:
                     slots[service] = slot
             return slots
 
+        existing: pinvi_rollback.PinviRollback | None = None
         record: pinvi_rollback.PinviRollback | None = None
         problem: str | None = None
         if not restart:  # DB를 비우면 돌아갈 상태가 없다
             try:
+                existing = pinvi_rollback.read(state_root)
                 record, problem = pinvi_rollback.plan(
-                    pinvi_rollback.read(state_root),
+                    existing,
                     candidate=candidate,
                     environment=environment,
                     running=running,
@@ -5968,6 +5975,7 @@ class ComposeService:
                         installed_container_name(service), label=service
                     ),
                     head=lambda: (self._observe_schema_heads(runtimes) or {}).get("pinvi"),
+                    unfinished=unfinished,
                 )
                 if record is not None:
                     ensure_generation_references(
@@ -5978,6 +5986,11 @@ class ComposeService:
         pinvi_rollback.store(state_root, record)
         if problem is not None:
             warnings.append(f"this deploy cannot be undone with rollback-pinvi: {problem}")
+        if unfinished and existing is not None and record is None:
+            lost = (f"the way back to PinVi {existing.previous_revision[:12]}, kept for the unfinished deploy of "
+                    f"{existing.deployed_revision[:12]}, is gone; its images are removed when this deploy finishes")
+            warnings.append(lost)
+            logger.warning(lost)  # 이 배포도 실패하면 결과에 경고가 실리지 않는다
 
     @invalidates_status
     def rollback_pinvi(self, *, dry_run: bool) -> dict[str, Any]:
@@ -6033,13 +6046,18 @@ class ComposeService:
             stopped: list[str] = []
             for service in expected:
                 container = installed_container_name(service)
+                running = self._inspect_container_running(container, label=service)
+                if running is None:
+                    raise DeploymentContractError(
+                        f"{service} 컨테이너가 없습니다. 재구축하세요(pinvi-pair rebuild-pinned)"
+                    )
                 image = self._inspect_container_image_id(container, label=service)
                 if service in pinvi:
                     if image not in {expected[service], deployed[service]}:
                         raise DeploymentContractError(
                             f"{service} runs neither the last rebuild nor its previous image; nothing was changed"
                         )
-                elif self._inspect_container_running(container, label=service):
+                elif running:
                     expected[service] = image  # 건드리지 않는다
                 elif image == expected[service]:
                     stopped.append(service)
@@ -6054,10 +6072,14 @@ class ComposeService:
                 resolved=transaction.resolved, environment=transaction.environment.effective
             )
             self._require_pinned_runtime_database_instances_ready(runtimes, transaction=transaction)
-            if read_database_schema_revision(runtimes[1]) not in {record.previous_head, record.deployed_head}:
-                raise DeploymentContractError(
-                    "the PinVi schema is at neither end of the last rebuild; nothing was changed"
-                )
+
+            def require_known_schema() -> None:
+                if read_database_schema_revision(runtimes[1]) not in {record.previous_head, record.deployed_head}:
+                    raise DeploymentContractError(
+                        "the PinVi schema is at neither end of the last rebuild; no service was changed"
+                    )
+
+            require_known_schema()
             self._require_retired_dagster_containers_stopped(topology)
             self._require_shared_plane_releases_own_targets(topology, transaction)
             self._require_shared_plane_images_ready(topology, transaction, expected)
@@ -6079,6 +6101,7 @@ class ComposeService:
                 return result
             # 죽은 재구축이 남긴 one-shot이 DB를 바꾸는 중일 수 있다.
             self._retire_pinned_runtime_oneshot_writers(transaction=transaction)
+            require_known_schema()
             for services in filter(None, (tuple(stopped), pinvi)):
                 self._run_pinned_runtime_rebuild_compose(
                     ["up", "-d", "--no-deps", "--wait", "--wait-timeout", str(wait_timeout), *services],

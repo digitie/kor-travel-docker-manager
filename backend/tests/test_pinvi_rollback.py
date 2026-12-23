@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import subprocess
 from pathlib import Path
@@ -57,6 +58,7 @@ class _Site:
         if declared is not None:
             self.labels[self.candidate.image_ids["pinvi_api"]][subject.DECLARATION_LABEL] = declared
         self.stopped: set[str] = set()
+        self.missing: set[str] = set()
         self.fail_up: str | None = None
         self.overrides: list[dict[str, str]] = []
         self.kept: list[Any] = []
@@ -92,7 +94,8 @@ class _Site:
             "capture_transaction_unlocked": capture,
             "_inspect_container_image_id": lambda container, *, label: self.images[containers.get(container, label)],
             "_inspect_container_running": lambda container, *, label: (
-                containers[container] not in self.stopped if container in containers else inspect(container, label=label)),
+                inspect(container, label=label) if container not in containers else
+                None if containers[container] in self.missing else containers[container] not in self.stopped),
         }.items():
             monkeypatch.setattr(harness.service, name, replacement)
         monkeypatch.setattr(subject, "image_labels", lambda image: self.labels.get(image, {}))
@@ -196,6 +199,8 @@ def test_a_failed_deploy_goes_back_and_starts_the_map_it_stopped(site: _Site) ->
 
 @pytest.mark.parametrize(("change", "message"), [
     (lambda site: site.harness.live["heads"].update(pinvi="somewhere-between"), "at neither end"),
+    (lambda site: site.missing.add("pinvi-web"), "컨테이너가 없습니다. 재구축하세요"),
+    (lambda site: site.missing.add("kor-travel-map-api"), "컨테이너가 없습니다. 재구축하세요"),
     (lambda site: site.images.update({"pinvi-web": "sha256:" + "9" * 64}), "neither the last rebuild"),
     (lambda site: (site.images.update({"kor-travel-map-api": "sha256:" + "9" * 64}), site.stopped.add("kor-travel-map-api")),
      "run rebuild-pinned"),
@@ -213,6 +218,51 @@ def test_every_doubt_stops_the_rollback_before_anything_changes(site: _Site, cha
     with pytest.raises(DeploymentContractError, match=message):
         site.back(dry_run=dry_run)
     assert not site.changed()
+
+
+def test_a_schema_changed_by_a_dying_job_stops_the_rollback(site: _Site) -> None:
+    site.deploy()
+    retire = site.harness.service._retire_pinned_runtime_oneshot_writers
+
+    def retired(**options: Any) -> None:
+        retire(**options)
+        site.harness.live["heads"].update(pinvi="somewhere-between")
+
+    site.monkeypatch.setattr(site.harness.service, "_retire_pinned_runtime_oneshot_writers", retired)
+    with pytest.raises(DeploymentContractError, match="at neither end"):
+        site.back()
+    assert not [operation for operation in site.harness.operations if operation[0] == "up"]
+
+
+@pytest.mark.parametrize(("declared", "finished"), [(_BEFORE, False), (None, False), ("c" * 40, False), (_BEFORE, True)])
+def test_another_version_after_a_failed_deploy_keeps_or_names_the_way_back(
+    site: _Site, caplog: pytest.LogCaptureFixture, declared: str | None, finished: bool
+) -> None:
+    """실패한 배포 다음에 고친 버전을 배포한다. 같은 이전 커밋을 선언했으면 길이 이어지고, 아니면 무엇을 잃는지 알린다."""
+
+    failed = "e" * 40
+    site.deploy()
+    record = subject.read(site.root)
+    assert record is not None
+    subject.store(site.root, dataclasses.replace(record, deployed_revision=failed))
+    status = json.loads(site.harness.status_path.read_text())
+    unfinished = {} if finished else {"state": "in_progress", "committed_at": None}
+    site.harness.status_path.write_text(json.dumps({**status, "pinvi_revision": failed, **unfinished}))
+    site.images["pinvi-api"] = "sha256:" + "e1" * 32
+    site.labels["sha256:" + "e1" * 32] = {subject.REVISION_LABEL: failed}
+    labels = site.labels[site.candidate.image_ids["pinvi_api"]]
+    labels.pop(subject.DECLARATION_LABEL)
+    if declared is not None:
+        labels[subject.DECLARATION_LABEL] = declared
+    result = site.deploy()
+    assert result["outcome"] == "deployed"
+    lost = [line for line in result["warnings"] if "is gone" in line]
+    if declared == _BEFORE and not finished:
+        assert subject.read(site.root) == record and not lost
+        assert site.back()["outcome"] == "rolled_back"
+    else:
+        assert subject.read(site.root) is None
+        assert bool(lost) is not finished and (lost == [] or (_BEFORE[:12] in lost[0] and lost[0] in caplog.text))
 
 
 def test_a_map_updated_on_its_own_is_left_alone(site: _Site) -> None:

@@ -119,11 +119,13 @@ def plan(
     running: Callable[[], Mapping[str, RuntimeSlot]],
     image_of: Callable[[str], str],
     head: Callable[[], str | None],
+    unfinished: bool = False,
 ) -> tuple[PinviRollback | None, str | None]:
     """이번 배포를 되돌릴 기록과, 선언은 있는데 기록하지 못한 까닭.
 
     `running`은 떠 있는 PinVi 서비스와 그 slot, `image_of`는 그 서비스의 이미지다. 같은 버전의 배포를 다시 돌릴 때는 떠 있는
-    것이 이미 새 이미지일 수 있으므로 앞서 남긴 이전 이미지를 그대로 둔다.
+    것이 이미 새 이미지일 수 있으므로 앞서 남긴 이전 이미지를 그대로 둔다. 앞선 배포가 끝나지 않았고(`unfinished`) 다른 버전으로
+    다시 배포할 때도, 새 이미지가 같은 이전 커밋을 선언했으면 그대로 둔다.
     """
 
     declared = image_labels(candidate.image_ids["pinvi_api"]).get(DECLARATION_LABEL)
@@ -138,6 +140,8 @@ def plan(
     if existing is not None and existing.deployed_revision == candidate.pinvi_source_revision:
         if existing.previous_revision != declared:
             return None, "the declared previous revision changed"
+        return replace(existing, **fresh), None
+    if existing is not None and unfinished and existing.previous_revision == declared:
         return replace(existing, **fresh), None
     images: dict[RuntimeSlot, str] = {}
     for service, slot in running().items():
