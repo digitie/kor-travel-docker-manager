@@ -11,7 +11,7 @@ import httpx
 _PROBE_SECONDS = 2.0
 _PARALLEL_PROBES = 4
 #: 나쁜 순서. 주소가 여럿이면 가장 나쁜 것을 그 항목의 상태로 본다.
-_WORST_FIRST = ("unreachable", "refused", "down", "auth", "up")
+_WORST_FIRST = ("unreachable", "refused", "down", "denied", "auth", "up")
 
 
 def _http_urls(connection: str) -> list[str]:
@@ -45,8 +45,15 @@ def _refused(error: BaseException | None) -> bool:
 def _response_state(status_code: int) -> str:
     if 200 <= status_code < 400:
         return "up"
-    # 로그인을 요구하는 것도 앱이 답한 것이다. 없는 주소(404)는 등록이 틀렸을 수 있어 정상으로 보지 않는다.
-    return "auth" if status_code in {401, 403} else "down"
+    # 401과 403은 앱이 답한 것이다. 403은 접근 규칙이 막은 것이라 로그인 요구와 나눈다.
+    # 없는 주소(404)는 등록이 틀렸을 수 있어 정상으로 보지 않는다.
+    return {401: "auth", 403: "denied"}.get(status_code, "down")
+
+
+def registered_state(state: str, health_path: str | None) -> str:
+    """등록한 상태 주소는 로그인 없이 열려야 한다. 거기서 로그인을 요구하면 접근 규칙이 바뀐 것이라 `denied`다."""
+
+    return "denied" if health_path is not None and state == "auth" else state
 
 
 async def _probe_connections(

@@ -73,7 +73,7 @@ class StatusSnapshot:
                         current, active = _version()
                         # offline/error도 응답은 유지하되 다음 호출에서 다시 확인한다.
                         if current == epoch and not active and all(
-                            row.get("status") not in {"error", "offline", "unreachable", "refused", "down"}
+                            row.get("status") not in {"error", "offline", "unreachable", "refused", "down", "denied"}
                             and row.get("inventory_complete") is not False
                             for row in result
                         ):

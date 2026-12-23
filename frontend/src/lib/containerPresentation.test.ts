@@ -18,9 +18,11 @@ describe('로컬 실행 원장', () => {
 });
 
 describe('다른 서버의 상태', () => {
-  it('로그인 필요는 정상으로, 접속 거절은 두 가지 원인을 함께 보인다', () => {
+  it('로그인 필요는 정상으로, 접근 거부는 주의로, 접속 거절은 두 가지 원인을 함께 보인다', () => {
     expect(statusLabel('auth')).toBe('원격 응답 정상(로그인 필요)');
     expect(getStatusConfig('auth')).toEqual(getStatusConfig('up'));
+    expect(statusLabel('denied')).toBe('원격 접근 거부(상태 주소의 접근 규칙 확인)');
+    expect(getStatusConfig('denied').textClass).toContain('text-warn');
     expect(statusLabel('refused')).toBe('원격 접속 거절(앱이 멈췄거나 접속이 제한됨)');
     expect(getStatusConfig('refused')).toEqual(getStatusConfig('down'));
   });

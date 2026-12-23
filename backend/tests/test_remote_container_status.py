@@ -176,10 +176,10 @@ def test_remote_status_uses_one_registry_snapshot(remote_registry, monkeypatch):
 
 
 @pytest.mark.parametrize(("code", "state"), [
-    (200, "up"), (204, "up"), (302, "up"), (401, "auth"), (403, "auth"),
+    (200, "up"), (204, "up"), (302, "up"), (401, "auth"), (403, "denied"),
     (400, "down"), (404, "down"), (429, "down"), (500, "down"), (502, "down"), (503, "down"),
 ])
-def test_only_a_login_demand_counts_as_running_among_error_answers(code: int, state: str) -> None:
+def test_error_answers_tell_login_and_denial_apart(code: int, state: str) -> None:
     import asyncio
 
     import httpx
@@ -217,6 +217,24 @@ def test_a_refused_port_is_told_apart_from_a_server_that_does_not_answer() -> No
 
     for error in (httpx.ConnectTimeout("t"), httpx.ReadTimeout("t"), httpx.ConnectError("no route"), httpx.ReadError("r")):
         assert fail(error) == {"app": "unreachable"}
+
+
+@pytest.mark.parametrize(("code", "health_path", "state"), [
+    (401, None, "auth"), (401, "/health", "denied"), (403, None, "denied"), (403, "/health", "denied"),
+    (200, "/health", "up"), (503, "/health", "down"),
+])
+def test_a_registered_health_address_must_open_without_login(
+    monkeypatch: pytest.MonkeyPatch, code: int, health_path: str | None, state: str
+) -> None:
+    from kor_travel_docker_manager.services import docker_service as module
+    from kor_travel_docker_manager.services.remote_status import _response_state
+
+    asked: dict[str, str] = {}
+    monkeypatch.setattr(module, "probe_remote_connections",
+                        lambda values: asked.update(values) or {name: _response_state(code) for name in values})
+    entry = {"id": "app", "connection": "http://192.0.2.1:20001", "status": "not_created"}
+    rows = module._observe_remote_containers([entry], {"app": {"health_path": health_path} if health_path else {}})
+    assert rows[0]["status"] == state and asked == {"app": "http://192.0.2.1:20001" + (health_path or "")}
 
 
 def test_a_health_path_keeps_only_the_first_origin() -> None:

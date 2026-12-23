@@ -52,7 +52,11 @@ from kor_travel_docker_manager.services.registry import (
     get_project_root,
     require_local_container,
 )
-from kor_travel_docker_manager.services.remote_status import health_url, probe_remote_connections
+from kor_travel_docker_manager.services.remote_status import (
+    health_url,
+    probe_remote_connections,
+    registered_state,
+)
 from kor_travel_docker_manager.services.secret_scrub import (
     is_sensitive_key,
     redact_value_credentials,
@@ -289,7 +293,7 @@ def _observe_remote_containers(
                 key: value for key, value in entry.items()
                 if key not in {"config", "metrics", "status", "state"}
             } | {
-                "status": observations[entry["id"]], "remote": True,
+                "status": registered_state(observations[entry["id"]], remote[entry["id"]].get("health_path")), "remote": True,
                 "state": "Remote HTTP observation; Docker state not observed",
             }
     return entries
