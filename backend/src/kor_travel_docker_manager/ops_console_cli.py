@@ -206,10 +206,10 @@ def add_ops_console_parsers(subparsers: Any) -> None:
     for action, text in (
         ("prepare", "해시·볼륨·저장소를 준비하고 확인합니다. 있는 저장소는 바꾸지 않습니다."),
         ("enable", "배포 env 파일에 저장소 경로를 넣습니다. 다음 재생성부터 켜집니다."),
-        ("disable", "한 번도 바꾸지 않은 앱(버전 0)만 끕니다."),
+        ("disable", "한 번도 바꾸지 않았고(버전 0) 더한 계정이 없는 앱만 끕니다."),
         ("retire-initial", "첫 변경 뒤 env의 처음 해시를 폐기합니다."),
-        ("restore", "멈춘 앱의 저장소를 백업으로 되돌립니다. 그때의 비밀번호가 다시 통합니다."),
-        ("reset", "멈춘 앱의 비밀번호를 새로 정하고 저장소를 버전 0으로 새로 만듭니다."),
+        ("restore", "멈춘 앱의 저장소를 백업으로 되돌리고 모든 로그인을 끝냅니다. 그때의 비밀번호가 다시 통합니다."),
+        ("reset", "멈춘 앱의 첫 계정을 새 비밀번호로 되살립니다. 쓸 수 있는 저장소가 없을 때만 새로 만듭니다."),
     ):
         child = password_actions.add_parser(action, help=text)
         child.add_argument("app", choices=sorted(ui_password_rotation.BY_APP))

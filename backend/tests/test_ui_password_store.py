@@ -42,7 +42,7 @@ class _Daemon:
                  names: str = "") -> None:
         self.volume, self.state, self.live, self.names = volume, state, live, names
         #: 백업 내용 → 그 파일을 검사한 결과. 볼륨에 쓰면 그대로 저장소의 상태가 된다.
-        self.files: dict[bytes, dict[str, Any]] = {b"sqlite": {"version": 3}, b"fresh": {"version": 0}}
+        self.files: dict[bytes, dict[str, Any]] = {b"sqlite": {"version": 3}, b"fresh": {"version": 0}, b"edited": {"version": 7}}
         self.written: list[bytes] = []
         self.interrupt = self.partial = False
         self.calls: list[list[str]] = []
@@ -68,6 +68,12 @@ class _Daemon:
         elif input is not None and writable:
             self.written.append(input)
             self.state = self.files.get(input, {"error": "unreadable"})
+        elif store._EDIT in words:
+            asked = json.loads(input or b"{}")
+            data = base64.b64decode(asked["data"]) if asked["data"] else b"edited"
+            state = {"version": 0} if asked["data"] else self.state or {"error": "missing"}
+            out = json.dumps(state if "error" in state else {
+                "others": 0, "ended": True, "data": base64.b64encode(data).decode()}).encode()
         elif getattr(store, "_CHECK_CANDIDATE", None) in words:
             out = json.dumps(self.files.get(input or b"", {"error": "unreadable"})).encode()
         elif store._CHECK in words:
@@ -542,7 +548,14 @@ def test_reset_sets_a_new_password_when_nobody_can_log_in(_host: Any) -> None:
     with pytest.raises(store.UiPasswordError, match="실행 중"):
         store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
     _stopped(host)
+    retired = host.values()["WEATHER_UI_PASSWORD_HASH"]
     report = store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
+    assert daemon.written == [b"edited"] and host.values()["WEATHER_UI_PASSWORD_HASH"] == retired
+    [hashed] = [asked["hash"] for call in daemon.inputs if b'"hash"' in call and "data" in (asked := json.loads(call))]
+    assert _verify(_NEW_PASSWORD, hashed) and hashed not in json.dumps([report, daemon.calls])
+    # 저장소가 없으면 처음 해시와 저장소를 새로 만든다.
+    daemon.state = None
+    report += store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
     assert daemon.state == {"version": 0} and _verify(_NEW_PASSWORD, host.values()["WEATHER_UI_PASSWORD_HASH"])
     assert _NEW_PASSWORD not in json.dumps([report, daemon.calls], ensure_ascii=False)
 
@@ -641,7 +654,7 @@ def test_a_stopped_app_is_recreated_with_the_restored_store(
     [environment] = created
     assert environment["WEATHER_UI_PASSWORD_DB"] == _WEATHER.store
     deployed = environment["WEATHER_UI_PASSWORD_HASH"].replace("$$", "$")
-    assert deployed == old_hash if command == "restore" else _verify(_NEW_PASSWORD, deployed)
+    assert deployed == old_hash  # 저장소가 남아 있으면 처음 해시는 바꾸지 않는다.
     # 저장소가 없으면 멈춘 앱이라도 관문이 막는다.
     states[_WEATHER.service], daemon.state = False, None
     with pytest.raises(ServiceReleaseError, match="비밀번호 저장소"):

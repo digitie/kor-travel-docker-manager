@@ -68,7 +68,9 @@ try{
   const row=db.prepare("SELECT version,hash IS NOT NULL AS changed FROM credential WHERE actor=?").get(actor);
   if(!row) out({error:"actor"});
   if((row.version===0)===!!row.changed) out({error:"unreadable"});
-  out({version:row.version});
+  const many=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='account'").get();
+  const others=many?db.prepare("SELECT count(*) AS n FROM account WHERE first=0").get().n:0;
+  out(others?{version:row.version,others}:{version:row.version});
 }catch{out({error:"unreadable"})}
 """
 _PROBLEM: Final[Mapping[str, str]] = {
@@ -100,6 +102,53 @@ process.umask(0o077);fs.rmSync(temporary,{{force:true}});
 const file=fs.openSync(temporary,"wx",0o600);fs.writeFileSync(file,fs.readFileSync(0));fs.fsyncSync(file);fs.closeSync(file);
 for(const suffix of ["-wal","-shm","-journal"]) fs.rmSync(path+suffix,{{force:true}});
 fs.renameSync(temporary,path);
+"""
+# 저장소의 사본을 고쳐 내보낸다. 볼륨에는 쓰지 않는다. 앱이 비정상 종료해 남긴 저널도 함께 옮겨야 SQLite가 되살린다.
+# `hash`가 있으면 첫 계정을 그 비밀번호로 되살리고, 없으면 모든 로그인을 끝낸다. 표는 `@kor-travel/ui`의 admin-accounts와
+# admin-password-rotation이 만든다. 모양이 다르면 오류로 끝나고 아무것도 바뀌지 않는다.
+# 서버 시계가 앞섰다가 돌아와 미래로 남은 시각은 지금으로 되돌린다. 남아 있으면 새 로그인이 거절된다.
+_EDIT: Final = r"""
+const fs=require("node:fs"),{DatabaseSync}=require("node:sqlite");
+const [path,actor]=process.argv.slice(1),copy="/tmp/store.sqlite";
+const {hash,data}=JSON.parse(fs.readFileSync(0,"utf8"));
+const out=(value)=>{console.log(JSON.stringify(value));process.exit(0)};
+process.umask(0o077);
+if(data) fs.writeFileSync(copy,Buffer.from(data,"base64"));
+else{
+  if(!fs.existsSync(path)||!fs.statSync(path).size) out({error:"missing"});
+  // copyFile은 소유자까지 옮겨 SQLite가 쓰기를 거절한다. 내용만 옮긴다.
+  for(const suffix of ["","-journal","-wal","-shm"]) if(fs.existsSync(path+suffix)) fs.writeFileSync(copy+suffix,fs.readFileSync(path+suffix));
+}
+let db,row;
+try{
+  db=new DatabaseSync(copy);
+  if(Object.values(db.prepare("PRAGMA integrity_check").get())[0]!=="ok") throw 0;
+  row=db.prepare("SELECT actor,version FROM credential").get();
+  if(!row) throw 0;
+}catch{out({error:"unreadable"})}
+if(row.actor!==actor) out({error:"actor"});
+const at=Math.floor(Date.now()/1000);
+const many=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='account'").get()!==undefined;
+db.exec("BEGIN IMMEDIATE");
+db.prepare("UPDATE audit SET at=?1 WHERE at>?1").run(at);
+if(many) db.prepare("UPDATE account SET valid_from=?1 WHERE valid_from>?1").run(at+1);
+if(hash){
+  db.prepare("UPDATE credential SET hash=?,version=version+1").run(hash);
+  if(many){
+    const first=db.prepare("SELECT username,roles FROM account WHERE first=1").get();
+    const roles=[...new Set(["admin",...JSON.parse(first.roles)])];
+    db.prepare("UPDATE account SET active=1,temporary_version=NULL,temporary_until=NULL,roles=?,valid_from=? WHERE first=1")
+      .run(JSON.stringify(roles),at+1);
+    db.prepare("INSERT INTO account_event(at,actor,target,action) VALUES(?,'Manager',?,'reset')").run(at,first.username);
+  }
+}else if(many) db.prepare("UPDATE account SET valid_from=?").run(at+1);
+// 계정 표가 없는 저장소의 로그인은 마지막으로 바꾼 시각이 끝낸다. 버전 0에는 그 시각이 없다.
+if(hash||(!many&&row.version>0))
+  db.prepare("INSERT INTO audit(actor,version,at,outcome) VALUES(?,?,?,'changed')").run(actor,row.version,at);
+db.exec("COMMIT");
+const others=many?db.prepare("SELECT count(*) AS n FROM account WHERE first=0").get().n:0;
+db.close();
+out({others,ended:many||row.version>0,data:fs.readFileSync(copy).toString("base64")});
 """
 _VERIFY_HASH: Final = """
 let text="";for await(const part of process.stdin) text+=part;
@@ -176,6 +225,22 @@ class Docker:
         """볼륨에 넣을 저장소 파일을 `store`와 같은 기준으로 본다."""
 
         return _checked(self.node(image, _CHECK_CANDIDATE, app.route, _CANDIDATE, actor, input=data))
+
+    def edit(self, app: RotationApp, image: str, actor: str, *, volume: str | None = None, data: bytes | None = None,
+             hashed: str | None = None) -> dict[str, Any]:
+        """`volume`의 저장소나 `data`를 `_EDIT`로 고친 사본. 못 쓰는 저장소면 `{"error": …}`, 고치지 못하면 예외다."""
+
+        payload = {"hash": hashed, "data": None if data is None else base64.b64encode(data).decode("ascii")}
+        # 권한이 틀어진 저장소도 읽어야 되살릴 수 있어 root로 연다. 볼륨은 읽기 전용이다.
+        result = self.node(image, _EDIT, app.store, actor, volume=(volume, app.root) if volume else None, user="0",
+                           input=json.dumps(payload).encode("utf-8"))
+        try:
+            value = json.loads(result.stdout) if result.returncode == 0 else None
+        except ValueError:
+            value = None
+        if not isinstance(value, dict):
+            raise UiPasswordError("저장소를 고치지 못했다. 지금 저장소는 그대로다")
+        return value
 
     def volume_images(self, volume: str) -> list[str]:
         """지금 볼륨을 쓰는 컨테이너의 이미지. 이 호스트에 있고 저장소를 읽을 수 있다."""
@@ -655,7 +720,12 @@ def disable(name: str, *, host: Host | None = None) -> list[str]:
     if app.required:
         raise UiPasswordError(f"{app.title}은 저장소 없이 배포하지 않는 앱이라 끌 수 없다")
     record = rotation.enabled_record(app)
-    version = host.version(host.image(None) if host.live else str((record or {}).get("image")))
+    observed = host.store(host.image(None) if host.live else str((record or {}).get("image")))
+    if "error" in observed:
+        raise UiPasswordError(_problem(observed))
+    version = int(observed["version"])
+    if observed.get("others"):
+        raise UiPasswordError(f"더한 계정이 {observed['others']}개 있다. 끄면 그 계정들이 로그인할 수 없으므로 끄지 않는다")
     if version != 0:
         raise UiPasswordError(f"이미 비밀번호를 바꿨다(버전 {version}). 끄면 처음 비밀번호가 다시 통하므로 끄지 않는다")
     host.write({app.store_env: None})
@@ -679,9 +749,10 @@ def retire_initial(name: str, *, host: Host | None = None) -> list[str]:
 
 def reset(name: str, *, image: str | None = None, module_image: str | None = None, host: Host | None = None,
           ask: Callable[[], str] = _ask_password) -> list[str]:
-    """비밀번호를 새로 정한다. 잊었거나, 저장소와 백업을 모두 잃었거나, 처음 해시를 폐기해 로그인할 수 없을 때 쓴다.
+    """첫 계정의 비밀번호를 새로 정한다. 잊었거나, 계정이 꺼졌거나, 임시 비밀번호가 만료됐을 때 쓴다.
 
-    새 비밀번호의 해시를 env에 넣고 저장소를 버전 0으로 새로 만든다. 지금 저장소의 비밀번호와 변경 기록은 없어진다.
+    저장소를 남기고 첫 계정만 고친다. 더한 계정과 계정 ID, 기록은 그대로다. 저장소가 없거나 깨졌을 때만 새 비밀번호의
+    해시를 env에 넣고 저장소를 버전 0으로 새로 만든다.
     """
 
     _require_root()
@@ -689,12 +760,22 @@ def reset(name: str, *, image: str | None = None, module_image: str | None = Non
     host.require_stopped()
     image = host.image(image)
     module_image = _require_modules(host, image, module_image)
-    password = _new_password(ask)
-    fresh = _new_store(host, module_image)
-    host.write({host.app.hash_key: _verified_hash(host, module_image, password)})
-    _install(host, image, fresh, empty=False)
-    return [f"{host.env_file}의 {host.app.hash_key}와 볼륨 {host.volume}의 저장소를 새로 만들었다(버전 {host.version(image)})",
-            f"{host.app.title} 관리 화면을 다시 만들고 새 비밀번호로 로그인한다. {_RECREATE}"]
+    hashed = _verified_hash(host, module_image, _new_password(ask))
+    edited = (host.docker.edit(host.app, image, host.actor, volume=host.volume, hashed=hashed)
+              if host.docker.volume_exists(host.volume) else {"error": "missing"})
+    if edited.get("error") in {"missing", "unreadable"}:
+        fresh = _new_store(host, module_image)
+        host.write({host.app.hash_key: hashed})
+        _install(host, image, fresh, empty=False)
+        done = (f"쓸 수 있는 저장소가 없어 {host.env_file}의 {host.app.hash_key}와 볼륨 {host.volume}의 저장소를 새로 만들었다"
+                f"(버전 {host.version(image)}). 더한 계정이 있었다면 없어졌다. 그 아이디를 다른 사람에게 주지 않는다")
+    elif "error" in edited:
+        raise UiPasswordError(_problem(edited))
+    else:
+        _install(host, image, base64.b64decode(edited["data"], validate=True), empty=False)
+        done = (f"볼륨 {host.volume}의 첫 계정에 새 비밀번호를 넣고 그 계정의 로그인을 끝냈다(버전 {host.version(image)}). "
+                f"더한 계정 {edited['others']}개는 그대로다")
+    return [done, f"{host.app.title} 관리 화면을 다시 만들고 새 비밀번호로 로그인한다. {_RECREATE}"]
 
 
 # ── 백업 ─────────────────────────────────────────────────────────────────────
@@ -762,7 +843,7 @@ def _backup_one(app: RotationApp, record: Mapping[str, Any], docker: Docker, roo
 
 
 def restore(name: str, source: Path, *, image: str | None = None, host: Host | None = None) -> list[str]:
-    """백업 하나를 저장소로 되돌린다. **그때의 비밀번호가 다시 통한다.** 관리 화면이 멈춰 있을 때만 한다."""
+    """백업 하나를 저장소로 되돌리고 모든 로그인을 끝낸다. **그때의 비밀번호가 다시 통한다.** 관리 화면이 멈춰 있을 때만 한다."""
 
     _require_root()
     host = host or Host(name, absent_ok=image is not None)
@@ -779,9 +860,17 @@ def restore(name: str, source: Path, *, image: str | None = None, host: Host | N
     if observed.get("version") == 0 and not _usable(host.initial):
         raise UiPasswordError(f"버전 0 백업은 {host.app.hash_key}의 처음 비밀번호로 로그인하는데 그 값을 폐기했거나 해시가 아니다. "
                               "복원하면 아무도 로그인할 수 없다. 버전 1 이상의 백업을 쓰거나 비밀번호를 새로 정한다(reset)")
-    _install(host, image, data, empty=False)
+    if "error" not in observed:
+        observed = host.docker.edit(host.app, image, host.actor, data=data)
+    if "error" in observed:
+        raise UiPasswordError(f"넣을 저장소가 올바르지 않다. 지금 저장소는 그대로다: {_problem(observed)}")
+    _install(host, image, base64.b64decode(observed["data"], validate=True), empty=False)
     version = host.version(image)
-    return [f"볼륨 {host.volume}을 백업 {source.name}(버전 {version})으로 되돌렸다",
+    ended = ("모든 로그인을 끝냈다" if observed["ended"] else
+             "이 백업은 로그인을 끝낼 기록이 없다. 열려 있던 로그인은 만료될 때까지 남는다")
+    accounts = ([f"더한 계정 {observed['others']}개도 그때로 돌아갔다. 로그인한 뒤 계정 목록을 보고, 껐던 계정이 켜졌으면 다시 끈다"]
+                if observed["others"] else [])
+    return [f"볼륨 {host.volume}을 백업 {source.name}(버전 {version})으로 되돌렸다. {ended}", *accounts,
             f"{host.env_file}의 처음 비밀번호로 로그인한다" if version == 0 else
             "이 백업을 뜬 때의 비밀번호가 다시 통한다. 그 비밀번호를 폐기했다면 화면을 띄우고 바로 바꾼다",
             f"이제 {host.app.title} 관리 화면을 다시 만든다. {_RECREATE}"]
