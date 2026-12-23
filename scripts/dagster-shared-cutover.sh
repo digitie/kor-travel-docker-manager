@@ -538,11 +538,18 @@ with DagsterInstance.get() as instance, instance.run_storage.connect() as conn:
 PY
 }
 pinned_rebuild() {  # 설치본 launcher — 이 스크립트가 쥔 lock G(fd 9)를 넘긴다(launcher가 그 fd를 검증·재획득한다)
-  local rev out
+  local rev out rc=0
   rev="$(installed_rev)"; out="$STATE/pinned-rebuild"
   say "running the pinned Map+PinVi rebuild (full path after a flip: Map and PinVi restart, images rebuild) — output $out"
   SWITCH_STARTED=1
-  if ! KTDM_PINNED_REBUILD_GLOBAL_LOCK_FD=9 "$ROOT/scripts/run-pinned-rebuild-once" "$rev" "$out" >"$STATE/pinned-rebuild.log" 2>&1; then
+  KTDM_PINNED_REBUILD_GLOBAL_LOCK_FD=9 "$ROOT/scripts/run-pinned-rebuild-once" "$rev" "$out" >"$STATE/pinned-rebuild.log" 2>&1 || rc=$?
+  if [[ "$rc" == 3 ]]; then
+    # 배포는 끝났고 기록도 남았다(docs/ui-password.md 3.7의 표). 전환을 중간에 멈추지 않는다.
+    say "WARNING: ############################################################"
+    say "WARNING: a PinVi login let a wrong sign-in through. Close that screen now, then find the cause."
+    say "WARNING: which screen: the first warning in $out/result.json. The rebuild itself finished; continuing."
+    say "WARNING: ############################################################"
+  elif [[ "$rc" != 0 ]]; then
     tail -n 40 "$STATE/pinned-rebuild.log" >&2
     if [[ "$MODE" == rollback ]]; then
       pair_down_report

@@ -248,3 +248,160 @@ def test_attempts_from_one_address_are_verified_one_at_a_time() -> None:
         raise RuntimeError
     with login_attempt(first) as after_error:
         assert after_error is None
+
+
+@pytest.mark.parametrize(("left", "right", "same"), [
+    ("2001:db8:1:2::1", "2001:db8:1:2:ffff:ffff:ffff:ffff", True),
+    ("2001:db8:1:2::1", "2001:0DB8:1:2::1%eth0", True),
+    ("2001:db8:1:2::1", "2001:db8:1:3::1", False),
+    ("::ffff:198.51.100.5", "198.51.100.5", True),
+    ("198.51.100.5", "198.51.100.6", False),
+    ("198.51.100.5:51234", "198.51.100.5", True),
+    ("[2001:db8:1:2::1]:51234", "2001:db8:1:2::2", True),
+    ("[2001:db8:1:2::1]", "2001:db8:1:3::1", False),
+    ("testclient", "testclient", True),
+])
+def test_one_visitor_is_one_ipv4_address_or_one_ipv6_network(left: str, right: str, same: bool) -> None:
+    from kor_travel_docker_manager.services.auth_service import _client_ip_hash
+
+    assert (_client_ip_hash(_request(client_ip=left)) == _client_ip_hash(_request(client_ip=right))) is same
+
+
+def _reasons(request: Request) -> list[str]:
+    from kor_travel_docker_manager import database
+    from kor_travel_docker_manager.models import LoginAuditEvent
+    from kor_travel_docker_manager.services import auth_service
+
+    with database.get_db_session() as session:
+        rows = session.query(LoginAuditEvent).filter(
+            LoginAuditEvent.client_ip_hash == auth_service._client_ip_hash(request)).order_by(LoginAuditEvent.id)
+        return [row.reason for row in rows]
+
+
+def _login_result(request: Request, reason: str) -> None:
+    from kor_travel_docker_manager.services.auth_service import record_login_result
+
+    record_login_result(request, event_type="login", outcome="succeeded" if reason == "authenticated" else "denied",
+                        reason=reason)
+
+
+def test_repeated_denials_of_one_visitor_are_counted_in_one_row() -> None:
+    import datetime
+
+    from kor_travel_docker_manager import database
+    from kor_travel_docker_manager.models import LoginAuditEvent
+    from kor_travel_docker_manager.services import auth_service
+
+    first, other = _request(client_ip="192.0.2.50"), _request(client_ip="192.0.2.51")
+    _record("192.0.2.50", [])
+    _record("192.0.2.51", [])
+    for _ in range(12):
+        _login_result(first, "rate_limited")
+    _login_result(other, "rate_limited")
+    assert _reasons(first) == ["rate_limited", "records_dropped.11"]
+    assert _reasons(other) == ["rate_limited"]
+    # 1분이 지나면 다시 한 줄을 남긴다. 앞의 건수는 그대로다.
+    with database.get_db_session() as session:
+        for row in session.query(LoginAuditEvent).filter(
+                LoginAuditEvent.client_ip_hash == auth_service._client_ip_hash(first)):
+            row.occurred_at -= datetime.timedelta(seconds=61)
+        session.commit()
+    for _ in range(3):
+        _login_result(first, "rate_limited")
+    assert _reasons(first) == ["rate_limited", "records_dropped.11", "rate_limited", "records_dropped.2"]
+
+
+def test_wrong_passwords_are_always_recorded_because_the_limit_counts_them() -> None:
+    from kor_travel_docker_manager.services.auth_service import (
+        LOGIN_FAILURE_LIMIT,
+        check_login_rate_limit,
+    )
+
+    visitor = _request(client_ip="192.0.2.52")
+    _record("192.0.2.52", [])
+    for _ in range(LOGIN_FAILURE_LIMIT):
+        assert check_login_rate_limit(visitor) is None
+        _login_result(visitor, "invalid_credentials")
+    assert _reasons(visitor) == ["invalid_credentials"] * LOGIN_FAILURE_LIMIT
+    assert check_login_rate_limit(visitor) is not None
+
+
+def test_a_saved_failure_counts_once_when_the_cleanup_after_it_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    from kor_travel_docker_manager.services import auth_service
+
+    visitor = _request(client_ip="192.0.2.54")
+    _record("192.0.2.54", [])
+
+    def broken(_session) -> None:
+        raise OperationalError("delete", {}, Exception("locked"))
+
+    monkeypatch.setattr(auth_service, "_prune_login_audit_events", broken)
+    for _ in range(auth_service.LOGIN_FAILURE_LIMIT):
+        assert auth_service.check_login_rate_limit(visitor) is None
+        _login_result(visitor, "invalid_credentials")
+    assert auth_service.check_login_rate_limit(visitor) is not None
+    assert _reasons(visitor) == ["invalid_credentials"] * auth_service.LOGIN_FAILURE_LIMIT
+
+
+def test_a_login_that_worked_clears_saved_failures_even_when_it_cannot_be_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    from kor_travel_docker_manager.services import auth_service
+
+    visitor, other = _request(client_ip="192.0.2.55"), _request(client_ip="192.0.2.56")
+    for request in (visitor, other):
+        _record(request.client.host, [])
+        for _ in range(auth_service.LOGIN_FAILURE_LIMIT - 1):
+            _login_result(request, "invalid_credentials")
+
+    def broken(*_args, **_kwargs):
+        raise OperationalError("insert", {}, Exception("disk full"))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(auth_service, "record_login_audit_event", broken)
+        _login_result(visitor, "authenticated")
+    for request in (visitor, other):
+        _login_result(request, "invalid_credentials")
+    assert auth_service.check_login_rate_limit(visitor) is None
+    assert auth_service.check_login_rate_limit(other) is not None
+
+
+def test_a_record_that_cannot_be_saved_changes_neither_the_result_nor_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    from kor_travel_docker_manager.services import auth_service
+
+    visitor, other = _request(client_ip="2001:db8:9:9::1"), _request(client_ip="192.0.2.53")
+
+    def broken(*_args, **_kwargs):
+        raise OperationalError("insert", {}, Exception("disk full"))
+
+    monkeypatch.setattr(auth_service, "record_login_audit_event", broken)
+    for _ in range(auth_service.LOGIN_FAILURE_LIMIT):
+        assert auth_service.check_login_rate_limit(visitor) is None
+        _login_result(visitor, "invalid_credentials")
+    assert auth_service.check_login_rate_limit(_request(client_ip="2001:db8:9:9::2")) is not None
+    assert auth_service.check_login_rate_limit(other) is None
+    _login_result(visitor, "authenticated")
+    assert auth_service.check_login_rate_limit(visitor) is None
+
+
+def test_login_is_refused_while_the_failure_count_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import HTTPException
+    from sqlalchemy.exc import OperationalError
+
+    from kor_travel_docker_manager.services import auth_service
+
+    def broken(_request: Request) -> None:
+        raise OperationalError("select", {}, Exception("locked"))
+
+    monkeypatch.setattr(auth_service, "check_login_rate_limit", broken)
+    visitor = _request(client_ip="192.0.2.54")
+    for _ in range(2):  # 자리도 돌려준다
+        with pytest.raises(HTTPException) as caught, auth_service.login_attempt(visitor):
+            pytest.fail("비밀번호를 확인했다")
+        assert caught.value.status_code == 503 and caught.value.detail["code"] == "AUTH_UNAVAILABLE"

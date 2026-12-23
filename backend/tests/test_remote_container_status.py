@@ -245,6 +245,29 @@ def test_a_health_path_keeps_only_the_first_origin() -> None:
     assert health_url("gRPC service", None) == "gRPC service"
 
 
+@pytest.mark.parametrize(("connection", "port", "url"), [
+    ("http://192.0.2.1:12402", 12401, "http://192.0.2.1:12401/health"),
+    ("http://192.0.2.1:12402", None, "http://192.0.2.1:12402/health"),
+    ("https://app.example", 12401, "https://app.example:12401/health"),
+    ("http://[2001:db8::1]:12402", 12401, "http://[2001:db8::1]:12401/health"),
+])
+def test_a_health_port_replaces_the_port_of_the_connection(
+    monkeypatch: pytest.MonkeyPatch, connection: str, port: int | None, url: str
+) -> None:
+    from kor_travel_docker_manager.services import docker_service as module
+
+    asked: dict[str, str] = {}
+    monkeypatch.setattr(module, "probe_remote_connections", lambda values: asked.update(values) or dict.fromkeys(values, "up"))
+    spec = {"health_path": "/health"} | ({"health_port": port} if port else {})
+    module._observe_remote_containers([{"id": "app", "connection": connection, "status": "not_created"}], {"app": spec})
+    assert asked == {"app": url}
+
+
+def test_the_forest_backend_is_seen_through_its_gateway() -> None:
+    forest = registry.load_targets_config()["containers"]["kor-travel-forest-backend"]
+    assert (forest["health_port"], forest["health_path"]) == (12401, "/health") and forest["connection"].endswith(":12402")
+
+
 def test_registered_health_paths_match_what_compose_checks() -> None:
     """compose의 상태 점검과 같은 경로여야 한다. 한쪽만 바뀌면 정상인 앱이 `down`으로 보인다."""
 

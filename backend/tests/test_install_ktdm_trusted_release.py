@@ -1272,7 +1272,7 @@ SHA=abc
 
 
 def _project(python_line: str) -> str:
-    return f'[tool.poetry.dependencies]\n{python_line}\nfastapi = "==0.165.0"\npython-dotenv = "==1.2.4"\n'
+    return f'[tool.poetry.dependencies]\n{python_line}\nfastapi = "==0.168.4"\npython-dotenv = "==1.2.4"\n'
 
 
 @pytest.mark.parametrize("host", ["3.12", "3.15"])

@@ -137,8 +137,8 @@ def test_spawn_failure_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
     assert disk_usage.read_disk_usage()["state"] == "unknown"
 
 
-def test_never_invokes_prune(monkeypatch: pytest.MonkeyPatch) -> None:
-    """정리는 파괴적이라 CLI 전용이다 — 카드는 명령만 알려 준다."""
+def test_never_invokes_or_recommends_prune(monkeypatch: pytest.MonkeyPatch) -> None:
+    """한꺼번에 지우면 되돌릴 이미지와 멈춘 앱의 볼륨까지 사라진다. 실행하지도 권하지도 않는다."""
 
     commands: list[list[str]] = []
 
@@ -151,7 +151,7 @@ def test_never_invokes_prune(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = disk_usage.read_disk_usage()
 
     assert all("prune" not in command for command in commands)
-    assert "prune" in payload["summary"]["next_action"]
+    assert payload["summary"]["next_action"] == "sudo -n docker system df -v"
 
 
 def test_result_is_cached_and_bypassed_by_refresh(monkeypatch: pytest.MonkeyPatch) -> None:

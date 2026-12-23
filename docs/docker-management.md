@@ -283,13 +283,14 @@ R4의 직접 소유권은 조회용 `containers` 합집합이 아니라 target�
 `unreachable`은 방화벽 구성에서도 정상적으로 생길 수 있는 연결 관측 결과다. 추가 계정·SSH agent·원격 쓰기는 없다.
 
 원격 항목은 앱에 실제로 있는 상태 주소를 `containers.<이름>.health_path`에 적어 그 주소로 본다. 로그인이 필요한 주소를 부르려고
-토큰이나 비밀번호를 넣지 않는다. 상태 주소가 없으면 `connection`을 그대로 부르고, 이때 401은 떠 있는 것으로 본다. 등록한 상태 주소는
+토큰이나 비밀번호를 넣지 않는다. 밖에서는 앱의 gateway로만 부르는 백엔드(forest)는 `health_port`에 gateway 포트를 함께 적는다. gateway가
+멈춰도 `down`이나 `refused`로 보인다. 상태 주소가 없으면 `connection`을 그대로 부르고, 이때 401은 떠 있는 것으로 본다. 등록한 상태 주소는
 로그인 없이 열려야 하므로 401과 403은 `denied`다. 앱은 답했지만 접근 규칙이 바뀌었거나 등록이 틀렸을 수 있다. 404는 등록이
 틀렸을 수 있어 `down`이다. `refused`는 앱이 멈췄을 때와 접속 제한에 막혔을 때 똑같이 나온다. 그 서버에서 컨테이너를 먼저 보고,
 떠 있으면 접속 제한을 본다.
 
-HTTPX 런타임 지원 범위는 `>=0.28.1,<0.29.0`이며 CI의 `httpx==0.28.1`과 일치한다.
-trusted offline 설치의 해당 host/Python/아키텍처 wheelhouse에도 이 범위의 HTTPX와 전이 의존성이 필요하다.
+HTTPX는 `backend/constraints.txt`에 고정한 버전만 쓴다. 런타임과 CI가 같은 값을 설치한다.
+trusted offline 설치의 해당 host/Python/아키텍처 wheelhouse에도 그 HTTPX와 전이 의존성이 필요하다.
 기존 venv의 시험 통과나 backend wheel 생성만으로 새 설치의 resolver 성공을 판단하지 않는다.
 
 **consumer origin(R2).** 형제 서비스 주소는 registry에서 계산한 값과 Compose 기본값이 같아야 한다.
@@ -536,7 +537,7 @@ registry는 현재 pin뿐 아니라 **재시도가 금지된 pinset 목록**(`bl
 | `GET` | `/api/v1/pinned-rebuild/preflight` | 재구축을 지금 시작할 수 있는지의 판정(관측 전용). 현재 execution의 terminal 여부는 root `pin verify`로만 확인할 수 있어 `can_start`는 늘 false다(공개 generation 판정은 ADR-51 D-1에서 없어졌다). `.env`의 배포 모드가 rehearsal/rebuildable이 아니면 `MODE_NOT_REBUILDABLE` 차단, 모드를 읽지 못하면 `MODE_UNVERIFIABLE`(확인 불가)이다. 상태는 `ok`·`blocked`·`unverified` 셋이다(journal 재개 경고 `warnings`/`attention`은 ADR-51 B3에서 없어졌다). **실행 route가 아니다** — 재구축은 root를 요구하므로 payload는 차단 사유와 실행할 명령만 준다 |
 | `GET` | `/api/v1/source-status` | 설치 기록·작업 사본·실행 중 이미지·계약 일치·환경 완결성(관측 전용) |
 | `GET` | `/api/v1/system/disk-usage` | `docker system df`를 사람 말로 번역. 정리(prune)는 파괴적이라 CLI에만 있다 |
-| `GET` | `/api/v1/admin/login-audit-events` | 관리자 로그인·로그아웃 감사 이벤트 |
+| `GET` | `/api/v1/admin/login-audit-events` | 관리자 로그인·로그아웃 감사 이벤트. 아이디는 등록된 계정과 같을 때만 적고, 다르면 `다른 아이디`로 적는다. 사유 `records_dropped.<건수>`는 줄을 따로 남기지 않은 거절의 수다 |
 | `GET/POST/DELETE` | `/api/v1/admin/public-api-keys...` | public API key 관리 |
 | `POST` | `/api/v1/admin/password` | 관리자 비밀번호 회전(`current_password`·`new_password`). `.env` 단일 키만 다시 쓰고 재기동 없이 즉시 적용되며 응답은 `{"ok": true}`다. 배포가 재개하지 않으므로 재구축 journal 가드·승인 입력은 없다 — `GET /api/v1/admin/password/preflight`와 `acknowledge_pinned_rebuild_invalidation`은 ADR-51 B3에서 지웠다 |
 | `WS` | `/api/v1/ws/status`, `/api/v1/ws/logs/{container_id}` | 상태·로그 실시간 스트림 |
@@ -934,6 +935,16 @@ manager `.env`의 `PINVI_KOR_TRAVEL_MAP_CURATION_SNAPSHOT_TOKEN`과
   Compose preflight가 container mutation 전에 중단한다. T-VN-40 rollout receipt가 pending인 동안
   빈 pair는 legacy compatible-pair를 위해 허용한다.
 
+**키를 멈추지 않고 바꾸기**: Map API는 서버끼리 쓰는 키마다 이름 뒤에 `_NEXT`를 붙인 다음 키를 하나 더 받는다. 이 이름을 읽지 않는
+이전 Map 이미지에서는 아무 일도 하지 않는다. 비우면 지금 키만 통한다.
+
+1. `KOR_TRAVEL_MAP_API_<이름>_NEXT`에 새 키를 넣고 Map API를 다시 만든다. `_SHA256_NEXT`에는 새 키의 SHA-256을 넣는다.
+2. 지금 키를 새 키로 바꾸고 `_NEXT`에는 옛 키를 넣은 뒤 Map API와 PinVi를 다시 만든다. Map이 두 키를 모두 받으므로 PinVi가 바뀌는 동안에도
+   끊기지 않는다. SHA-256으로 받는 키는 PinVi 쪽 원문만 바꾸면 Manager가 다시 구한다. `_SHA256_NEXT`에는 옛 키의 SHA-256을 넣는다.
+3. `_NEXT`를 비우고 Map API를 다시 만든다.
+
+재구축은 서로 달라야 하는 두 설정의 값이 같으면 아무것도 멈추기 전에 변수 이름을 알리고 거절한다. `_NEXT`에 지금 키와 같은 값을 둔 때도 그렇다.
+
 ### 7.5a PinVi 예약 알림 planner 키와 내부 URL (2026-11-24)
 
 PinVi 예약 Telegram 알림은 code-server의 매분 schedule이 PinVi API의 내부 경계(`/internal/telegram/plan`,
@@ -962,6 +973,8 @@ PinVi 예약 Telegram 알림은 code-server의 매분 schedule이 PinVi API의 �
   PinVi를 재구축하지 않는다. 키 없이 떠서 서명 키가 달라진다.
   키 **회전**도 같다. 한 서비스만 다시 만드는 경로(UI 설정 편집·reset·단일 서비스 up)로 code-server만 새 키를 받으면 위의
   404 실패가 난다 — 두 서비스를 함께 다시 만든다. 값 비교가 필요하면 두 컨테이너 키의 sha256만 비교한다.
+  `PINVI_TELEGRAM_PLANNER_KEY_NEXT`를 읽는 PinVi에서는 끊김 없이 바꿀 수 있다. 새 키를 여기에 넣어 `pinvi-api`를 다시 만들고,
+  `PINVI_TELEGRAM_PLANNER_KEY`를 새 키로, `_NEXT`를 옛 키로 바꿔 두 서비스를 다시 만든 뒤 `_NEXT`를 비운다. 이 이름은 API만 받고, 비어 있으면 지금 키만 통한다.
 - **키 강도**: PinVi는 빈 값이 아닌 어떤 키든 받고, `/internal/telegram/*`는 공개 API origin에도 걸린다. 키는 `openssl rand -hex 32`
   같은 32바이트 이상 무작위 값(`$` 없음 — compose 보간)으로 만든다. 강도를 강제하는 검증은 아직 없다(PinVi 쪽 validator가 자연스러운 자리).
 - **앞단 주소** `PINVI_API_FORWARDED_ALLOW_IPS` — planner와 별개다. PinVi API가 방문자 주소(`X-Forwarded-For`)와 접속
@@ -1083,6 +1096,7 @@ Map UI runtime 인증의 `KOR_TRAVEL_MAP_UI_ADMIN_USERNAME`,
 | Map | `KOR_TRAVEL_MAP_UI_TRUSTED_PROXY_HOPS` | `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS` | root `.env`의 같은 이름 |
 | Concierge | `KTC_UI_TRUSTED_PROXY_HOPS` | `KTC_UI_TRUST_FORWARDED_IPS` | root `.env`의 `KOR_TRAVEL_CONCIERGE_UI_…` |
 | Weather | `WEATHER_UI_TRUSTED_PROXY_HOPS` | `WEATHER_UI_TRUST_PROXY` | root `.env`의 같은 이름 |
+| PinVi | `PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS` | 없음 | root `.env`의 같은 이름 |
 | Geo | `KTG_UI_TRUSTED_PROXY_HOPS` | 없음 | `KOR_TRAVEL_GEO_UI_ENV_FILE`이 가리키는 파일. compose에는 적지 않는다 |
 | Transport, Forest | `<앱>_UI_TRUSTED_PROXY_HOPS` | `<앱>_UI_TRUST_PROXY` | 각 앱 저장소의 compose와 env 파일 |
 
@@ -1129,6 +1143,13 @@ readiness·image·secret isolation과 C6c smoke가 통과하면 `committed`를 �
 다시 돈다. DB를 지우는 길은 `--restart --reason "..."` 하나이고, 백업 복원처럼 비파괴로 바뀐 DB는
 `--adopt-live-databases --reason "..."`로 새 기준으로 받아들인다. 순서 전체는
 [`prod-deployment.md` §8.1](prod-deployment.md)에 있다.
+
+배포가 끝나면 PinVi의 관리자와 일반 사용자 로그인을 비밀번호 없이 확인하고 결과를 `warnings`에 적는다. 틀린 로그인이 통과하면 종료 코드가 3이다.
+그때도 배포는 끝났고 `committed`다.
+
+재구축한 PinVi는 `pinvi-pair rollback-pinvi`로 바로 앞 이미지로 되돌릴 수 있다. DB는 그대로 두며, 새 이미지가 이전 버전과의 호환을 선언했을 때만 한다
+([ui-password.md 3.7](ui-password.md)). 되돌릴 이미지는 state root의 `pinvi-rollback.json`에 적고, 다음 재구축이 이 기록을 바꿀 때까지 이미지 정리에서
+제외한다.
 
 n150에서는 이 명령을 root launcher로 한 번 돌린다(전역 mutation lock·원장 claim·root 0600 결과).
 
@@ -1295,7 +1316,7 @@ backup/restore가 필요해지면 과거 pair/cache state와 독립된 새 primi
 삼지 말고, 정확한 merged trusted Manager release를 먼저 설치한다.
 
 설치 전에는 source revision과 배포 증적만 읽기 전용으로 대조한다. 설치 후에는 top-level
-`pinvi-pair` 도움말에서 `rebuild-pinned`만 노출되는지와 `capture`가 parser 단계에서
+`pinvi-pair` 도움말에서 `rebuild-pinned`와 `rollback-pinvi`만 노출되는지와 `capture`가 parser 단계에서
 거부되는지만 확인한다. 이 확인 전에는 rebuild, C7 attestation, consumer acceptance를
 재개하지 않는다.
 

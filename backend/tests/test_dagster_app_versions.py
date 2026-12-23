@@ -264,6 +264,7 @@ _NOT_COMPOSE = {
     ("services/map_application_candidate.py", "<module>"): "컨테이너 안의 dagster-daemon 인자",
     ("services/ui_password_store.py", "Docker"): "볼륨 점검용 docker run",
     ("services/ui_password_store.py", "_open_directory"): "docker volume create",
+    ("services/pinvi_deploy_check.py", "has_command"): "이미지 안의 파일 확인용 docker run",
     ("services/remote_status.py", "<module>"): "HTTP로 본 상태의 이름(`up`)",
 }
 

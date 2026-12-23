@@ -124,7 +124,7 @@ def test_reader_covers_every_app_and_says_where_the_others_run(
 
     states = {row.app: row.rotation for row in rotation.read_statuses()}
     assert states == {"map": "off", "concierge": "off", "geo": "other_host", "weather": "other_host",
-                      "transport": "other_host", "forest": "needs_hash"}
+                      "transport": "other_host", "forest": "needs_hash", "pinvi": "needs_hash"}
     assert cli.main(["ui-password", "status"]) == 0
     assert "odroid에서 ktdctl ui-password status" in capsys.readouterr().out
 

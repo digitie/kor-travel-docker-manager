@@ -10,25 +10,25 @@ packages = [{include = "kor_travel_docker_manager", from = "src"}]
 [tool.poetry.dependencies]
 # 운영 서버의 시스템 Python과 같은 버전만 받는다. 설치 프로그램도 이 줄을 읽는다.
 python = "~3.14"
-fastapi = "==0.165.0"
-uvicorn = "==0.54.0"
+fastapi = "==0.168.4"
+uvicorn = "==0.58.0"
 docker = "==7.2.0"
 pydantic = "==2.14.4"
 pydantic-core = "==2.50.5"
-pydantic-settings = "==2.16.3"
+pydantic-settings = "==2.16.4"
 python-dotenv = "==1.2.4"
-pyyaml = "==6.0.3"
+pyyaml = "==6.0.5"
 websockets = "==17.4"
-sqlalchemy = "==2.1.9"
-httpx = "==0.28.1"
+sqlalchemy = "==2.1.10"
+httpx = "==0.29.0"
 
 [tool.poetry.scripts]
 ktdctl = "kor_travel_docker_manager.cli:main"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "==9.2.0"
-ruff = "==0.17.6"
-mypy = "==2.4.1"
+ruff = "==0.17.8"
+mypy = "==2.5.0"
 types-docker = "==7.2.0.20261102"
 types-PyYAML = "==6.0.12.20261113"
 
@@ -43,7 +43,3 @@ target-version = "py314"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
 ignore = ["E501", "E402"]
-
-[tool.ruff.lint.per-file-ignores]
-# Common 원본과 바이트가 같아야 하는 사본이다. 새 제네릭 문법은 Common이 바꾼 뒤 사본과 함께 받는다.
-"src/kor_travel_docker_manager/services/_common/*" = ["UP040", "UP046", "UP047"]

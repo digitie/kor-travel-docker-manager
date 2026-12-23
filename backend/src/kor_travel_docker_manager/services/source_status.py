@@ -35,6 +35,7 @@ from kor_travel_docker_manager.services.c6c_deployment import (
     inspect_c6c_image_source_revision,
 )
 from kor_travel_docker_manager.services.compose_service import get_compose_path
+from kor_travel_docker_manager.services.pinned_runtime_sources import MAP_PYTHON_BASE_STAGE
 from kor_travel_docker_manager.services.registry import get_project_root
 from kor_travel_docker_manager.services.runtime_pin_registry import (
     read_published_runtime_pins,
@@ -54,7 +55,6 @@ _IMAGE_ID = re.compile(r"^sha256:[0-9a-f]{64}$")
 _REQUIRED_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):\?")
 _ENV_ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
 _FROM_LINE = re.compile(r"^FROM(?:\s|$)", re.IGNORECASE)
-_PINNED_STAGE = re.compile(r"^FROM (python@sha256:[0-9a-f]{64}) AS (builder|runtime)$")
 
 # map/pinvi 체크아웃은 **일부러 뺀다.** pinned rebuild는 sibling 체크아웃이 아니라 자기
 # materialization에서 소스를 얻으므로, 여기서 보여 주면 권위 없는 값을 권위처럼 보이게
@@ -464,7 +464,7 @@ def _dockerfile_base_contract(text: str) -> tuple[str, str | None]:
     )
     if len(from_lines) != 2:
         return "drift", None
-    stages = tuple(_PINNED_STAGE.fullmatch(line) for line in from_lines)
+    stages = tuple(MAP_PYTHON_BASE_STAGE.fullmatch(line) for line in from_lines)
     if any(stage is None for stage in stages):
         return "drift", None
     resolved = tuple(stage.groups() for stage in stages if stage is not None)

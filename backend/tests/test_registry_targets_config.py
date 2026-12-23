@@ -940,6 +940,16 @@ def test_a_health_path_is_a_plain_path_next_to_an_http_connection(connection: st
         _validate_targets_config(config, label="fixture")
 
 
+@pytest.mark.parametrize("extra", [
+    {"health_path": "/health", "health_port": value} for value in (0, 65536, -1, "12401", True, 1.5)
+] + [{"health_port": 12401}])
+def test_a_health_port_is_a_port_next_to_a_health_path(extra: dict[str, Any]) -> None:
+    config = _minimal_valid_config()
+    config["containers"]["geo_db"].update(connection="http://{host}:1", **extra)
+    with pytest.raises(registry_module.TargetsConfigError, match="health_port"):
+        _validate_targets_config(config, label="fixture")
+
+
 @pytest.mark.parametrize("links", [[], {"web": "OTHER_ENV"}, {"web": None}])
 def test_observed_public_url_metadata_is_not_an_arbitrary_env_reader(links):
     config = _minimal_valid_config()

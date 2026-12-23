@@ -909,6 +909,11 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
             raise TargetsConfigError(
                 f"{label} containers.{container_id}.health_path: must be an absolute path next to an http connection"
             )
+        health_port = spec.get("health_port")
+        if health_port is not None and (type(health_port) is not int or not 0 < health_port < 65536 or health_path is None):
+            raise TargetsConfigError(
+                f"{label} containers.{container_id}.health_port: must be a port number next to health_path"
+            )
 
     seen_aliases: dict[str, str] = {}
     for target_id, spec in targets.items():
@@ -1228,6 +1233,8 @@ _ALLOWED_CONTAINER_FIELDS: Final = frozenset(
         "external_project",
         # 다른 서버의 Manager가 HTTP로 볼 상태 주소(`services/remote_status.py`). 없으면 `connection`을 그대로 부른다.
         "health_path",
+        # 그 주소를 `connection`과 다른 포트(앱의 gateway)로 열 때만 적는다.
+        "health_port",
         "metrics_enabled",
         "metrics_path",
         "metrics_port",

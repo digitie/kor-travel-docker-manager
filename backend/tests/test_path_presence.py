@@ -117,11 +117,6 @@ def test_unreadable_engine_backup_root_is_an_error(
     assert (caught.value.code, caught.value.message) == ("BACKUP_ROOT_UNREADABLE", "geo: PermissionError")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=pytest.fail.Exception,  # 오류가 나지 않는 경우만 예상한 실패다.
-    reason="Common 사본의 list_backups가 3.14에서 빈 목록을 준다. Common Python 1.11.0 사본을 받으면 이 표시를 지운다.",
-)
 def test_unverifiable_engine_backup_root_is_an_error(
     locked: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

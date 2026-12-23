@@ -8,6 +8,24 @@
   `/api/v1/rules`에 새 규칙이 있는지 본다.
 - [x] 도시철도 노선 순서 경보와 관리 화면 접속 제한 경보는 Manager가 시작할 때 읽는 `config/plane-watchdog.yml`에 있다. 설치하면 바로 돈다.
 
+- [ ] forest 산사태 예보 경보 규칙도 사본이다. 설치 뒤 `prometheus`를 한 번 다시 만든다.
+
+## 2026-12-23 — PinVi 관리자 로그인 분리의 Manager 쪽
+
+- [/] `T-PINVI-ADMIN-LOGIN-20261223` — 저장소 등록, 첫 값 복사, 이전 이미지로 되돌리기 허용은 넣었다. 순서는 [ui-password.md](ui-password.md) §3.7이다.
+  - [ ] PinVi 구현이 끝나면 실제 이미지에서 비밀번호 변경 API의 빌드 파일 경로와 변수 이름을 등록 표와 맞춰 본다.
+  - [x] PinVi가 더 받을 설정(공개 주소, 프록시 단 수, API와 나누는 내부 비밀)을 compose에 더한다.
+  - [x] 재구축의 PinVi 확인에서 관리자 로그인을 뺀다. 읽기 명령이 있는 이미지는 컨테이너 안에서 확인하고, 관리자 쪽만 틀리면 되돌리지 않고 경고한다.
+  - [ ] 읽기 명령이 있는 실제 PinVi 이미지로 이 확인을 한 번 돌려 본다.
+  - [x] M05 격리 시험이 PinVi 관리 웹에 로그인해 관리 API를 읽는다.
+  - [ ] 바꾼 M05 격리 시험을 새 PinVi 이미지로 한 번 돌려 본다.
+  - [ ] 이전 이미지로 바꿀 때 migration이 돌지 않는지 PinVi 후보 적용과 되돌리기를 격리 환경에서 확인한다.
+
+## 2026-12-23 — [향후] 한 철에만 도는 일정의 tick 경보
+
+- [ ] `T-WATCHDOG-OFF-SEASON-20261223` [향후] — 한 철에만 도는 일정(예: `0 * * 5-10 *`)만 있는 location은 쉬는 철에 "tick 없음" 거짓 경보가 난다.
+  tick 판정에서 `cron_season`이 `None`인 일정을 뺀다. 지금은 그런 일정이 없다.
+
 ## 2026-12-23 — [향후] Weather 교체가 중간에 멈추면 옛 컨테이너 다시 켜기
 
 - [ ] `T-WEATHER-CANDIDATE-RESTORE-20261223` [향후] — Weather 후보 교체는 세 서비스를 먼저 멈춘 뒤 상태 저장, 백업, migration, 새 컨테이너 만들기를 한다.
@@ -49,13 +67,13 @@
 
 ## 2026-12-23 — Manager의 Common을 UI 1.9.0과 Python 1.11.0으로 맞추기
 
-- [ ] `T-COMMON-190-20261223` — 공용 Dagster host 이미지만 Common Python 1.11.0이고 backend 사본과 화면은 1.10.0·1.7.4다. Dagster 1.13.35를 받는
-  코드가 1.11.0에만 있어 host를 먼저 올렸다. 화면, Node, TypeScript, backend 고정 버전을 한 PR로 올린다.
-  - [ ] 화면에서 뒤로 가기, 알림, 대화상자의 동작이 달라지는 곳을 확인한다.
-  - [ ] 두 서버의 오프라인 wheelhouse와 Node 런타임을 먼저 준비한다.
-  - [ ] `test_common_copy_pins_match_the_vendored_wheel_proof`를 "사본과 host wheel은 같은 Common 커밋"으로 되돌리고
-    `_COPIES_COMMON`, `_COPIES_BEHIND_WHEEL`과 `test_path_presence.py`의 xfail을 지운다.
-  - [ ] `disk_usage.py`의 화면 안내가 권하는 `docker system prune --all --volumes`를 되돌릴 이미지와 볼륨을 지우지 않는 방법으로 바꾼다.
+- [/] `T-COMMON-190-20261223` — backend 사본을 Common Python 1.12.0, 화면을 1.10.0으로 올리고 Node, TypeScript, 고정 버전을 공용 기준에 맞췄다.
+  공용 Dagster host 이미지는 1.11.0 그대로다. 이미지가 쓰는 모듈이 두 판에서 같다.
+  - [x] 화면 동작의 차이를 확인한다. 뒤로 가기로 닫는 창은 쓰지 않으므로 `BackDismissRoot`를 두지 않았다.
+  - [ ] 설치하기 전에 두 서버의 오프라인 wheelhouse와 Node 26.15.1 런타임을 준비한다.
+  - [ ] host 이미지를 다음에 만들 때 wheel을 사본과 같은 Common 커밋으로 올리고 `_COPIES_AHEAD_OF_WHEEL`을 비운다.
+  - [x] 백업 폴더를 읽을 수 없을 때 빈 목록이 되던 문제의 예상 실패 표시를 지운다.
+  - [x] 디스크 화면이 `docker system prune`을 권하지 않게 한다.
 
 ## 2026-12-23 — n150 이미지 load 때 서버 전체가 느려지는 문제
 

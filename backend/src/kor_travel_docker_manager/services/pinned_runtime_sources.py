@@ -46,6 +46,12 @@ _SOURCE_RECORD_NAME = "source.json"
 _TREE_DIRECTORY_NAME = "tree"
 _REVISION = re.compile(r"^[0-9a-f]{40}$")
 
+#: Map Dockerfile의 stage 한 줄. 공식 `python` 이미지를 digest로 고정해야 하고, 그 앞의 태그는 있어도 된다.
+#: 재구축과 두 점검 화면이 이 하나를 함께 쓴다.
+MAP_PYTHON_BASE_STAGE = re.compile(
+    r"FROM (python(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}) AS (builder|runtime)"
+)
+
 GitRunner = Callable[..., subprocess.CompletedProcess[str]]
 
 

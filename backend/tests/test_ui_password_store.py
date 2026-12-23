@@ -42,9 +42,13 @@ class _Daemon:
                  names: str = "") -> None:
         self.volume, self.state, self.live, self.names = volume, state, live, names
         #: 백업 내용 → 그 파일을 검사한 결과. 볼륨에 쓰면 그대로 저장소의 상태가 된다.
-        self.files: dict[bytes, dict[str, Any]] = {b"sqlite": {"version": 3}, b"fresh": {"version": 0}}
+        self.files: dict[bytes, dict[str, Any]] = {b"sqlite": {"version": 3}, b"fresh": {"version": 0}, b"edited": {"version": 7}}
         self.written: list[bytes] = []
+        #: 비밀번호 변경 기능이 없는 이미지.
+        self.old: set[str] = set()
         self.interrupt = self.partial = False
+        #: 깨진 저장소의 사본 이름. None을 넣으면 사본을 남기지 못한다.
+        self.kept: list[str] | None = []
         self.calls: list[list[str]] = []
         self.inputs: list[bytes] = []
 
@@ -68,6 +72,21 @@ class _Daemon:
         elif input is not None and writable:
             self.written.append(input)
             self.state = self.files.get(input, {"error": "unreadable"})
+        elif words[:2] == ["image", "inspect"]:
+            out = words[-1].encode()
+        elif any("existsSync(process.argv[1])?0:3" in word for word in words):
+            code = 3 if any(image in words for image in self.old) else 0
+        elif store._KEEP in words:
+            assert writable and self.written == [] or self.kept, "덮은 뒤에 사본을 남겼다"
+            code = 1 if self.kept is None else 0
+            if self.kept is not None:
+                self.kept.append(words[-1])
+        elif store._EDIT in words:
+            asked = json.loads(input or b"{}")
+            data = base64.b64decode(asked["data"]) if asked["data"] else b"edited"
+            state = {"version": 0} if asked["data"] else self.state or {"error": "missing"}
+            out = json.dumps(state if "error" in state else {
+                "others": 0, "ended": True, "data": base64.b64encode(data).decode()}).encode()
         elif getattr(store, "_CHECK_CANDIDATE", None) in words:
             out = json.dumps(self.files.get(input or b"", {"error": "unreadable"})).encode()
         elif store._CHECK in words:
@@ -202,6 +221,63 @@ def test_forest_never_deploys_without_a_store() -> None:
     assert "FOREST_UI_PASSWORD_DB가 없다" in problem
 
 
+_PINVI = rotation.BY_APP["pinvi"]
+_PINVI_VOLUME = "kor-travel-odroid_kor-travel-pinvi-ui-auth"
+
+
+def _pinvi(image: str, **env: str | None) -> dict[str, Any]:
+    document = _document(dict.fromkeys(_PINVI.secrets, "s" * 32) | env, app=_PINVI, volume=_PINVI_VOLUME)
+    document["services"]["pinvi-web"]["image"] = image
+    return document
+
+
+def test_pinvi_needs_a_store_only_for_an_image_that_uses_it() -> None:
+    daemon = _Daemon(volume=False)
+    daemon.old = {"sha256:before"}
+    assert _gate(_pinvi("sha256:before", PINVI_ADMIN_UI_PASSWORD_DB=None), daemon) == []
+    [refused] = _gate(_pinvi("sha256:after", PINVI_ADMIN_UI_PASSWORD_DB=None), daemon)
+    assert "prepare pinvi" in refused and "PinVi 웹 전체" in refused
+    # 이미지를 돌려 보지 못하면 필요 없다고 보지 않는다.
+    unknown = store.Docker(runner=lambda argv, **_: subprocess.CompletedProcess(argv, 125, b"", b""))
+    [refused] = store.problems(_pinvi("sha256:gone", PINVI_ADMIN_UI_PASSWORD_DB=None), ["pinvi-web"], docker=unknown)
+    assert "확인하지 못했다" in refused
+
+
+def test_pinvi_goes_back_only_to_the_image_it_came_from(_host: Any, _records: Path) -> None:
+    text = f"PINVI_ADMIN_UI_PASSWORD_HASH='{_HASH}'\nPINVI_ADMIN_UI_USERNAME=admin\n"
+    daemon = _Daemon(state={"version": 0}, live={})
+    daemon.old = {"sha256:live", "sha256:older"}
+    host = _host("pinvi", daemon, text)
+    assert "sha256:live" in store.enable("pinvi", image="sha256:new", host=host)[1]
+    # 이전 이미지는 변경 기능이 없어도 된다. 저장소는 똑같이 본다.
+    assert _gate(_pinvi("sha256:live"), daemon) == [] == _gate(_pinvi("sha256:new"), daemon)
+    routes = {call[call.index("sha256:live") + 3] for call in daemon.calls if store._CHECK in call and "sha256:live" in call}
+    assert routes == {"/"}
+    [check] = [call for call in daemon.calls if store._CHECK in call and "sha256:new" in call][-1:]
+    assert _PINVI.route in check
+    # 로그인에 꼭 필요한 값이 비면 새 이미지만 막는다.
+    for name in _PINVI.secrets:
+        assert name in _gate(_pinvi("sha256:new", **{name: ""}), daemon)[0]
+        assert _gate(_pinvi("sha256:live", **{name: ""}), daemon) == []
+    daemon.state = {"error": "owner"}
+    assert _gate(_pinvi("sha256:live"), daemon)
+    daemon.state = {"error": "route"}  # 다른 이미지는 저장소 검사가 기능을 본다
+    assert "변경 기능이 없다" in _gate(_pinvi("sha256:older"), daemon)[0]
+
+    daemon.state = {"version": 0}
+    with pytest.raises(store.UiPasswordError, match="이전 이미지로 돌고 있다"):
+        store.forget_previous("pinvi", host=host)
+    daemon.old = {"sha256:older"}  # 새 이미지를 배포했다
+    store.forget_previous("pinvi", host=host)
+    assert "previous_image" not in rotation.enabled_record(_PINVI)
+    # 다시 켜도 허용이 되살아나지 않는다.
+    daemon.old = {"sha256:live"}
+    store.enable("pinvi", image="sha256:new", host=host)
+    assert "previous_image" not in rotation.enabled_record(_PINVI)
+    with pytest.raises(store.UiPasswordError, match="끌 수 없다"):
+        store.disable("pinvi", host=host)
+
+
 @pytest.mark.real_h1_preflight
 def test_the_gate_runs_at_the_boundary_every_compose_change_crosses(_records: Path) -> None:
     _record(_records)
@@ -246,7 +322,7 @@ def _host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     def build(name: str, daemon: _Daemon, text: str) -> store.Host:
         env_file.write_text(text, encoding="utf-8")
         env_file.chmod(0o600)
-        monkeypatch.setattr(registry, "current_host", lambda config=None: "n150" if name == "forest" else "odroid")
+        monkeypatch.setattr(registry, "current_host", lambda config=None: "n150" if name in {"forest", "pinvi"} else "odroid")
         monkeypatch.setattr(store, "_deployment", lambda app, config: (env_file, "kor-travel-odroid"))
         return store.Host(name, docker=store.Docker(runner=daemon))
 
@@ -267,6 +343,7 @@ def test_each_app_edits_the_env_file_its_deploy_reads(monkeypatch: pytest.Monkey
         "weather": (Path("/opt/kor-travel-odroid/.env"), "kor-travel-odroid"),
         "transport": (Path("/home/digitie/apps/kor-travel-transport/.env.prod"), "kor-travel-transport"),
         "forest": (Path("/home/digitie/apps/kor-travel-forest/.env.prod"), "kor-travel-forest"),
+        "pinvi": manager,
     }
 
 
@@ -542,9 +619,77 @@ def test_reset_sets_a_new_password_when_nobody_can_log_in(_host: Any) -> None:
     with pytest.raises(store.UiPasswordError, match="실행 중"):
         store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
     _stopped(host)
+    retired = host.values()["WEATHER_UI_PASSWORD_HASH"]
     report = store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
+    assert daemon.written == [b"edited"] and host.values()["WEATHER_UI_PASSWORD_HASH"] == retired
+    [hashed] = [asked["hash"] for call in daemon.inputs if b'"hash"' in call and "data" in (asked := json.loads(call))]
+    assert _verify(_NEW_PASSWORD, hashed) and hashed not in json.dumps([report, daemon.calls])
+    # 저장소가 없으면 처음 해시와 저장소를 새로 만든다.
+    daemon.state = None
+    report += store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
     assert daemon.state == {"version": 0} and _verify(_NEW_PASSWORD, host.values()["WEATHER_UI_PASSWORD_HASH"])
     assert _NEW_PASSWORD not in json.dumps([report, daemon.calls], ensure_ascii=False)
+
+
+def _created(daemon: _Daemon) -> bool:
+    """볼륨이나 저장소를 만들었거나 썼는가."""
+
+    return bool(daemon.written) or daemon.ran(store._INITIALIZE) or any(call[1:3] == ["volume", "create"] for call in daemon.calls)
+
+
+@pytest.mark.parametrize("action", ["prepare", "enable", "reset"])
+def test_two_different_usernames_stop_before_anything_is_made(_host: Any, action: str) -> None:
+    text = f"WEATHER_UI_PASSWORD_HASH='{_HASH}'\nWEATHER_UI_USER=owner\n"
+    daemon = _Daemon(volume=action == "enable", state={"version": 0} if action == "enable" else None, live={"WEATHER_UI_USER": "admin"})
+    host = _host("weather", daemon, text)
+    if action == "reset":
+        _stopped(host)
+    with pytest.raises(store.UiPasswordError, match="WEATHER_UI_USER가 다르다"):
+        getattr(store, action)("weather", host=host, **({"ask": lambda: _NEW_PASSWORD} if action != "enable" else {}))
+    assert not _created(daemon) and host.env_file.read_text(encoding="utf-8") == text and not host.was_enabled()
+
+
+@pytest.mark.parametrize(("file", "live", "enabled", "expected"), [
+    ("owner", "", False, "owner"), ("", "owner", False, "owner"), ("", "", False, "admin"),
+    # 켠 앱의 저장소는 도는 컨테이너의 아이디로 만들어져 있다.
+    ("typo", "owner", True, "owner"), ("owner", "", True, "owner"),
+])
+def test_the_first_account_is_the_one_the_next_deploy_uses(
+    _host: Any, monkeypatch: pytest.MonkeyPatch, file: str, live: str, enabled: bool, expected: str
+) -> None:
+    host = _host("weather", _Daemon(live={"WEATHER_UI_USER": live}), f"WEATHER_UI_USER={file}\n")
+    monkeypatch.setattr(host, "was_enabled", lambda: enabled)
+    host.require_one_username()
+    assert host.actor == expected
+
+
+def test_an_unreadable_store_is_copied_before_it_is_replaced(_host: Any, tmp_path: Path) -> None:
+    daemon = _Daemon(state={"error": "unreadable"}, live={"WEATHER_UI_PASSWORD_HASH": _HASH})
+    host = _stopped(_host("weather", daemon, f"WEATHER_UI_PASSWORD_HASH='{_HASH}'\n"))
+    text = host.env_file.read_text(encoding="utf-8")
+    source = _backup_file(tmp_path, b"sqlite")
+    daemon.kept = None
+    for run in (lambda: store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD), lambda: store.restore("weather", source, host=host)):
+        with pytest.raises(store.UiPasswordError, match="사본을 남기지 못했다"):
+            run()
+    assert daemon.written == [] and host.env_file.read_text(encoding="utf-8") == text
+    daemon.kept = []
+    [report] = [line for line in store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD) if "남겼다" in line]
+    [kept] = daemon.kept
+    assert kept.startswith("password.sqlite.broken-") and kept in report
+    # 읽을 수 있는 저장소는 사본을 남기지 않는다.
+    store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
+    assert daemon.kept == [kept]
+
+
+def test_pinvi_says_that_the_user_screen_stops_too(_host: Any, tmp_path: Path) -> None:
+    text = f"PINVI_ADMIN_UI_PASSWORD_HASH='{_HASH}'\n"
+    host = _host("pinvi", _Daemon(state={"version": 1}, live={}), text)
+    with pytest.raises(store.UiPasswordError, match="PinVi 사용자 화면도 열리지 않는다"):
+        store.reset("pinvi", host=host, ask=lambda: _NEW_PASSWORD)
+    assert "PinVi 사용자 화면" in store.reset("pinvi", host=_stopped(host), ask=lambda: _NEW_PASSWORD)[-1]
+    weather = _host("weather", _Daemon(state={"version": 1}, live={}), "")
+    assert "사용자 화면" not in str(store.reset("weather", host=_stopped(weather), ask=lambda: _NEW_PASSWORD))
 
 
 _REFUSED = {"short": "열한 글자 비밀번호", "bytes": "가" * 342, "blank": " " * 12, "tab": "tab\t" + "x" * 12, "escape": "\x1b[D" + "x" * 12,
@@ -641,7 +786,7 @@ def test_a_stopped_app_is_recreated_with_the_restored_store(
     [environment] = created
     assert environment["WEATHER_UI_PASSWORD_DB"] == _WEATHER.store
     deployed = environment["WEATHER_UI_PASSWORD_HASH"].replace("$$", "$")
-    assert deployed == old_hash if command == "restore" else _verify(_NEW_PASSWORD, deployed)
+    assert deployed == old_hash  # 저장소가 남아 있으면 처음 해시는 바꾸지 않는다.
     # 저장소가 없으면 멈춘 앱이라도 관문이 막는다.
     states[_WEATHER.service], daemon.state = False, None
     with pytest.raises(ServiceReleaseError, match="비밀번호 저장소"):

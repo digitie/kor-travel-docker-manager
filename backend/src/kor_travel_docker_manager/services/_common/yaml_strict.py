@@ -11,7 +11,9 @@ PyYAML의 `safe_load`는 매핑에 같은 키가 두 번 있으면 조용히 뒤
 고치는 설정 파일(배포 대상 목록·원천 manifest)에서 중복 키는 실수의 신호이고, 조용한 덮어쓰기는
 diff를 읽기 전에는 보이지 않는다. 이 로더는 중복 키와 hash할 수 없는 키를 `ConstructorError`로
 거부한다(fail-closed). 병합 키(`<<`)는 `flatten_mapping`이 먼저 펼치므로 병합으로 들어온 키와
-직접 쓴 키가 겹쳐도 중복이다.
+직접 쓴 키가 겹쳐도 중복이다. 서로 다른 매핑을 병합해 키가 겹쳐도 같다. 같은 매핑을 거듭 병합하는
+것(`<<: [*a, *a]`)은 PyYAML 6.0.4부터 한 번만 펼치므로 통과한다. 한 매핑에 `<<`를 두 번 쓰는 것도 거부한다(PyYAML 6.0.4부터 앞엣것을
+조용히 버린다).
 
 가능하면 C 파서(`CSafeLoader`)를 쓴다. 다만 literal TAB이 든 문서는 두 파서의 허용 범위가 달라
 순수 Python 파서로 읽는다. 파싱 오류를 다른 로더로 다시 시도하지 않는다. bytes 입력도 같은
@@ -19,7 +21,8 @@ diff를 읽기 전에는 보이지 않는다. 이 로더는 중복 키와 hash�
 
 신뢰할 수 없는 입력: 병합 키(`<<`)는 alias를 겹쳐 쓰면 펼친 쌍 수가 단계마다 두 배로 는다
 (470바이트 문서가 5초 이상). 문서 하나에서 병합으로 펼친 쌍이 `max_merged_pairs`(기본 10,000)를
-넘으면 `ConstructorError`로 멈춘다. 일반 alias 폭탄("billion laughs")은 PyYAML이 같은 객체를
+넘으면 `ConstructorError`로 멈춘다. PyYAML 6.0.4부터는 같은 쌍을 한 번만 펼쳐 이 폭증이 없지만
+서로 다른 쌍은 여전히 쌓이므로 상한을 유지한다. 일반 alias 폭탄("billion laughs")은 PyYAML이 같은 객체를
 공유하므로 메모리는 늘지 않지만, 결과를 직렬화하는 쪽은 그만큼 커진다 — 신뢰할 수 없는 입력은
 크기 상한을 호출자가 먼저 건다.
 """
@@ -49,6 +52,13 @@ class _MergeBudget:
 
     def flatten_mapping(self, node: yaml.MappingNode) -> None:
         merge_keys = sum(1 for key, _ in node.value if key.tag == "tag:yaml.org,2002:merge")
+        if merge_keys > 1:
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                "found duplicate key '<<'",
+                node.start_mark,
+            )
         own_pairs = len(node.value) - merge_keys
         super().flatten_mapping(node)  # type: ignore[misc]
         self._merged_pairs += max(0, len(node.value) - own_pairs)

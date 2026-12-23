@@ -91,7 +91,7 @@ def _candidate_evidence(
     )
 
 
-def _runtime_image_environment(
+def runtime_image_environment(
     image_ids: Mapping[RuntimeSlot, str],
     *,
     require_immutable: bool,
@@ -252,7 +252,7 @@ class CandidateRuntimeBuild:
             "PINVI_BUILD_ENVIRONMENT": "production",
         }
         values.update(
-            _runtime_image_environment(
+            runtime_image_environment(
                 self.runtime_image_references,
                 require_immutable=False,
             )
@@ -269,7 +269,7 @@ def generation_compose_environment(
     뺐다 — M1 이후 Map storage one-shot은 둘 다 읽지 않는다.
     """
 
-    return _runtime_image_environment(
+    return runtime_image_environment(
         generation.image_ids,
         require_immutable=True,
     )
@@ -319,7 +319,7 @@ def build_candidate_generation(
         sources=sources,
         candidate=map_application_candidate,
     )
-    _runtime_image_environment(image_ids, require_immutable=True)
+    runtime_image_environment(image_ids, require_immutable=True)
     if image_ids["map_api"] != map_application_candidate.api_image_id:
         raise DeploymentContractError(
             "Map API candidate image differs from the paired candidate"

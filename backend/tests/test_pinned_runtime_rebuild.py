@@ -516,14 +516,15 @@ def test_rebuild_requires_root_execution(monkeypatch: pytest.MonkeyPatch) -> Non
         ComposeService().rebuild_pinned_runtime()
 
 
+@pytest.mark.parametrize("base", ["python@sha256:" + "a" * 64, "python:3.12-slim-trixie@sha256:" + "a" * 64])
 def test_map_application_300_python_base_images_pull_and_reinspect_missing_base(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    base: str,
 ) -> None:
     sources = _paired_builder_inputs(tmp_path)
     docker_directory = sources.source_for("map").root / "docker"
     docker_directory.mkdir()
-    base = "python@sha256:" + "a" * 64
     for name in ("api.Dockerfile", "dagster.Dockerfile"):
         (docker_directory / name).write_text(
             f"FROM {base} AS builder\nFROM {base} AS runtime\n",
@@ -555,18 +556,31 @@ def test_map_application_300_python_base_images_pull_and_reinspect_missing_base(
     ]
 
 
+@pytest.mark.parametrize(
+    "base",
+    [
+        "python:latest",
+        "python:3.12-slim-trixie",
+        "python:@sha256:" + "a" * 64,
+        "python:3.12-slim-trixie@sha256:" + "a" * 63,
+        "python:3.12-slim-trixie@sha256:" + "A" * 64,
+        "python:3.12-slim-trixie@sha512:" + "a" * 64,
+        "registry.example/python:3.12-slim-trixie@sha256:" + "a" * 64,
+        "python-other:3.12@sha256:" + "a" * 64,
+        "node:26@sha256:" + "a" * 64,
+    ],
+)
 def test_map_application_300_python_base_images_reject_invalid_source_contract(
     tmp_path: Path,
+    base: str,
 ) -> None:
     sources = _paired_builder_inputs(tmp_path)
     docker_directory = sources.source_for("map").root / "docker"
     docker_directory.mkdir()
-    (docker_directory / "api.Dockerfile").write_text(
-        "FROM python:latest AS builder\n", encoding="utf-8"
-    )
-    (docker_directory / "dagster.Dockerfile").write_text(
-        "FROM python:latest AS builder\n", encoding="utf-8"
-    )
+    for name in ("api.Dockerfile", "dagster.Dockerfile"):
+        (docker_directory / name).write_text(
+            f"FROM {base} AS builder\nFROM {base} AS runtime\n", encoding="utf-8"
+        )
 
     with pytest.raises(
         DeploymentContractError,
@@ -1708,6 +1722,8 @@ def _forward_harness(
         fence=Mock(),
         pinvi_bootstrap=Mock(),
         smoke=Mock(),
+        dump_running=Mock(return_value=False),
+        dump_wait=Mock(),
         paired_builder=Mock(),
         materialize=Mock(side_effect=lambda **_kwargs: _sources()),
         contract=Mock(),
@@ -1834,6 +1850,9 @@ def _forward_harness(
 
     class _C6cConfig:
         map_ui_container = "kor-travel-map-ui-latest"
+        smoke = SimpleNamespace(
+            pinvi_api_base_url="http://pinvi-api.test", pinvi_web_base_url="http://pinvi-web.test"
+        )
 
     def inspect_c6c(
         config: object,
@@ -1892,6 +1911,8 @@ def _forward_harness(
                 "pinvi_schema_table" if runtime.role == "pinvi" else "map_schema_table"
             ]
         ),
+        "database_dump_running": mocks.dump_running,
+        "wait_for_database_dump": mocks.dump_wait,
         "ensure_map_application_database": mocks.ensure_map,
         "reset_databases_for_application_300": mocks.reset,
         "ensure_map_databases_isolated": isolate,
@@ -1899,6 +1920,7 @@ def _forward_harness(
         "run_pinvi_canonical_smoke": mocks.smoke,
         "C6cDeploymentConfig": _C6cConfig,
         "load_c6c_deployment_config_from_environment": Mock(return_value=_C6cConfig()),
+        "runtime_secret_overlaps": Mock(return_value=[]),
         "validate_runtime_secret_isolation": Mock(),
         "validate_current_map_ui_auth_runtime": Mock(),
         "reconcile_generation_references": mocks.retention_generation,
@@ -1910,6 +1932,8 @@ def _forward_harness(
         "require_map_bootstrap_admin_ready": mocks.admin_preflight,
     }.items():
         monkeypatch.setattr(compose_service_module, name, replacement)
+    # 되돌리기를 선언하지 않은 PinVi다. 선언한 것은 `test_pinvi_rollback.py`가 본다.
+    monkeypatch.setattr(compose_service_module.pinvi_rollback, "image_labels", lambda _image: {})
     service = ComposeService()
     for name, replacement in {
         "capture_transaction_unlocked": lambda **_kwargs: (transaction, None),
@@ -3033,6 +3057,56 @@ def test_the_fast_path_retries_image_retention(
     assert result["outcome"] == "converged"
     harness.mocks.retention_generation.assert_called_once()
     harness.mocks.retention_candidate.assert_called_once()
+
+
+@pytest.mark.parametrize("restart_reason", [None, "clean slate"])
+@pytest.mark.parametrize("role", ["map_application", "pinvi"])
+def test_a_running_backup_is_refused_before_anything_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, restart_reason: str | None
+) -> None:
+    previous = _committed_status(_candidate_generation(), pinvi_revision="0" * 40)
+    harness = _forward_harness(monkeypatch, tmp_path, previous=previous)
+    harness.mocks.dump_running.side_effect = lambda runtime: runtime.role == role
+
+    with pytest.raises(DeploymentContractError, match=rf"backup is running \({role}\); nothing was changed"):
+        harness.service.rebuild_pinned_runtime(restart_reason=restart_reason)
+
+    assert _mutating_operations(harness) == []
+    harness.mocks.reset.assert_not_called()
+    assert read_deploy_status(harness.status_path) == previous
+
+
+def test_each_migration_waits_for_a_backup_that_started_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _forward_harness(monkeypatch, tmp_path)
+    order: list[str] = []
+    harness.mocks.ensure_map.side_effect = lambda *_args, **_kwargs: order.append("map")
+    harness.mocks.dump_wait.side_effect = lambda runtime: order.append(f"wait {runtime.role}")
+    bootstrap = harness.mocks.pinvi_bootstrap.side_effect
+
+    def migrate(**kwargs: Any) -> Any:
+        order.append("migrate")
+        return None if bootstrap is None else bootstrap(**kwargs)
+
+    harness.mocks.pinvi_bootstrap.side_effect = migrate
+
+    harness.service.rebuild_pinned_runtime()
+
+    assert order == ["wait map_application", "map", "wait pinvi", "migrate"]
+
+
+def test_a_restart_waits_for_both_backups_before_it_drops_the_databases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _forward_harness(monkeypatch, tmp_path)
+    order: list[str] = []
+    harness.mocks.dump_wait.side_effect = lambda runtime: order.append(f"wait {runtime.role}")
+    harness.mocks.reset.side_effect = lambda *_args, **_kwargs: order.append("reset")
+
+    harness.service.rebuild_pinned_runtime(restart_reason="start over")
+
+    assert order[:3] == ["wait map_application", "wait pinvi", "reset"]
 
 
 def test_an_absent_pinvi_database_is_created_before_the_map_migrates(
@@ -4862,3 +4936,81 @@ def test_frozen_compose_resolution_rejects_memswap_without_one_mebibyte_headroom
             resolve()
     else:
         assert resolve() == candidate
+
+
+@pytest.mark.parametrize(("code", "report", "returncode"), [
+    (3, {}, 0), (0, {}, 0), (0, {"admin": ("로그인 화면이 열리지 않는다",)}, 0), (0, {"open": ("관리자 로그인",)}, 3),
+])
+def test_the_api_image_decides_how_the_pinvi_is_checked_and_login_problems_do_not_undo_the_rebuild(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, report: dict[str, tuple[str, ...]], returncode: int
+) -> None:
+    """읽기 명령이 없는 이미지는 옛 smoke 그대로다. 있으면 그 명령으로 보고, 로그인만 틀리면 알리고 커밋한다."""
+
+    harness = _forward_harness(monkeypatch, tmp_path)
+    module = compose_service_module.pinvi_deploy_check
+    asked: list[str] = []
+
+    def has_command(image: str) -> bool:
+        asked.append(image)
+        return code == 0
+
+    def admin(_self: Any, **urls: str) -> Any:
+        harness.operations.append(("admin", *urls.values()))
+        return module.LoginReport(**report)
+
+    monkeypatch.setattr(module, "has_command", has_command)
+    monkeypatch.setattr(module.PinviDeployCheck, "logins", admin)
+    services = harness.transaction.resolved["services"]
+    for name in ("pinvi-api", "pinvi-web"):
+        services[name]["container_name"] = f"{name}-latest"
+
+    result = harness.service.rebuild_pinned_runtime()
+
+    assert result["outcome"] == "deployed" and asked == [services["pinvi-api"]["image"]]
+    status = read_deploy_status(harness.status_path)
+    assert status is not None and status.state == "committed"
+    read_map = harness.mocks.smoke.call_args.kwargs["read_map"]
+    admin_calls = [index for index, op in enumerate(harness.operations) if op[0] == "admin"]
+    if code:
+        assert read_map is None and admin_calls == []
+    else:
+        assert read_map.__func__ is module.PinviDeployCheck.read_map and len(admin_calls) == 1
+        assert max(i for i, op in enumerate(harness.operations) if op[:1] == ("up",) and "pinvi-web" in op) < admin_calls[0]
+        assert not [op for op in harness.operations[admin_calls[0]:] if op[:1] == ("stop",)]
+    assert result["success"] is True and result["returncode"] == returncode
+    assert result["warnings"][: len(report)] == module.LoginReport(**report).warnings()
+
+
+def test_settings_that_repeat_a_value_stop_the_rebuild_before_anything_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """올린 뒤의 비밀값 확인이 보는 것과 같은 서비스를 멈추기 전에 본다."""
+
+    harness = _forward_harness(monkeypatch, tmp_path)
+    overlaps = Mock(return_value=["kor-travel-map-api KEY_NEXT repeats KEY"])
+    monkeypatch.setattr(compose_service_module, "runtime_secret_overlaps", overlaps)
+
+    with pytest.raises(DeploymentContractError, match="no service was changed.*KEY_NEXT repeats KEY"):
+        harness.service.rebuild_pinned_runtime()
+    assert not [op for op in harness.operations if op[:1] in {("stop",), ("up",), ("run",)}]
+
+    overlaps.return_value = []
+    assert harness.service.rebuild_pinned_runtime()["outcome"] == "deployed"
+    resolved, services, _config = overlaps.call_args.args
+    assert resolved["services"] and {tuple(services)} == set(harness.inspected_services)
+
+
+def test_an_api_image_that_cannot_be_inspected_stops_the_rebuild_before_anything_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _forward_harness(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        compose_service_module.ui_password_store, "_runner", lambda argv, **_: subprocess.CompletedProcess(argv, 125, b"", b"")
+    )
+    monkeypatch.setattr(compose_service_module.ui_password_store, "problems", lambda *_a, **_k: [])
+
+    with pytest.raises(DeploymentContractError, match="could not be inspected"):
+        harness.service.rebuild_pinned_runtime()
+
+    assert not [op for op in harness.operations if op[:1] in {("stop",), ("up",)}]
+    harness.mocks.smoke.assert_not_called()

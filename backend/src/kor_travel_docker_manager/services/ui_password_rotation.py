@@ -80,6 +80,15 @@ class RotationApp:
     blank_key: str | None = None
     #: 처음부터 켜서 배포하는 앱. 저장소 없이는 배포하지 않는다.
     required: bool = False
+    #: 이 저장소를 쓰지 않고 다른 방법으로 로그인하던 이미지에서 넘어오는 앱. 그 이미지는 저장소 없이도 띄우고, 켠 뒤에는 켤 때 돌던
+    #: 이미지 하나로만 되돌릴 수 있다(켠 기록의 `previous_image`).
+    switched: bool = False
+    #: 로그인하는 데 저장소 말고 꼭 있어야 하는 값의 변수 이름.
+    secrets: tuple[str, ...] = ()
+    #: 관문이 거절할 때 덧붙이는 말.
+    note: str = ""
+    #: 같은 컨테이너가 함께 여는 화면. `reset`과 `restore`가 컨테이너를 멈추므로 확인과 결과에 적는다.
+    shares: str = ""
     name: str | None = None
     route: str = f"/app/{_NEXT_ROUTE}"
 
@@ -118,6 +127,11 @@ APPS: Final = (
     RotationApp("forest", "Forest", "forest", "forest-admin-web", None, "FOREST_UI_PASSWORD_DB",
                 _store("forest"), "FOREST_UI_USER", ("FOREST_UI_PASSWORD",), "FOREST_UI_PASSWORD",
                 group="admin", required=True, name="kor-travel-forest-forest-admin-web-1"),
+    RotationApp("pinvi", "PinVi", "pinvi", "pinvi-web", "pinvi-web", "PINVI_ADMIN_UI_PASSWORD_DB", _store("pinvi"),
+                "PINVI_ADMIN_UI_USERNAME", ("PINVI_ADMIN_UI_PASSWORD_HASH",), "PINVI_ADMIN_UI_PASSWORD_HASH",
+                required=True, switched=True, route=f"/app/apps/web/{_NEXT_ROUTE}",
+                secrets=("PINVI_ADMIN_UI_SESSION_SECRET", "PINVI_ADMIN_PROXY_SECRET"),
+                note="사용자 화면도 같은 컨테이너라 PinVi 웹 전체의 배포가 멈춘다", shares="PinVi 사용자 화면"),
 )
 BY_APP: Final = {app.app: app for app in APPS}
 BY_SERVICE: Final = {app.service: app for app in APPS}

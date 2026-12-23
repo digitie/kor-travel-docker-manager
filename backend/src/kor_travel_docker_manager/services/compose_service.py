@@ -2,6 +2,7 @@ import asyncio
 import errno
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -11,7 +12,7 @@ import tempfile
 import time
 import urllib.request
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -30,7 +31,10 @@ from dotenv import dotenv_values
 from kor_travel_docker_manager.services import dagster_app_versions as app_versions
 from kor_travel_docker_manager.services import (
     h1_preflight,
+    pinvi_admin_login,
+    pinvi_deploy_check,
     pinvi_front_address,
+    pinvi_rollback,
     pinvi_token_secrets,
     ui_password_store,
 )
@@ -71,6 +75,7 @@ from kor_travel_docker_manager.services.c6c_deployment import (
     postgres_server_services,
     revalidate_candidate_system_bind_snapshots,
     run_pinvi_canonical_smoke,
+    runtime_secret_overlaps,
     validate_c6c_build_source_wiring,
     validate_c6c_operation_tokens,
     validate_compose_candidate_protected_values,
@@ -97,6 +102,7 @@ from kor_travel_docker_manager.services.database_runtime import (
     DatabaseRole,
     DatabaseRuntime,
     create_database_if_absent,
+    database_dump_running,
     database_runtimes_from_frozen_contract,
     ensure_map_application_database,
     ensure_map_databases_isolated,
@@ -109,6 +115,7 @@ from kor_travel_docker_manager.services.database_runtime import (
     require_map_databases_isolatable,
     reset_databases_for_application_300,
     schema_revision_table_exists,
+    wait_for_database_dump,
 )
 from kor_travel_docker_manager.services.deploy_status import (
     RESET_DONE_STEP,
@@ -148,12 +155,14 @@ from kor_travel_docker_manager.services.pinned_runtime_rebuild import (
     generation_compose_environment,
     map_application_300_paired_build_image_names,
     parse_candidate_static_head,
+    runtime_image_environment,
 )
 from kor_travel_docker_manager.services.pinned_runtime_release import (
     PinnedRuntimeRelease,
     current_pinned_runtime_release,
 )
 from kor_travel_docker_manager.services.pinned_runtime_sources import (
+    MAP_PYTHON_BASE_STAGE,
     PinnedRuntimeSourceMaterialization,
     materialize_pinned_runtime_sources,
     prune_pinned_runtime_sources,
@@ -215,6 +224,8 @@ from kor_travel_docker_manager.services.trusted_install import (
 #: metadata DB를 migrate했다)는 없다 — Map Dagster storage는 공용 `dagster_shared`이고 그 schema는
 #: `kor-travel-dagster-storage-migrate`(`ensure dagster`의 init step)가 올린다. 그 DB가 막힌 뒤 이 순서에
 #: 남아 있던 그 one-shot이 Map·PinVi를 멈춘 다음 실패했다(2026-10-03 22:51Z, platform-topology.md §7 4단계).
+logger = logging.getLogger(__name__)
+
 _PINNED_RUNTIME_ONESHOT_WRITERS = (
     "kor-travel-map-db-role-bootstrap",
     _MAP_APPLICATION_SCHEMA_SERVICE,
@@ -2808,12 +2819,7 @@ def map_application_300_python_base_references_from_root(
             raise DeploymentContractError(
                 "Map application candidate base image contract is invalid"
             )
-        stages = tuple(
-            re.fullmatch(
-                r"FROM (python@sha256:[0-9a-f]{64}) AS (builder|runtime)", line
-            )
-            for line in from_lines
-        )
+        stages = tuple(MAP_PYTHON_BASE_STAGE.fullmatch(line) for line in from_lines)
         if any(stage is None for stage in stages):
             raise DeploymentContractError(
                 "Map application candidate base image contract is invalid"
@@ -5406,13 +5412,15 @@ class ComposeService:
         candidate: PinnedRuntimeGeneration,
         outcome: str,
         warnings: Sequence[str],
+        returncode: int = 0,
     ) -> dict[str, Any]:
         """launcher·chain17이 읽는 결과. 키는 종전과 같다(``success``·``phase``·
-        ``pinset_sha256``·``schema_heads``) — ``phase``는 이제 ``committed`` 하나다."""
+        ``pinset_sha256``·``schema_heads``) — ``phase``는 이제 ``committed`` 하나다.
+        ``returncode``가 0이 아니어도 배포는 끝났다(`pinvi_deploy_check.OPEN_LOGIN_EXIT`)."""
 
         return {
             "success": True,
-            "returncode": 0,
+            "returncode": returncode,
             "resumed": False,
             "outcome": outcome,
             "transaction_id": status.run_id,
@@ -5456,10 +5464,18 @@ class ComposeService:
         companions: Mapping[str, RuntimeSlot],
         topology: RuntimeTopology | None = None,
     ) -> dict[str, str]:
+        return ComposeService._service_images(
+            candidate.image_ids, companions, runtime_topology() if topology is None else topology
+        )
+
+    @staticmethod
+    def _service_images(
+        slot_images: Mapping[RuntimeSlot, str],
+        companions: Mapping[str, RuntimeSlot],
+        topology: RuntimeTopology,
+    ) -> dict[str, str]:
         """slot 서비스는 자기 이미지, companion은 owner slot의 이미지다. 서비스 없는 slot은 없다."""
 
-        topology = runtime_topology() if topology is None else topology
-        slot_images = candidate.image_ids
         images = {
             service: slot_images[slot]
             for slot in RUNTIME_SLOTS
@@ -5543,20 +5559,7 @@ class ComposeService:
                     pinned_runtime_scope=True,
                 )
                 # 재구축은 늘 `pinvi-api`를 올린다. `up`에서도 막히지만 그때는 빌드와 slot 멈춤이 끝난 뒤다.
-                token_problems = pinvi_token_secrets.problems(
-                    prebuild_transaction.resolved, (pinvi_token_secrets.PINVI_API,)
-                )
-                if token_problems:
-                    raise DeploymentContractError(
-                        "PinVi token secrets are not ready in the root .env: " + "; ".join(token_problems)
-                    )
-                front_problems = pinvi_front_address.problems(
-                    prebuild_transaction.resolved, (pinvi_front_address.PINVI_API,)
-                )
-                if front_problems:
-                    raise DeploymentContractError(
-                        "PinVi front addresses are not valid in the root .env: " + "; ".join(front_problems)
-                    )
+                self._require_pinvi_settings(prebuild_transaction.resolved)
             with _rebuild_stage("external_prerequisites"):
                 self._require_services_ready(
                     _PINNED_RUNTIME_EXTERNAL_PREREQUISITES,
@@ -5728,6 +5731,9 @@ class ComposeService:
                 raise DeploymentContractError(
                     "UI password store is not ready (docs/ui-password.md): " + "; ".join(store_problems)
                 )
+            self._require_distinct_runtime_secrets(
+                runtime_transaction, (*topology.runtime_services, *companions)
+            )
 
             if (
                 not explicit
@@ -5760,6 +5766,7 @@ class ComposeService:
                     candidate,
                     candidate_build_references,
                     warnings,
+                    state_root=state_paths.state_root,
                 )
                 return self._pinned_runtime_result(
                     previous,
@@ -5781,6 +5788,14 @@ class ComposeService:
                     "--adopt-live-databases or rebuild them with --restart"
                 )
 
+            # 백업이 DB를 읽는 동안에는 migration이 잠금을 얻지 못해, Map과 PinVi를 멈춘 채로 실패한다.
+            dumping = [str(runtime.role) for runtime in runtimes if database_dump_running(runtime)]
+            if dumping:
+                raise DeploymentContractError(
+                    f"database backup is running ({', '.join(dumping)}); nothing was changed. "
+                    "Rerun the rebuild after it finishes"
+                )
+            deploy_check = self._pinvi_deploy_check(runtime_transaction.resolved)
             # 전체 경로가 DB 앞에서 거부할 상태라면 런타임을 멈추기 **전에** 읽기만으로 거부한다.
             # 결박은 각 단계 안의 같은 판정이다 — 여기서는 멈춘 뒤의 거부를 앞당길 뿐이다.
             if restart is None:
@@ -5813,6 +5828,17 @@ class ComposeService:
                 runtime_transaction=runtime_transaction,
                 topology=topology,
                 companions=companions,
+            )
+            self._record_pinvi_rollback(
+                state_paths.state_root,
+                candidate=candidate,
+                environment=runtime_environment,
+                topology=topology,
+                companions=companions,
+                runtimes=runtimes,
+                restart=restart is not None,
+                unfinished=previous is not None and previous.state != "committed",
+                warnings=warnings,
             )
 
             from kor_travel_docker_manager.services.runtime_execution_registry import (
@@ -5852,6 +5878,7 @@ class ComposeService:
                     state_paths=state_paths,
                     values=values,
                     map_login=map_login,
+                    deploy_check=deploy_check,
                 )
             except Exception:
                 try:
@@ -5885,24 +5912,260 @@ class ComposeService:
                 candidate,
                 candidate_build_references,
                 warnings,
+                state_root=state_paths.state_root,
             )
+            returncode = 0
+            if deploy_check is not None:
+                # 서비스는 이미 떠 있고 기록도 끝났다. 로그인 확인은 알리기만 하고 아무것도 멈추지 않는다.
+                smoke = load_c6c_deployment_config_from_environment(values).smoke
+                logins = deploy_check.logins(api_url=smoke.pinvi_api_base_url, web_url=smoke.pinvi_web_base_url)
+                warnings[:0] = logins.warnings()
+                returncode = pinvi_deploy_check.OPEN_LOGIN_EXIT if logins.open else 0
             return self._pinned_runtime_result(
                 committed,
                 candidate=candidate,
                 outcome="deployed",
                 warnings=warnings,
+                returncode=returncode,
             )
+
+    @staticmethod
+    def _require_pinvi_settings(resolved: Mapping[str, Any]) -> None:
+        """root `.env`의 PinVi 설정을 무엇도 바꾸기 전에 본다."""
+
+        api, web = pinvi_admin_login.PINVI_API, pinvi_admin_login.PINVI_WEB
+        for message, problems in (
+            ("PinVi token secrets are not ready", pinvi_token_secrets.problems(resolved, (api,))),
+            ("PinVi front addresses are not valid", pinvi_front_address.problems(resolved, (api,))),
+            ("PinVi admin login settings are not valid", pinvi_admin_login.problems(resolved, (api, web))),
+        ):
+            if problems:
+                raise DeploymentContractError(f"{message} in the root .env: " + "; ".join(problems))
+
+    @staticmethod
+    def _require_distinct_runtime_secrets(transaction: ComposeTransactionSnapshot, services: Iterable[str]) -> None:
+        """올린 뒤의 비밀값 확인이 거절할 값 겹침을 무엇도 멈추기 전에 거절한다."""
+
+        config = load_c6c_deployment_config_from_environment(transaction.environment.effective)
+        if isinstance(config, C6cDeploymentConfig) and (
+            overlaps := runtime_secret_overlaps(transaction.resolved, services, config)
+        ):
+            raise DeploymentContractError(
+                "settings that must differ have the same value (no service was changed): " + "; ".join(overlaps)
+            )
+
+    def _record_pinvi_rollback(
+        self,
+        state_root: Path,
+        *,
+        candidate: PinnedRuntimeGeneration,
+        environment: Mapping[str, str],
+        topology: RuntimeTopology,
+        companions: Mapping[str, RuntimeSlot],
+        runtimes: tuple[DatabaseRuntime, DatabaseRuntime],
+        restart: bool,
+        unfinished: bool,
+        warnings: list[str],
+    ) -> None:
+        """떠 있는 PinVi를 멈추기 전에 되돌릴 이미지를 기록하고 태그로 남긴다(`pinvi_rollback`).
+
+        되돌릴 수 없어도 배포는 한다. 새 이미지가 되돌리기를 선언했는데 준비하지 못했을 때만 경고한다.
+        """
+
+        def running() -> dict[str, RuntimeSlot]:
+            slots: dict[str, RuntimeSlot] = {
+                name: owner for name, owner in companions.items() if owner in pinvi_rollback.PINVI_SLOTS
+            }
+            for slot in pinvi_rollback.PINVI_SLOTS:
+                if (service := topology.service(slot)) is not None:
+                    slots[service] = slot
+            return slots
+
+        existing: pinvi_rollback.PinviRollback | None = None
+        record: pinvi_rollback.PinviRollback | None = None
+        problem: str | None = None
+        if not restart:  # DB를 비우면 돌아갈 상태가 없다
+            try:
+                existing = pinvi_rollback.read(state_root)
+                record, problem = pinvi_rollback.plan(
+                    existing,
+                    candidate=candidate,
+                    environment=environment,
+                    running=running,
+                    image_of=lambda service: self._inspect_container_image_id(
+                        installed_container_name(service), label=service
+                    ),
+                    head=lambda: (self._observe_schema_heads(runtimes) or {}).get("pinvi"),
+                    unfinished=unfinished,
+                )
+                if record is not None:
+                    ensure_generation_references(
+                        (candidate,), cwd=get_project_root(), keep=record.previous_images
+                    )
+            except DeploymentContractError as exc:
+                record, problem = None, str(exc)
+        pinvi_rollback.store(state_root, record)
+        if problem is not None:
+            warnings.append(f"this deploy cannot be undone with rollback-pinvi: {problem}")
+        if unfinished and existing is not None and record is None:
+            lost = (f"the way back to PinVi {existing.previous_revision[:12]}, kept for the unfinished deploy of "
+                    f"{existing.deployed_revision[:12]}, is gone; its images are removed when this deploy finishes")
+            warnings.append(lost)
+            logger.warning(lost)  # 이 배포도 실패하면 결과에 경고가 실리지 않는다
+
+    @invalidates_status
+    def rollback_pinvi(self, *, dry_run: bool) -> dict[str, Any]:
+        """PinVi API·웹·ETL을 마지막 재구축 바로 앞의 이미지로 함께 되돌린다. DB와 배포 기록은 바꾸지 않는다.
+
+        재구축이 `pinvi-rollback.json`을 남겼을 때만 한다. 재구축과 같은 lock·render·관문을 쓰고, 모두 통과한 뒤에
+        한 번의 `up`으로 바꾼다. 재구축이 중간에 실패해 Map도 멈춰 있으면, 그 Map이 이번 배포의 이미지일 때만 함께 띄운다.
+        실패해도 컨테이너를 멈추지 않는다.
+        """
+
+        require_local_targets("pinvi")
+        _require_pinned_runtime_rebuild_root()
+
+        def no_pending_rotation(_snapshot: ComposeEnvironmentSnapshot) -> None:
+            from kor_travel_docker_manager.services.runtime_pair_rotation import (
+                require_no_pending_runtime_pair_rotation,
+            )
+
+            require_no_pending_runtime_pair_rotation()
+
+        with _pinned_runtime_rebuild_environment_lock(
+            prewrite_admission=no_pending_rotation
+        ) as environment_snapshot:
+            values = environment_snapshot.effective
+            state_root = pinned_runtime_state_root(values)
+            record = pinvi_rollback.read(state_root)
+            if record is None:
+                raise DeploymentContractError(
+                    "the last rebuild left no PinVi image to roll back to; nothing was changed"
+                )
+            status = read_deploy_status(deploy_status_path(state_root))
+            if status is None or status.pinvi_revision != record.deployed_revision:
+                raise DeploymentContractError("the PinVi rollback record belongs to another deploy")
+            topology = runtime_topology()
+            transaction, _ = self.capture_transaction_unlocked(
+                environment_override={
+                    **record.environment,
+                    **runtime_image_environment(record.image_ids, require_immutable=True),
+                },
+                environment_snapshot=environment_snapshot,
+                pinned_runtime_scope=True,
+            )
+            companions = generation_companion_services(
+                transaction.resolved,
+                record.image_ids,
+                excluded_services=_PINNED_RUNTIME_ONESHOT_WRITERS,
+                topology=topology,
+            )
+            wait_timeout = _compose_wait_timeout_seconds(transaction.resolved.get("services"))
+            expected = self._service_images(record.image_ids, companions, topology)
+            deployed = self._service_images(record.deployed_images, companions, topology)
+            pinvi = _with_generation_companions(pinvi_rollback.PINVI_SLOTS, companions, topology)
+            stopped: list[str] = []
+            for service in expected:
+                container = installed_container_name(service)
+                running = self._inspect_container_running(container, label=service)
+                if running is None:
+                    raise DeploymentContractError(
+                        f"{service} 컨테이너가 없습니다. 재구축하세요(pinvi-pair rebuild-pinned)"
+                    )
+                image = self._inspect_container_image_id(container, label=service)
+                if service in pinvi:
+                    if image not in {expected[service], deployed[service]}:
+                        raise DeploymentContractError(
+                            f"{service} runs neither the last rebuild nor its previous image; nothing was changed"
+                        )
+                elif running:
+                    expected[service] = image  # 건드리지 않는다
+                elif image == expected[service]:
+                    stopped.append(service)
+                else:
+                    raise DeploymentContractError(
+                        f"{service} is stopped and is not on the last rebuild's image; run rebuild-pinned instead"
+                    )
+            missing = sorted(slot for slot, image in record.previous_images.items() if not _local_image_present(image))
+            if missing:
+                raise DeploymentContractError("the previous PinVi images are gone: " + ", ".join(missing))
+            runtimes = database_runtimes_from_frozen_contract(
+                resolved=transaction.resolved, environment=transaction.environment.effective
+            )
+            self._require_pinned_runtime_database_instances_ready(runtimes, transaction=transaction)
+
+            def require_known_schema() -> None:
+                if read_database_schema_revision(runtimes[1]) not in {record.previous_head, record.deployed_head}:
+                    raise DeploymentContractError(
+                        "the PinVi schema is at neither end of the last rebuild; no service was changed"
+                    )
+
+            require_known_schema()
+            self._require_retired_dagster_containers_stopped(topology)
+            self._require_shared_plane_releases_own_targets(topology, transaction)
+            self._require_shared_plane_images_ready(topology, transaction, expected)
+            self._require_pinvi_settings(transaction.resolved)
+            store_problems = ui_password_store.problems(transaction.resolved, (*stopped, *pinvi))
+            if store_problems:
+                raise DeploymentContractError(
+                    "UI password store is not ready (docs/ui-password.md): " + "; ".join(store_problems)
+                )
+            self._require_distinct_runtime_secrets(transaction, (*topology.runtime_services, *companions))
+            result: dict[str, Any] = {
+                "success": True,
+                "returncode": 0,
+                "outcome": "would_roll_back" if dry_run else "rolled_back",
+                "from_revision": record.deployed_revision,
+                "to_revision": record.previous_revision,
+                "services": [*stopped, *pinvi],
+            }
+            if dry_run:
+                return result
+            # 죽은 재구축이 남긴 one-shot이 DB를 바꾸는 중일 수 있다.
+            self._retire_pinned_runtime_oneshot_writers(transaction=transaction)
+            require_known_schema()
+            for services in filter(None, (tuple(stopped), pinvi)):
+                self._run_pinned_runtime_rebuild_compose(
+                    ["up", "-d", "--no-deps", "--wait", "--wait-timeout", str(wait_timeout), *services],
+                    transaction=transaction,
+                )
+            self._converge_shared_dagster_plane(runtime_transaction=transaction, topology=topology)
+            self._verify_pinned_runtime_services(
+                runtime_transaction=transaction,
+                topology=topology,
+                companions=companions,
+                expected_images=expected,
+            )
+            return result
+
+    @staticmethod
+    def _pinvi_deploy_check(resolved: Mapping[str, Any]) -> pinvi_deploy_check.PinviDeployCheck | None:
+        """새 PinVi를 읽기 명령으로 확인할지. 명령이 없는 이미지면 None이고 관리자 로그인 smoke로 확인한다."""
+
+        api, web = (resolved["services"][name] for name in (pinvi_admin_login.PINVI_API, pinvi_admin_login.PINVI_WEB))
+        if not pinvi_deploy_check.has_command(str(api.get("image") or "")):
+            return None
+        return pinvi_deploy_check.PinviDeployCheck(
+            api_container=str(api["container_name"]), web_container=str(web["container_name"])
+        )
 
     @staticmethod
     def _reconcile_pinned_runtime_image_retention(
         candidate: PinnedRuntimeGeneration,
         candidate_build_references: Mapping[RuntimeSlot, str],
         warnings: list[str],
+        *,
+        state_root: Path,
     ) -> None:
-        """이미지 보존 정리. 배포가 끝난 뒤의 일이라 실패는 경고로만 남긴다."""
+        """이미지 보존 정리. 되돌릴 PinVi 이미지는 남긴다. 배포가 끝난 뒤의 일이라 실패는 경고로만 남긴다."""
 
         try:
-            reconcile_generation_references((candidate,), cwd=get_project_root())
+            record = pinvi_rollback.read(state_root)
+            reconcile_generation_references(
+                (candidate,),
+                cwd=get_project_root(),
+                keep=None if record is None else record.previous_images,
+            )
             reconcile_candidate_build_references(
                 candidate_build_references,
                 candidate,
@@ -6761,6 +7024,7 @@ class ComposeService:
         state_paths: PinnedRuntimeStatePaths,
         values: Mapping[str, str],
         map_login: str,
+        deploy_check: pinvi_deploy_check.PinviDeployCheck | None,
     ) -> DeployStatus:
         """``in_progress`` 이후의 전체 경로. 모든 단계는 다시 돌려도 안전하다."""
 
@@ -6803,6 +7067,9 @@ class ComposeService:
             all_one_shot_containers_absent=True,
         )
 
+        # `restart`는 바로 아래에서 PinVi DB도 지우므로 두 백업을 모두 기다린다.
+        for runtime in runtimes if restart else runtimes[:1]:
+            wait_for_database_dump(runtime)
         # PostgreSQL instance는 판정 전에 readiness만 봤다. 재구축은 그것을 띄우거나 다시 만들지
         # 않는다(R3) — 판정과 migration 사이에 cluster가 바뀔 자리를 만들지 않는다.
         if restart:
@@ -6885,6 +7152,7 @@ class ComposeService:
         # 고친다 — 둘 다 멱등이다.
         if not schema_revision_table_exists(runtimes[1]):
             self._ensure_pinvi_fresh_migration_fence(values=values)
+        wait_for_database_dump(runtimes[1])
         self._run_pinvi_admin_bootstrap(
             transaction=runtime_transaction,
             state_paths=state_paths,
@@ -6908,9 +7176,11 @@ class ComposeService:
                 runtime_transaction=runtime_transaction,
                 topology=topology,
             )
+        config = load_c6c_deployment_config_from_environment(values)
         run_pinvi_canonical_smoke(
-            load_c6c_deployment_config_from_environment(values),
+            config,
             cancel_probe_state=PinviCancelProbeState(transaction_id=status.run_id),
+            read_map=None if deploy_check is None else deploy_check.read_map,
         )
         compose_up(
             *_with_generation_companions(("pinvi_web", "pinvi_dagster"), companions, topology)

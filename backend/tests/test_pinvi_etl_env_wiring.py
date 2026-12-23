@@ -27,6 +27,8 @@ from typing import Any
 import pytest
 import yaml
 
+from kor_travel_docker_manager.services.secret_scrub import is_sensitive_key
+
 _ROOT = Path(__file__).resolve().parents[2]
 _COMPOSE = _ROOT / "docker-compose.yml"
 
@@ -51,6 +53,7 @@ _DEDICATED_KEY = "pinvi-dedicated-key-sentinel"
 #: 예약 알림 planner — PinVi `definitions.py`의 `PinviNotificationPlannerResource`가 읽는 두 이름과, API
 #: (`app/core/config.py` `pinvi_telegram_planner_key`)가 읽는 키. URL은 API가 읽지 않는다.
 _PLANNER_KEY_ENV = "PINVI_TELEGRAM_PLANNER_KEY"
+_PLANNER_NEXT_KEY_ENV = "PINVI_TELEGRAM_PLANNER_KEY_NEXT"
 _PLANNER_URL_ENV = "PINVI_NOTIFICATION_PLANNER_API_URL"
 _PINVI_API_PORT_ENV = "PINVI_API_PORT"
 _PLANNER_KEY = "planner-key-sentinel-6b1f0c93"
@@ -88,7 +91,7 @@ def _render(*service_names: str, environment_update: dict[str, str]) -> dict[str
         # 호스트 값이 새어 들어와 결과를 바꾸지 않게 한다.
         if key not in {
             _DEDICATED_SOURCE, _MAP_SOURCE, _WEATHER_URL_ENV, "KTDM_DOCKER_NETWORK_MODE",
-            _PLANNER_KEY_ENV, _PLANNER_URL_ENV, _PINVI_API_PORT_ENV,
+            _PLANNER_KEY_ENV, _PLANNER_NEXT_KEY_ENV, _PLANNER_URL_ENV, _PINVI_API_PORT_ENV,
         }
         and not key.startswith("COMPOSE_")
     }
@@ -197,6 +200,18 @@ def test_an_unset_planner_key_renders_as_an_empty_string_on_both() -> None:
     rendered = _render(_CODE_SERVER, _PINVI_API, environment_update={})
     assert rendered[_CODE_SERVER]["environment"][_PLANNER_KEY_ENV] == ""
     assert rendered[_PINVI_API]["environment"][_PLANNER_KEY_ENV] == ""
+
+
+def test_the_next_planner_key_reaches_only_the_api_and_defaults_to_empty() -> None:
+    """바꾸는 동안의 새 키는 받는 쪽인 API만 읽는다. 비면 PinVi가 지금 키만 받는다."""
+
+    assert is_sensitive_key(_PLANNER_NEXT_KEY_ENV)
+    for value in ("", "next-planner-key-sentinel"):
+        rendered = _render(
+            _CODE_SERVER, _PINVI_API, environment_update={_PLANNER_NEXT_KEY_ENV: value} if value else {}
+        )
+        assert rendered[_PINVI_API]["environment"][_PLANNER_NEXT_KEY_ENV] == value
+        assert _PLANNER_NEXT_KEY_ENV not in rendered[_CODE_SERVER]["environment"]
 
 
 def test_planner_url_is_the_loopback_port_the_api_listens_on() -> None:

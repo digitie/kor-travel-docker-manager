@@ -21,7 +21,7 @@ import uuid
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
-from .context import actor_var, request_id_var
+from .context import actor_scope, actor_var, request_id_var
 
 __all__ = [
     "REQUEST_ID_HEADER",
@@ -106,7 +106,8 @@ class RequestIdMiddleware:
 
         reset_to = request_id_var.set(rid)
         try:
-            await self.app(scope, receive, send_with_id)
+            with actor_scope(outermost=True):
+                await self.app(scope, receive, send_with_id)
         finally:
             request_id_var.reset(reset_to)
 

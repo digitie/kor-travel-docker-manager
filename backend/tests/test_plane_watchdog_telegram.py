@@ -244,7 +244,7 @@ def test_dashboard_link_falls_back_to_the_frontend_origin(config):
 ])
 def test_telegram_config_is_validated(config, key, value, message):
     document = json.loads(json.dumps({
-        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "storage": dict(config.storage),
+        "version": 1, "interval_seconds": 120, "schedule_overrides": [], "stopped_schedules": [], "storage": dict(config.storage),
         "rules": {name: dict(item) for name, item in config.rules.items()},
         "diagnostics": dict(config.diagnostics),
         "notifiers": {name: dict(item) for name, item in config.notifiers.items()}, "auto_restart": dict(config.auto_restart),
@@ -265,6 +265,7 @@ def test_watchdog_routes_alerts_to_telegram_and_lists_it(config, monkeypatch):
         def host(self): return "n150"
         def plane_expected(self): return True
         def instigators(self): return []
+        def loaded_schedules(self): return {}
         def runs_since(self, since):
             return [pr.RunRecord(f"r{i}", "job", "pinvi.etl.definitions", None, "FAILURE", self.now - 600 + i,
                                  self.now - 500 + i, True) for i in range(5)]

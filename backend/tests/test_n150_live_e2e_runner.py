@@ -6,6 +6,7 @@ sudo·stat·docker·gate를 가짜로 바꿔 root 없이 돈다(실제 브라우
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -23,6 +24,19 @@ VALID = (
 )
 
 pytestmark = pytest.mark.skipif(shutil.which("bash") is None, reason="bash가 필요하다")
+
+
+def test_the_pinned_node_archives_belong_to_the_pinned_version() -> None:
+    """판만 바꾸고 해시를 그대로 두면 러너가 시작하지 못한다. 값은 nodejs.org의 그 판 `SHASUMS256.txt`에서 옮긴다."""
+
+    text = SCRIPT.read_text(encoding="utf-8")
+    pinned = {name: re.search(rf'^{name}="([^"]+)"$', text, re.MULTILINE)[1]
+              for name in ("node_version", "node_sha256_x64", "node_sha256_arm64")}
+    assert pinned == {
+        "node_version": "26.15.1",
+        "node_sha256_x64": "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd",
+        "node_sha256_arm64": "445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5",
+    }
 
 
 def _exe(path: Path, body: str) -> None:

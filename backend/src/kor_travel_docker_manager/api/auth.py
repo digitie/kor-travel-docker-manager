@@ -12,7 +12,7 @@ from kor_travel_docker_manager.services.auth_service import (
     expire_admin_cookie,
     login_attempt,
     login_bucket_is_shared_fallback,
-    record_login_audit_event,
+    record_login_result,
     require_admin_session,
     require_frontend_origin,
     revoke_admin_session,
@@ -29,6 +29,11 @@ class LoginRequest(BaseModel):
     next: str | None = Field(default="/", max_length=500)
 
 
+def _audited_username(username: str) -> str:
+    """로그인 기록에 적을 아이디(Common 관리자 표준 AC-20). 아이디 칸에 잘못 넣은 비밀번호가 기록에 남지 않게 한다."""
+    return admin_username() if username.strip() == admin_username() else "다른 아이디"
+
+
 @router.post("/login")
 def login(payload: LoginRequest, request: Request, response: Response):
     require_frontend_origin(request)
@@ -39,11 +44,11 @@ def login(payload: LoginRequest, request: Request, response: Response):
 def _login(payload: LoginRequest, request: Request, response: Response, retry_after: int | None):
     next_path = sanitize_local_path(payload.next)
     if retry_after is not None:
-        record_login_audit_event(
+        record_login_result(
             request,
             event_type="login",
             outcome="denied",
-            attempted_username=payload.username,
+            attempted_username=_audited_username(payload.username),
             reason="rate_limited",
             next_path=next_path,
             # 신뢰되지 않은 프록시 뒤 공유 버킷이면 이 잠금이 외부 DoS일 수 있음을
@@ -65,11 +70,11 @@ def _login(payload: LoginRequest, request: Request, response: Response, retry_af
     if result == "misconfigured":
         # 실패 사유 'misconfigured'/'invalid_credentials' 감사 행을 check_login_rate_limit 가
         # durable 카운트로 집계하므로 별도 실패 카운터 기록이 필요 없다.
-        record_login_audit_event(
+        record_login_result(
             request,
             event_type="login",
             outcome="failed",
-            attempted_username=payload.username,
+            attempted_username=_audited_username(payload.username),
             reason="misconfigured",
             next_path=next_path,
         )
@@ -81,11 +86,11 @@ def _login(payload: LoginRequest, request: Request, response: Response, retry_af
             },
         )
     if result != "ok":
-        record_login_audit_event(
+        record_login_result(
             request,
             event_type="login",
             outcome="denied",
-            attempted_username=payload.username,
+            attempted_username=_audited_username(payload.username),
             reason="invalid_credentials",
             next_path=next_path,
         )
@@ -99,11 +104,11 @@ def _login(payload: LoginRequest, request: Request, response: Response, retry_af
 
     old_session_hash = revoke_admin_session(request.cookies.get(SESSION_COOKIE_NAME), request)
     session = create_admin_session(request, response, admin_username())
-    record_login_audit_event(
+    record_login_result(
         request,
         event_type="login",
         outcome="succeeded",
-        attempted_username=payload.username,
+        attempted_username=_audited_username(payload.username),
         reason="authenticated",
         next_path=next_path,
         session_id_hash=session.session_id_hash,
@@ -120,7 +125,7 @@ def logout(request: Request, response: Response):
     # 유효 서명된 세션 쿠키가 제시된 경우에만 감사 행을 남긴다. 쿠키 없는/위조된 미인증
     # 호출이 logout으로 감사 테이블을 무제한 적재하는 것을 막는다.
     if session_hash is not None:
-        record_login_audit_event(
+        record_login_result(
             request,
             event_type="logout",
             outcome="succeeded",

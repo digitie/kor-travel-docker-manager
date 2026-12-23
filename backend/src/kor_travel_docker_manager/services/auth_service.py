@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import secrets
 import threading
@@ -14,13 +15,17 @@ from uuid import uuid4
 
 from fastapi import HTTPException, Request, Response, WebSocket, status
 from sqlalchemy import delete, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from kor_travel_docker_manager import database
 from kor_travel_docker_manager._time import utcnow
 from kor_travel_docker_manager.models import AdminSession, Base, LoginAuditEvent
 from kor_travel_docker_manager.services._common.auth import constant_time_equal, peer_in_networks
+from kor_travel_docker_manager.services._common.client_ip import parse_ip
 from kor_travel_docker_manager.services._common.origins import normalize_origin
 from kor_travel_docker_manager.services._common.request_id import current_request_id
+
+logger = logging.getLogger(__name__)
 
 SESSION_COOKIE_NAME = "ktdm_admin_session"
 SESSION_TTL_SECONDS = 8 * 60 * 60
@@ -36,6 +41,10 @@ LOGIN_FAILURE_WINDOW_SECONDS = 10 * 60
 LOGIN_AUDIT_MAX_ROWS = 5000
 # brute-force 카운트로 집계하는 로그인 실패 사유(rate_limited 응답 행은 제외).
 LOGIN_FAILURE_REASONS = ("invalid_credentials", "misconfigured")
+# 제한에 걸린 로그인은 접속자마다 이 시간에 한 줄만 남기고, 나머지는 건수만 한 줄에 센다(Common 관리자 표준 AC-21).
+# 위 두 사유는 로그인 제한이 행을 세므로 줄이지 않는다.
+LOGIN_DENIED_RECORD_SECONDS = 60
+DROPPED_REASON = "records_dropped"
 TRUSTED_PROXY_SECRET_HEADER = "x-ktdm-proxy-secret"
 DEFAULT_FRONTEND_ORIGINS = ("http://localhost:12905", "http://127.0.0.1:12905")
 DEFAULT_TRUSTED_PROXY_CIDRS = ("127.0.0.1/32", "::1/128")
@@ -44,6 +53,11 @@ _db_initialized = False
 _db_engine_id: int | None = None
 _login_buckets_in_use: set[str | None] = set()
 _login_buckets_lock = threading.Lock()
+#: 저장하지 못한 로그인 실패의 때. 저장이 안 되는 동안에도 로그인 제한이 이어지게 함께 센다.
+_unrecorded_failures: dict[str | None, list[datetime.datetime]] = {}
+#: 저장하지 못한 로그인 성공의 때. 그 전의 실패는 저장된 것도 더 세지 않는다.
+_unrecorded_successes: dict[str | None, datetime.datetime] = {}
+_login_records_lock = threading.Lock()
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,7 +283,9 @@ def check_login_rate_limit(request: Request) -> int | None:
             .order_by(LoginAuditEvent.occurred_at.desc())
             .limit(1)
         ).first()
-        effective_start = max(window_start, last_success) if last_success else window_start
+        with _login_records_lock:
+            unrecorded_success = _unrecorded_successes.get(client_hash)
+        effective_start = max(filter(None, (window_start, last_success, unrecorded_success)))
         failure_times = session.scalars(
             select(LoginAuditEvent.occurred_at)
             .where(
@@ -280,6 +296,9 @@ def check_login_rate_limit(request: Request) -> int | None:
             )
             .order_by(LoginAuditEvent.occurred_at.asc())
         ).all()
+    with _login_records_lock:
+        unrecorded = [at for at in _unrecorded_failures.get(client_hash, ()) if at > effective_start]
+    failure_times = sorted([*failure_times, *unrecorded])
     if len(failure_times) < LOGIN_FAILURE_LIMIT:
         return None
     # 창 안에 남는 실패가 한도보다 적어지는 때.
@@ -307,10 +326,92 @@ def login_attempt(request: Request) -> Iterator[int | None]:
         yield 1
         return
     try:
-        yield check_login_rate_limit(request)
+        try:
+            retry_after = check_login_rate_limit(request)
+        except SQLAlchemyError as exc:
+            # 몇 번 틀렸는지 모르면 비밀번호를 확인하지 않는다. 실패로 세지도 않는다.
+            logger.error("로그인 실패 횟수를 읽지 못했습니다: %s", type(exc).__name__)
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "AUTH_UNAVAILABLE",
+                    "message": "로그인 기록을 읽지 못했습니다. 잠시 후 다시 시도하세요.",
+                },
+            ) from exc
+        yield retry_after
     finally:
         with _login_buckets_lock:
             _login_buckets_in_use.discard(bucket)
+
+
+def record_login_result(request: Request, *, event_type: str, outcome: str, reason: str, **fields) -> None:
+    """로그인, 로그아웃, 비밀번호 변경의 결과를 남긴다. 저장하지 못해도 그 결과는 바뀌지 않는다."""
+
+    client_hash = _client_ip_hash(request)
+    try:
+        if reason != "rate_limited" or not _counted_as_dropped(client_hash):
+            record_login_audit_event(request, event_type=event_type, outcome=outcome, reason=reason, **fields)
+    except SQLAlchemyError as exc:
+        logger.error("로그인 기록을 저장하지 못했습니다(%s, %s): %s", event_type, reason, type(exc).__name__)
+        if event_type == "login" and reason in LOGIN_FAILURE_REASONS:
+            _remember_unrecorded_failure(client_hash)
+        elif event_type == "login" and outcome == "succeeded":
+            _remember_unrecorded_success(client_hash)
+    if event_type == "login" and outcome == "succeeded":
+        with _login_records_lock:
+            _unrecorded_failures.pop(client_hash, None)
+
+
+def _remember_unrecorded_success(client_hash: str | None) -> None:
+    now = utcnow()
+    window_start = now - datetime.timedelta(seconds=LOGIN_FAILURE_WINDOW_SECONDS)
+    with _login_records_lock:
+        for key in [key for key, at in _unrecorded_successes.items() if at <= window_start]:
+            del _unrecorded_successes[key]
+        _unrecorded_successes[client_hash] = now
+
+
+def _remember_unrecorded_failure(client_hash: str | None) -> None:
+    now = utcnow()
+    window_start = now - datetime.timedelta(seconds=LOGIN_FAILURE_WINDOW_SECONDS)
+    with _login_records_lock:
+        for key, times in list(_unrecorded_failures.items()):
+            kept = [at for at in times if at > window_start]
+            if kept:
+                _unrecorded_failures[key] = kept
+            else:
+                del _unrecorded_failures[key]
+        _unrecorded_failures.setdefault(client_hash, []).append(now)
+
+
+def _counted_as_dropped(client_hash: str | None) -> bool:
+    """이 접속자의 거절을 방금 남겼으면 새로 적지 않고 버린 건수(`records_dropped.<건수>`)만 올린다."""
+
+    _ensure_db()
+    since = utcnow() - datetime.timedelta(seconds=LOGIN_DENIED_RECORD_SECONDS)
+
+    def latest(session, *conditions) -> LoginAuditEvent | None:
+        return session.scalars(
+            select(LoginAuditEvent)
+            .where(LoginAuditEvent.client_ip_hash == client_hash, LoginAuditEvent.event_type == "login", *conditions)
+            .order_by(LoginAuditEvent.id.desc())
+            .limit(1)
+        ).first()
+
+    with _login_records_lock, database.get_db_session() as session:
+        kept = latest(session, LoginAuditEvent.reason == "rate_limited", LoginAuditEvent.occurred_at > since)
+        if kept is None:
+            return False
+        dropped = latest(session, LoginAuditEvent.reason.startswith(f"{DROPPED_REASON}.", autoescape=True), LoginAuditEvent.id > kept.id)
+        if dropped is None:
+            dropped = LoginAuditEvent(
+                audit_event_id=str(uuid4()), event_type="login", outcome="denied", client_ip_hash=client_hash,
+                reason=f"{DROPPED_REASON}.0",
+            )
+            session.add(dropped)
+        dropped.reason = f"{DROPPED_REASON}.{int(dropped.reason.rpartition('.')[2]) + 1}"
+        session.commit()
+    return True
 
 
 def record_login_audit_event(
@@ -357,7 +458,12 @@ def record_login_audit_event(
             )
         )
         session.commit()
-        _prune_login_audit_events(session)
+        try:
+            _prune_login_audit_events(session)
+        except SQLAlchemyError as exc:
+            # 기록은 이미 저장됐다. 정리는 다음 기록 때 다시 한다.
+            session.rollback()
+            logger.error("오래된 로그인 기록을 정리하지 못했습니다: %s", type(exc).__name__)
 
 
 def _login_audit_max_rows() -> int:
@@ -508,7 +614,18 @@ def _hash_value(value: str) -> str:
 
 def _client_ip_hash(request: Request) -> str | None:
     client_ip = _client_ip(request)
-    return _hash_value(client_ip) if client_ip else None
+    return _hash_value(_client_bucket(client_ip)) if client_ip else None
+
+
+def _client_bucket(client_ip: str) -> str:
+    """한 접속자로 셀 묶음. IPv4는 주소 하나, IPv6는 한 회선이 받는 `/64`다(Common `clientIpBucket`과 같은 규칙)."""
+
+    address = parse_ip(client_ip)
+    if address is None:
+        return client_ip
+    if address.version == 4:
+        return str(address)
+    return str(ipaddress.ip_network((int(address), 64), strict=False))
 
 
 def _user_agent_hash(request: Request) -> str | None:

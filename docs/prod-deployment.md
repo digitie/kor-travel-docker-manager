@@ -275,6 +275,17 @@ sudo -n backend/.venv/bin/ktdctl pinvi-pair rebuild-pinned --confirm
 
 M05 source pair는 role별 `pin rotate` 두 번으로 바꾸지 않는다. 첫 write가 intermediate pinset을
 만들면 source pair 검증 실패가 one-shot ledger를 소비할 수 있으므로 `pin rotate-pair`만 사용한다.
+
+M05는 PinVi의 `scripts/m05_activation_attestation.py`가 관리 웹의 `/api/auth/login`으로 로그인하는 버전에서만 돌린다.
+이 파일이 옛 방식(API의 `/auth/login`)이면 이전 PinVi이고, M05는 실행권을 쓰기 전에 거절한다.
+이전 PinVi를 둔 채 Map만 급히 배포할 때는 M05를 건너뛴다.
+재구축은 M05 결과를 보지 않으며, Map과 이전 PinVi의 연결은 재구축이 끝날 때 직접 확인한다. M05가 꼭 필요하면
+격리 환경에 이전 Manager 릴리스를 통째로 설치해 돌린다(운영 설치의 파일을 바꾸지 않는다). 건너뛴 시험은 PinVi를
+배포할 때 새 pair로 한 번 돌린다.
+
+재구축은 Map이나 PinVi의 DB를 백업하는 동안에는 시작하지 않는다. 멈춘 뒤에 백업이 시작되면 그 DB의 migration 앞에서 최대 10분
+기다린다. 그래도 끝나지 않으면 Map과 PinVi가 멈춘 채로 실패한다. 백업이 끝나기를 기다리거나 백업을 멈춘 뒤 같은 재구축을 다시 돌린다.
+
 `--reason`은 world-readable 공개 사본과 조회 API에 그대로 기록되므로 비밀을 적지 않는다.
 `--block-previous`는 직전 pinset을 terminal로 등재해 재시도를 영구 차단한다 — 회전 사유가
 "직전 candidate가 실패로 끝났다"인 경우의 표준 사용법이다. 의도적으로 `pin unblock`은
@@ -867,11 +878,11 @@ sudo rm -rf /run/lock/kor-travel-docker-manager   # 진행 중인 mutation이 �
    ```
 2. **운영 env 사본(WSL).** 운영 박스의 `frontend/.env.production`을 화면에 출력하지 않고 작업 디렉터리에 0600 사본으로
    가져온다(예: `umask 077` 뒤 ssh로 받아 파일로 리다이렉트). 값을 로그·터미널에 내지 않는다.
-3. **빌드(WSL Docker).** `frontend/package.json`의 `engines`와 같은 Node `26.13.1`·npm `12.0.1`에서 한다
+3. **빌드(WSL Docker).** `frontend/package.json`의 `engines`와 같은 Node `26.15.1`·npm `12.2.3`에서 한다
    (`.npmrc`가 engine-strict라 패치 버전이 달라도 `npm ci`가 실패한다).
    ```bash
-   docker run --rm --platform linux/amd64 -v <작업 디렉터리>/frontend:/app -w /app node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 bash -c '
-     npm install --global npm@12.0.1 &&
+   docker run --rm --platform linux/amd64 -v <작업 디렉터리>/frontend:/app -w /app node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e bash -c '
+     npm install --global npm@12.2.3 &&
      npm ci --engine-strict &&
      npm run check:dependencies &&
      npm run build'          # = next build
@@ -1037,7 +1048,8 @@ Manager의 C6c는 raw Compose와 resolved Compose 양쪽에서 다음을 강제�
   설정 쓰기 503·저장 키 읽기 실패가 되지 않게). compose는 파일 전체를 보간하므로 키가 없으면 concierge만이 아니라 이 compose를
   쓰는 모든 작업(Map·PinVi·Dagster ensure·재생성, C6c 검증, `activate-*`)이 compose 해석 단계에서 멈춘다. **이 Manager를 올리기 전에** 키를 만들어 넣는다(생성·교체 절차는
   `.env.example` 해당 절). 값을 바꾼 뒤에는 `activate-concierge`로 재생성하고, 옛 key 제거 전에 `ktcctl
-  rotate-provider-keys`를 마친다(Common AC-16).
+  provider-keys rotate`를 마치고 `ktcctl provider-keys rotate --check`가 통과하는지 본다(Common AC-16).
+  떠 있는 concierge가 #372 이전 판이면 `ktcctl rotate-provider-keys`를 쓴다.
 - API의 `KOR_TRAVEL_CONCIERGE_APP_ENV=production` 및
   `KOR_TRAVEL_CONCIERGE_API_AUTH_ENABLED=true`도 root authority다. 둘 중 하나가 local/false이면 C6c 검증이
   API가 unauthenticated default로 내려가는 것을 막기 위해 재생성 전에 중단한다.

@@ -187,6 +187,8 @@ _PINVI_READ_ENV = "PINVI_KOR_TRAVEL_MAP_OPS_READ_TOKEN"
 _PINVI_CANCEL_ENV = "PINVI_KOR_TRAVEL_MAP_OPS_CANCEL_TOKEN"
 _MAP_UI_USERNAME_ENV = "KOR_TRAVEL_MAP_UI_ADMIN_USERNAME"
 _MAP_UI_PASSWORD_HASH_ENV = "KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH"
+#: `seed-admin-password.py map pinvi`가 Map의 첫 해시를 그대로 옮겨 두는 자리.
+_PINVI_WEB_PASSWORD_HASH_ENV = "PINVI_ADMIN_UI_PASSWORD_HASH"
 _MAP_UI_SESSION_SECRET_ENV = "KOR_TRAVEL_MAP_UI_SESSION_SECRET"
 _MAP_ADMIN_PROXY_ENV = "KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET"
 _MAP_SERVICE_TOKEN_ENV = "KOR_TRAVEL_MAP_API_SERVICE_TOKEN"
@@ -2813,6 +2815,7 @@ class C6cDeploymentConfig:
     feature_create_enabled: str = field(default="false", repr=False)
     map_metrics_enabled: str = "false"
     map_metrics_token: str = field(default="", repr=False)
+    pinvi_web_container: str = "pinvi-web-latest"
 
     @property
     def research_digest(self) -> str:
@@ -3321,6 +3324,7 @@ def load_c6c_deployment_config_from_environment(
         map_cursor_signing_secret=values.get(_MAP_CURSOR_SIGNING_SECRET_ENV, ""),
         map_geo_api_key=values.get(_MAP_GEO_API_KEY_SOURCE_ENV, ""),
         pinvi_container=values.get("PINVI_API_CONTAINER", "pinvi-api-latest"),
+        pinvi_web_container=values.get("PINVI_WEB_CONTAINER") or "pinvi-web-latest",
         contract_generation=contract_generation,
         smoke=C6cSmokeConfig(
             pinvi_api_base_url=f"http://127.0.0.1:{pinvi_api_port}",
@@ -5258,12 +5262,37 @@ def _finalize_c6c_cancel_probe_fixture(
     return finalized
 
 
+def _cancel_c6c_fixture_at_map(
+    config: C6cDeploymentConfig,
+    opener: urllib.request.OpenerDirector,
+    job_id: str,
+) -> HttpProbeResponse:
+    """Map이 이 재구축을 위해 만든 시험용 작업의 취소를 Map에 직접 묻는다. PinVi가 쓰는 토큰과 같은 값이다."""
+
+    return _session_request(
+        opener,
+        f"{config.base_url.rstrip('/')}/v1/ops/pipeline/executions/import_job/{job_id}/cancel",
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-Kor-Travel-Map-Ops-Token": config.cancel_token,
+            "X-Kor-Travel-Map-Ops-Scope": "ops:cancel",
+        },
+        body=b'{"reason":"kor-travel-docker-manager deployment check"}',
+        read_error_body=True,
+    )
+
+
 def run_pinvi_canonical_smoke(
     config: C6cDeploymentConfig,
     *,
     cancel_probe_state: PinviCancelProbeState | None = None,
+    read_map: Callable[[], Mapping[str, Any]] | None = None,
 ) -> list[dict[str, int | str]]:
     """PinVi admin session이 canonical Map read/cancel 계약을 보존하는지 검사한다.
+
+    `read_map`은 관리자 로그인이 분리된 이미지의 읽기 명령이다(`pinvi_deploy_check`). 있으면 로그인하지 않고 그 결과를 같은
+    기준으로 보며, 취소 거절은 PinVi와 같은 토큰으로 Map에 직접 묻는다.
 
     이 smoke의 Map fixture 재시도 요청(ensure·cancel 뒤 read)은 벽시계 예산 하나를 나눠 쓴다
     (`_MAP_FIXTURE_BUDGET_SECONDS`).
@@ -5271,7 +5300,7 @@ def run_pinvi_canonical_smoke(
 
     token = _MAP_FIXTURE_BUDGET.set(_MapFixtureBudget())
     try:
-        return _run_pinvi_canonical_smoke(config, cancel_probe_state=cancel_probe_state)
+        return _run_pinvi_canonical_smoke(config, cancel_probe_state=cancel_probe_state, read_map=read_map)
     finally:
         _MAP_FIXTURE_BUDGET.reset(token)
 
@@ -5280,6 +5309,7 @@ def _run_pinvi_canonical_smoke(
     config: C6cDeploymentConfig,
     *,
     cancel_probe_state: PinviCancelProbeState | None,
+    read_map: Callable[[], Mapping[str, Any]] | None,
 ) -> list[dict[str, int | str]]:
     smoke = config.smoke
     state = cancel_probe_state or PinviCancelProbeState()
@@ -5304,70 +5334,84 @@ def _run_pinvi_canonical_smoke(
             raise DeploymentContractError("C6c fixture cancellation evidence drifted")
 
     opener = _cookie_opener(follow_redirects=False)
-    login = _session_request(
-        opener,
-        f"{smoke.pinvi_api_base_url}/auth/login",
-        method="POST",
-        headers={"Content-Type": "application/json"},
-        body=json.dumps(
-            {"email": smoke.pinvi_admin_email, "password": smoke.pinvi_admin_password}
-        ).encode(),
-        read_error_body=False,
-        retry_connection_refused=True,
-    )
-    if (
-        login.status != 200
-        or not login.set_cookie
-        or not _pinvi_envelope_ok(login.payload)
-    ):
-        raise DeploymentContractError("C6c PinVi admin login smoke failed")
-
-    results: list[dict[str, int | str]] = [{"name": "pinvi_login", "status": 200}]
-    for name, path in (
-        ("pinvi_etl_summary", "/admin/ops/pinvi/etl-summary"),
-        ("pinvi_provider_sync", "/admin/provider-sync"),
-    ):
-        response = _session_request(
+    results: list[dict[str, int | str]] = []
+    if read_map is not None:
+        reads = read_map()
+        for name, key, validate in (
+            ("pinvi_etl_summary", "etl_summary", _validate_pinvi_etl_summary),
+            ("pinvi_provider_sync", "provider_sync", _validate_pinvi_provider_sync),
+        ):
+            if not validate(reads.get(key)):
+                raise DeploymentContractError(f"C6c {name} canonical envelope smoke failed")
+            results.append({"name": name, "status": 200})
+    else:
+        login = _session_request(
             opener,
-            f"{smoke.pinvi_api_base_url}{path}",
-            method="GET",
-            headers={},
-            # upstream 미준비 envelope(503 `FEATURE_SERVICE_UNAVAILABLE`)를 알아보려고 오류 본문을 읽는다.
-            read_error_body=True,
-            retry_safe_get_readiness=True,
+            f"{smoke.pinvi_api_base_url}/auth/login",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            body=json.dumps(
+                {"email": smoke.pinvi_admin_email, "password": smoke.pinvi_admin_password}
+            ).encode(),
+            read_error_body=False,
+            retry_connection_refused=True,
         )
-        validator = (
-            _validate_pinvi_etl_summary
-            if name == "pinvi_etl_summary"
-            else _validate_pinvi_provider_sync
-        )
-        if response.status != 200 or not validator(response.payload):
-            raise DeploymentContractError(f"C6c {name} canonical envelope smoke failed")
-        results.append({"name": name, "status": 200})
+        if (
+            login.status != 200
+            or not login.set_cookie
+            or not _pinvi_envelope_ok(login.payload)
+        ):
+            raise DeploymentContractError("C6c PinVi admin login smoke failed")
+        results.append({"name": "pinvi_login", "status": 200})
+        for name, path in (
+            ("pinvi_etl_summary", "/admin/ops/pinvi/etl-summary"),
+            ("pinvi_provider_sync", "/admin/provider-sync"),
+        ):
+            response = _session_request(
+                opener,
+                f"{smoke.pinvi_api_base_url}{path}",
+                method="GET",
+                headers={},
+                # upstream 미준비 envelope(503 `FEATURE_SERVICE_UNAVAILABLE`)를 알아보려고 오류 본문을 읽는다.
+                read_error_body=True,
+                retry_safe_get_readiness=True,
+            )
+            validator = (
+                _validate_pinvi_etl_summary
+                if name == "pinvi_etl_summary"
+                else _validate_pinvi_provider_sync
+            )
+            if response.status != 200 or not validator(response.payload):
+                raise DeploymentContractError(f"C6c {name} canonical envelope smoke failed")
+            results.append({"name": name, "status": 200})
 
     if state.result is None:
         if state.fixture is None or state.fixture.state != "armed":
             raise DeploymentContractError("C6c fixture is not armed for PinVi cancellation")
         state.attempted = True
-        cancel = _session_request(
-            opener,
-            (
-                f"{smoke.pinvi_api_base_url}/admin/provider-sync/import-jobs/"
-                f"{state.fixture.job_id}/cancel"
-            ),
-            method="POST",
-            headers={"Content-Type": "application/json"},
-            body=(
-                b'{"access_reason":"c6c compatible-pair contract probe",'
-                b'"kor_travel_map_reason":"c6c owned typed-failure fixture"}'
-            ),
-            read_error_body=True,
-        )
-        error = (
-            cancel.payload.get("error")
-            if isinstance(cancel.payload, Mapping)
-            else None
-        )
+        if read_map is not None:
+            cancel = _cancel_c6c_fixture_at_map(config, opener, state.fixture.job_id)
+            error = cancel.payload  # Map의 problem 본문은 `code`와 `details`가 맨 위에 있다.
+        else:
+            cancel = _session_request(
+                opener,
+                (
+                    f"{smoke.pinvi_api_base_url}/admin/provider-sync/import-jobs/"
+                    f"{state.fixture.job_id}/cancel"
+                ),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                body=(
+                    b'{"access_reason":"c6c compatible-pair contract probe",'
+                    b'"kor_travel_map_reason":"c6c owned typed-failure fixture"}'
+                ),
+                read_error_body=True,
+            )
+            error = (
+                cancel.payload.get("error")
+                if isinstance(cancel.payload, Mapping)
+                else None
+            )
         error_code = error.get("code") if isinstance(error, Mapping) else None
         if not isinstance(error_code, str):
             raise DeploymentContractError(
@@ -5429,6 +5473,8 @@ def _run_pinvi_canonical_smoke(
     assert state.result is not None
     results.append(dict(state.result))
 
+    if read_map is not None:
+        return results
     logout = _session_request(
         opener,
         f"{smoke.pinvi_api_base_url}/auth/logout",
@@ -6998,16 +7044,14 @@ def validate_current_map_ui_auth_runtime(
             )
 
 
-def validate_runtime_secret_isolation(
-    container_configs: Mapping[str, Mapping[str, Any]],
-    config: C6cDeploymentConfig,
-) -> None:
-    _validate_map_production_secrets(config)
+def _runtime_secret_wiring(config: C6cDeploymentConfig) -> tuple[dict[str, dict[str, str]], tuple[tuple[str, str], ...]]:
+    """컨테이너마다 두어도 되는 보호 변수와 그 값, 그리고 그 밖의 어디에도 있으면 안 되는 (설정 이름, 값)."""
+
     read_digest = (
         hashlib.sha256(config.admin_features_read_token.encode("utf-8")).hexdigest()
         if config.admin_features_read_token else ""
     )
-    expected = {
+    expected: dict[str, dict[str, str]] = {
         config.map_container: {
             _RESEARCH_DIGEST: config.research_digest,
             _RESEARCH_KEY: config.research_key,
@@ -7049,38 +7093,83 @@ def validate_runtime_secret_isolation(
             for container in _map_dagster_secret_isolation_containers()
         },
     }
+    secrets = (
+        (_RESEARCH_KEY, config.research_key),
+        (_RESEARCH_RAW, config.research_token),
+        (_RESEARCH_DIGEST, config.research_digest),
+        (_PINVI_ADMIN_FEATURES_READ_ENV, config.admin_features_read_token),
+        (_MAP_ADMIN_FEATURES_READ_DIGEST_ENV, read_digest),
+        (_MAP_READ_ENV, config.read_token),
+        (_MAP_CANCEL_ENV, config.cancel_token),
+        (_MAP_FIXTURE_ENV, config.fixture_token),
+        (_MAP_UI_PASSWORD_HASH_ENV, config.map_ui_password_hash),
+        (_MAP_UI_SESSION_SECRET_ENV, config.map_ui_session_secret),
+        (_MAP_ADMIN_PROXY_ENV, config.map_admin_proxy_secret),
+        (_MAP_SERVICE_TOKEN_ENV, config.map_service_token),
+        (_MAP_CURSOR_SIGNING_SECRET_ENV, config.map_cursor_signing_secret),
+        (_MAP_METRICS_TOKEN_ENV, config.map_metrics_token),
+        (_MAP_GEO_API_KEY_SOURCE_ENV, config.map_geo_api_key),
+        (_MAP_FEATURE_CREATE_TOKEN_ENV, config.feature_create_token),
+        (
+            _MAP_FEATURE_CREATE_TOKEN_DIGEST_ENV,
+            hashlib.sha256(config.feature_create_token.encode("utf-8")).hexdigest(),
+        ),
+        (_MAP_UI_PASSWORD_ENV, config.smoke.map_ui_password),
+        ("KTDM_C6C_PINVI_ADMIN_EMAIL", config.smoke.pinvi_admin_email),
+        (_PINVI_ADMIN_PASSWORD_ENV, config.smoke.pinvi_admin_password),
+        ("KTDM_C6C_CONTRACT_GENERATION", config.contract_generation),
+    )
+    return expected, tuple((name, value) for name, value in secrets if value)
+
+
+def _is_seeded_pinvi_admin_hash(container_name: str, env_name: str, value: str, config: C6cDeploymentConfig) -> bool:
+    """PinVi의 첫 관리자는 Map의 해시를 옮겨 만든다(docs/ui-password.md 3.7). 그 변수의 값 전체가 같을 때만이다."""
+
+    return (
+        container_name == config.pinvi_web_container
+        and env_name == _PINVI_WEB_PASSWORD_HASH_ENV
+        and hmac.compare_digest(value.encode("utf-8"), config.map_ui_password_hash.encode("utf-8"))
+    )
+
+
+def runtime_secret_overlaps(
+    resolved: Mapping[str, Any], services: Iterable[str], config: C6cDeploymentConfig
+) -> list[str]:
+    """`validate_runtime_secret_isolation`이 컨테이너를 바꾼 뒤에 거절할 값 겹침을 렌더된 설정에서 먼저 찾는다.
+
+    서로 다른 두 설정의 값이 같으면 뒤의 확인이 유출로 본다. 변수 이름만 싣고 값과 길이는 싣지 않는다.
+    """
+
+    expected, secrets = _runtime_secret_wiring(config)
+    found: set[str] = set()
+    documents = resolved.get("services") or {}
+    for service in services:
+        document = documents.get(service) or {}
+        container = str(document.get("container_name") or service)
+        environment = document.get("environment") or {}
+        if not isinstance(environment, Mapping):
+            environment = dict(str(item).partition("=")[::2] for item in environment)
+        for name, rendered in environment.items():
+            # 렌더는 값 속 `$`를 `$$`로 적는다.
+            value = "" if rendered is None else str(rendered).replace("$$", "$")
+            if name in expected.get(container, {}) or _is_seeded_pinvi_admin_hash(container, name, value, config):
+                continue
+            found.update(f"{service} {name} repeats {source}" for source, secret in secrets if secret in value)
+    return sorted(found)
+
+
+def validate_runtime_secret_isolation(
+    container_configs: Mapping[str, Mapping[str, Any]],
+    config: C6cDeploymentConfig,
+) -> None:
+    _validate_map_production_secrets(config)
+    expected, secrets = _runtime_secret_wiring(config)
     for required_container in expected:
         if required_container not in container_configs:
             raise DeploymentContractError(
                 "a required C6c container is missing from runtime inspection"
             )
-    secret_values = tuple(
-        secret
-        for secret in (
-            config.research_key,
-            config.research_token,
-            config.research_digest,
-            config.admin_features_read_token,
-            read_digest,
-            config.read_token,
-            config.cancel_token,
-            config.fixture_token,
-            config.map_ui_password_hash,
-            config.map_ui_session_secret,
-            config.map_admin_proxy_secret,
-            config.map_service_token,
-            config.map_cursor_signing_secret,
-            config.map_metrics_token,
-            config.map_geo_api_key,
-            config.feature_create_token,
-            hashlib.sha256(config.feature_create_token.encode("utf-8")).hexdigest(),
-            config.smoke.map_ui_password,
-            config.smoke.pinvi_admin_email,
-            config.smoke.pinvi_admin_password,
-            config.contract_generation,
-        )
-        if secret
-    )
+    secret_values = tuple(value for _name, value in secrets)
     protected_names = (
         _OPS_ENV_NAMES
         | _MANAGER_ONLY_CREDENTIAL_NAMES
@@ -7124,6 +7213,8 @@ def validate_runtime_secret_isolation(
                     raise DeploymentContractError(
                         "C6c runtime protected value wiring is invalid"
                     )
+                allowed_paths.update(scalar_paths)
+            elif _is_seeded_pinvi_admin_hash(container_name, env_name, value, config):
                 allowed_paths.update(scalar_paths)
             elif any(secret in value for secret in secret_values):
                 raise DeploymentContractError(
@@ -7804,6 +7895,7 @@ _UI_AUTH_VOLUME_TARGETS = {
     "kor-travel-weather-ui-auth": "/var/lib/kor-travel/weather-ui",
     "kor-travel-transport-ui-auth": "/var/lib/kor-travel/transport-ui",
     "kor-travel-concierge-ui-auth": "/var/lib/kor-travel/concierge-ui",
+    "kor-travel-pinvi-ui-auth": "/var/lib/kor-travel/pinvi-ui",
 }
 
 

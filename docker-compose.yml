@@ -1913,24 +1913,34 @@ services:
       KOR_TRAVEL_MAP_API_ADMIN_TRUSTED_PROXY_CIDRS: '["127.0.0.1/32","::1/128"]'
       KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET: ${KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET:?KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET must be explicitly set}
       KOR_TRAVEL_MAP_API_SERVICE_TOKEN: ${KOR_TRAVEL_MAP_API_SERVICE_TOKEN:?KOR_TRAVEL_MAP_API_SERVICE_TOKEN must be explicitly set}
+      # 키를 멈추지 않고 바꿀 때만 두는 다음 키. 아래 `_NEXT`도 모두 같다. 비우면 지금 키만 통한다.
+      KOR_TRAVEL_MAP_API_SERVICE_TOKEN_NEXT: ${KOR_TRAVEL_MAP_API_SERVICE_TOKEN_NEXT:-}
       KOR_TRAVEL_MAP_API_CURSOR_SIGNING_SECRET: ${KOR_TRAVEL_MAP_API_CURSOR_SIGNING_SECRET:?KOR_TRAVEL_MAP_API_CURSOR_SIGNING_SECRET must be explicitly set}
       KOR_TRAVEL_MAP_API_OPS_READ_TOKEN: ${KOR_TRAVEL_MAP_API_OPS_READ_TOKEN:-}
+      KOR_TRAVEL_MAP_API_OPS_READ_TOKEN_NEXT: ${KOR_TRAVEL_MAP_API_OPS_READ_TOKEN_NEXT:-}
       KOR_TRAVEL_MAP_API_OPS_CANCEL_TOKEN: ${KOR_TRAVEL_MAP_API_OPS_CANCEL_TOKEN:-}
+      KOR_TRAVEL_MAP_API_OPS_CANCEL_TOKEN_NEXT: ${KOR_TRAVEL_MAP_API_OPS_CANCEL_TOKEN_NEXT:-}
       KOR_TRAVEL_MAP_API_OPS_FIXTURE_TOKEN: ${KOR_TRAVEL_MAP_API_OPS_FIXTURE_TOKEN:-}
+      KOR_TRAVEL_MAP_API_OPS_FIXTURE_TOKEN_NEXT: ${KOR_TRAVEL_MAP_API_OPS_FIXTURE_TOKEN_NEXT:-}
       KOR_TRAVEL_MAP_API_OPS_BRIDGE_ENABLED: ${KOR_TRAVEL_MAP_API_OPS_BRIDGE_ENABLED:-false}
       KOR_TRAVEL_MAP_API_OPS_LOGS_TOKEN: ${KOR_TRAVEL_MAP_API_OPS_LOGS_TOKEN:-}
+      KOR_TRAVEL_MAP_API_OPS_LOGS_TOKEN_NEXT: ${KOR_TRAVEL_MAP_API_OPS_LOGS_TOKEN_NEXT:-}
       KOR_TRAVEL_MAP_API_OPS_PRINCIPAL_REQUIRED: ${KOR_TRAVEL_MAP_API_OPS_PRINCIPAL_REQUIRED:?KOR_TRAVEL_MAP_API_OPS_PRINCIPAL_REQUIRED must be explicitly set}
       # T-VN-40 canonical snapshot 검증은 digest만 소비한다. 원시 PinVi token은
       # Map API·UI·Dagster·bootstrap 어디에도 전달하지 않는다.
       KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256: ${KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256:-}
+      KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256_NEXT: ${KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256_NEXT:-}
       KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY: ${KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY:-}
       # 관리 화면에서 저장한 외부 API 키의 암호화 키(Common AC-16). 저장하는 API와 읽는 code-server만 같은 값을 받는다.
       # 비면 저장만 503으로 거절되고 기존 환경 변수 키를 그대로 쓴다.
       KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY:-}
       KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED: ${KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED:-false}
       KOR_TRAVEL_MAP_API_PINVI_ADMIN_FEATURES_READ_TOKEN_SHA256: ${KOR_TRAVEL_MAP_API_PINVI_ADMIN_FEATURES_READ_TOKEN_SHA256:-}
+      KOR_TRAVEL_MAP_API_PINVI_ADMIN_FEATURES_READ_TOKEN_SHA256_NEXT: ${KOR_TRAVEL_MAP_API_PINVI_ADMIN_FEATURES_READ_TOKEN_SHA256_NEXT:-}
       KOR_TRAVEL_MAP_API_PINVI_CURATION_SNAPSHOT_TOKEN_SHA256: ${KOR_TRAVEL_MAP_API_PINVI_CURATION_SNAPSHOT_TOKEN_SHA256:-}
+      KOR_TRAVEL_MAP_API_PINVI_CURATION_SNAPSHOT_TOKEN_SHA256_NEXT: ${KOR_TRAVEL_MAP_API_PINVI_CURATION_SNAPSHOT_TOKEN_SHA256_NEXT:-}
       KOR_TRAVEL_MAP_API_PINVI_CURATION_CUTOVER_MAPPING_TOKEN_SHA256: ${KOR_TRAVEL_MAP_API_PINVI_CURATION_CUTOVER_MAPPING_TOKEN_SHA256:-}
+      KOR_TRAVEL_MAP_API_PINVI_CURATION_CUTOVER_MAPPING_TOKEN_SHA256_NEXT: ${KOR_TRAVEL_MAP_API_PINVI_CURATION_CUTOVER_MAPPING_TOKEN_SHA256_NEXT:-}
       # T-VN-M01: 원문 manual Feature 생성 token은 Map UI server runtime에만,
       # API에는 같은 원문에서 파생한 digest만 전달한다.
       KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256: ${KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256:?KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256 must be explicitly set}
@@ -2437,6 +2447,8 @@ services:
       # MCP 토큰 서명 키. 32자 이상이고 접속 토큰 키와 달라야 한다. `:?`를 쓰지 않는다 — 다른 앱의 명령까지 멈춘다.
       # 이 서비스를 만들 때만 Manager가 검사한다(`services/pinvi_token_secrets.py`). 빈 값이면 PinVi도 시작하지 않는다.
       PINVI_MCP_JWT_SECRET: ${PINVI_MCP_JWT_SECRET:-}
+      # 관리 화면의 웹 서버가 보낸 요청인지 확인하는 비밀. pinvi-web과 같은 값이다. 비면 관리 API가 닫힌다.
+      PINVI_ADMIN_PROXY_SECRET: ${PINVI_ADMIN_PROXY_SECRET:-}
       PINVI_RESEND_API_KEY: ${PINVI_RESEND_API_KEY:-}
       # 메일 발신 주소(PinVi #720). 비우면 PinVi가 개발용 기본값 `Pinvi <noreply@send.pinvi.local>`을 쓰고 Resend가 403으로
       # 거절한다(빈 값 = 기본값은 PinVi `config.py` validator). root `.env`에 Resend에서 verified인 도메인 주소를 둔다. 비밀 아님.
@@ -2472,6 +2484,8 @@ services:
       # 여는 공유 키 — `pinvi-dagster-code-server`가 같은 root `.env` 값을 받는다. 비우면 API는 그 경로를 404로 닫고
       # (PinVi `app/api/v1/telegram_planner.py`) 기동은 그대로다. 비밀이다 — 가림 규칙 `secret_scrub`의 `PLANNER_KEY`.
       PINVI_TELEGRAM_PLANNER_KEY: ${PINVI_TELEGRAM_PLANNER_KEY:-}
+      # 키를 바꾸는 동안에만 넣는 새 키. API가 두 키를 모두 받는다. 비우면 지금 키만 받는다.
+      PINVI_TELEGRAM_PLANNER_KEY_NEXT: ${PINVI_TELEGRAM_PLANNER_KEY_NEXT:-}
       PINVI_RUSTFS_ENDPOINT_URL: http://127.0.0.1:${RUSTFS_API_CONTAINER_PORT:-12101}
       PINVI_RUSTFS_PUBLIC_ENDPOINT_URL: http://127.0.0.1:${RUSTFS_API_PORT:-12101}
       PINVI_RUSTFS_BUCKET: ${PINVI_RUSTFS_BUCKET:-pinvi-media}
@@ -2630,6 +2644,20 @@ services:
       NEXT_PUBLIC_PINVI_API_URL: ${PINVI_PUBLIC_API_URL:-http://127.0.0.1:12801}
       # 웹 서버가 첫 화면의 축제 목록을 받아 올 같은 서버의 API 주소. 실행할 때 읽으며 이미지에 굽지 않는다. 읽지 않는 옛 이미지에는 영향이 없다.
       PINVI_API_INTERNAL_URL: ${PINVI_API_INTERNAL_URL:-http://127.0.0.1:${PINVI_API_PORT:-12801}}
+      # 관리자 로그인(docs/ui-password.md). 쓰지 않는 옛 이미지에는 영향이 없다. 저장소 경로는 값 없는 선언이라 root `.env`에 줄이 없으면 변수도 없다.
+      PINVI_ADMIN_UI_USERNAME: ${PINVI_ADMIN_UI_USERNAME:-admin}
+      PINVI_ADMIN_UI_PASSWORD_HASH: ${PINVI_ADMIN_UI_PASSWORD_HASH:-}
+      PINVI_ADMIN_UI_PASSWORD_DB:
+      PINVI_ADMIN_UI_SESSION_SECRET: ${PINVI_ADMIN_UI_SESSION_SECRET:-}
+      PINVI_ADMIN_UI_PUBLIC_ORIGINS: ${PINVI_ADMIN_UI_PUBLIC_ORIGINS:-}
+      PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS: ${PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS:-}
+      PINVI_ADMIN_PROXY_SECRET: ${PINVI_ADMIN_PROXY_SECRET:-}
+    volumes:
+    - type: volume
+      source: kor-travel-pinvi-ui-auth
+      target: /var/lib/kor-travel/pinvi-ui
+      volume:
+        nocopy: true
     ports:
     - ${PINVI_WEB_PORT:-12805}:${PINVI_WEB_PORT:-12805}
     # H1: 이미지의 HEALTHCHECK(curl, 기본 CMD 포트 3000)는 이 서비스의 listen 포트(`-p ${PINVI_WEB_PORT}`)와 달라 여기서
@@ -3999,6 +4027,7 @@ volumes:
   kor-travel-map-ui-auth: {}
   kor-travel-concierge-ui-auth: {}
   kor-travel-weather-ui-auth: {}
+  kor-travel-pinvi-ui-auth: {}
   # Weather 승인 artifact: API·worker 교체 후에도 같은 파일을 읽는다. 운영 Docker data-root는 NVMe여야 한다.
   kor-travel-weather-export-artifacts: {}
   kor-travel-map-mois-source: {}

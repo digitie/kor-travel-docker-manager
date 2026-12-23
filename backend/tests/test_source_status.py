@@ -21,6 +21,7 @@ MAP_REVISION = "a" * 40
 OTHER_REVISION = "c" * 40
 IMAGE_ID = "sha256:" + "e" * 64
 PINNED_BASE = "python@sha256:" + "d" * 64
+TAGGED_BASE = "python:3.12-slim-trixie@sha256:" + "d" * 64
 
 
 @pytest.fixture(autouse=True)
@@ -313,6 +314,7 @@ def test_dockerfile_row_is_unknown_without_a_trustworthy_pin() -> None:
     "text,expected",
     [
         (f"FROM {PINNED_BASE} AS builder\nRUN x\nFROM {PINNED_BASE} AS runtime\n", "ok"),
+        (f"FROM {TAGGED_BASE} AS builder\nFROM {TAGGED_BASE} AS runtime\n", "ok"),
         # 부동 태그 — 재구축이 요구하는 immutable base 계약 위반.
         ("FROM python:3.12-slim AS builder\nFROM python:3.12-slim AS runtime\n", "drift"),
         # stage가 3개.

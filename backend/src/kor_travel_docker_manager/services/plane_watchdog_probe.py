@@ -4,6 +4,7 @@
   **읽기 전용 트랜잭션**(`BEGIN READ ONLY`, statement·lock timeout)에서 질의한다(질의마다 exec하지 않는다 —
   `PsqlSession`). 비밀번호·DSN을 읽지 않는다 — 컨테이너 안 local socket과 `POSTGRES_USER`만 쓴다(백업
   primitive와 같은 경로).
+- 일정의 cron은 storage가 아니라 공용 webserver가 읽어 둔 정의에서 얻는다(`read_loaded_crons`).
 - 호스트의 디스크(statvfs), IO 압력(PSI), Dagster 컨테이너 프로세스의 열린 fd 수와 nofile 한도
   (`/proc`, Manager는 root로 돈다)를 읽는다.
 
@@ -28,9 +29,10 @@ from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from kor_travel_docker_manager.services import standalone_backup
+from kor_travel_docker_manager.services._common.cron_period import cron_key
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -54,6 +56,7 @@ class Instigator:
     status: str  # RUNNING | STOPPED | DECLARED_IN_CODE
     name: str
     location: str
+    #: storage 행의 값은 일정을 켤 때 적힌 것이라 옛 값일 수 있다. 판정 전에 `read_loaded_crons`의 값으로 바꾼다.
     cron: str | None
     min_interval: float | None
     last_tick: float | None  # epoch 초(UTC)
@@ -743,6 +746,53 @@ def read_io_pressure(path: str = "/proc/pressure/io") -> dict[str, dict[str, flo
             return parse_pressure(handle.read())
     except FileNotFoundError:
         return None
+
+
+_LOADED_CRONS_QUERY = (
+    "{repositoriesOrError{__typename ... on RepositoryConnection"
+    "{nodes{location{name} schedules{name cronSchedule scheduleState{status}}}}}}"
+)
+_LOADED_CRONS_TIMEOUT_SECONDS = 10.0
+
+
+class LoadedSchedule(NamedTuple):
+    cron: str
+    #: 켜져 있는가. storage의 상태 행에는 옛 정의의 행도 남아 있어 이 값과 다를 수 있다.
+    running: bool
+
+
+def read_loaded_crons(
+    webserver: str, *, runner: Runner = subprocess.run, transport: Any = None,
+) -> dict[tuple[str, str], LoadedSchedule]:
+    """공용 webserver가 지금 읽어 둔 일정의 cron과 켜짐 여부. 열쇠는 (location, 일정 이름)이다.
+
+    location을 읽지 못한 앱은 결과에 없다. 물을 수 없거나 응답 모양이 다르면 ``ProbeError``.
+    """
+
+    import httpx
+
+    from kor_travel_docker_manager.services.runtime_topology import listen_address
+
+    text = _docker_text(["inspect", "--format", "{{json .Config.Cmd}}", webserver], runner)
+    if text is None:
+        raise ProbeError("공용 webserver 컨테이너를 확인하지 못했습니다")
+    try:
+        host, port = listen_address({"command": json.loads(text)})
+        with httpx.Client(
+            timeout=_LOADED_CRONS_TIMEOUT_SECONDS, transport=transport, trust_env=False,
+        ) as client:
+            response = client.post(f"http://{host}:{port}/graphql", json={"query": _LOADED_CRONS_QUERY})
+        response.raise_for_status()
+        return {
+            (node["location"]["name"], schedule["name"]): LoadedSchedule(
+                cron_key(schedule["cronSchedule"]), schedule["scheduleState"]["status"] == "RUNNING")
+            for node in response.json()["data"]["repositoriesOrError"]["nodes"]
+            for schedule in node["schedules"]
+        }
+    except httpx.HTTPError as exc:
+        raise ProbeError(f"공용 webserver에 일정을 묻지 못했습니다: {type(exc).__name__}") from exc
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise ProbeError("공용 webserver의 일정 응답 모양이 다릅니다") from exc
 
 
 @dataclass(frozen=True)

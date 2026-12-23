@@ -119,6 +119,7 @@ def _runtime_secret_config() -> SimpleNamespace:
         map_container="map-api",
         pinvi_container="pinvi-api",
         map_ui_container="map-ui",
+        pinvi_web_container="pinvi-web",
         read_token="r" * 32,
         cancel_token="c" * 32,
         fixture_token="f" * 32,
@@ -311,6 +312,114 @@ def test_runtime_isolation_matches_protected_env_names_as_whole_identifiers(
             broken[pinvi][field_name] = leak
         with pytest.raises(DeploymentContractError, match=message):
             validate_runtime_secret_isolation(broken, config)
+
+
+def test_the_pinvi_web_may_hold_the_map_hash_it_was_seeded_with_and_nothing_else(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PinVi의 첫 관리자는 Map의 해시를 옮겨 만든다. 그 변수 하나에 값 전체가 같을 때만 받아들인다."""
+
+    monkeypatch.setattr(c6c_deployment_module, "_validate_map_production_secrets", lambda _config: None)
+    config = _runtime_secret_config()
+    name, seeded = "PINVI_ADMIN_UI_PASSWORD_HASH", config.map_ui_password_hash
+
+    def check(container: str, *environment: str, **extra: Any) -> None:
+        runtime = _valid_runtime_configs(config)
+        runtime.setdefault(container, {"Env": []})["Env"].extend(environment)
+        runtime[container].update(extra)
+        validate_runtime_secret_isolation(runtime, config)
+
+    check(config.pinvi_web_container, f"{name}={seeded}")
+    check(config.pinvi_web_container, f"{name}=pbkdf2_sha256$100000$other$digest")
+    for container, environment, extra in (
+        (config.pinvi_container, [f"{name}={seeded}"], {}),
+        (config.pinvi_web_container, [f"PINVI_OTHER={seeded}"], {}),
+        (config.pinvi_web_container, [f"{name}={seeded} "], {}),
+        (config.pinvi_web_container, [f"{name}={config.map_ui_session_secret}"], {}),
+        (config.pinvi_web_container, [f"{name}={seeded}"], {"Labels": {"note": seeded}}),
+        (config.pinvi_web_container, [f"{name}={seeded}"], {"Cmd": ["serve", seeded]}),
+    ):
+        with pytest.raises(DeploymentContractError, match="leaks"):
+            check(container, *environment, **extra)
+
+
+def _rendered(runtime: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """`docker compose config`가 같은 환경을 적는 모양. 값 속 `$`는 `$$`다."""
+
+    return {
+        "services": {
+            f"{container}-service": {
+                "container_name": container,
+                "environment": {
+                    name: value.replace("$", "$$")
+                    for name, value in (item.split("=", 1) for item in document["Env"])
+                },
+            }
+            for container, document in runtime.items()
+        }
+    }
+
+
+_NEXT_KEYS = {
+    "KOR_TRAVEL_MAP_API_SERVICE_TOKEN": "map_service_token",
+    "KOR_TRAVEL_MAP_API_OPS_READ_TOKEN": "read_token",
+    "KOR_TRAVEL_MAP_API_OPS_CANCEL_TOKEN": "cancel_token",
+    "KOR_TRAVEL_MAP_API_OPS_FIXTURE_TOKEN": "fixture_token",
+}
+
+
+@pytest.mark.parametrize(("container", "name", "source", "attribute"), [
+    *(("map_container", f"{name}_NEXT", name, attribute) for name, attribute in _NEXT_KEYS.items()),
+    ("pinvi_web_container", "PINVI_ADMIN_UI_USERNAME", "KTDM_C6C_PINVI_ADMIN_EMAIL", "smoke.pinvi_admin_email"),
+    ("pinvi_web_container", "PINVI_ADMIN_UI_SESSION_SECRET", "KOR_TRAVEL_MAP_UI_SESSION_SECRET", "map_ui_session_secret"),
+    ("pinvi_web_container", "PINVI_ADMIN_PROXY_SECRET", "KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET", "map_admin_proxy_secret"),
+    ("pinvi_container", "PINVI_ADMIN_UI_PASSWORD_HASH", "KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH", "map_ui_password_hash"),
+])
+def test_an_equal_value_that_the_check_after_the_switch_refuses_is_found_before_it(
+    monkeypatch: pytest.MonkeyPatch, container: str, name: str, source: str, attribute: str
+) -> None:
+    """서로 다른 두 설정의 값이 같으면 멈추기 전에 이름만 알린다. 값이 다르면 앞뒤 확인이 모두 지나간다."""
+
+    monkeypatch.setattr(c6c_deployment_module, "_validate_map_production_secrets", lambda _config: None)
+    config = _runtime_secret_config()
+    target, secret = getattr(config, container), config
+    for part in attribute.split("."):
+        secret = getattr(secret, part)
+
+    def overlaps(value: str, *, refused: bool) -> list[str]:
+        runtime = _valid_runtime_configs(config)
+        runtime.setdefault(config.pinvi_web_container, {"Env": []})
+        runtime[target]["Env"].append(f"{name}={value}")
+        found = c6c_deployment_module.runtime_secret_overlaps(
+            _rendered(runtime), [f"{item}-service" for item in runtime], config
+        )
+        if refused:
+            with pytest.raises(DeploymentContractError, match="leaks in an unauthorized variable"):
+                validate_runtime_secret_isolation(runtime, config)
+        else:
+            validate_runtime_secret_isolation(runtime, config)
+        return found
+
+    assert overlaps(str(secret), refused=True) == [f"{target}-service {name} repeats {source}"]
+    # 키 교체의 두 단계: 새 키를 더하고, 지금 키를 바꾼 뒤 옛 키를 남긴다. 둘 다 지금 키와 다르다.
+    assert overlaps("another-value-" + "7" * 40, refused=False) == []
+    assert overlaps("", refused=False) == []
+
+
+def test_the_check_before_the_switch_allows_the_seeded_hash_and_only_reads_the_given_services() -> None:
+    config = _runtime_secret_config()
+    runtime = _valid_runtime_configs(config)
+    runtime[config.pinvi_web_container] = {"Env": [f"PINVI_ADMIN_UI_PASSWORD_HASH={config.map_ui_password_hash}"]}
+    runtime["elsewhere"] = {"Env": [f"OTHER={config.read_token}"]}
+    rendered = _rendered(runtime)
+    services = [f"{item}-service" for item in runtime]
+    overlaps = c6c_deployment_module.runtime_secret_overlaps
+
+    assert overlaps(rendered, services[:-1], config) == []
+    assert overlaps(rendered, services, config) == ["elsewhere-service OTHER repeats KOR_TRAVEL_MAP_API_OPS_READ_TOKEN"]
+    web = rendered["services"][f"{config.pinvi_web_container}-service"]["environment"]
+    web["PINVI_ADMIN_UI_PASSWORD_HASH"] += "x"
+    assert len(overlaps(rendered, services[:-1], config)) == 1
 
 
 def _map_ui_auth_runtime(config: Any) -> dict[str, Any]:

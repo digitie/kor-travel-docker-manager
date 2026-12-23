@@ -542,6 +542,11 @@ class _FakeDockerHost:
             return self._image(driver, args)
         if verb == "run":
             return self._run(driver, args)
+        if verb == "exec":
+            # 관리자 저장소는 PinVi 웹이 뜬 뒤 그 볼륨에 만든다.
+            assert args[-2:-1] == (driver._PINVI_ADMIN_STORE,) and args[-1].endswith("@example.com")
+            self.timeline.append("exec:pinvi-admin-store")
+            return ""
         raise AssertionError(f"unexpected docker verb: {args!r}")
 
     def _ps_all(self, args: tuple[str, ...]) -> str:
@@ -721,6 +726,8 @@ class _FakeDockerHost:
             return self._compose_ps(model, rest, tuple(profiles), tag=tag, suffix=suffix)
         if subcommand == "down":
             return self._compose_down(model, tuple(profiles), tag=tag, suffix=suffix)
+        if subcommand == "logs":
+            return ""
         raise AssertionError(f"unexpected compose subcommand: {rest!r}")
 
     def _compose_config(
@@ -897,6 +904,10 @@ class _FakeDockerHost:
         for name in wanted:
             if name not in visible:
                 self._fail(driver, 1, f"no such service: {name}")
+        if tag == "map" and "api" in wanted:
+            # Map의 설정 검사는 이 값이 비었거나 32바이트보다 짧으면 API를 띄우지 않는다.
+            if len(environment.get("KT_OPS_LIVE_TICKET_SECRET", "")) < 32:
+                self._fail(driver, 1, "dependency api failed to start")
         self._ensure_networks(model)
         if build:
             for name in wanted:
@@ -1051,6 +1062,15 @@ class _FakeDockerHost:
                     )
             return ""
         assert action == "up"
+        # 준비 명령은 관리자를 만들지 않는다. 고정 시험 사용자 파일이 닿았을 때만 로그인할 사용자가 생긴다.
+        migrator = model.services["app-migrator"]
+        inside = (migrator.get("environment") or {}).get("PINVI_BOOTSTRAP_FIXED_ACCOUNTS_FILE")
+        for volume in migrator.get("volumes") or ():
+            host, _, target = str(volume).partition(":")
+            if target == f"{inside}:ro":
+                self.http.pinvi_user = user = json.loads(Path(host).read_text(encoding="utf-8"))["test_user"]
+                admin = json.loads(Path(env["PINVI_BOOTSTRAP_ADMIN_CREDENTIAL_FILE"]).read_text(encoding="utf-8"))
+                assert user["email"] != admin["email"], "PinVi는 두 계정의 이메일이 같으면 거절한다"
         for name in ("app-postgres", "app-api", "app-web"):
             if not self._has_container(project, name):
                 self._create_container(model, name, environment, build=True)
@@ -1196,6 +1216,7 @@ class _FakeHttpService:
 
     def __init__(self, *, bootstrap_path: Path) -> None:
         self.bootstrap_path = bootstrap_path
+        self.pinvi_user: dict[str, str] | None = None
         self.timeline: list[str] = []
         self.requests: list[dict[str, Any]] = []
         self.map_ports: set[int] = set()
@@ -1375,7 +1396,7 @@ class _FakeHttpService:
     def _pinvi(self, request: Any, path: str, body: Any) -> _FakeResponse:
         if path == "/auth/login":
             self.timeline.append("pinvi:login")
-            expected = json.loads(self.bootstrap_path.read_text(encoding="utf-8"))
+            expected = self.pinvi_user or {"email": "", "password": ""}
             if body != {"email": expected["email"], "password": expected["password"]}:
                 raise HTTPError(request.full_url, 401, "Unauthorized", {}, None)  # type: ignore[arg-type]
             return _envelope(
@@ -1387,12 +1408,19 @@ class _FakeHttpService:
                     "avatar_kind": "default",
                     "has_avatar": False,
                     "status": "active",
-                    "roles": ["user", "admin"],
+                    "roles": ["user"],
                     "email_verified_at": "2026-09-01T00:00:00Z",
                     "has_password": True,
                     "oauth_identities": [],
                 }
             )
+        if path == "/api/auth/login":
+            self.timeline.append("pinvi:admin-login")
+            expected = json.loads(self.bootstrap_path.read_text(encoding="utf-8"))
+            assert request.get_header("Origin") == request.full_url.removesuffix(path)
+            if body != {"username": expected["email"], "password": expected["password"]}:
+                raise HTTPError(request.full_url, 401, "Unauthorized", {}, None)  # type: ignore[arg-type]
+            return _envelope({"user_id": USER_ID, "username": expected["email"], "roles": ["admin"]})
         if path == "/trips":
             self.timeline.append("pinvi:seed-trip")
             assert body["title"], "seed trip에는 제목이 있어야 한다"
@@ -1434,7 +1462,7 @@ class _FakeHttpService:
                     "resolved_at": None,
                 }
             )
-        if path == f"/admin/feature-reference-reconciliations/{EVENT_ID}":
+        if path == f"/api/admin-proxy/admin/feature-reference-reconciliations/{EVENT_ID}":
             self.timeline.append("pinvi:receipt")
             assert self.decided, "PinVi receipt는 Map 결정 이후에만 존재한다"
             return _envelope(
@@ -1540,6 +1568,10 @@ _PINVI_COMPOSE = """
 services:
   app-postgres:
     image: postgres:17-alpine
+  app-migrator:
+    image: ${PINVI_API_IMAGE:-pinvi-api}:local
+    environment:
+      PINVI_ENVIRONMENT: smoke
   app-api:
     image: ${PINVI_API_IMAGE:-pinvi-api}:local
     build:
@@ -1934,6 +1966,7 @@ def test_full_happy_path_calls_external_commands_in_the_expected_order(
         "compose:pinvi:ps[app-web]",
         "compose:pinvi:ps[app-dagster]{etl}",
         "compose:map:ps[frontend]",
+        "exec:pinvi-admin-store",
         "attest:m04",
         "run:fixture",
         "attest:live",
@@ -1959,12 +1992,12 @@ def test_full_happy_path_http_contract_order(harness: _Harness) -> None:
         "pinvi:seed-poi",
         "map:case",
         "map:decision",
-        "pinvi:login",
+        "pinvi:admin-login",
         "pinvi:receipt",
     ]
-    # Map admin / PinVi 모두 loopback publish 포트 하나로만 접근한다.
+    # Map admin은 loopback publish 포트 하나, PinVi는 API와 관리 웹의 두 포트로만 접근한다.
     assert len(harness.http.map_ports) == 1
-    assert len(harness.http.pinvi_ports) == 1
+    assert len(harness.http.pinvi_ports) == 2
 
 
 def test_full_happy_path_uses_rendered_image_references(harness: _Harness) -> None:
@@ -2130,6 +2163,7 @@ def test_full_happy_path_leaves_no_private_material(harness: _Harness) -> None:
         "map.env",
         "map.override.yml",
         "pinvi-admin.json",
+        "pinvi-fixed-accounts.json",
         "pinvi-isolated-manager-admission.json",
         "pinvi.env",
         "pinvi.override.yml",

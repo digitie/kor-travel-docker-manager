@@ -840,7 +840,7 @@ def test_cli_does_not_expose_legacy_pair_actions(legacy_action: str) -> None:
         main(["pinvi-pair", legacy_action])
 
 
-def test_cli_rejects_retired_capture_and_exposes_only_rebuild(capsys) -> None:
+def test_cli_rejects_retired_capture_and_exposes_only_rebuild_and_its_rollback(capsys) -> None:
     with pytest.raises(SystemExit, match="2"):
         main(["pinvi-pair", "capture"])
 
@@ -848,10 +848,9 @@ def test_cli_rejects_retired_capture_and_exposes_only_rebuild(capsys) -> None:
         main(["pinvi-pair", "--help"])
 
     output = capsys.readouterr().out
-    assert "rebuild-pinned" in output
+    assert "{rebuild-pinned,rollback-pinvi}" in output
     assert "capture" not in output
     assert "deploy" not in output
-    assert "rollback" not in output
     assert "bootstrap-pinned-drift" not in output
 
 

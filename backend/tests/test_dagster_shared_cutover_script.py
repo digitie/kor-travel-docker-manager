@@ -527,6 +527,26 @@ def test_every_tup_recreate_is_guarded_by_the_h1_preflight_on_the_same_render() 
     assert rollback < text.index('h1_guard "$CODE" "$OLD_WEBSERVER"') < text.index('PHASE="f-plane"')
 
 
+@pytest.mark.parametrize(("code", "goes_on"), [(0, True), (3, True), (2, False), (126, False)])
+def test_the_cutover_goes_on_after_a_rebuild_that_only_warned(tmp_path: Path, code: int, goes_on: bool) -> None:
+    """3은 배포가 끝났다는 뜻이다. 크게 알리고 전환을 이어 간다."""
+
+    source = _SCRIPT.read_text(encoding="utf-8")
+    start = source.index("pinned_rebuild() {")
+    (tmp_path / "scripts").mkdir()
+    launcher = tmp_path / "scripts" / "run-pinned-rebuild-once"
+    launcher.write_text(f"#!/bin/sh\nexit {code}\n")
+    launcher.chmod(0o755)
+    done = subprocess.run(
+        ["bash", "-c", "set -euo pipefail\nsay() { echo \"$*\"; }\nfail() { echo \"FAIL $*\"; exit 1; }\ninstalled_rev() { echo r; }\n"
+         f"MODE=forward ROOT={tmp_path} STATE={tmp_path}\n" + source[start : source.index("\n}\n", start) + 3]
+         + "pinned_rebuild\necho NEXT"],
+        text=True, capture_output=True, check=False,
+    )
+    assert ("NEXT" in done.stdout, done.returncode == 0) == (goes_on, goes_on)
+    assert ("WARNING" in done.stdout) is (code == 3)
+
+
 def test_a_suspended_run_counts_as_live_and_is_closed() -> None:
     """멈춰 둔 run을 세지 않으면 옛 DB에 끝나지 않은 run을 남긴 채 옮긴다."""
 
