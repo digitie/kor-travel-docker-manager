@@ -941,6 +941,9 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
         from kor_travel_docker_manager.services.ops_console import validate_ops_console_field
 
         validate_ops_console_field(config, target_id, label=label)
+        from kor_travel_docker_manager.services.admin_access import validate_admin_access_field
+
+        validate_admin_access_field(config, target_id, label=label)
 
         aliases = _require_list_field(spec, "aliases", target_id=target_id, label=label)
         for alias in [target_id, *aliases]:
@@ -1187,6 +1190,8 @@ def services_for_target(target: str | None) -> list[str]:
 #: `dependz_on` 오타 한 글자가 조용히 의존을 지웠다(적대 리뷰 2026-09-18 E-F8).
 _ALLOWED_TARGET_FIELDS: Final = frozenset(
     {
+        # 관리 화면 포트의 접속 제한 — `services/admin_access.py`가 내용을 검사한다.
+        "admin_access",
         "aliases",
         "consumer_origin",
         "retired_consumer_ports",

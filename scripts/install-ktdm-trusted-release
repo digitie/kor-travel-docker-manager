@@ -483,6 +483,9 @@ install -T -o root -g root -m 0644 -- "${REL}/deploy/tmpfiles.d/kor-travel-docke
 systemd-tmpfiles --create /usr/lib/tmpfiles.d/kor-travel-docker-manager.conf
 install -T -o root -g root -m 0644 -- "${REL}/deploy/systemd/ktdm-backend.service" \
   /etc/systemd/system/ktdm-backend.service
+# 확정한 접속 규칙을 부팅 때 넣는 unit. enable만 하고 시작하지 않는다 — 설치가 지금 걸린 규칙을 바꾸지 않는다.
+install -T -o root -g root -m 0644 -- "${REL}/deploy/systemd/ktdm-admin-access.service" \
+  /etc/systemd/system/ktdm-admin-access.service
 env_value() {
   "${REL}/backend/.venv/bin/python" -I -c 'import sys
 from dotenv import dotenv_values
@@ -491,7 +494,7 @@ print(dotenv_values(sys.argv[1], interpolate=False).get(sys.argv[2]) or "")' "${
 # systemd·logrotate에 들어가는 값: 절대 경로, specifier·공백·따옴표·sed 구분자 없음.
 SAFE_PATH='^/[A-Za-z0-9._/+-]+$'
 SAFE_NAME='^[a-z_][a-z0-9_-]*$'
-units=(ktdm-backend.service)
+units=(ktdm-backend.service ktdm-admin-access.service)
 f_user="$(env_value KTDM_FRONTEND_SERVICE_USER)"
 f_dir="$(env_value KTDM_FRONTEND_APP_DIR)"
 f_npm="$(env_value KTDM_FRONTEND_NPM)"

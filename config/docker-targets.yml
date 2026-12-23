@@ -680,6 +680,10 @@ targets:
       # 세션이 geo-ui BFF에 있다(`KTG_UI_SESSION_SECRET`) — 채택 PR이 발급 위치를 바꾸면 이 줄을 같은 커밋에서 고친다.
       ticket_issuers: [kor-travel-geo-ui]
       ticket_verifiers: [kor-travel-geo-api]
+    # 관리 화면 포트의 접속 제한(docs/admin-access.md). 화면이 등록된 컨테이너면 `container`(포트는 그 connection에서 읽고,
+    # 다른 서버의 Manager 점검과 수집을 함께 허용한다), 형제 저장소 compose면 `port`를 적는다. 적는 것만으로는 막히지 않는다.
+    admin_access:
+      container: kor-travel-geo-ui
     # 공용 Dagster 제어 평면(ADR-54)에 합류했는가. code-server(`dagster code-server start`)를 가진 target은 모두
     # 이 필드를 적는다. `own`은 자기 webserver·daemon·메타DB, `shared`는 공용 plane이다.
     # `shared`로 바꾸는 PR은 같은 커밋에서 compose를 그 모양으로 바꾼다 — code-server가 공용 URL 앵커와
@@ -748,6 +752,9 @@ targets:
       # ticket 필드 설명은 geo target에 있다. 세션이 UI BFF에 있어 UI가 발급한다(concierge `backend/ktc/api/ops.py`).
       ticket_issuers: [kor-travel-concierge-ui]
       ticket_verifiers: [kor-travel-concierge-api]
+    # 필드 설명은 geo target에 있다.
+    admin_access:
+      container: kor-travel-concierge-ui
     dagster:
       control_plane: shared
       consumers:
@@ -806,6 +813,9 @@ targets:
       # ticket 필드 설명은 geo target에 있다. Map은 admin UI BFF가 발급한다(Map 현행 `POST /api/auth/live-ticket`).
       ticket_issuers: [kor-travel-map-ui]
       ticket_verifiers: [kor-travel-map-api]
+    # 필드 설명은 geo target에 있다.
+    admin_access:
+      container: kor-travel-map-ui
     # 필드 설명은 geo target에 있다. Map API의 `KOR_TRAVEL_MAP_API_DAGSTER_ALLOWED_HOSTS`(host
     # allowlist, URL이 아니다)는 여기 적지 않는다.
     #
@@ -1060,6 +1070,9 @@ targets:
       # (transport `docs/architecture/transport-admin.md`). 값은 `ktdctl ops-console env transport`가 가리키는 키를 옮긴다.
       ticket_issuers: [frontend]
       ticket_verifiers: [backend]
+    # 필드 설명은 geo target에 있다.
+    admin_access:
+      port: 12305
     # 공용 Dagster 제어 평면(ADR-54). 필드 설명은 geo target에 있다. 형제 프로젝트라 compose가 이 저장소 밖이다 —
     # Manager는 그 모양을 파생할 수 없어 `external`에 적는다(code-server·옛 webserver·daemon·gateway의 compose
     # 서비스 이름, code-server의 `--location-name`과 literal `-p`). 공용 workspace의 항목과 공용 `dagster.yaml`의
@@ -1142,6 +1155,9 @@ targets:
       # ticket 필드 설명은 geo target에 있다. 세션이 weather-web BFF에 있다(weather `docs/integration-map.md`).
       ticket_issuers: [kor-travel-weather-web]
       ticket_verifiers: [kor-travel-weather-api]
+    # 필드 설명은 geo target에 있다.
+    admin_access:
+      container: kor-travel-weather-web
     # 필드 설명은 geo target에 있다. weather의 gateway(14102)는 webserver에 기대므로 전환 때 함께
     # `legacy-dagster`로 내려간다.
     dagster:
@@ -1249,6 +1265,9 @@ targets:
       runtime_roles: [kor_travel_forest_app]
       ticket_issuers: [forest-admin-web]
       ticket_verifiers: [backend]
+    # 필드 설명은 geo target에 있다.
+    admin_access:
+      port: 12405
     dagster:
       control_plane: shared
       # 등록 형식이 여섯 값을 모두 요구한다(`registry._DAGSTER_EXTERNAL_FIELDS`). forest는 코드 서버만 띄운다. webserver,

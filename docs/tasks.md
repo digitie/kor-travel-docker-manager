@@ -1,3 +1,11 @@
+## 2026-12-23 — 관리 화면 접속 제한과 프록시 단 수
+
+설계와 명령은 [admin-access.md](admin-access.md)다. 소유자가 여섯 앱의 관리 화면 포트까지 승인했다.
+
+- [ ] 병합과 두 서버 설치
+- [ ] 앱마다 하나씩: 제한 → 확인 → `confirm` → 프록시 단 수 → 가짜 헤더 확인. 순서는 weather, geo, transport, forest, concierge, Map
+- [ ] 여섯 앱이 끝나면 범위를 넓힐지 소유자에게 묻는다
+
 ## 2026-12-23 — [향후] Weather 교체가 중간에 멈추면 옛 컨테이너 다시 켜기
 
 - [ ] `T-WEATHER-CANDIDATE-RESTORE-20261223` [향후] — Weather 후보 교체는 세 서비스를 먼저 멈춘 뒤 상태 저장, 백업, migration, 새 컨테이너 만들기를 한다.
