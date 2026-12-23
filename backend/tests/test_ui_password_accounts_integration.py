@@ -134,48 +134,6 @@ def _put(host: store.Host, data: bytes) -> None:
     store._install(host, host.image(None), data, empty=False)
 
 
-def test_the_deployment_password_is_checked_against_the_store(host: store.Host, tmp_path: Path) -> None:
-    """앱을 멈추기 전에 배포 확인용 계정으로 로그인할 수 있는지 저장소로 본다."""
-
-    document = {"services": {_APP.service: {"image": host.image(None), "environment": {
-        _APP.store_env: _APP.store, _APP.login_envs[0]: _encoded("first").replace("$", "$$")}}}}
-
-    def check(username: str, password: str) -> str | None:
-        return store.login_problem(_APP, document, username=username, password=password, docker=host.docker)
-
-    assert "켠 기록이 없다" in str(check("admin", "first"))
-    rotation.RECORD_ROOT.mkdir(parents=True)
-    (rotation.RECORD_ROOT / f"{_APP.app}.json").write_text(json.dumps({"app": _APP.app, "volume": host.volume}), encoding="utf-8")
-
-    _put(host, _build(tmp_path / "a", version=0))  # 바꾸기 전에는 env의 처음 해시다
-    assert check("admin", "first") is None and "비밀번호가 다르다" in str(check("admin", "other"))
-    assert "계정이 없다" in str(check("Admin", "first")) and "꺼져 있다" in str(check("second", "x"))
-    _put(host, _build(tmp_path / "b", version=0, accounts=False))
-    assert check("admin", "first") is None and "계정이 없다" in str(check("second", "first"))
-
-    def with_second(name: str, **columns: Any) -> None:
-        path = tmp_path / name
-        _build(path, version=1)
-        db = sqlite3.connect(path)
-        row = {"active": 1, "roles": '["admin"]', "version": 4, "hash": _encoded("second-password"), **columns}
-        db.execute(f"UPDATE account SET {','.join(f'{key}=?' for key in row)} WHERE first=0", tuple(row.values()))
-        db.commit()
-        db.close()
-        _put(host, path.read_bytes())
-
-    with_second("c")
-    assert check("second", "second-password") is None and "비밀번호가 다르다" in str(check("second", "first"))
-    with_second("d", roles='["operator"]')
-    assert "admin 권한" in str(check("second", "second-password"))
-    with_second("e", temporary_version=4, temporary_until=9_999_999_999)
-    assert "임시 비밀번호" in str(check("second", "second-password"))
-    with_second("f", temporary_version=3, temporary_until=5)  # 이미 바꾼 임시 비밀번호
-    assert check("second", "second-password") is None
-    broken = "require('node:fs').writeFileSync(process.argv[1],'broken')"
-    assert host.docker.node(host.image(None), broken, _APP.store, volume=(host.volume, _APP.root), readonly=False).returncode == 0
-    assert "읽지 못했다" in str(check("admin", "first"))
-
-
 def _encoded(password: str) -> str:
     def text(raw: bytes) -> str:
         return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()

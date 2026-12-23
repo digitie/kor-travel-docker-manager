@@ -243,9 +243,6 @@ _MAP_ADMIN_TRUSTED_PROXY_CIDRS_ENV = (
 _MAP_UI_PASSWORD_ENV = "KTDM_C6C_MAP_UI_ADMIN_PASSWORD"
 _MAP_UI_PROTECTED_PATH = "/ops/datasets"
 _PINVI_ADMIN_PASSWORD_ENV = "KTDM_C6C_PINVI_ADMIN_PASSWORD"
-#: 관리자 로그인이 있는 PinVi 웹 이미지의 smoke가 쓰는 계정. 이름을 비우면 `PINVI_ADMIN_UI_USERNAME`이다.
-PINVI_ADMIN_UI_SMOKE_USERNAME_ENV: Final = "KTDM_C6C_PINVI_ADMIN_UI_USERNAME"
-PINVI_ADMIN_UI_SMOKE_PASSWORD_ENV: Final = "KTDM_C6C_PINVI_ADMIN_UI_PASSWORD"
 _CONCIERGE_UI_BACKEND_ORIGIN_ENV = "BACKEND_ORIGIN"
 _CONCIERGE_UI_BACKEND_API_KEY_ENV = "BACKEND_API_KEY"
 _CONCIERGE_UI_VWORLD_KEY_ENV = "KTC_VWORLD_BROWSER_KEY"
@@ -348,8 +345,6 @@ _MANAGER_ONLY_CREDENTIAL_NAMES = frozenset(
         _MAP_UI_PASSWORD_ENV,
         "KTDM_C6C_PINVI_ADMIN_EMAIL",
         _PINVI_ADMIN_PASSWORD_ENV,
-        PINVI_ADMIN_UI_SMOKE_USERNAME_ENV,
-        PINVI_ADMIN_UI_SMOKE_PASSWORD_ENV,
     }
 )
 #: 인증된 smoke의 **본문 없는 GET**(PinVi `/admin/ops/pinvi/etl-summary`·`/admin/provider-sync`)만 재시도한다 — 전체 경로
@@ -2785,8 +2780,6 @@ class C6cSmokeConfig:
     map_ui_password: str = field(repr=False)
     pinvi_admin_email: str = field(repr=False)
     pinvi_admin_password: str = field(repr=False)
-    pinvi_admin_ui_username: str = field(default="", repr=False)
-    pinvi_admin_ui_password: str = field(default="", repr=False)
 
 
 @dataclass(frozen=True)
@@ -3337,10 +3330,6 @@ def load_c6c_deployment_config_from_environment(
             map_ui_password=values.get(_MAP_UI_PASSWORD_ENV, ""),
             pinvi_admin_email=values.get("KTDM_C6C_PINVI_ADMIN_EMAIL", ""),
             pinvi_admin_password=values.get(_PINVI_ADMIN_PASSWORD_ENV, ""),
-            pinvi_admin_ui_username=(
-                values.get(PINVI_ADMIN_UI_SMOKE_USERNAME_ENV) or values.get("PINVI_ADMIN_UI_USERNAME") or "admin"
-            ).strip(),
-            pinvi_admin_ui_password=values.get(PINVI_ADMIN_UI_SMOKE_PASSWORD_ENV, ""),
         ),
         research_token=values.get(_RESEARCH_RAW, ""),
         research_key=values.get(_RESEARCH_KEY, ""),
@@ -5269,16 +5258,37 @@ def _finalize_c6c_cancel_probe_fixture(
     return finalized
 
 
+def _cancel_c6c_fixture_at_map(
+    config: C6cDeploymentConfig,
+    opener: urllib.request.OpenerDirector,
+    job_id: str,
+) -> HttpProbeResponse:
+    """Map이 이 재구축을 위해 만든 시험용 작업의 취소를 Map에 직접 묻는다. PinVi가 쓰는 토큰과 같은 값이다."""
+
+    return _session_request(
+        opener,
+        f"{config.base_url.rstrip('/')}/v1/ops/pipeline/executions/import_job/{job_id}/cancel",
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-Kor-Travel-Map-Ops-Token": config.cancel_token,
+            "X-Kor-Travel-Map-Ops-Scope": "ops:cancel",
+        },
+        body=b'{"reason":"kor-travel-docker-manager deployment check"}',
+        read_error_body=True,
+    )
+
+
 def run_pinvi_canonical_smoke(
     config: C6cDeploymentConfig,
     *,
     cancel_probe_state: PinviCancelProbeState | None = None,
-    admin_ui: bool = False,
+    read_map: Callable[[], Mapping[str, Any]] | None = None,
 ) -> list[dict[str, int | str]]:
     """PinVi admin session이 canonical Map read/cancel 계약을 보존하는지 검사한다.
 
-    `admin_ui`면 관리자 로그인이 있는 웹 이미지다. 관리 API는 일반 사용자 세션을 받지 않으므로 웹 서버로 로그인하고 그
-    프록시로 부른다. 웹이 먼저 떠 있어야 한다.
+    `read_map`은 관리자 로그인이 분리된 이미지의 읽기 명령이다(`pinvi_deploy_check`). 있으면 로그인하지 않고 그 결과를 같은
+    기준으로 보며, 취소 거절은 PinVi와 같은 토큰으로 Map에 직접 묻는다.
 
     이 smoke의 Map fixture 재시도 요청(ensure·cancel 뒤 read)은 벽시계 예산 하나를 나눠 쓴다
     (`_MAP_FIXTURE_BUDGET_SECONDS`).
@@ -5286,7 +5296,7 @@ def run_pinvi_canonical_smoke(
 
     token = _MAP_FIXTURE_BUDGET.set(_MapFixtureBudget())
     try:
-        return _run_pinvi_canonical_smoke(config, cancel_probe_state=cancel_probe_state, admin_ui=admin_ui)
+        return _run_pinvi_canonical_smoke(config, cancel_probe_state=cancel_probe_state, read_map=read_map)
     finally:
         _MAP_FIXTURE_BUDGET.reset(token)
 
@@ -5295,13 +5305,9 @@ def _run_pinvi_canonical_smoke(
     config: C6cDeploymentConfig,
     *,
     cancel_probe_state: PinviCancelProbeState | None,
-    admin_ui: bool,
+    read_map: Callable[[], Mapping[str, Any]] | None,
 ) -> list[dict[str, int | str]]:
     smoke = config.smoke
-    # 웹 서버는 바꾸는 요청의 Origin을 확인한다.
-    origin = {"Origin": smoke.pinvi_web_base_url} if admin_ui else {}
-    auth_url = f"{smoke.pinvi_web_base_url}/api/auth" if admin_ui else f"{smoke.pinvi_api_base_url}/auth"
-    api_url = f"{smoke.pinvi_web_base_url}/api/admin-proxy" if admin_ui else smoke.pinvi_api_base_url
     state = cancel_probe_state or PinviCancelProbeState()
     fixture = _ensure_c6c_cancel_probe_fixture(config, state)
     if fixture.state == "armed":
@@ -5324,76 +5330,84 @@ def _run_pinvi_canonical_smoke(
             raise DeploymentContractError("C6c fixture cancellation evidence drifted")
 
     opener = _cookie_opener(follow_redirects=False)
-    login = _session_request(
-        opener,
-        f"{auth_url}/login",
-        method="POST",
-        headers={"Content-Type": "application/json", **origin},
-        body=json.dumps(
-            {"username": smoke.pinvi_admin_ui_username, "password": smoke.pinvi_admin_ui_password}
-            if admin_ui
-            else {"email": smoke.pinvi_admin_email, "password": smoke.pinvi_admin_password}
-        ).encode(),
-        read_error_body=False,
-        retry_connection_refused=True,
-    )
-    if (
-        login.status != 200
-        or not login.set_cookie
-        or not (
-            isinstance(login.payload, Mapping) and login.payload.get("ok") is True
-            if admin_ui
-            else _pinvi_envelope_ok(login.payload)
-        )
-    ):
-        raise DeploymentContractError("C6c PinVi admin login smoke failed")
-
-    results: list[dict[str, int | str]] = [{"name": "pinvi_login", "status": 200}]
-    for name, path in (
-        ("pinvi_etl_summary", "/admin/ops/pinvi/etl-summary"),
-        ("pinvi_provider_sync", "/admin/provider-sync"),
-    ):
-        response = _session_request(
+    results: list[dict[str, int | str]] = []
+    if read_map is not None:
+        reads = read_map()
+        for name, key, validate in (
+            ("pinvi_etl_summary", "etl_summary", _validate_pinvi_etl_summary),
+            ("pinvi_provider_sync", "provider_sync", _validate_pinvi_provider_sync),
+        ):
+            if not validate(reads.get(key)):
+                raise DeploymentContractError(f"C6c {name} canonical envelope smoke failed")
+            results.append({"name": name, "status": 200})
+    else:
+        login = _session_request(
             opener,
-            f"{api_url}{path}",
-            method="GET",
-            headers={},
-            # upstream 미준비 envelope(503 `FEATURE_SERVICE_UNAVAILABLE`)를 알아보려고 오류 본문을 읽는다.
-            read_error_body=True,
-            retry_safe_get_readiness=True,
+            f"{smoke.pinvi_api_base_url}/auth/login",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            body=json.dumps(
+                {"email": smoke.pinvi_admin_email, "password": smoke.pinvi_admin_password}
+            ).encode(),
+            read_error_body=False,
+            retry_connection_refused=True,
         )
-        validator = (
-            _validate_pinvi_etl_summary
-            if name == "pinvi_etl_summary"
-            else _validate_pinvi_provider_sync
-        )
-        if response.status != 200 or not validator(response.payload):
-            raise DeploymentContractError(f"C6c {name} canonical envelope smoke failed")
-        results.append({"name": name, "status": 200})
+        if (
+            login.status != 200
+            or not login.set_cookie
+            or not _pinvi_envelope_ok(login.payload)
+        ):
+            raise DeploymentContractError("C6c PinVi admin login smoke failed")
+        results.append({"name": "pinvi_login", "status": 200})
+        for name, path in (
+            ("pinvi_etl_summary", "/admin/ops/pinvi/etl-summary"),
+            ("pinvi_provider_sync", "/admin/provider-sync"),
+        ):
+            response = _session_request(
+                opener,
+                f"{smoke.pinvi_api_base_url}{path}",
+                method="GET",
+                headers={},
+                # upstream 미준비 envelope(503 `FEATURE_SERVICE_UNAVAILABLE`)를 알아보려고 오류 본문을 읽는다.
+                read_error_body=True,
+                retry_safe_get_readiness=True,
+            )
+            validator = (
+                _validate_pinvi_etl_summary
+                if name == "pinvi_etl_summary"
+                else _validate_pinvi_provider_sync
+            )
+            if response.status != 200 or not validator(response.payload):
+                raise DeploymentContractError(f"C6c {name} canonical envelope smoke failed")
+            results.append({"name": name, "status": 200})
 
     if state.result is None:
         if state.fixture is None or state.fixture.state != "armed":
             raise DeploymentContractError("C6c fixture is not armed for PinVi cancellation")
         state.attempted = True
-        cancel = _session_request(
-            opener,
-            (
-                f"{api_url}/admin/provider-sync/import-jobs/"
-                f"{state.fixture.job_id}/cancel"
-            ),
-            method="POST",
-            headers={"Content-Type": "application/json", **origin},
-            body=(
-                b'{"access_reason":"c6c compatible-pair contract probe",'
-                b'"kor_travel_map_reason":"c6c owned typed-failure fixture"}'
-            ),
-            read_error_body=True,
-        )
-        error = (
-            cancel.payload.get("error")
-            if isinstance(cancel.payload, Mapping)
-            else None
-        )
+        if read_map is not None:
+            cancel = _cancel_c6c_fixture_at_map(config, opener, state.fixture.job_id)
+            error = cancel.payload  # Map의 problem 본문은 `code`와 `details`가 맨 위에 있다.
+        else:
+            cancel = _session_request(
+                opener,
+                (
+                    f"{smoke.pinvi_api_base_url}/admin/provider-sync/import-jobs/"
+                    f"{state.fixture.job_id}/cancel"
+                ),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                body=(
+                    b'{"access_reason":"c6c compatible-pair contract probe",'
+                    b'"kor_travel_map_reason":"c6c owned typed-failure fixture"}'
+                ),
+                read_error_body=True,
+            )
+            error = (
+                cancel.payload.get("error")
+                if isinstance(cancel.payload, Mapping)
+                else None
+            )
         error_code = error.get("code") if isinstance(error, Mapping) else None
         if not isinstance(error_code, str):
             raise DeploymentContractError(
@@ -5455,18 +5469,20 @@ def _run_pinvi_canonical_smoke(
     assert state.result is not None
     results.append(dict(state.result))
 
+    if read_map is not None:
+        return results
     logout = _session_request(
         opener,
-        f"{auth_url}/logout",
+        f"{smoke.pinvi_api_base_url}/auth/logout",
         method="POST",
-        headers=origin,
+        headers={},
         read_error_body=False,
     )
-    if logout.status != (200 if admin_ui else 204) or not logout.set_cookie:
+    if logout.status != 204 or not logout.set_cookie:
         raise DeploymentContractError("C6c PinVi admin logout smoke failed")
     protected = _session_request(
         opener,
-        f"{api_url}/admin/provider-sync",
+        f"{smoke.pinvi_api_base_url}/admin/provider-sync",
         method="GET",
         headers={},
         read_error_body=False,
@@ -7103,7 +7119,6 @@ def validate_runtime_secret_isolation(
             config.smoke.map_ui_password,
             config.smoke.pinvi_admin_email,
             config.smoke.pinvi_admin_password,
-            config.smoke.pinvi_admin_ui_password,
             config.contract_generation,
         )
         if secret

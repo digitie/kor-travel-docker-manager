@@ -143,7 +143,6 @@ def _runtime_secret_config() -> SimpleNamespace:
             map_ui_password="map-password",
             pinvi_admin_email="admin@example.test",
             pinvi_admin_password="pinvi-password",
-            pinvi_admin_ui_password="pinvi-admin-ui-password",
         ),
     )
 

@@ -156,34 +156,6 @@ const {password,hash}=JSON.parse(text);
 const {verifyAdminPassword}=await import("@kor-travel/ui/admin-password");
 process.exit(await verifyAdminPassword(password,hash)?0:3);
 """
-# 저장소에 적힌 계정으로 지금 로그인할 수 있는가. 앱을 멈추기 전에 배포 확인용 비밀번호가 맞는지 본다.
-_LOGIN: Final = """
-const fs=require("node:fs"),crypto=require("node:crypto"),{DatabaseSync}=require("node:sqlite");
-const {username,password,initial}=JSON.parse(fs.readFileSync(0,"utf8"));
-const out=(login)=>{console.log(JSON.stringify({login}));process.exit(0)};
-try{
-  const db=new DatabaseSync(process.argv[1],{readOnly:true,timeout:5000});
-  const main=db.prepare("SELECT actor,version,hash FROM credential").get();
-  const many=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='account'").get();
-  const row=many?db.prepare("SELECT * FROM account WHERE username=?").get(username):{username:main.actor,first:1,active:1,roles:'["admin"]'};
-  if(!row||row.username!==username) out("account");
-  const {version,hash}=row.first?main:row;
-  if(!row.active) out("inactive");
-  if(!JSON.parse(row.roles).includes("admin")) out("role");
-  if(row.temporary_version!=null&&row.temporary_version===version) out("temporary");
-  const [,rounds,salt,digest]=(hash??initial).split("$");
-  const made=crypto.pbkdf2Sync(password,Buffer.from(salt,"base64url"),Number(rounds),32,"sha256"),kept=Buffer.from(digest,"base64url");
-  out(made.length===kept.length&&crypto.timingSafeEqual(made,kept)?"ok":"password");
-}catch{out("unreadable")}
-"""
-_LOGIN_PROBLEM: Final[Mapping[str, str]] = {
-    "account": "그 아이디의 계정이 없다",
-    "inactive": "그 계정이 꺼져 있다",
-    "role": "그 계정에 admin 권한이 없다",
-    "temporary": "그 계정이 아직 임시 비밀번호를 쓴다. 관리 화면에서 먼저 바꾼다",
-    "password": "비밀번호가 다르다. 관리 화면에서 바꿨다면 같은 값으로 고친다",
-    "unreadable": "저장소를 읽지 못했다",
-}
 _BACKUP: Final = """
 const fs=require("node:fs"),{DatabaseSync}=require("node:sqlite");
 const db=new DatabaseSync(process.argv[1],{readOnly:true,timeout:5000});
@@ -419,24 +391,6 @@ def problems(document: Mapping[str, Any], services: Iterable[str], *, docker: Do
         if problem is not None:
             found.append(f"{app.title}: {problem}" + (f". {app.note}" if app.note else ""))
     return found
-
-
-def login_problem(app: RotationApp, document: Mapping[str, Any], *, username: str, password: str, docker: Docker) -> str | None:
-    """관문을 통과한 렌더에서 이 아이디와 비밀번호로 로그인할 수 없는 이유. 비밀번호는 표준 입력으로만 넘긴다."""
-
-    service = document["services"][app.service]
-    record = rotation.enabled_record(app)
-    if record is None:
-        return "켠 기록이 없다"
-    env = _environment(service)
-    initial = next((value for key in app.login_envs if (value := (env.get(key) or "").strip())), "").replace("$$", "$")
-    done = docker.node(str(service["image"]), _LOGIN, app.store, volume=(str(record["volume"]), app.root),
-                       input=json.dumps({"username": username, "password": password, "initial": initial}).encode())
-    try:
-        login = json.loads(done.stdout)["login"] if done.returncode == 0 else "unreadable"
-    except (ValueError, KeyError, TypeError):
-        login = "unreadable"
-    return None if login == "ok" else _LOGIN_PROBLEM.get(login, _LOGIN_PROBLEM["unreadable"])
 
 
 # ── 준비·켜기·끄기 ────────────────────────────────────────────────────────────

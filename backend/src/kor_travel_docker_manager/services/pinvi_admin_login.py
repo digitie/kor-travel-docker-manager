@@ -1,8 +1,8 @@
 """PinVi 관리자 로그인 설정의 모양을 PinVi API나 웹을 만들기 전에 본다.
 
-웹 서버는 관리 요청에 내부 비밀(`PINVI_ADMIN_PROXY_SECRET`)을 붙이고 API가 그것을 확인한다. 비어 있으면 관리 API만 닫히지만,
-짧은 값을 넣으면 `pinvi-api`가 뜨지 않아 일반 사용자까지 막힌다. 그래서 빈 값은 지나가고 잘못된 값만 막는다. 로그인 기능이
-있는 웹 이미지에 값이 꼭 있어야 하는지는 `ui_password_store`의 관문이 본다.
+웹 서버는 관리 요청에 내부 비밀(`PINVI_ADMIN_PROXY_SECRET`)을 붙이고 API가 그것을 확인한다. 비었거나 잘못됐으면 API는 뜨고
+관리 기능만 닫힌다. 배포한 뒤에야 알게 되지 않도록 잘못된 값을 여기서 막는다. 빈 값은 지나간다. 로그인 기능이 있는 웹 이미지에
+값이 꼭 있어야 하는지는 `ui_password_store`의 관문이 본다.
 """
 
 from __future__ import annotations

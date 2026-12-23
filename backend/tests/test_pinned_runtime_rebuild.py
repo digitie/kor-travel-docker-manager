@@ -1834,6 +1834,9 @@ def _forward_harness(
 
     class _C6cConfig:
         map_ui_container = "kor-travel-map-ui-latest"
+        smoke = SimpleNamespace(
+            pinvi_api_base_url="http://pinvi-api.test", pinvi_web_base_url="http://pinvi-web.test"
+        )
 
     def inspect_c6c(
         config: object,
@@ -4864,46 +4867,58 @@ def test_frozen_compose_resolution_rejects_memswap_without_one_mebibyte_headroom
         assert resolve() == candidate
 
 
-@pytest.mark.parametrize("admin_ui", [True, False])
-def test_the_pinvi_web_is_up_before_the_smoke_only_when_the_smoke_signs_in_there(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admin_ui: bool
+@pytest.mark.parametrize(("code", "problems"), [(3, []), (0, []), (0, ["로그인 화면이 열리지 않는다"])])
+def test_the_api_image_decides_how_the_pinvi_is_checked_and_admin_problems_do_not_fail_the_rebuild(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, problems: list[str]
+) -> None:
+    """읽기 명령이 없는 이미지는 옛 smoke 그대로다. 있으면 그 명령으로 보고, 관리자 쪽만 틀리면 경고하고 커밋한다."""
+
+    harness = _forward_harness(monkeypatch, tmp_path)
+    module = compose_service_module.pinvi_deploy_check
+    asked: list[str] = []
+
+    def has_command(image: str) -> bool:
+        asked.append(image)
+        return code == 0
+
+    def admin(_self: Any, **urls: str) -> list[str]:
+        harness.operations.append(("admin", *urls.values()))
+        return problems
+
+    monkeypatch.setattr(module, "has_command", has_command)
+    monkeypatch.setattr(module.PinviDeployCheck, "admin_login_problems", admin)
+    services = harness.transaction.resolved["services"]
+    for name in ("pinvi-api", "pinvi-web"):
+        services[name]["container_name"] = f"{name}-latest"
+
+    result = harness.service.rebuild_pinned_runtime()
+
+    assert result["outcome"] == "deployed" and asked == [services["pinvi-api"]["image"]]
+    status = read_deploy_status(harness.status_path)
+    assert status is not None and status.state == "committed"
+    read_map = harness.mocks.smoke.call_args.kwargs["read_map"]
+    admin_calls = [index for index, op in enumerate(harness.operations) if op[0] == "admin"]
+    if code:
+        assert read_map is None and admin_calls == []
+    else:
+        assert read_map.__func__ is module.PinviDeployCheck.read_map and len(admin_calls) == 1
+        assert max(i for i, op in enumerate(harness.operations) if op[:1] == ("up",) and "pinvi-web" in op) < admin_calls[0]
+        assert not [op for op in harness.operations[admin_calls[0]:] if op[:1] == ("stop",)]
+    shown = [warning for warning in result["warnings"] if "관리자 로그인은 고쳐야 함" in warning]
+    assert len(shown) == len(problems) and all(problem in shown[0] for problem in problems)
+
+
+def test_an_api_image_that_cannot_be_inspected_stops_the_rebuild_before_anything_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     harness = _forward_harness(monkeypatch, tmp_path)
     monkeypatch.setattr(
-        compose_service_module.ComposeService, "_require_pinvi_admin_smoke_login", staticmethod(lambda *_a: admin_ui)
+        compose_service_module.ui_password_store, "_runner", lambda argv, **_: subprocess.CompletedProcess(argv, 125, b"", b"")
     )
-    harness.mocks.smoke.side_effect = lambda *_a, **_k: harness.operations.append(("smoke",))
+    monkeypatch.setattr(compose_service_module.ui_password_store, "problems", lambda *_a, **_k: [])
 
-    assert harness.service.rebuild_pinned_runtime()["outcome"] == "deployed"
-
-    ups = [index for index, op in enumerate(harness.operations) if op[:1] == ("up",) and "pinvi-web" in op]
-    assert (ups[0] < harness.operations.index(("smoke",))) is admin_ui
-    assert harness.mocks.smoke.call_args.kwargs["admin_ui"] is admin_ui
-
-
-@pytest.mark.parametrize(("found", "password", "problem", "message"), [
-    (True, "", None, "비어 있다"),
-    (True, "stale-secret", "비밀번호가 다르다", "비밀번호가 다르다"),
-    (None, "stale-secret", None, "could not be inspected"),
-])
-def test_a_pinvi_admin_login_that_cannot_work_stops_the_rebuild_before_anything_is_stopped(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, found: bool | None, password: str, problem: str | None, message: str
-) -> None:
-    """smoke는 Map·PinVi를 멈춘 뒤에 돈다. 관리 화면에서 비밀번호만 바꿨으면 둘 다 멈춘 채 끝난다."""
-
-    store = compose_service_module.ui_password_store
-    harness = _forward_harness(monkeypatch, tmp_path)
-    monkeypatch.setattr(store.Docker, "has_route", lambda *_a: found)
-    monkeypatch.setattr(store, "problems", lambda *_a, **_k: [])
-    monkeypatch.setattr(store, "login_problem", lambda *_a, **_k: problem)
-    smoke = SimpleNamespace(pinvi_admin_ui_username="admin", pinvi_admin_ui_password=password)
-    monkeypatch.setattr(
-        compose_service_module, "load_c6c_deployment_config_from_environment", lambda _values: SimpleNamespace(smoke=smoke)
-    )
-
-    with pytest.raises(DeploymentContractError, match=message) as raised:
+    with pytest.raises(DeploymentContractError, match="could not be inspected"):
         harness.service.rebuild_pinned_runtime()
 
-    assert not password or password not in str(raised.value)
     assert not [op for op in harness.operations if op[:1] in {("stop",), ("up",)}]
     harness.mocks.smoke.assert_not_called()

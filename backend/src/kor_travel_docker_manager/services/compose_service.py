@@ -31,9 +31,9 @@ from kor_travel_docker_manager.services import dagster_app_versions as app_versi
 from kor_travel_docker_manager.services import (
     h1_preflight,
     pinvi_admin_login,
+    pinvi_deploy_check,
     pinvi_front_address,
     pinvi_token_secrets,
-    ui_password_rotation,
     ui_password_store,
 )
 from kor_travel_docker_manager.services._common.yaml_strict import (
@@ -51,7 +51,6 @@ from kor_travel_docker_manager.services.c6c_deployment import (
     _PINVI_API_SERVICE,
     MAP_BOOTSTRAP_ADMIN_USER_ENV,
     MAP_BOOTSTRAP_PORT_ENV,
-    PINVI_ADMIN_UI_SMOKE_PASSWORD_ENV,
     C6cBuildProvenance,
     C6cDeploymentConfig,
     CandidateSystemBindSnapshot,
@@ -5791,7 +5790,7 @@ class ComposeService:
                     "--adopt-live-databases or rebuild them with --restart"
                 )
 
-            pinvi_admin_ui = self._require_pinvi_admin_smoke_login(runtime_transaction.resolved, values)
+            deploy_check = self._pinvi_deploy_check(runtime_transaction.resolved)
             # 전체 경로가 DB 앞에서 거부할 상태라면 런타임을 멈추기 **전에** 읽기만으로 거부한다.
             # 결박은 각 단계 안의 같은 판정이다 — 여기서는 멈춘 뒤의 거부를 앞당길 뿐이다.
             if restart is None:
@@ -5863,7 +5862,8 @@ class ComposeService:
                     state_paths=state_paths,
                     values=values,
                     map_login=map_login,
-                    pinvi_admin_ui=pinvi_admin_ui,
+                    deploy_check=deploy_check,
+                    warnings=warnings,
                 )
             except Exception:
                 try:
@@ -5906,37 +5906,15 @@ class ComposeService:
             )
 
     @staticmethod
-    def _require_pinvi_admin_smoke_login(resolved: Mapping[str, Any], values: Mapping[str, str]) -> bool:
-        """PinVi 웹 이미지에 관리자 로그인이 있는가. 있으면 smoke의 계정으로 지금 로그인할 수 있어야 한다.
+    def _pinvi_deploy_check(resolved: Mapping[str, Any]) -> pinvi_deploy_check.PinviDeployCheck | None:
+        """새 PinVi를 읽기 명령으로 확인할지. 명령이 없는 이미지면 None이고 관리자 로그인 smoke로 확인한다."""
 
-        smoke는 Map·PinVi를 멈추고 새로 띄운 뒤에 돈다. 관리 화면에서 비밀번호를 바꾸고 root `.env`를 고치지 않았으면 둘 다
-        멈춘 채 끝나므로, 무엇도 멈추기 전에 저장소와 맞춰 본다.
-        """
-
-        app = ui_password_rotation.BY_APP["pinvi"]
-        docker = ui_password_store.Docker()
-        try:
-            found = docker.has_route(app, str(resolved["services"][app.service].get("image") or ""))
-            if found is None:
-                raise DeploymentContractError("PinVi web image could not be inspected for the admin login")
-            if not found:
-                return False
-            smoke = load_c6c_deployment_config_from_environment(values).smoke
-            problem = (
-                f"{PINVI_ADMIN_UI_SMOKE_PASSWORD_ENV}가 비어 있다"
-                if not smoke.pinvi_admin_ui_password
-                else ui_password_store.login_problem(
-                    app, resolved, username=smoke.pinvi_admin_ui_username,
-                    password=smoke.pinvi_admin_ui_password, docker=docker,
-                )
-            )
-        except ui_password_store.UiPasswordError as exc:
-            problem = str(exc)
-        if problem is not None:
-            raise DeploymentContractError(
-                f"PinVi admin smoke login is not ready (docs/ui-password.md, {PINVI_ADMIN_UI_SMOKE_PASSWORD_ENV}): {problem}"
-            )
-        return True
+        api, web = (resolved["services"][name] for name in (pinvi_admin_login.PINVI_API, pinvi_admin_login.PINVI_WEB))
+        if not pinvi_deploy_check.has_command(str(api.get("image") or "")):
+            return None
+        return pinvi_deploy_check.PinviDeployCheck(
+            api_container=str(api["container_name"]), web_container=str(web["container_name"])
+        )
 
     @staticmethod
     def _reconcile_pinned_runtime_image_retention(
@@ -6806,7 +6784,8 @@ class ComposeService:
         state_paths: PinnedRuntimeStatePaths,
         values: Mapping[str, str],
         map_login: str,
-        pinvi_admin_ui: bool,
+        deploy_check: pinvi_deploy_check.PinviDeployCheck | None,
+        warnings: list[str],
     ) -> DeployStatus:
         """``in_progress`` 이후의 전체 경로. 모든 단계는 다시 돌려도 안전하다."""
 
@@ -6954,13 +6933,11 @@ class ComposeService:
                 runtime_transaction=runtime_transaction,
                 topology=topology,
             )
-        if pinvi_admin_ui:
-            # 관리 API는 웹 서버를 거쳐야 열린다. 실패하면 아래 정리가 웹도 함께 멈춘다.
-            compose_up(*_with_generation_companions(("pinvi_web",), companions, topology))
+        config = load_c6c_deployment_config_from_environment(values)
         run_pinvi_canonical_smoke(
-            load_c6c_deployment_config_from_environment(values),
+            config,
             cancel_probe_state=PinviCancelProbeState(transaction_id=status.run_id),
-            admin_ui=pinvi_admin_ui,
+            read_map=None if deploy_check is None else deploy_check.read_map,
         )
         compose_up(
             *_with_generation_companions(("pinvi_web", "pinvi_dagster"), companions, topology)
@@ -6975,6 +6952,15 @@ class ComposeService:
         databases = self._observe_deployed_databases(runtimes)
         if databases is None:
             raise DeploymentContractError("pinned runtime databases disappeared during deploy")
+        if deploy_check is not None:
+            # 사용자 화면은 이미 정상이다. 관리자 쪽만 틀렸으면 되돌리지 않고 고칠 것을 알린다.
+            problems = deploy_check.admin_login_problems(
+                api_url=config.smoke.pinvi_api_base_url, web_url=config.smoke.pinvi_web_base_url
+            )
+            if problems:
+                warnings.append(
+                    "PinVi 사용자 화면은 정상, 관리자 로그인은 고쳐야 함(docs/ui-password.md 3.7): " + "; ".join(problems)
+                )
         return commit_deploy(
             status,
             committed_at=_utc_now(),

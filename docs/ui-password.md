@@ -198,17 +198,24 @@ k service-release recreate pinvi --group ui --only pinvi-web --confirm --wait-ti
 | `PINVI_ADMIN_PROXY_SECRET` | 32자 이상의 새 난수. 위의 값과 다르다. API와 웹이 함께 받으므로 바꾸면 둘을 다시 만든다 |
 | `PINVI_ADMIN_UI_PUBLIC_ORIGINS` | 관리 화면을 여는 공개 주소. `https://`부터 적고 끝에 `/`를 붙이지 않는다. 여럿이면 쉼표로 나눈다 |
 | `PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS` | 비워 둔다. 켜는 기준은 [docker-management.md](docker-management.md)의 "관리 화면의 프록시 단 수"다 |
-| `KTDM_C6C_PINVI_ADMIN_UI_PASSWORD` | 재구축이 끝에서 관리 화면에 로그인해 볼 비밀번호. 컨테이너에는 들어가지 않는다 |
 
-두 비밀은 비어 있거나 짧으면 배포를 시작하지 않는다(빈 값은 새 웹 이미지일 때만 막는다).
+두 비밀은 비어 있거나 형식이 틀리면 배포를 시작하지 않는다(빈 값은 새 웹 이미지일 때만 막는다). 비밀이 틀려도 PinVi API는 뜨고 관리 기능만 닫힌다.
 
 마지막 두 `recreate`는 지금 이미지에 새 환경 변수와 볼륨을 넣는다. 그 뒤 새 이미지를 **API 먼저, 웹을 바로 이어서** 배포한다
 (`apply-core-candidate pinvi`, [웹 후보 적용](pinvi-web-candidate.md)). 그 사이에는 관리 화면만 닫힌다. 재구축(`pinvi-pair rebuild-pinned`)으로
 배포하면 두 `recreate`는 하지 않아도 된다.
 
-**재구축이 쓰는 비밀번호.** 재구축은 무엇도 멈추기 전에 `KTDM_C6C_PINVI_ADMIN_UI_PASSWORD`를 저장소와 맞춰 보고, 다르면 멈춘다. 그래서 관리 화면에서
-비밀번호를 바꾸면 이 값도 바꾼다. 계정을 따로 더해 쓰려면 `KTDM_C6C_PINVI_ADMIN_UI_USERNAME`에 그 아이디를 적는다. 그 계정에는 `admin` 권한이 있어야 하고,
-임시 비밀번호를 먼저 바꿔 둔다.
+**재구축의 확인.** 비밀번호는 쓰지 않는다. API 이미지에 읽기 명령(`pinvi-deploy-check`)이 있으면 컨테이너 안에서 그 명령으로 Map 연결을 보고,
+로그인 화면과 저장소, API와 웹의 비밀은 로그인하지 않고 본다. 명령이 없는 이미지는 `KTDM_C6C_PINVI_ADMIN_EMAIL`과 `KTDM_C6C_PINVI_ADMIN_PASSWORD`로
+로그인해 확인한다. 새 이미지의 준비 명령도 이 둘의 형식을 검사하므로 지우지 않는다.
+
+| 결과 | 뜻과 할 일 |
+|---|---|
+| 재구축 실패, `PinVi deploy check failed` | PinVi가 Map을 읽지 못한다. 연결, 토큰, 응답 모양 가운데 무엇인지 문구에 나온다 |
+| 재구축 실패, `could not run` | 명령이 있는데 실행되지 않았다. 옛 방식으로 넘어가지 않는다. 이미지를 본다 |
+| 재구축 성공, 경고 "관리자 로그인은 고쳐야 함" | 사용자 화면은 정상이라 되돌리지 않는다. 경고가 가리킨 설정을 고치고 위의 두 `recreate`를 다시 한다 |
+
+확인할 때마다 로그인 기록에 `deploy-check`라는 없는 아이디의 실패가 한 건 남는다. 실제로 로그인되는지는 배포한 뒤 소유자가 한 번 본다.
 
 - **되돌리기.** `enable`은 그때 돌던 이미지의 ID를 켠 기록에 남긴다. 그 이미지로만 되돌릴 수 있고, 변경 기능이 없는 다른 이미지는 관문이 거절한다. 되돌릴 때도
   저장소와 볼륨은 똑같이 검사한다.
