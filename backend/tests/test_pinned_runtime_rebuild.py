@@ -1920,6 +1920,7 @@ def _forward_harness(
         "run_pinvi_canonical_smoke": mocks.smoke,
         "C6cDeploymentConfig": _C6cConfig,
         "load_c6c_deployment_config_from_environment": Mock(return_value=_C6cConfig()),
+        "runtime_secret_overlaps": Mock(return_value=[]),
         "validate_runtime_secret_isolation": Mock(),
         "validate_current_map_ui_auth_runtime": Mock(),
         "reconcile_generation_references": mocks.retention_generation,
@@ -4978,6 +4979,25 @@ def test_the_api_image_decides_how_the_pinvi_is_checked_and_login_problems_do_no
         assert not [op for op in harness.operations[admin_calls[0]:] if op[:1] == ("stop",)]
     assert result["success"] is True and result["returncode"] == returncode
     assert result["warnings"][: len(report)] == module.LoginReport(**report).warnings()
+
+
+def test_settings_that_repeat_a_value_stop_the_rebuild_before_anything_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """올린 뒤의 비밀값 확인이 보는 것과 같은 서비스를 멈추기 전에 본다."""
+
+    harness = _forward_harness(monkeypatch, tmp_path)
+    overlaps = Mock(return_value=["kor-travel-map-api KEY_NEXT repeats KEY"])
+    monkeypatch.setattr(compose_service_module, "runtime_secret_overlaps", overlaps)
+
+    with pytest.raises(DeploymentContractError, match="no service was changed.*KEY_NEXT repeats KEY"):
+        harness.service.rebuild_pinned_runtime()
+    assert not [op for op in harness.operations if op[:1] in {("stop",), ("up",), ("run",)}]
+
+    overlaps.return_value = []
+    assert harness.service.rebuild_pinned_runtime()["outcome"] == "deployed"
+    resolved, services, _config = overlaps.call_args.args
+    assert resolved["services"] and {tuple(services)} == set(harness.inspected_services)
 
 
 def test_an_api_image_that_cannot_be_inspected_stops_the_rebuild_before_anything_is_stopped(

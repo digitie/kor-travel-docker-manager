@@ -939,8 +939,11 @@ manager `.env`의 `PINVI_KOR_TRAVEL_MAP_CURATION_SNAPSHOT_TOKEN`과
 이전 Map 이미지에서는 아무 일도 하지 않는다. 비우면 지금 키만 통한다.
 
 1. `KOR_TRAVEL_MAP_API_<이름>_NEXT`에 새 키를 넣고 Map API를 다시 만든다. `_SHA256_NEXT`에는 새 키의 SHA-256을 넣는다.
-2. 지금 키를 새 키로 바꾸고 Map API와 PinVi를 다시 만든다. SHA-256으로 받는 키는 PinVi 쪽 원문만 바꾸면 Manager가 다시 구한다.
+2. 지금 키를 새 키로 바꾸고 `_NEXT`에는 옛 키를 넣은 뒤 Map API와 PinVi를 다시 만든다. Map이 두 키를 모두 받으므로 PinVi가 바뀌는 동안에도
+   끊기지 않는다. SHA-256으로 받는 키는 PinVi 쪽 원문만 바꾸면 Manager가 다시 구한다. `_SHA256_NEXT`에는 옛 키의 SHA-256을 넣는다.
 3. `_NEXT`를 비우고 Map API를 다시 만든다.
+
+재구축은 서로 달라야 하는 두 설정의 값이 같으면 아무것도 멈추기 전에 변수 이름을 알리고 거절한다. `_NEXT`에 지금 키와 같은 값을 둔 때도 그렇다.
 
 ### 7.5a PinVi 예약 알림 planner 키와 내부 URL (2026-11-24)
 
@@ -971,7 +974,7 @@ PinVi 예약 Telegram 알림은 code-server의 매분 schedule이 PinVi API의 �
   키 **회전**도 같다. 한 서비스만 다시 만드는 경로(UI 설정 편집·reset·단일 서비스 up)로 code-server만 새 키를 받으면 위의
   404 실패가 난다 — 두 서비스를 함께 다시 만든다. 값 비교가 필요하면 두 컨테이너 키의 sha256만 비교한다.
   `PINVI_TELEGRAM_PLANNER_KEY_NEXT`를 읽는 PinVi에서는 끊김 없이 바꿀 수 있다. 새 키를 여기에 넣어 `pinvi-api`를 다시 만들고,
-  `PINVI_TELEGRAM_PLANNER_KEY`를 새 키로 바꿔 두 서비스를 다시 만든 뒤 `_NEXT`를 비운다. 이 이름은 API만 받고, 비어 있으면 지금 키만 통한다.
+  `PINVI_TELEGRAM_PLANNER_KEY`를 새 키로, `_NEXT`를 옛 키로 바꿔 두 서비스를 다시 만든 뒤 `_NEXT`를 비운다. 이 이름은 API만 받고, 비어 있으면 지금 키만 통한다.
 - **키 강도**: PinVi는 빈 값이 아닌 어떤 키든 받고, `/internal/telegram/*`는 공개 API origin에도 걸린다. 키는 `openssl rand -hex 32`
   같은 32바이트 이상 무작위 값(`$` 없음 — compose 보간)으로 만든다. 강도를 강제하는 검증은 아직 없다(PinVi 쪽 validator가 자연스러운 자리).
 - **앞단 주소** `PINVI_API_FORWARDED_ALLOW_IPS` — planner와 별개다. PinVi API가 방문자 주소(`X-Forwarded-For`)와 접속

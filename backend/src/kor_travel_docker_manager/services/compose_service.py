@@ -12,7 +12,7 @@ import tempfile
 import time
 import urllib.request
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -75,6 +75,7 @@ from kor_travel_docker_manager.services.c6c_deployment import (
     postgres_server_services,
     revalidate_candidate_system_bind_snapshots,
     run_pinvi_canonical_smoke,
+    runtime_secret_overlaps,
     validate_c6c_build_source_wiring,
     validate_c6c_operation_tokens,
     validate_compose_candidate_protected_values,
@@ -5730,6 +5731,9 @@ class ComposeService:
                 raise DeploymentContractError(
                     "UI password store is not ready (docs/ui-password.md): " + "; ".join(store_problems)
                 )
+            self._require_distinct_runtime_secrets(
+                runtime_transaction, (*topology.runtime_services, *companions)
+            )
 
             if (
                 not explicit
@@ -5938,6 +5942,18 @@ class ComposeService:
             if problems:
                 raise DeploymentContractError(f"{message} in the root .env: " + "; ".join(problems))
 
+    @staticmethod
+    def _require_distinct_runtime_secrets(transaction: ComposeTransactionSnapshot, services: Iterable[str]) -> None:
+        """올린 뒤의 비밀값 확인이 거절할 값 겹침을 무엇도 멈추기 전에 거절한다."""
+
+        config = load_c6c_deployment_config_from_environment(transaction.environment.effective)
+        if isinstance(config, C6cDeploymentConfig) and (
+            overlaps := runtime_secret_overlaps(transaction.resolved, services, config)
+        ):
+            raise DeploymentContractError(
+                "settings that must differ have the same value (no service was changed): " + "; ".join(overlaps)
+            )
+
     def _record_pinvi_rollback(
         self,
         state_root: Path,
@@ -6094,6 +6110,7 @@ class ComposeService:
                 raise DeploymentContractError(
                     "UI password store is not ready (docs/ui-password.md): " + "; ".join(store_problems)
                 )
+            self._require_distinct_runtime_secrets(transaction, (*topology.runtime_services, *companions))
             result: dict[str, Any] = {
                 "success": True,
                 "returncode": 0,

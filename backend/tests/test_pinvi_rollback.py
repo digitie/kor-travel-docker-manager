@@ -206,6 +206,7 @@ def test_a_failed_deploy_goes_back_and_starts_the_map_it_stopped(site: _Site) ->
      "run rebuild-pinned"),
     (lambda site: site.monkeypatch.setattr(compose_module, "_local_image_present", lambda _image: False), "are gone"),
     (lambda site: site.monkeypatch.setattr(compose_module.ui_password_store, "problems", lambda *_a: ["저장소"]), "password store"),
+    (lambda site: site.monkeypatch.setattr(compose_module, "runtime_secret_overlaps", lambda *_a: ["A repeats B"]), "A repeats B"),
     (lambda site: site.monkeypatch.setattr(compose_module.pinvi_admin_login, "problems", lambda *_a: ["bad"]), "admin login settings"),
     (lambda site: (site.root / subject.FILENAME).write_text(json.dumps({
         **json.loads((site.root / subject.FILENAME).read_text()), "deployed_revision": "d" * 40})), "another deploy"),

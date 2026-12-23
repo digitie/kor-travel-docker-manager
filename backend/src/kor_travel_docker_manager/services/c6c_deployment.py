@@ -3324,7 +3324,7 @@ def load_c6c_deployment_config_from_environment(
         map_cursor_signing_secret=values.get(_MAP_CURSOR_SIGNING_SECRET_ENV, ""),
         map_geo_api_key=values.get(_MAP_GEO_API_KEY_SOURCE_ENV, ""),
         pinvi_container=values.get("PINVI_API_CONTAINER", "pinvi-api-latest"),
-        pinvi_web_container=values.get("PINVI_WEB_CONTAINER", "pinvi-web-latest"),
+        pinvi_web_container=values.get("PINVI_WEB_CONTAINER") or "pinvi-web-latest",
         contract_generation=contract_generation,
         smoke=C6cSmokeConfig(
             pinvi_api_base_url=f"http://127.0.0.1:{pinvi_api_port}",
@@ -7044,16 +7044,14 @@ def validate_current_map_ui_auth_runtime(
             )
 
 
-def validate_runtime_secret_isolation(
-    container_configs: Mapping[str, Mapping[str, Any]],
-    config: C6cDeploymentConfig,
-) -> None:
-    _validate_map_production_secrets(config)
+def _runtime_secret_wiring(config: C6cDeploymentConfig) -> tuple[dict[str, dict[str, str]], tuple[tuple[str, str], ...]]:
+    """컨테이너마다 두어도 되는 보호 변수와 그 값, 그리고 그 밖의 어디에도 있으면 안 되는 (설정 이름, 값)."""
+
     read_digest = (
         hashlib.sha256(config.admin_features_read_token.encode("utf-8")).hexdigest()
         if config.admin_features_read_token else ""
     )
-    expected = {
+    expected: dict[str, dict[str, str]] = {
         config.map_container: {
             _RESEARCH_DIGEST: config.research_digest,
             _RESEARCH_KEY: config.research_key,
@@ -7095,38 +7093,83 @@ def validate_runtime_secret_isolation(
             for container in _map_dagster_secret_isolation_containers()
         },
     }
+    secrets = (
+        (_RESEARCH_KEY, config.research_key),
+        (_RESEARCH_RAW, config.research_token),
+        (_RESEARCH_DIGEST, config.research_digest),
+        (_PINVI_ADMIN_FEATURES_READ_ENV, config.admin_features_read_token),
+        (_MAP_ADMIN_FEATURES_READ_DIGEST_ENV, read_digest),
+        (_MAP_READ_ENV, config.read_token),
+        (_MAP_CANCEL_ENV, config.cancel_token),
+        (_MAP_FIXTURE_ENV, config.fixture_token),
+        (_MAP_UI_PASSWORD_HASH_ENV, config.map_ui_password_hash),
+        (_MAP_UI_SESSION_SECRET_ENV, config.map_ui_session_secret),
+        (_MAP_ADMIN_PROXY_ENV, config.map_admin_proxy_secret),
+        (_MAP_SERVICE_TOKEN_ENV, config.map_service_token),
+        (_MAP_CURSOR_SIGNING_SECRET_ENV, config.map_cursor_signing_secret),
+        (_MAP_METRICS_TOKEN_ENV, config.map_metrics_token),
+        (_MAP_GEO_API_KEY_SOURCE_ENV, config.map_geo_api_key),
+        (_MAP_FEATURE_CREATE_TOKEN_ENV, config.feature_create_token),
+        (
+            _MAP_FEATURE_CREATE_TOKEN_DIGEST_ENV,
+            hashlib.sha256(config.feature_create_token.encode("utf-8")).hexdigest(),
+        ),
+        (_MAP_UI_PASSWORD_ENV, config.smoke.map_ui_password),
+        ("KTDM_C6C_PINVI_ADMIN_EMAIL", config.smoke.pinvi_admin_email),
+        (_PINVI_ADMIN_PASSWORD_ENV, config.smoke.pinvi_admin_password),
+        ("KTDM_C6C_CONTRACT_GENERATION", config.contract_generation),
+    )
+    return expected, tuple((name, value) for name, value in secrets if value)
+
+
+def _is_seeded_pinvi_admin_hash(container_name: str, env_name: str, value: str, config: C6cDeploymentConfig) -> bool:
+    """PinVi의 첫 관리자는 Map의 해시를 옮겨 만든다(docs/ui-password.md 3.7). 그 변수의 값 전체가 같을 때만이다."""
+
+    return (
+        container_name == config.pinvi_web_container
+        and env_name == _PINVI_WEB_PASSWORD_HASH_ENV
+        and hmac.compare_digest(value.encode("utf-8"), config.map_ui_password_hash.encode("utf-8"))
+    )
+
+
+def runtime_secret_overlaps(
+    resolved: Mapping[str, Any], services: Iterable[str], config: C6cDeploymentConfig
+) -> list[str]:
+    """`validate_runtime_secret_isolation`이 컨테이너를 바꾼 뒤에 거절할 값 겹침을 렌더된 설정에서 먼저 찾는다.
+
+    서로 다른 두 설정의 값이 같으면 뒤의 확인이 유출로 본다. 변수 이름만 싣고 값과 길이는 싣지 않는다.
+    """
+
+    expected, secrets = _runtime_secret_wiring(config)
+    found: set[str] = set()
+    documents = resolved.get("services") or {}
+    for service in services:
+        document = documents.get(service) or {}
+        container = str(document.get("container_name") or service)
+        environment = document.get("environment") or {}
+        if not isinstance(environment, Mapping):
+            environment = dict(str(item).partition("=")[::2] for item in environment)
+        for name, rendered in environment.items():
+            # 렌더는 값 속 `$`를 `$$`로 적는다.
+            value = "" if rendered is None else str(rendered).replace("$$", "$")
+            if name in expected.get(container, {}) or _is_seeded_pinvi_admin_hash(container, name, value, config):
+                continue
+            found.update(f"{service} {name} repeats {source}" for source, secret in secrets if secret in value)
+    return sorted(found)
+
+
+def validate_runtime_secret_isolation(
+    container_configs: Mapping[str, Mapping[str, Any]],
+    config: C6cDeploymentConfig,
+) -> None:
+    _validate_map_production_secrets(config)
+    expected, secrets = _runtime_secret_wiring(config)
     for required_container in expected:
         if required_container not in container_configs:
             raise DeploymentContractError(
                 "a required C6c container is missing from runtime inspection"
             )
-    secret_values = tuple(
-        secret
-        for secret in (
-            config.research_key,
-            config.research_token,
-            config.research_digest,
-            config.admin_features_read_token,
-            read_digest,
-            config.read_token,
-            config.cancel_token,
-            config.fixture_token,
-            config.map_ui_password_hash,
-            config.map_ui_session_secret,
-            config.map_admin_proxy_secret,
-            config.map_service_token,
-            config.map_cursor_signing_secret,
-            config.map_metrics_token,
-            config.map_geo_api_key,
-            config.feature_create_token,
-            hashlib.sha256(config.feature_create_token.encode("utf-8")).hexdigest(),
-            config.smoke.map_ui_password,
-            config.smoke.pinvi_admin_email,
-            config.smoke.pinvi_admin_password,
-            config.contract_generation,
-        )
-        if secret
-    )
+    secret_values = tuple(value for _name, value in secrets)
     protected_names = (
         _OPS_ENV_NAMES
         | _MANAGER_ONLY_CREDENTIAL_NAMES
@@ -7171,12 +7214,7 @@ def validate_runtime_secret_isolation(
                         "C6c runtime protected value wiring is invalid"
                     )
                 allowed_paths.update(scalar_paths)
-            elif (
-                container_name == config.pinvi_web_container
-                and env_name == _PINVI_WEB_PASSWORD_HASH_ENV
-                and hmac.compare_digest(value.encode("utf-8"), config.map_ui_password_hash.encode("utf-8"))
-            ):
-                # PinVi의 첫 관리자는 Map의 해시를 옮겨 만든다(docs/ui-password.md 3.7). 이 변수의 값 전체가 같을 때만이다.
+            elif _is_seeded_pinvi_admin_hash(container_name, env_name, value, config):
                 allowed_paths.update(scalar_paths)
             elif any(secret in value for secret in secret_values):
                 raise DeploymentContractError(
