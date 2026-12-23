@@ -13,6 +13,7 @@ cleanup() {
   [[ -z "${KEEP:-}" ]] || { echo "남김: ${RUN}"; return; }
   docker rm -f "${RUN}-server" "${RUN}-proxy" "${RUN}-peer" "${RUN}-other" >/dev/null 2>&1 || true
   docker network rm "${RUN}" >/dev/null 2>&1 || true
+  docker image rm ktdm-admin-access-e2e >/dev/null 2>&1 || true
   rm -rf -- "${WORK}"
 }
 trap cleanup EXIT
@@ -23,12 +24,15 @@ SERVER6=2001:db8:aa::10
 cat > "${WORK}/Dockerfile" <<'D'
 FROM python:3.14-slim-trixie
 RUN apt-get update -qq && apt-get install -y -qq systemd systemd-sysv nftables curl iproute2 >/dev/null
-RUN systemctl mask systemd-logind getty.target console-getty.service && mkdir -p /srv/app
-COPY constraints.txt pyproject.toml /srv/app/
-RUN pip install -q -c /srv/app/constraints.txt PyYAML python-dotenv
+RUN systemctl mask systemd-logind getty.target console-getty.service
+COPY README.md /srv/
+COPY backend /srv/app
+RUN pip install -q --root-user-action=ignore -c /srv/app/constraints.txt -e /srv/app
 CMD ["/sbin/init"]
 D
-cp "${ROOT}/backend/constraints.txt" "${ROOT}/backend/pyproject.toml" "${WORK}/"
+mkdir "${WORK}/backend"
+cp "${ROOT}/README.md" "${WORK}/"
+tar -C "${ROOT}/backend" --exclude=__pycache__ -cf - src pyproject.toml constraints.txt | tar -C "${WORK}/backend" -xf -
 docker build -q -t ktdm-admin-access-e2e "${WORK}" >/dev/null
 
 # 시험용 등록. 화면 둘(20005는 상대 서버도 허용, 20205는 프록시만)과 제한하지 않는 API 하나.
@@ -71,9 +75,8 @@ for who in "proxy ${PROXY}" "peer ${PEER}" "other ${OTHER}"; do
 done
 
 on() { docker exec "${RUN}-server" "$@"; }
-aa() { on env PYTHONPATH=/srv/app/src python /srv/app/e2e.py "$@"; }
+aa() { on python /srv/app/e2e.py "$@"; }
 wait_up() { for _ in $(seq 60); do on curl -fsS -m 2 -o /dev/null http://127.0.0.1:20001/ 2>/dev/null && return; sleep 1; done; echo "서버가 뜨지 않음"; exit 1; }
-docker cp "${ROOT}/backend/src" "${RUN}-server:/srv/app/src" >/dev/null
 docker cp "${WORK}/e2e.py" "${RUN}-server:/srv/app/e2e.py" >/dev/null
 docker cp "${WORK}/listen.service" "${RUN}-server:/etc/systemd/system/listen.service" >/dev/null
 docker cp "${ROOT}/deploy/systemd/ktdm-admin-access.service" "${RUN}-server:/etc/systemd/system/" >/dev/null
@@ -111,6 +114,7 @@ check "status: 없음" 0 "$(rc aa status)"
 aa apply one
 check "apply: 화면 하나만 막힘(IPv6 포함)" "${ONE}" "$(screen)"
 check "apply: API·SSH·남의 표 그대로" "200 200 200 1" "$(others)"
+check "막힌 곳은 기다리지 않고 바로 거절됨" 7 "$(rc docker exec "${RUN}-other" curl -s -m 4 "http://${SERVER}:20005/")"
 check "기다리는 중에 다시 apply는 거절" 2 "$(rc aa apply two)"
 start=$(date +%s)
 while on nft list table inet ktdm_admin_access >/dev/null 2>&1 && (( $(date +%s) - start < 240 )); do sleep 2; done
@@ -134,14 +138,14 @@ docker restart "${RUN}-server" >/dev/null; wait_up
 check "확정 전에 재부팅하면 확정된 앱만" "${ONE}" "$(screen)"
 
 # 규칙을 넣는 순간 nft가 실패하는 경우. pending 파일을 넣을 때만 실패하는 nft로 바꿔 끼운다.
-on sh -c 'mv /usr/sbin/nft /usr/sbin/nft.real; printf "%s\n" "#!/bin/sh" "[ \"\$1 \${2##*/}\" != \"-f pending.nft\" ] || [ -n \"\$(readlink /proc/self/ns/net | grep -v \$(readlink /proc/1/ns/net))\" ] || { echo \"Error: broken\" >&2; exit 1; }" "exec /usr/sbin/nft.real \"\$@\"" > /usr/sbin/nft; chmod 755 /usr/sbin/nft'
+on sh -c 'mv /usr/sbin/nft /usr/sbin/nft.real; printf "%s\n" "#!/bin/sh" "[ \"\$1 \${2##*/}\" != \"-f pending.nft\" ] || [ -n \"\$(readlink /proc/self/ns/net | grep -vxF \$(readlink /proc/1/ns/net))\" ] || { echo \"Error: broken\" >&2; exit 1; }" "exec /usr/sbin/nft.real \"\$@\"" > /usr/sbin/nft; chmod 755 /usr/sbin/nft'
 check "중간 실패는 오류로 끝남" 2 "$(rc aa apply two)"
 check "중간 실패 뒤 확정된 앱만" "${ONE}" "$(screen)"
-check "중간 실패 뒤 타이머 없음" 3 "$(rc on systemctl is-active ktdm-admin-access-rollback.timer)"
+check "중간 실패 뒤 타이머 없음" 0 "$(rc on sh -c '! systemctl is-active --quiet ktdm-admin-access-rollback.timer')"
 on mv /usr/sbin/nft.real /usr/sbin/nft
 
 # 명령이 규칙을 넣은 직후 죽는 경우(ssh가 끊김). 타이머만으로 풀려야 한다.
-on sh -c 'PYTHONPATH=/srv/app/src python - <<"P" || true
+on sh -c 'python - <<"P" || true
 import os, sys
 sys.argv = ["x", "apply", "two"]
 from kor_travel_docker_manager.services import admin_access as a
