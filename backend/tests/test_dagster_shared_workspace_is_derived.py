@@ -1432,7 +1432,7 @@ def graphql_server() -> Iterator[tuple[int, type[_GraphQL]]]:
 
 #: 버전 상한 판정의 "호스트" — 테스트는 가짜 `dagster` 배포판(dist-info)을 PYTHONPATH에 올린다. probe는
 #: `importlib.metadata`로 설치 버전을 읽을 뿐 dagster를 import하지 않으므로 이 대역이 실제 판정과 같은 것을 잰다.
-_HOST_DAGSTER = "1.13.24"
+_HOST_DAGSTER = "1.13.35"
 
 
 def _entry(
@@ -1521,7 +1521,7 @@ _OK = [{"name": "dagster", "version": _HOST_DAGSTER}]
         (
             ["a"],
             {"__typename": "Workspace", "locationEntries": [
-                _entry("a", "RepositoryLocation", [{"name": "dagster", "version": "1.13.25"}])]},
+                _entry("a", "RepositoryLocation", [{"name": "dagster", "version": "1.13.36"}])]},
             False,
             "above the host version ceiling",
         ),
@@ -1543,7 +1543,7 @@ _OK = [{"name": "dagster", "version": _HOST_DAGSTER}]
         (
             ["a"],
             {"__typename": "Workspace", "locationEntries": [
-                _entry("a", "RepositoryLocation", [{"name": "dagster-postgres", "version": "0.29.24"}])]},
+                _entry("a", "RepositoryLocation", [{"name": "dagster-postgres", "version": "0.29.35"}])]},
             False,
             "did not report its dagster version: ['a']",
         ),

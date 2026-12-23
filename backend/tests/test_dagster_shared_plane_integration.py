@@ -2,7 +2,7 @@
 
 선언 대조(`test_dagster_shared_workspace_is_derived.py`)로는 알 수 없는 것:
 
-- 파생 workspace가 비어 있을 때(모든 target이 `own`) Dagster 1.13.24의 daemon·webserver가 **뜨고
+- 파생 workspace가 비어 있을 때(모든 target이 `own`) Dagster 1.13.35의 daemon·webserver가 **뜨고
   healthy한가** — `load_from: []`를 받아들이는가, daemon이 heartbeat를 `dagster_shared`에 쓰는가,
   instigator가 하나도 생기지 않는가(n150 3단계 1번의 검증 항목).
 - 공용 webserver probe가 실제 webserver 앞에서 **기대 location이 없으면 빨갛다**.

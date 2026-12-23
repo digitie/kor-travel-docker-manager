@@ -1,10 +1,15 @@
 """호스트 이미지 안에서 실행한다. 임시 SQLite와 로컬 gRPC만 사용한다."""
 
 import logging
+import multiprocessing
+import os
 import runpy
 import shutil
+import subprocess
 import sys
+import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -63,6 +68,7 @@ class StartRunTest(unittest.TestCase):
         self.child._execution_lock = threading.Lock()
         self.child._executions = {}
         self.child._termination_events = {}
+        self.child._termination_times = {}
         self.child.StartRun = Mock()
         self.location = Mock(spec=GrpcServerCodeLocation)
         self.location.client = self.enterContext(server(self.child))
@@ -191,8 +197,13 @@ class StartRunTest(unittest.TestCase):
         self.record_event(DagsterEventType.PIPELINE_SUCCESS)
 
     def lose_response(self, request, context):
+        # 서버는 worker 프로세스가 살아 있는지도 본다. 코드 서버가 넣는 것과 같은 모양으로 진짜 프로세스를 넣는다.
+        worker = multiprocessing.get_context("spawn").Process(target=time.sleep, args=(60,))
+        worker.start()
+        self.addCleanup(worker.join)
+        self.addCleanup(worker.kill)
         with self.child._execution_lock:
-            self.child._executions[self.run.run_id] = object()
+            self.child._executions[self.run.run_id] = (worker, self.instance.get_ref(), None)
             self.child._termination_events[self.run.run_id] = threading.Event()
         context.abort(grpc.StatusCode.UNAVAILABLE, "Socket closed")
 
@@ -275,6 +286,99 @@ class StartRunTest(unittest.TestCase):
         )
         self.dequeue(100)
         self.assertEqual(self.status, DagsterRunStatus.FAILURE)
+
+
+REAL_DEFS = """
+import os, time
+from dagster import Definitions, job, op
+
+@op
+def work():
+    with open(os.environ["PROBE_MARK"], "a") as f:
+        f.write(f"{os.getpid()}\\n")
+    time.sleep(float(os.environ["PROBE_SECONDS"]))
+
+@job
+def probe():
+    work()
+
+defs = Definitions(jobs=[probe])
+"""
+
+
+class RealWorkerTest(unittest.TestCase):
+    """설치본의 실제 코드 서버와 실제 worker 프로세스에서 StartRun 응답만 끊는다."""
+
+    def lose(self, seconds, wait_for_exit):
+        """응답을 끊고 60초 간격의 재시도까지 돌린 뒤 (StartRun 횟수, worker 실행 횟수, 상태)를 돌려준다."""
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (folder / "defs.py").write_text(REAL_DEFS)
+        mark = folder / "mark"
+        instance = self.enterContext(
+            instance_for_test(
+                temp_dir=str(folder),
+                overrides={key: CONFIG[key] for key in ("run_queue", "run_monitoring")},
+            )
+        )
+        with server(Mock()) as free:
+            port = free.port
+        code = subprocess.Popen(
+            [sys.executable, "-m", "dagster", "api", "grpc", "-h", "127.0.0.1", "-p", str(port), "-f", str(folder / "defs.py")],
+            env={**os.environ, "PROBE_MARK": str(mark), "PROBE_SECONDS": str(seconds), "DAGSTER_HOME": str(folder)},
+        )
+        self.addCleanup(code.wait)
+        self.addCleanup(code.kill)
+        real = DagsterGrpcClient(host="127.0.0.1", port=port)
+        self.until(lambda: real.ping("up"), 60)
+
+        relay = dagster_api_pb2_grpc.DagsterApiServicer()
+        calls = []
+
+        def start_run(request, context):
+            calls.append(1)
+            real._get_response("StartRun", request, timeout=60)
+            if wait_for_exit:
+                self.until(lambda: instance.get_run_by_id(run.run_id).is_finished, 60)
+            context.abort(grpc.StatusCode.UNAVAILABLE, "Socket closed")
+
+        relay.StartRun = start_run
+        relay.CanCancelExecution = lambda request, context: real._get_response("CanCancelExecution", request)
+        location = Mock(spec=GrpcServerCodeLocation)
+        location.client = self.enterContext(server(relay))
+        workspace = Mock()
+        workspace.get_code_location.return_value = location
+        run = create_run_for_test(
+            instance,
+            job_name="probe",
+            remote_job_origin=RemoteJobOrigin(
+                RemoteRepositoryOrigin(GrpcServerCodeLocationOrigin("127.0.0.1", port=port), "__repository__"),
+                "probe",
+            ),
+        )
+        instance.report_dagster_event(DagsterEvent.job_enqueue(run), run_id=run.run_id)
+        daemon = QueuedRunCoordinatorDaemon(interval_seconds=1)
+        for now in (100, 161, 222):
+            daemon._dequeue_run(instance, workspace, run, instance.get_concurrency_config(), now)
+        self.until(lambda: instance.get_run_by_id(run.run_id).is_finished, 90)
+        daemon._dequeue_run(instance, workspace, run, instance.get_concurrency_config(), 283)
+        return len(calls), len(mark.read_text().splitlines()), instance.get_run_by_id(run.run_id).status
+
+    def until(self, done, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            try:
+                if done():
+                    return
+            except DagsterUserCodeUnreachableError:
+                pass
+            time.sleep(0.2)
+        self.fail("시간 안에 끝나지 않았다")
+
+    def test_running_worker_is_not_started_twice(self):
+        self.assertEqual(self.lose(8, False), (1, 1, DagsterRunStatus.SUCCESS))
+
+    def test_finished_worker_is_not_started_again(self):
+        self.assertEqual(self.lose(0, True), (1, 1, DagsterRunStatus.SUCCESS))
 
 
 if __name__ == "__main__":

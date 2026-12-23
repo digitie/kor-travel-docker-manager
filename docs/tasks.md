@@ -3,6 +3,16 @@
 - [ ] `T-BACKUP-MANUAL-LABEL-20261223` [향후] — 자동으로 백업하지 않는 role(지금은 forest)을 관리 화면의 백업 이력에 "수동"으로 표시한다. 지금은 신선도
   표에서 빠지기만 해, 일부러 껐는지 등록을 잊었는지 화면으로는 알 수 없다.
 
+## 2026-12-23 — Manager의 Common을 UI 1.9.0과 Python 1.11.0으로 맞추기
+
+- [ ] `T-COMMON-190-20261223` — 공용 Dagster host 이미지만 Common Python 1.11.0이고 backend 사본과 화면은 1.10.0·1.7.4다. Dagster 1.13.35를 받는
+  코드가 1.11.0에만 있어 host를 먼저 올렸다. 화면, Node, TypeScript, backend 고정 버전을 한 PR로 올린다.
+  - [ ] 화면에서 뒤로 가기, 알림, 대화상자의 동작이 달라지는 곳을 확인한다.
+  - [ ] 두 서버의 오프라인 wheelhouse와 Node 런타임을 먼저 준비한다.
+  - [ ] `test_common_copy_pins_match_the_vendored_wheel_proof`를 "사본과 host wheel은 같은 Common 커밋"으로 되돌리고
+    `_COPIES_COMMON`, `_COPIES_BEHIND_WHEEL`과 `test_path_presence.py`의 xfail을 지운다.
+  - [ ] `disk_usage.py`의 화면 안내가 권하는 `docker system prune --all --volumes`를 되돌릴 이미지와 볼륨을 지우지 않는 방법으로 바꾼다.
+
 ## 2026-12-23 — n150 이미지 load 때 서버 전체가 느려지는 문제
 
 - [ ] `T-IMAGE-LOAD-IO-20261223` — 큰 웹 이미지를 n150에 load하는 동안 디스크가 바빠져 같은 서버의 다른 앱까지 응답이 늦어졌다. 보내는 속도를
@@ -128,6 +138,7 @@
   못 찾아 "degraded 아님"으로 열린다 ② feature operation sensor가 30일 넘게 멈춘 뒤 anchor run이 지워져 있으면 복구 경로가 없다
   ③ code_location 태그·커서 조회의 계획기 오추정(1,435 vs 18,214) — 질의 형태 또는 `run_tags(key, value)` 확장 통계(Dagster 소유 표라 Manager
   storage 준비 단계에서 할지 결정).
+
 ## 2026-12-12 — H1 healthcheck 인터프리터 제거
 
 - [ ] **배포 순서(Codex)**: 1단계(HTTP curl·init)는 geo·weather·map·concierge H1 A 이미지(curl 포함) 배포 → 이 compose. Manager 경로의
