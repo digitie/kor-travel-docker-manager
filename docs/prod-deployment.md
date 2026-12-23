@@ -1061,7 +1061,8 @@ API/MCP/Dagster 이미지 선택은 그대로 유지할 수 있지만 재생성 
 | Map, Geo | 이미지의 기본 명령 | 없음 |
 
 Transport의 core 배포(`apply-core-candidate`)는 backend, code-server와 함께 공개 웹도 바꾼다. 그래서 core를 배포하기 전에 운영 폴더의
-`docker-compose.shared.yml`부터 새것으로 바꾼다. 옛 Compose로 두면 공개 웹이 재시작을 되풀이한다.
+`docker-compose.shared.yml`부터 새것으로 바꾼다. 실행 파일만 담은 이미지(transport #467 이후)를 옛 Compose로 띄우면 공개 웹이 재시작을 되풀이한다.
+그 전 이미지는 옛 Compose로도 뜬다. 운영 폴더에서 `grep -c server.js docker-compose.shared.yml`이 1 이상이면 새 Compose다.
 
 Weather는 Manager를 설치한 뒤 `deploy/web-start/odroid-host-compose.weather.patch`를 [ui-password.md §3.1](ui-password.md#31-weather-odroid)과 같은
 방법으로 적용한다(백업, `--dry-run`, 적용). 백업 이름은 `compose.yml.before-web-start`로 한다. #760의 patch를 이미 적용했으면 그것을 `patch -R`로 먼저 뺀다.

@@ -9,6 +9,7 @@ n150 PinVi code-server fd 고갈(11-13 19:36~) 동안의 launch 실패와 sensor
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
 import subprocess
@@ -1329,6 +1330,35 @@ def test_watchdog_uses_the_fuel_overrides_after_a_restart(config):
         fuel = [(alert["rule"], alert["severity"]) for alert in watchdog.status_payload()["alerts"]
                 if alert["subject"].startswith("kor-travel-transport/fuel")]
         assert asked == [_FUEL] and fuel == expected
+
+
+def test_watchdog_reports_an_amenity_round_that_fails_every_day(config):
+    """7월 2~8일이 모두 실패하면 둘째 날부터 알린다. 하루 한 번이라 48시간 feed에는 두 건까지만 남는다."""
+
+    success = _epoch("2027-01-07T19:20:00Z")
+    july = [_epoch(f"2027-07-{day:02d}T19:20:00Z") for day in range(1, 8)]  # 7월 2~8일 04:20 KST
+    values = {"job": "rail_amenity_collection_job", "schedule": _AMENITY[1]}
+    probes = FakeProbes()
+
+    def runs(now: float) -> list[pr.RunRecord]:
+        failed = [dataclasses.replace(run, run_id=f"f{run.created}")
+                  for run in _fuel_runs([now - at for at in july if at <= now], now, **values)]
+        return failed + _fuel_runs([now - success], now, "SUCCESS", **values)
+
+    probes.run_source = lambda since, now: [run for run in runs(now) if run.updated >= since]
+    probes.schedule_source = lambda schedules: {key: pr.ScheduleHistory(tuple(runs(probes.now)), 0.0) for key in schedules}
+    probes.instigator_source = lambda now: [
+        _schedule(_AMENITY[1], _AMENITY_CRON, last_tick=max(at for at in (success, *july) if at <= now))]
+    watchdog = _watchdog(config, probes)
+    seen = []
+    probes.now = july[0] - 3600
+    while probes.now < july[-1] + 3600:
+        watchdog.evaluate_once()
+        fired = [alert["rule"] for alert in watchdog.status_payload()["alerts"] if "amenity" in alert["subject"]]
+        seen.append((probes.now, fired))
+        probes.now += 3600
+    assert all(fired == [] for at, fired in seen if at < july[1])
+    assert all(fired == ["consecutive_failures"] for at, fired in seen if at >= july[1])
 
 
 def test_watchdog_reports_an_unused_override_only_after_watching_for_the_window(config):
