@@ -487,13 +487,22 @@ def _user_agent_hash(request: Request) -> str | None:
     return _hash_value(user_agent[:500]) if user_agent else None
 
 
+def _forwarded_for(request: Request) -> list[str]:
+    """`X-Forwarded-For`의 비어 있지 않은 값을 온 순서대로 준다.
+
+    같은 이름의 헤더가 여러 줄이면 이어 붙인 한 줄과 같다(RFC 9110 §5.3).
+    """
+
+    joined = ",".join(request.headers.getlist("x-forwarded-for"))
+    return [part.strip() for part in joined.split(",") if part.strip()]
+
+
 def _client_ip(request: Request) -> str | None:
     if _request_from_trusted_proxy(request):
-        forwarded = request.headers.get("x-forwarded-for")
+        # 프록시가 붙인 값은 맨 끝에 있다.
+        forwarded = _forwarded_for(request)
         if forwarded:
-            forwarded_parts = [part.strip() for part in forwarded.split(",") if part.strip()]
-            if forwarded_parts:
-                return forwarded_parts[-1][:128]
+            return forwarded[-1][:128]
         real_ip = request.headers.get("x-real-ip")
         if real_ip:
             return real_ip.strip()[:128]
@@ -588,9 +597,7 @@ def login_bucket_is_shared_fallback(request: Request) -> bool:
     잠글 수 있다(GM-05). 이 사실을 감사 detail에 남겨 운영자가 원인을 알게 한다.
     """
 
-    has_forwarded = bool(
-        request.headers.get("x-forwarded-for") or request.headers.get("x-real-ip")
-    )
+    has_forwarded = bool(_forwarded_for(request) or request.headers.get("x-real-ip"))
     return has_forwarded and not _request_from_trusted_proxy(request)
 
 

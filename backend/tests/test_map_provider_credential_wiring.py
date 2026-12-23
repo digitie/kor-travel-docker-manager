@@ -14,6 +14,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+import yaml
+
+from kor_travel_docker_manager.services.docker_service import _redact_env_pair
+from kor_travel_docker_manager.services.secret_scrub import REDACTED, scrub_failure_text
+
 _COMPOSE = Path(__file__).resolve().parents[2] / "docker-compose.yml"
 
 
@@ -50,3 +56,40 @@ def test_the_seoul_open_data_key_reaches_every_service_that_runs_file_data() -> 
     assert with_data_go_kr, "data.go.kr 키를 받는 서비스가 하나도 없다"
     missing = sorted(with_data_go_kr - _services_declaring(_SEOUL_OPEN_DATA_KEY))
     assert not missing, f"{_SEOUL_OPEN_DATA_KEY}를 못 받는 서비스: {missing}"
+
+
+#: 관리 화면에서 저장한 외부 API 키의 암호화 키: root `.env` 이름 → (컨테이너 안 이름, 받는 서비스).
+#: 키를 저장하거나 읽는 서비스만 받는다.
+_ENCRYPTION_KEYS = {
+    "KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY": (
+        "KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY",
+        {"kor-travel-map-api", "kor-travel-map-dagster-code-server"},
+    ),
+    "KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY": ("KTG_CREDENTIAL_ENCRYPTION_KEY", {"kor-travel-geo-api"}),
+}
+
+
+@pytest.mark.parametrize("source", _ENCRYPTION_KEYS)
+def test_an_encryption_key_reaches_only_its_readers_with_an_empty_default(source: str) -> None:
+    """받는 곳의 값이 다르면 저장한 키를 풀지 못하고, 필수 값이면 이 키가 없는 host의 compose 전체가 멈춘다."""
+
+    name, readers = _ENCRYPTION_KEYS[source]
+    text = _COMPOSE.read_text(encoding="utf-8")
+    received = {
+        service: spec["environment"][name]
+        for service, spec in yaml.safe_load(text)["services"].items()
+        if name in (spec.get("environment") or {})
+    }
+    assert received == dict.fromkeys(readers, f"${{{source}:-}}")
+    # 다른 이름·build arg·command로도 나가지 않는다.
+    assert text.count(f"${{{source}") == len(readers)
+
+
+@pytest.mark.parametrize("source", _ENCRYPTION_KEYS)
+def test_an_encryption_key_is_redacted(source: str, tmp_path: Path) -> None:
+    value = "k" * 43 + "="
+    for name in (source, _ENCRYPTION_KEYS[source][0]):
+        assert value not in _redact_env_pair(f"{name}={value}")
+    env_path = tmp_path / ".env"
+    env_path.write_text(f"{source}={value}\n", encoding="utf-8")
+    assert scrub_failure_text(f"failure {value}", env_path) == f"failure {REDACTED}"

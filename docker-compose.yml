@@ -1387,6 +1387,9 @@ services:
       KTG_RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?RUSTFS_SECRET_KEY must be explicitly set}
       KTG_RUSTFS_LOCAL_IMPORT_ROOTS: /data
       KTG_VWORLD_API_KEY: ${KOR_TRAVEL_GEO_VWORLD_API_KEY:-}
+      # 관리 화면에서 저장한 외부 API 키의 암호화 키(Common AC-16). 외부 주소 조회를 하는 API만 받는다. 비면 저장만 503으로
+      # 거절되고 기존 환경 변수 키를 그대로 쓴다.
+      KTG_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY:-}
       # geo #726: 옛 시도 이름 주소를 VWorld에 묻는 하루 상한(0이면 이 조회만 끔)과 한 번의 시간 상한(초).
       KTG_VWORLD_AUTO_DAILY_LIMIT: ${KOR_TRAVEL_GEO_VWORLD_AUTO_DAILY_LIMIT:-5000}
       KTG_VWORLD_AUTO_TIMEOUT_SECONDS: ${KOR_TRAVEL_GEO_VWORLD_AUTO_TIMEOUT_SECONDS:-2}
@@ -1919,6 +1922,9 @@ services:
       # Map API·UI·Dagster·bootstrap 어디에도 전달하지 않는다.
       KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256: ${KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256:-}
       KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY: ${KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY:-}
+      # 관리 화면에서 저장한 외부 API 키의 암호화 키(Common AC-16). 저장하는 API와 읽는 code-server만 같은 값을 받는다.
+      # 비면 저장만 503으로 거절되고 기존 환경 변수 키를 그대로 쓴다.
+      KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY:-}
       KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED: ${KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED:-false}
       KOR_TRAVEL_MAP_API_PINVI_ADMIN_FEATURES_READ_TOKEN_SHA256: ${KOR_TRAVEL_MAP_API_PINVI_ADMIN_FEATURES_READ_TOKEN_SHA256:-}
       KOR_TRAVEL_MAP_API_PINVI_CURATION_SNAPSHOT_TOKEN_SHA256: ${KOR_TRAVEL_MAP_API_PINVI_CURATION_SNAPSHOT_TOKEN_SHA256:-}
@@ -2136,6 +2142,8 @@ services:
       KOR_TRAVEL_MAP_OBJECT_STORE_SECRET_ACCESS_KEY: ${RUSTFS_SECRET_KEY:?RUSTFS_SECRET_KEY must be explicitly set}
       KOR_TRAVEL_MAP_OFFLINE_UPLOAD_BUCKET: ${KRTOUR_MAP_OFFLINE_UPLOAD_BUCKET:-krtour-uploads}
       KOR_TRAVEL_MAP_OFFLINE_UPLOAD_MAX_BYTES: ${KRTOUR_MAP_OFFLINE_UPLOAD_MAX_BYTES:-104857600}
+      # Map API가 암호화해 저장한 외부 API 키를 run worker(이 컨테이너의 자식)가 푼다. Map API와 같은 값이다.
+      KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY:-}
       KOR_TRAVEL_MAP_DATA_GO_KR_SERVICE_KEY: ${KRTOUR_MAP_DATA_GO_KR_SERVICE_KEY:-}
       # TourAPI(data.go.kr) 상세 호출 예산(Map ADR-125) — 오퍼레이션마다 하루 한도가 따로다. 비우면 Map 코드
       # 기본값(detailCommon2 하루 900·관광지 850·축제 50, 소개·이미지·무장애 하루 각 900 — 개발계정
@@ -2414,7 +2422,13 @@ services:
     environment:
       PINVI_ENVIRONMENT: ${PINVI_ENVIRONMENT:?PINVI_ENVIRONMENT must be explicitly set}
       PINVI_API_WORKERS: ${PINVI_API_WORKERS:-1}
+      PINVI_RATE_LIMIT_ENABLED: ${PINVI_RATE_LIMIT_ENABLED:-true}
       PINVI_RATE_LIMIT_USER_LIMIT_OVERRIDES: '${PINVI_RATE_LIMIT_USER_LIMIT_OVERRIDES:-{}}'
+      PINVI_RATE_LIMIT_LOGIN_IP_PER_MINUTE: ${PINVI_RATE_LIMIT_LOGIN_IP_PER_MINUTE:-30}
+      PINVI_RATE_LIMIT_LOGIN_EMAIL_FAILURES: ${PINVI_RATE_LIMIT_LOGIN_EMAIL_FAILURES:-60}
+      # uvicorn이 `X-Forwarded-For`·`X-Forwarded-Proto`를 믿을 앞단 주소(쉼표로 구분). 기본값은 uvicorn 기본값과 같다. 이 서비스를
+      # 만들 때만 Manager가 형식을 본다(`services/pinvi_front_address.py`). 실제 앞단 주소는 root `.env`에만 둔다.
+      FORWARDED_ALLOW_IPS: ${PINVI_API_FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
       PINVI_DATABASE_URL: postgresql+asyncpg://${PINVI_APP_DB_USER:?PINVI_APP_DB_USER must be explicitly set}:${PINVI_APP_DB_PASSWORD:?PINVI_APP_DB_PASSWORD must be explicitly set}@127.0.0.1:${KOR_TRAVEL_SHARED_DB_PORT:-11000}/${PINVI_POSTGRES_DB:-pinvi}
       PINVI_JWT_SECRET_KEY: ${PINVI_JWT_SECRET_KEY:-pinvi-local-jwt-secret-32-bytes-minimum}
       # MCP 토큰 서명 키. 32자 이상이고 접속 토큰 키와 달라야 한다. `:?`를 쓰지 않는다 — 다른 앱의 명령까지 멈춘다.
@@ -2936,6 +2950,8 @@ services:
       target: kor-travel-weather-metrics-token
     - source: kor-travel-map-metrics-token
       target: kor-travel-map-metrics-token
+    - source: kor-travel-forest-metrics-token
+      target: kor-travel-forest-metrics-token
     # Transport는 전송 경로와 전용 인증을 검증한 뒤 마운트와 최상위 선언을 함께 활성화한다.
     x-pending-metrics-secrets:
     - source: kor-travel-transport-metrics-token
@@ -3997,6 +4013,8 @@ secrets:
     environment: KOR_TRAVEL_WEATHER_METRICS_TOKEN
   kor-travel-map-metrics-token:
     environment: KOR_TRAVEL_MAP_API_METRICS_TOKEN
+  kor-travel-forest-metrics-token:
+    environment: FOREST_METRICS_TOKEN
 
 # prometheus_targets 모듈의 출력과 맞춰 활성 대상의 선언과 마운트를 함께 secrets로 옮긴다.
 # test_bearer_jobs_read_a_prometheus_compose_secret에서 미사용 선언과 마운트의 일치를 검사한다.

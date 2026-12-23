@@ -265,6 +265,40 @@ def test_client_ip_trusts_forwarded_only_from_trusted_proxy():
     assert _client_ip(untrusted) == "203.0.113.50"
 
 
+@pytest.mark.parametrize(("lines", "expected"), [
+    (["203.0.113.9"], "203.0.113.9"),
+    (["198.51.100.2", "203.0.113.9"], "203.0.113.9"),
+    (["198.51.100.2, 198.51.100.3", "203.0.113.9"], "203.0.113.9"),
+    (["198.51.100.2", "198.51.100.3, 203.0.113.9"], "203.0.113.9"),
+    (["", "203.0.113.9"], "203.0.113.9"),
+    (["203.0.113.9", " , "], "203.0.113.9"),
+    # 값이 하나도 없으면 다음 순서(X-Real-IP)로 넘어간다.
+    (["", " , "], "192.0.2.77"),
+])
+def test_client_ip_reads_forwarded_lines_in_order(monkeypatch, lines, expected):
+    from starlette.requests import Request
+
+    from kor_travel_docker_manager.services.auth_service import _client_ip
+
+    monkeypatch.delenv("KTDM_TRUSTED_PROXY_CIDRS", raising=False)
+    monkeypatch.delenv("KTDM_TRUSTED_PROXY_SECRET", raising=False)
+
+    def client_ip(peer: str) -> str | None:
+        headers = [(b"x-forwarded-for", line.encode()) for line in lines]
+        return _client_ip(Request({
+            "type": "http",
+            "method": "POST",
+            "path": "/",
+            "headers": [*headers, (b"x-real-ip", b"192.0.2.77")],
+            "client": (peer, 40000),
+            "scheme": "http",
+            "server": ("testserver", 80),
+        }))
+
+    assert client_ip("127.0.0.1") == expected
+    assert client_ip("203.0.113.50") == "203.0.113.50"
+
+
 def test_trusted_proxy_requires_secret_header_when_configured(monkeypatch):
     # KTDM_TRUSTED_PROXY_SECRET 설정 시, loopback이라도 일치하는 시크릿 헤더가 있어야 XFF를 신뢰한다.
     from starlette.requests import Request

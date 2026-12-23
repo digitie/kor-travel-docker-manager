@@ -43,7 +43,7 @@
 **odroid에 배포된 weather release와 같은 commit이어야 한다.** 규칙이 아직 배포되지 않은 metric을 `absent()`로 고르면 거짓으로
 울리고, 배포됐는데 사본이 옛것이면 새 경보가 평가되지 않는다.
 
-중앙 후보는 아래 여섯 사본을 평가한다. 각 파일 첫 줄이 승인한 원문 좌표다. 실제 배포와 일치하는지는 전환 전에 별도로 확인한다.
+중앙 후보는 아래 일곱 사본을 평가한다. 각 파일 첫 줄이 승인한 원문 좌표다. 실제 배포와 일치하는지는 전환 전에 별도로 확인한다.
 
 | 앱 | 사본 파일 | 규칙 수 |
 |---|---|---:|
@@ -53,6 +53,7 @@
 | Pinvi | `pinvi.yml` | 3 |
 | Map | `kor-travel-map.yml` | 7 |
 | Concierge | `kor-travel-concierge.yml` | 6 |
+| Forest | `kor-travel-forest.yml` | 7 |
 
 ## 4. 사본 갱신 절차
 
@@ -73,7 +74,7 @@
 ### 전환과 인수
 
 1. [운영 배포 절차](prod-deployment.md)에 따라 새 생성기를 포함한 해당 Manager wheel과 승인 키트를 설치한다. `pin rebind-execution`과 `pin verify`를 함께 수행한다. 앱 재빌드나 전체 스택 재시작은 하지 않는다.
-2. n150의 실제 C6c·Compose 렌더와 `ktdctl targets validate`를 통과하고 변경 직전에 보호 대상과 세 bind를 다시 대조한다. 승인된 프로젝트에서 `prometheus`만 `up -d --no-deps --no-build --pull never --force-recreate prometheus`로 한 번 재생성한다. 재설치만 하거나 reload하면 기존 컨테이너가 옛 경로를 계속 읽을 수 있다.
+2. n150의 실제 C6c·Compose 렌더와 `ktdctl targets validate`를 통과하고 변경 직전에 보호 대상과 세 bind를 다시 대조한다. 승인된 프로젝트에서 `prometheus`만 `up -d --no-deps --no-build --pull never --force-recreate prometheus`로 한 번 재생성한다. compose에는 `--project-directory`·`--env-file`·`-f`를 모두 설치 root(`/opt/kor-travel-docker-manager`)의 전체 경로로 준다. release 실제 경로에서 실행하면 설정과 규칙 bind가 그 release에 묶인다. 재설치만 하거나 reload하면 기존 컨테이너가 옛 경로를 계속 읽을 수 있다.
 3. 새 컨테이너 ID와 실제 로드한 설정·규칙·두 인증 파일의 메타데이터, 이미지·TSDB 동일성, 비대상 서비스 불변을 확인한다. 기동 120초 이후 `/api/v1/targets`의 11개 job·14개 대상 각각에서 서로 다른 정상 수집 3회를 확인한다. `/api/v1/rules`의 6그룹·41규칙 본문과 평가 상태를 대조한다.
    승인 키트의 지표 선택자 23건을 모두 검사한다. Map의 `kor_travel_map_db_pool_wait_seconds_bucket`은 `le="1.0"`과 `le="10.0"`을 각각 확인한다. 10초 구간을 빠뜨린 이전 22건 결과로는 인수하지 않는다.
 4. 기동 11분 이후 다시 검사한다. `/api/v1/alerts`와 대시보드 수집 경보의 읽기·유지·전달을 대조한다. 재기동 유예 중에는 기존 경보가 유지될 수 있다([수집 경보](plane-watchdog.md) §3.4). Weather의 `KorTravelWeatherScrapeDown`은 위험 등급이며 `critical_alertnames`에는 이 경보와 `KorTravelWeatherSyncStateUnknown`이 있다. 예기치 않은 pending·firing은 원인을 분류할 때까지 인수를 보류한다.

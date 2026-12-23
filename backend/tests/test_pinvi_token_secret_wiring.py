@@ -156,6 +156,16 @@ def test_the_manager_compose_boundary_refuses_only_the_api(
         )
 
 
+def test_the_list_form_of_environment_is_read() -> None:
+    document = _document(None)
+    environment = document["services"][_PINVI_API]["environment"]
+    listed = [f"{name}={value}" for name, value in environment.items()]
+    document["services"][_PINVI_API]["environment"] = [*listed, f"{_MCP}={_MCP_VALUE}"]
+    assert pinvi_token_secrets.problems(document, [_PINVI_API]) == []
+    document["services"][_PINVI_API]["environment"] = listed
+    assert pinvi_token_secrets.problems(document, [_PINVI_API]) == [f"{_MCP} must be set"]
+
+
 def test_the_value_is_counted_as_the_container_receives_it() -> None:
     assert pinvi_token_secrets.problems(_document(_MCP_VALUE), [_PINVI_API]) == []
     # 렌더의 `$$`는 컨테이너가 받을 `$` 하나다.

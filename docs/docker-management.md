@@ -945,6 +945,15 @@ PinVi 예약 Telegram 알림은 code-server의 매분 schedule이 PinVi API의 �
   404 실패가 난다 — 두 서비스를 함께 다시 만든다. 값 비교가 필요하면 두 컨테이너 키의 sha256만 비교한다.
 - **키 강도**: PinVi는 빈 값이 아닌 어떤 키든 받고, `/internal/telegram/*`는 공개 API origin에도 걸린다. 키는 `openssl rand -hex 32`
   같은 32바이트 이상 무작위 값(`$` 없음 — compose 보간)으로 만든다. 강도를 강제하는 검증은 아직 없다(PinVi 쪽 validator가 자연스러운 자리).
+- **앞단 주소** `PINVI_API_FORWARDED_ALLOW_IPS` — planner와 별개다. PinVi API가 방문자 주소(`X-Forwarded-For`)와 접속
+  방식(`X-Forwarded-Proto`)을 믿을 앞단 주소를 쉼표로 적는다. 기본값 `127.0.0.1,::1`은 uvicorn 기본값과 같다. 앞단이 다른
+  기기면 앞단 주소만 두는 편이 안전하다. 같은 서버의 다른 프로그램이 보낸 헤더를 믿지 않게 된다. `*`, 대역, 호스트 이름, `0.0.0.0`,
+  `::ffff:` 표기처럼 한 상대의 주소가 아닌 값이나 `UVICORN_FORWARDED_ALLOW_IPS`·`--forwarded-allow-ips`가 있으면 `pinvi-api`를
+  만드는 명령만 멈춘다. `pinvi-pair` 재구축은 컨테이너를 바꾸기 전에 멈추므로 같은 묶음인 Map 재구축도 함께 막힌다. 앞단은 접속한 쪽의 주소를 `X-Forwarded-For` 끝에
+  덧붙이거나 새로 써야 한다. 받은 값을 그대로 넘기는 앞단은 넣지 않는다. 위 ⚠️와 같이 compose에서 `pinvi-api`를 다시 만들어야
+  적용된다. `apply-core-candidate`로는 이 값을 넣는 것도 지우는 것도 적용되지 않으므로, 다시 만든 뒤 컨테이너의
+  `FORWARDED_ALLOW_IPS`를 확인한다. 되돌리려면 값을 지우고 다시 만든다. 켠 뒤에는 앱이 보는 접속 주소가 앞단이 아니라 방문자가 되므로, PinVi의
+  `PINVI_GEOFENCE_TRUSTED_PROXY_CIDRS`에 앞단 주소를 넣는 방법은 함께 쓸 수 없다.
 - 결박: `backend/tests/test_pinvi_etl_env_wiring.py`(두 서비스 수신·빈 값·URL == `--port`·registry `connection`·`.env`
   재정의 무시), `backend/tests/test_secret_scrub.py`(compose `*KEY` 이름 전부가 가림 규칙에 걸리는지).
 
@@ -1988,6 +1997,12 @@ keep 4/7/7). geo application은 앱 레벨
 백업이 정본이고 Map application/Dagster 주기화는 kor-travel-map #148 정책이므로
 이 wrapper에 넣지 않았다.
 
+Map application DB는 서버의 별도 스크립트가 한 달에 한 번 뜬다. 덤프가 커서 우선순위를 낮추고 천천히 쓰며, 배포나 다른 백업과
+겹치면 다음 날로 미룬다. 며칠 안에 못 하면 Telegram으로 알리고 다음 달로 넘긴다. 이 스크립트가 만든 것만 최신 7개를 남긴다.
+기간으로는 지우지 않으므로 다음 백업이 늦어도 마지막 백업은 남는다. 관리 화면의 신선도 표에는 Map이 없다.
+미뤘거나 실패했다는 알림이 오면 cron이 부르는 `map_monthly_backup.py`와 백업 root의 `map_application.log` 마지막 실행을 본다. 로그에 이유가 한 줄로 있다.
+같은 환경 변수로 그 스크립트에 `--check`를 주면 아무것도 바꾸지 않고 지금 할 수 있는지, 다음 할 날이 언제인지 알려 준다.
+
 2026-09-28부터 wrapper가 `transport`·`transport_dagster`도 받는다. 권장 주기(UTC):
 `transport_dagster`는 매일 16:50(01:50 KST, keep 7), `transport`는 3일마다 17:15(`*/3`, 02:15 KST,
 keep 3 — dump 약 1 GB라 세 벌 약 3 GB). **transport 자신의 Dagster job을 피한 자리다**
@@ -2015,7 +2030,7 @@ backend 재기동에서 살아남지 못하지만 컨테이너 안 pg_dump는 �
 
 n150에는 MTA가 없어 cron 출력은 `<root>/<role>.log`에만 남는다 — transport 저장소의 자체 cron이
 2026-09-05 뒤로 아무도 모르게 멈춘 이유가 이것이다. 제품 안의 탐지는 Dashboard "백업 이력" 패널의
-신선도 배지(transport 72 h, 나머지 주기 role 24 h, 1.25배를 넘으면 경고)뿐인데, 배지는 **backend가
+신선도 배지(transport 72 h, 나머지 주기 role 24 h, 1.25배를 넘으면 경고. 손으로만 뜨는 forest에는 없다)뿐인데, 배지는 **backend가
 읽는 root**를 본다. backend는 `.env`의 `KTDM_BACKUP_ROOT`를 쓰고, 없으면 자기 계정의 `~/backups`다.
 
 2026-09-28 n150에서는 그 둘이 갈라져 있다. `/etc/logrotate.d/kor-travel-docker-manager`가 없다

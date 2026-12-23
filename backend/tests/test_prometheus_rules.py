@@ -140,6 +140,7 @@ def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
         "kor-travel-weather-api": "kor-travel-weather-metrics-token",
         "kor-travel-map-api": "kor-travel-map-metrics-token",
         "kor-travel-transport-backend": "kor-travel-transport-metrics-token",
+        "kor-travel-forest-backend": "kor-travel-forest-metrics-token",
     }
     pending = {
         item["target"]: item["source"]
@@ -281,6 +282,7 @@ def test_registry_rejects_a_bad_metrics_interval(value: Any) -> None:
         ("kor-travel-map-api", "n150", 12701, "/metrics", "KOR_TRAVEL_MAP_API_METRICS_TOKEN"),
         ("kor-travel-concierge-api", "n150", 12601, "/metrics", None),
         ("kor-travel-transport-backend", "odroid", 12302, "/v1/ops/metrics", "TRANSPORT_METRICS_TOKEN"),
+        ("kor-travel-forest-backend", "n150", 12402, "/v1/ops/metrics", "FOREST_METRICS_TOKEN"),
     ],
 )
 def test_staged_scrape(name: str, host: str, port: int, path: str, source: str | None) -> None:
@@ -298,7 +300,7 @@ def test_staged_scrape(name: str, host: str, port: int, path: str, source: str |
     assert job["metrics_path"] == path
     assert job["static_configs"] == [{"targets": [f"{addr}:{port}"], "labels": {"host": host}}]
     assert host in {row["labels"]["host"] for row in jobs["kor-travel-node-exporter"]["static_configs"]}
-    if name == "kor-travel-transport-backend":
+    if name in {"kor-travel-transport-backend", "kor-travel-forest-backend"}:
         assert job["scrape_interval"] == "30s"
     if source:
         secret = spec["metrics_bearer_secret"]
@@ -501,7 +503,7 @@ def test_central_rule_bundle_matches_active_scrapes() -> None:
     names = {job["job_name"] for job in jobs}
     assert {"kor-travel-map-api", "kor-travel-concierge-api"} <= names
     assert not any("transport" in name for name in names)
-    counts = {"manager": 6, "geo": 4, "weather": 15, "pinvi": 3, "map": 7, "concierge": 6}
+    counts = {"manager": 6, "geo": 4, "weather": 15, "pinvi": 3, "map": 7, "concierge": 6, "forest": 7}
     assert set(_rule_files()) == {_ROOT / stage.rule_paths(app)[0] for app in counts}
     for app, count in counts.items():
         path = _ROOT / stage.rule_paths(app)[0]

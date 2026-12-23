@@ -155,7 +155,10 @@ rules:
 
 # schedule 하나에만 쓰는 경보 기준. 정기 시각과 재시도 시각을 한 cron에 담으면 cron 간격은 짧게 보이고, 못 받은 회차
 # 하나가 실패를 여러 건 남긴다. schedule 이름을 바꾸면 여기도 바꾸고, 일부러 끄면 지운다(schedule_override_unused가 알린다).
+# 아래 둘 가운데 하나만 적는다.
 #   max_gap_hours: schedule_no_success의 창에 쓰는 최소 간격. cron 최대 간격이 더 길면 cron을 따른다.
+#   window_days: schedule_no_success의 창을 이 날수로 정한다. cron 간격, cycles, grace_minutes를 쓰지 않는다. 몇 달에 한 번
+#     도는 schedule은 3주기를 기다리면 너무 늦어 쓴다.
 #   consecutive_failures: 그 schedule의 job에 consecutive_failures.count 대신 쓴다.
 schedule_overrides:
   # 유가 정기 수집은 00·08·16시다. 재시도 시각이 더해져도(transport #471) 창은 24시간 30분이다. 지역 목록이 모자란 회차는
@@ -164,6 +167,13 @@ schedule_overrides:
     schedule: fuel_collection_job_schedule
     max_gap_hours: 8
     consecutive_failures: 9
+  # 역 편의시설은 1월과 7월의 2~8일에만 돈다(소유자 결정 2026-12-23: 6개월에 한 번). 마지막 성공에서 200일이 지나면 알린다.
+  # 그달에 이틀 잇달아 실패하면 연속 실패로 먼저 알린다. 연속 실패는 최근 48시간의 run만 세므로, 하루 한 번 도는 schedule에 3 이상을 적으면
+  # 울리지 않는다.
+  - location: kor-travel-transport
+    schedule: rail_amenity_collection_job_schedule
+    window_days: 200
+    consecutive_failures: 2
 
 # location 정지를 감지하면 daemon과 그 location code-server의 스레드 상태를 파일로 남긴다.
 # py-spy가 있으면 Python 스택을, 없으면 /proc의 스레드 상태·커널 대기 지점과 docker 로그 꼬리만 남긴다.

@@ -402,6 +402,26 @@ def _preserve_baked_public_inputs(client: Any, old_image: str, new_image: str, n
     return unchanged
 
 
+# Forest #36 전용. 작업마다 일정은 정지로, 재시도 센서는 켜진 채 생긴다. 센서는 그 작업이 실패해야만 실행을 만든다.
+_FOREST_JOBS = (
+    "arboretum_collection_job", "forest_welfare_collection_job", "visitor_center_collection_job", "shelter_collection_job",
+    "campground_collection_job", "restroom_collection_job", "geosite_collection_job", "park_trail_collection_job",
+    "protected_area_collection_job", "mountain_trail_collection_job", "dulle_trail_collection_job",
+    "landslide_forecast_collection_job",
+)
+_FOREST_ADDED = {
+    **{("schedule", f"{job}_schedule"): "STOPPED" for job in _FOREST_JOBS},
+    **{("sensor", f"forest_infra_retry_{job}"): "RUNNING" for job in _FOREST_JOBS},
+}
+
+
+def _added_groups(location: str) -> list[dict[tuple[str, str], str]]:
+    """교체로 새로 생겨도 되는 일정·센서와 그 상태. 묶음은 전부 없거나 전부 적힌 상태로 생겨야 한다."""
+    if location == LOCATION:
+        return [{("schedule", name): "STOPPED" for name in names} for names in _ADDED_SCHEDULES]
+    return [_FOREST_ADDED] if location == profiles.FOREST.location else []
+
+
 def _instigators(rows: list[dict], *, location: str = LOCATION) -> dict:
     if not isinstance(rows, list):
         raise ServiceReleaseError("instigator catalog가 필요합니다")
@@ -515,7 +535,7 @@ def _catalog(records: list[dict], config: dict) -> tuple[list[dict], list[dict]]
 def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd: int, *,
            location: str = LOCATION, docker_host: str | None = None,
            transport_post: bool = False) -> frozenset[str]:
-    """모든 정지 검사를 통과한 뒤 교체로 추가된 Transport 일정 이름을 반환한다."""
+    """모든 정지 검사를 통과한 뒤 교체로 추가된 일정과 센서의 이름을 반환한다."""
     repositories, rows = _catalog(records, config)
     if len([r for r in repositories if r["location"]["name"] == location]) != 1:
         raise ServiceReleaseError(f"{location} repository가 없거나 모호합니다")
@@ -525,14 +545,14 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
     }
     observed = _instigators(rows, location=location)
     added: frozenset[str] = frozenset()
-    if observed != expected and transport_post and location == LOCATION:
+    if observed != expected and transport_post:
         # 원본 증빙은 보존한다. 이미 일부가 있거나 역방향으로 사라지면 거부한다.
-        repository = next(k[1] for k in expected if k[0] == LOCATION)
-        for names in _ADDED_SCHEDULES:
-            additions = {(LOCATION, repository, "schedule", name): "STOPPED" for name in names}
+        repository = next(k[1] for k in expected if k[0] == location)
+        for group in _added_groups(location):
+            additions = {(location, repository, *key): status for key, status in group.items()}
             if additions.keys().isdisjoint(expected) and additions.keys() <= observed.keys():
                 expected.update(additions)
-                added |= names
+                added |= {name for _, name in group}
     if observed != expected:
         raise ServiceReleaseError(f"{location}이 pause되지 않았거나 다른 instigator가 변경되었습니다")
     _no_active_run(records, config, location)

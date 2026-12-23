@@ -9,12 +9,15 @@ n150 절차(`docs/prod-deployment.md` §3)다. 여기서는 root 없이 확인�
 from __future__ import annotations
 
 import fcntl
+import io
+import json
 import os
 import re
 import stat
 import subprocess
 import sys
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -708,7 +711,7 @@ def test_the_install_success_message_names_the_pending_converge() -> None:
     text = _INSTALLER.read_text(encoding="utf-8")
     installed = text.index('echo "installed ${SHA} (previous: ${PREV#ktdm-release-})"')
     reminder = text.index('NEXT: the shared Dagster plane still binds ${plane_rebind}')
-    cleanup = text.index('rm -rf -- "${old}"', installed)
+    cleanup = text.index("prune_releases\n", installed)
     # 성공 경로의 stdout 마지막 줄: 옛 release 정리 뒤, `exit 0` 바로 앞, stderr가 아니다.
     assert installed < cleanup < reminder < text.index("exit 0", installed)
     line = text[text.rindex("\n", 0, reminder) + 1 : text.index("\n", reminder)]
@@ -842,17 +845,296 @@ def test_the_flip_keeps_relative_links_for_opt_and_absolute_links_elsewhere() ->
     assert flip.index('ln -sfn "${NAME}" "${APP}.new"') < flip.index('ln -sfn "${REL}" "${APP}.new"')
     # GC는 release root 안에서만 돈다 — 그 밖의 경로를 지우는 줄이 없다.
     assert 'for old in "${RELEASE_ROOT}"/ktdm-release-*; do' in text
-    assert '[[ "${old}" == "${REL}" || "${old}" == "${RELEASE_ROOT}/${PREV}" ]]' in text
+    assert '[[ "${old}" == "${REL}" || "${old}" == "${RELEASE_ROOT}/${PREV}" ]] || candidates+=("${old}")' in text
     assert "/opt/ktdm-release-*" not in text
     assert [line for line in text.splitlines() if "rm -rf --" in line] == [
         '  rm -rf -- "${REL}"',
-        '          || { rm -f -- "${old}/.ktdm-source-revision"; rm -rf -- "${old}"; }',
+        '    rm -rf -- "${old}"',
     ]
 
 
 def _installer_section(name: str) -> str:
     text = _INSTALLER.read_text()
     return text[text.index(f"# >>> {name}"):text.index(f"# <<< {name}")]
+
+
+# --- 2026-12-23: 컨테이너가 쓰는 옛 release는 지우지 않는다 ---------------------------------------------------
+
+_NEW, _PREVIOUS, _OLD, _UNUSED = (f"ktdm-release-{digit * 40}" for digit in "abcd")
+
+
+# 실제 docker처럼 `--format`에 적힌 항목만 낸다. 없는 항목을 물으면 실패한다.
+_FAKE_INSPECT = '''import json, re, sys
+template = sys.argv[sys.argv.index("--format") + 1]
+def value(item, path):
+    for key in path.split("."):
+        item = item[key]
+    return item
+for line in open(sys.argv[1], encoding="utf-8"):
+    item = json.loads(line)
+    print(re.sub(r"{{(json )?[.]([A-Za-z.]+)}}",
+                 lambda m: json.dumps(value(item, m[2])) if m[1] else str(value(item, m[2])), template))
+'''
+
+
+class _Host:
+    """release 넷(새 것·직전·옛 것 둘)과 설치 root symlink, 가짜 docker를 가진 서버."""
+
+    def __init__(self, tmp_path: Path, layout: str) -> None:
+        self.tmp = tmp_path
+        self.app = tmp_path / "opt" / "kor-travel-docker-manager"
+        self.app.parent.mkdir()
+        # 상대 symlink(release가 설치 root 옆)와 절대 symlink(데이터 디스크) 두 구조.
+        self.root = self.app.parent if layout == "opt" else tmp_path / "srv" / "ktdm-releases"
+        self.root.mkdir(parents=True, exist_ok=True)
+        for name in (_NEW, _PREVIOUS, _OLD, _UNUSED):
+            (self.root / name / "config" / "rules").mkdir(parents=True)
+            (self.root / name / ".ktdm-source-revision").write_text("x\n", encoding="utf-8")
+        self.app.symlink_to(_NEW if layout == "opt" else self.root / _NEW)
+        self.containers: list[dict] = []
+        self.keep_directories = False
+
+    def container(self, name: str, *sources: str | Path, held: Sequence[str] = (), **labels: str | Path) -> None:
+        """`held`는 도는 컨테이너가 시작할 때 붙인 경로(파일시스템 안의 경로)다. 비우면 멈춘 컨테이너다."""
+        pid = len(self.containers) + 1 if held else 0
+        if held:
+            (self.tmp / "proc" / str(pid)).mkdir(parents=True)
+            (self.tmp / "proc" / str(pid) / "mountinfo").write_text("".join(
+                f"{number} 1 252:0 {path} /inside/{number} ro,relatime - ext4 /dev/disk rw\n"
+                for number, path in enumerate(held, 10)
+            ), encoding="utf-8")
+        self.containers.append({
+            "Name": f"/{name}",
+            "State": {"Pid": pid},
+            "Mounts": [{"Type": "bind", "Source": str(source)} for source in sources],
+            "Config": {
+                "Labels": {f"com.docker.compose.project.{key}": str(value) for key, value in labels.items()} or None,
+            },
+        })
+
+    def finish(self, *, previous: str = _PREVIOUS, docker: str | None = None) -> subprocess.CompletedProcess[str]:
+        lines = self.tmp / "containers.jsonl"
+        lines.write_text("".join(json.dumps(item) + "\n" for item in self.containers), encoding="utf-8")
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        (self.tmp / "inspect.py").write_text(_FAKE_INSPECT, encoding="utf-8")
+        fake = bin_dir / "docker"
+        # `-a` 없이 부르면 멈춘 컨테이너를 놓친다 — 그때는 빈 목록을 준다.
+        fake.write_text("#!/bin/bash\n" + (docker or (
+            'case "$1" in\n'
+            f'  ps) [[ "$2" == -aq ]] && seq {len(self.containers)}; exit 0 ;;\n'
+            f'  inspect) [[ "$#" -gt 5 ]] || exit 1; exec "{sys.executable}" "{self.tmp}/inspect.py" "{lines}" "$@" ;;\n'  # ID가 없으면 실제처럼 실패한다.
+            "  *) exit 97 ;;\n"
+            "esac\n"
+        )), encoding="utf-8")
+        fake.chmod(0o755)
+        if self.keep_directories:  # 디렉터리를 지우다 끊긴 경우
+            (bin_dir / "rm").write_text('#!/bin/bash\n[[ "$1" != -rf ]] || exit 1\nexec /bin/rm "$@"\n', encoding="utf-8")
+            (bin_dir / "rm").chmod(0o755)
+        text = _INSTALLER.read_text(encoding="utf-8")
+        finish = text[text.index("finish_install() {") : text.index("if ! ${CLI_ONLY}; then\n# host 파일")]
+        script = (
+            f'set -euo pipefail\nAPP="{self.app}"\nRELEASE_ROOT="{self.root}"\nNAME={_NEW}\nSHA={"a" * 40}\n'
+            f'REL="{self.root}/{_NEW}"\nPREV={previous}\nplane_rebind=config/workspace.yaml\n'
+            + _installer_section("release-gc").replace('f"/proc/{pid}/', f'f"{self.tmp}/proc/{{pid}}/')
+            + finish + "finish_install\n"
+        )
+        return subprocess.run(
+            ["bash", "-c", script], capture_output=True, text=True, check=False,
+            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        )
+
+    def left(self) -> set[str]:
+        """revision 표식까지 온전한 release."""
+        return {path.parent.name for path in self.root.glob("ktdm-release-*/.ktdm-source-revision")}
+
+
+@pytest.fixture(params=["opt", "srv"])
+def host(tmp_path: Path, request: pytest.FixtureRequest) -> _Host:
+    return _Host(tmp_path, request.param)
+
+
+def _assert_only_the_used_release_is_kept(host: _Host, result: subprocess.CompletedProcess[str]) -> None:
+    assert result.returncode == 0, result.stderr
+    assert host.left() == {_NEW, _PREVIOUS, _OLD}
+    assert not (host.root / _UNUSED).exists()
+    assert f"kept old release {_OLD}: still used by " in result.stderr
+    assert _UNUSED not in result.stderr
+    assert result.stdout.splitlines()[-1].startswith("NEXT: ")
+
+
+def test_old_releases_nobody_uses_are_removed(host: _Host) -> None:
+    host.container("current", host.app / "config" / "rules", working_dir=host.app)
+    host.container("whole-disk", "/", host.root)  # 상위 디렉터리를 붙인 감시 컨테이너는 release를 쓰는 것이 아니다.
+    host.container("similar-name", host.root / f"{_OLD}-copy" / "config")
+    host.container("other", "/somewhere/else", "", working_dir="")
+    result = host.finish()
+    assert result.returncode == 0 and result.stderr == "", result.stderr
+    assert host.left() == {_NEW, _PREVIOUS}
+    assert not (host.root / _OLD).exists() and not (host.root / _UNUSED).exists()
+
+
+def test_old_releases_are_removed_when_there_is_no_container(host: _Host) -> None:
+    assert host.finish().returncode == 0
+    assert host.left() == {_NEW, _PREVIOUS}
+
+
+def test_a_mounted_old_release_is_kept_and_every_user_is_named(host: _Host) -> None:
+    host.container("prometheus", "/data", host.root / _OLD / "config" / "rules")
+    host.container("gateway", host.root / _OLD)
+    host.container("unrelated", "/data")
+    result = host.finish()
+    _assert_only_the_used_release_is_kept(host, result)
+    assert "still used by gateway, prometheus — " in result.stderr
+    assert "unrelated" not in result.stderr
+
+
+@pytest.mark.parametrize("label", ["config_files", "working_dir", "environment_file"])
+def test_a_compose_label_inside_an_old_release_keeps_it(host: _Host, label: str) -> None:
+    path = host.root / _OLD
+    value = path if label == "working_dir" else f"{host.app}/first.yml,{path}/second.yml"
+    host.container("labelled", **{label: value})
+    result = host.finish()
+    _assert_only_the_used_release_is_kept(host, result)
+    assert "still used by labelled — " in result.stderr
+
+
+def test_a_relative_compose_file_is_read_from_the_working_directory(host: _Host) -> None:
+    (host.root / "project").mkdir()
+    host.container("relative", working_dir=host.root / "project", config_files=f"../{_OLD}/docker-compose.yml")
+    _assert_only_the_used_release_is_kept(host, host.finish())
+
+
+@pytest.mark.parametrize("target", [".", "config"])
+def test_a_symlink_into_an_old_release_is_resolved(host: _Host, target: str) -> None:
+    (host.tmp / "pinned").symlink_to(host.root / _OLD / target)
+    host.container("through-link", host.tmp / "pinned" / "rules")
+    _assert_only_the_used_release_is_kept(host, host.finish())
+
+
+def test_a_mount_that_leaves_the_old_release_through_a_symlink_keeps_it(host: _Host) -> None:
+    # 실제 경로는 release 밖이지만, 지우면 다음 시작에서 이 경로를 찾지 못한다.
+    (host.tmp / "shared").mkdir()
+    (host.root / _OLD / "shared").symlink_to(host.tmp / "shared")
+    host.container("out-link", host.root / _OLD / "shared")
+    _assert_only_the_used_release_is_kept(host, host.finish())
+
+
+def test_a_source_already_missing_inside_an_old_release_keeps_it(host: _Host) -> None:
+    host.container("missing-file", host.root / _OLD / "gone" / "file.yml")
+    _assert_only_the_used_release_is_kept(host, host.finish())
+
+
+# 도는 컨테이너가 붙잡은 경로는 그 파일시스템 안의 경로라, 데이터 디스크에서는 host의 경로와 앞부분이 다르다.
+@pytest.mark.parametrize("prefix", ["", "/opt", "/data/releases"])
+@pytest.mark.parametrize("inside", ["/config/rules", ""])
+def test_a_folder_a_running_container_still_holds_keeps_its_release(host: _Host, prefix: str, inside: str) -> None:
+    # 설치 root를 거쳐 붙여서 적힌 경로는 새 release로 풀린다. 지우면 폴더가 비고 reload가 규칙을 잃는다.
+    host.container(
+        "prometheus", host.app / "config" / "rules", held=["/", f"{prefix}/{_OLD}{inside}", "/data/tsdb"]
+    )
+    result = host.finish()
+    _assert_only_the_used_release_is_kept(host, result)
+    assert "still used by prometheus — recreate from " in result.stderr
+
+
+def test_a_single_file_a_running_container_holds_does_not_keep_its_release(host: _Host) -> None:
+    (host.root / _OLD / "gateway.conf").write_text("x", encoding="utf-8")
+    gone = f"ktdm-release-{'9' * 40}"
+    host.container("gateway", host.app / "gateway.conf", held=[f"/opt/{_OLD}/gateway.conf"])
+    host.container("replaced", host.app / "gateway.conf", held=[f"/opt/{_OLD}/gateway.conf//deleted"])
+    host.container("already-gone", host.app / "gateway.conf", held=[f"/opt/{gone}/gateway.conf//deleted"])
+    host.container("current", host.app / "config", held=[f"/opt/{_NEW}/config", f"/opt/{_PREVIOUS}/config", "/opt"])
+    host.container("similar-name", "/data", held=[f"/opt/{_OLD}-copy/config", f"/opt/x{_OLD}/config"])
+    result = host.finish()
+    assert result.returncode == 0 and result.stderr == "", result.stderr
+    assert host.left() == {_NEW, _PREVIOUS}
+
+
+def test_an_interrupted_removal_leaves_no_revision_marker(host: _Host) -> None:
+    # 표식이 남은 반쪽 트리는 다음 설치가 완성된 release로 알고 다시 쓴다.
+    host.keep_directories = True
+    host.finish()
+    assert (host.root / _OLD).is_dir()
+    assert _OLD not in host.left()
+
+
+def test_nothing_is_removed_when_a_running_container_cannot_be_read(host: _Host) -> None:
+    host.container("exited", "/data", held=["/data"])
+    (host.tmp / "proc" / "1" / "mountinfo").unlink()
+    result = host.finish()
+    assert result.returncode == 0, result.stderr
+    assert host.left() == {_NEW, _PREVIOUS, _OLD, _UNUSED}
+    assert f"kept all of them: {_OLD} {_UNUSED}" in result.stderr
+
+
+@pytest.mark.parametrize("docker", [
+    'exit 1',
+    '[[ "$1" == ps ]] && { echo 1; exit 1; }; echo "{}"',
+    '[[ "$1" == ps ]] && { echo 1; exit 0; }; exit 1',
+    # 목록과 inspect 사이에 하나가 사라졌다: 나머지만 나오고 실패로 끝난다.
+    """[[ "$1" == ps ]] && { echo 1; echo 2; exit 0; }; echo '{"name":"/a","pid":0,"mounts":[],"labels":null}'; exit 1""",
+    """[[ "$1" == ps ]] && { echo 1; exit 0; }; echo '{"name":"/a","pid":0,"mounts":['""",
+], ids=["down", "ps-fails-late", "inspect-fails", "container-vanished", "truncated"])
+def test_nothing_is_removed_when_docker_cannot_tell(host: _Host, docker: str) -> None:
+    result = host.finish(docker=docker + "\n")
+    assert result.returncode == 0, result.stderr
+    assert host.left() == {_NEW, _PREVIOUS, _OLD, _UNUSED}
+    assert f"kept all of them: {_OLD} {_UNUSED}" in result.stderr
+    assert result.stdout.splitlines()[-1].startswith("NEXT: ")
+
+
+def test_the_release_check_cannot_hang_or_hide_a_failed_inspect() -> None:
+    calls = [line for line in _installer_section("release-gc").splitlines() if re.search(r"\bdocker (ps|inspect)\b", line)]
+    assert len(calls) == 2 and all(re.search(r"\btimeout \d+ docker ", line) for line in calls)
+    # inspect의 실패는 파이프 앞쪽이라 pipefail이 있어야 보인다.
+    assert "\nset -euo pipefail\n" in _INSTALLER.read_text(encoding="utf-8")
+
+
+def test_reinstalling_the_active_release_removes_nothing(host: _Host) -> None:
+    result = host.finish(previous=_NEW, docker="exit 97\n")
+    assert result.returncode == 0 and result.stderr == ""
+    assert host.left() == {_NEW, _PREVIOUS, _OLD, _UNUSED}
+
+
+def _run_release_users(monkeypatch: pytest.MonkeyPatch, release: Path, source: str) -> str:
+    """설치기 안의 Python만 이 프로세스에서 돌린다."""
+    program = _installer_section("release-gc").split("python3 -I -c '", 1)[1].split("' \"$@\"", 1)[0]
+    line = json.dumps({"name": "/aliased", "pid": 0, "mounts": [{"Source": source}], "labels": None})
+    output = io.StringIO()
+    monkeypatch.setattr(sys, "argv", ["-c", str(release)])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(line + "\n"))
+    monkeypatch.setattr(sys, "stdout", output)
+    exec(compile(program, "release-gc", "exec"), {"__name__": "release_gc"})
+    return output.getvalue()
+
+
+def test_the_same_directory_bind_mounted_elsewhere_is_recognised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 데이터 디스크의 release root는 두 경로로 보일 수 있다. bind mount는 symlink가 아니라 realpath로 풀리지 않는다.
+    release = tmp_path / "srv" / _OLD
+    release.mkdir(parents=True)
+    real_stat = os.stat
+    alias = f"/not-a-real-disk/releases/{_OLD}"
+    monkeypatch.setattr(os, "stat", lambda path, **kw: real_stat(release if str(path) == alias else path, **kw))
+    assert _run_release_users(monkeypatch, release, f"{alias}/config/rules") == f"{release}\taliased\n"
+    assert _run_release_users(monkeypatch, release, "/not-a-real-disk/releases/other/config") == ""
+
+
+def test_an_unreadable_path_is_not_treated_as_unused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    release = tmp_path / _OLD
+    release.mkdir()
+    real_stat = os.stat
+
+    def guarded(path, **kw):
+        if str(path) == "/not-a-real-disk/closed":
+            raise PermissionError(13, "denied", str(path))
+        return real_stat(path, **kw)
+
+    monkeypatch.setattr(os, "stat", guarded)
+    with pytest.raises(PermissionError):
+        _run_release_users(monkeypatch, release, "/not-a-real-disk/closed/config")
 
 
 @pytest.mark.parametrize("load,active,pid,accepted", [

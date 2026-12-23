@@ -7,8 +7,8 @@
 # cron/systemd timer에 넣지 않는다.
 # cron/systemd timer에서는 H49가 승인한 role 가운데 남은 둘(concierge·pinvi)과, 2026-09-28 오너 결정으로
 # transport 저장소의 자체 cron을 대신하는 transport, 그리고 공용 Dagster instance의 metadata DB
-# `dagster_shared`(platform-topology.md §7 — stage 4의 전제가 이 백업 7일 연속 초록이다)만 부른다. Map application과
-# geo application은 각각 #148 정책·geo 앱 백업과 중복되므로 이 wrapper의 주기 대상이 아니다.
+# `dagster_shared`(platform-topology.md §7 — stage 4의 전제가 이 백업 7일 연속 초록이다)만 부른다. Map application은
+# 서버의 별도 스크립트가 한 달에 한 번 뜨고, geo application은 geo 앱 백업과 중복되므로 이 wrapper의 주기 대상이 아니다.
 # transport application DB(약 13 GB, dump 약 1 GB·약 9분)는 3일마다 02:15 KST(17:15 UTC)에
 # 뜬다 — transport 자신의 Dagster job(매시 :00, 03:00·03:30 KST reference, ferry :45)을 피한 자리다.
 # 디스크 여유는 ktdctl이 role마다 시작 전에 확인하고, 모자라면 시작하지 않고 exit 2다.
@@ -37,8 +37,8 @@
 # n150에서는 01:32 KST(16:32 UTC)로 예약한다. 예전 12:40 KST에는 공용 PG의
 # 메타데이터 dump와 Map 공간 조회가 같은 디스크에서 겹쳐 조회 503이 발생했다.
 #   32 16 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh dagster_shared 7 >>/absolute/backup/root/dagster_shared.log 2>&1
-# forest(n150)는 작은 DB라 매일 뜬다. dagster_shared와 같은 이유로 설치본 경로로 건다:
-#   5 4 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh forest 7 >>/absolute/backup/root/forest.log 2>&1
+# forest(n150)는 cron에 걸지 않고 손으로 뜬다(소유자 결정 2026-12-23, docs/forest-onboarding.md 4절 9번). 이 스크립트로 뜨면 최신 <keep>개만
+# 남기고 지우므로, 손으로 뜰 때는 지우지 않는 `ktdctl db-backup create forest`를 쓴다.
 # `ui_password`는 켠 앱이 있는 호스트(n150·odroid)마다 매일 건다. 옛 사본을 되살리면 그때의 비밀번호가 살아난다:
 #   20 3 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh ui_password 14 >>/absolute/backup/root/ui_password.log 2>&1
 # **`KTDM_HOST`(#477, ADR-58).** 운영 설치본의 ktdctl은 자기 호스트를 프로세스 env `KTDM_HOST` →
