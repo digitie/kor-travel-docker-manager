@@ -187,6 +187,8 @@ _PINVI_READ_ENV = "PINVI_KOR_TRAVEL_MAP_OPS_READ_TOKEN"
 _PINVI_CANCEL_ENV = "PINVI_KOR_TRAVEL_MAP_OPS_CANCEL_TOKEN"
 _MAP_UI_USERNAME_ENV = "KOR_TRAVEL_MAP_UI_ADMIN_USERNAME"
 _MAP_UI_PASSWORD_HASH_ENV = "KOR_TRAVEL_MAP_UI_ADMIN_PASSWORD_HASH"
+#: `seed-admin-password.py map pinvi`가 Map의 첫 해시를 그대로 옮겨 두는 자리.
+_PINVI_WEB_PASSWORD_HASH_ENV = "PINVI_ADMIN_UI_PASSWORD_HASH"
 _MAP_UI_SESSION_SECRET_ENV = "KOR_TRAVEL_MAP_UI_SESSION_SECRET"
 _MAP_ADMIN_PROXY_ENV = "KOR_TRAVEL_MAP_ADMIN_PROXY_SECRET"
 _MAP_SERVICE_TOKEN_ENV = "KOR_TRAVEL_MAP_API_SERVICE_TOKEN"
@@ -2813,6 +2815,7 @@ class C6cDeploymentConfig:
     feature_create_enabled: str = field(default="false", repr=False)
     map_metrics_enabled: str = "false"
     map_metrics_token: str = field(default="", repr=False)
+    pinvi_web_container: str = "pinvi-web-latest"
 
     @property
     def research_digest(self) -> str:
@@ -3321,6 +3324,7 @@ def load_c6c_deployment_config_from_environment(
         map_cursor_signing_secret=values.get(_MAP_CURSOR_SIGNING_SECRET_ENV, ""),
         map_geo_api_key=values.get(_MAP_GEO_API_KEY_SOURCE_ENV, ""),
         pinvi_container=values.get("PINVI_API_CONTAINER", "pinvi-api-latest"),
+        pinvi_web_container=values.get("PINVI_WEB_CONTAINER", "pinvi-web-latest"),
         contract_generation=contract_generation,
         smoke=C6cSmokeConfig(
             pinvi_api_base_url=f"http://127.0.0.1:{pinvi_api_port}",
@@ -7166,6 +7170,13 @@ def validate_runtime_secret_isolation(
                     raise DeploymentContractError(
                         "C6c runtime protected value wiring is invalid"
                     )
+                allowed_paths.update(scalar_paths)
+            elif (
+                container_name == config.pinvi_web_container
+                and env_name == _PINVI_WEB_PASSWORD_HASH_ENV
+                and hmac.compare_digest(value.encode("utf-8"), config.map_ui_password_hash.encode("utf-8"))
+            ):
+                # PinVi의 첫 관리자는 Map의 해시를 옮겨 만든다(docs/ui-password.md 3.7). 이 변수의 값 전체가 같을 때만이다.
                 allowed_paths.update(scalar_paths)
             elif any(secret in value for secret in secret_values):
                 raise DeploymentContractError(

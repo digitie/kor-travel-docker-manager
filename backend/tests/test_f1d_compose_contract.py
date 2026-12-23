@@ -119,6 +119,7 @@ def _runtime_secret_config() -> SimpleNamespace:
         map_container="map-api",
         pinvi_container="pinvi-api",
         map_ui_container="map-ui",
+        pinvi_web_container="pinvi-web",
         read_token="r" * 32,
         cancel_token="c" * 32,
         fixture_token="f" * 32,
@@ -311,6 +312,35 @@ def test_runtime_isolation_matches_protected_env_names_as_whole_identifiers(
             broken[pinvi][field_name] = leak
         with pytest.raises(DeploymentContractError, match=message):
             validate_runtime_secret_isolation(broken, config)
+
+
+def test_the_pinvi_web_may_hold_the_map_hash_it_was_seeded_with_and_nothing_else(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PinVi의 첫 관리자는 Map의 해시를 옮겨 만든다. 그 변수 하나에 값 전체가 같을 때만 받아들인다."""
+
+    monkeypatch.setattr(c6c_deployment_module, "_validate_map_production_secrets", lambda _config: None)
+    config = _runtime_secret_config()
+    name, seeded = "PINVI_ADMIN_UI_PASSWORD_HASH", config.map_ui_password_hash
+
+    def check(container: str, *environment: str, **extra: Any) -> None:
+        runtime = _valid_runtime_configs(config)
+        runtime.setdefault(container, {"Env": []})["Env"].extend(environment)
+        runtime[container].update(extra)
+        validate_runtime_secret_isolation(runtime, config)
+
+    check(config.pinvi_web_container, f"{name}={seeded}")
+    check(config.pinvi_web_container, f"{name}=pbkdf2_sha256$100000$other$digest")
+    for container, environment, extra in (
+        (config.pinvi_container, [f"{name}={seeded}"], {}),
+        (config.pinvi_web_container, [f"PINVI_OTHER={seeded}"], {}),
+        (config.pinvi_web_container, [f"{name}={seeded} "], {}),
+        (config.pinvi_web_container, [f"{name}={config.map_ui_session_secret}"], {}),
+        (config.pinvi_web_container, [f"{name}={seeded}"], {"Labels": {"note": seeded}}),
+        (config.pinvi_web_container, [f"{name}={seeded}"], {"Cmd": ["serve", seeded]}),
+    ):
+        with pytest.raises(DeploymentContractError, match="leaks"):
+            check(container, *environment, **extra)
 
 
 def _map_ui_auth_runtime(config: Any) -> dict[str, Any]:
