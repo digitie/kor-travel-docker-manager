@@ -7804,6 +7804,7 @@ _UI_AUTH_VOLUME_TARGETS = {
     "kor-travel-weather-ui-auth": "/var/lib/kor-travel/weather-ui",
     "kor-travel-transport-ui-auth": "/var/lib/kor-travel/transport-ui",
     "kor-travel-concierge-ui-auth": "/var/lib/kor-travel/concierge-ui",
+    "kor-travel-pinvi-ui-auth": "/var/lib/kor-travel/pinvi-ui",
 }
 
 

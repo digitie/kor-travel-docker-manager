@@ -44,6 +44,8 @@ class _Daemon:
         #: 백업 내용 → 그 파일을 검사한 결과. 볼륨에 쓰면 그대로 저장소의 상태가 된다.
         self.files: dict[bytes, dict[str, Any]] = {b"sqlite": {"version": 3}, b"fresh": {"version": 0}, b"edited": {"version": 7}}
         self.written: list[bytes] = []
+        #: 비밀번호 변경 기능이 없는 이미지.
+        self.old: set[str] = set()
         self.interrupt = self.partial = False
         self.calls: list[list[str]] = []
         self.inputs: list[bytes] = []
@@ -68,6 +70,10 @@ class _Daemon:
         elif input is not None and writable:
             self.written.append(input)
             self.state = self.files.get(input, {"error": "unreadable"})
+        elif words[:2] == ["image", "inspect"]:
+            out = words[-1].encode()
+        elif any("existsSync(process.argv[1])?0:3" in word for word in words):
+            code = 3 if any(image in words for image in self.old) else 0
         elif store._EDIT in words:
             asked = json.loads(input or b"{}")
             data = base64.b64decode(asked["data"]) if asked["data"] else b"edited"
@@ -208,6 +214,55 @@ def test_forest_never_deploys_without_a_store() -> None:
     assert "FOREST_UI_PASSWORD_DB가 없다" in problem
 
 
+_PINVI = rotation.BY_APP["pinvi"]
+_PINVI_VOLUME = "kor-travel-odroid_kor-travel-pinvi-ui-auth"
+
+
+def _pinvi(image: str, **env: str | None) -> dict[str, Any]:
+    document = _document(env, app=_PINVI, volume=_PINVI_VOLUME)
+    document["services"]["pinvi-web"]["image"] = image
+    return document
+
+
+def test_pinvi_needs_a_store_only_for_an_image_that_uses_it() -> None:
+    daemon = _Daemon(volume=False)
+    daemon.old = {"sha256:before"}
+    assert _gate(_pinvi("sha256:before", PINVI_ADMIN_UI_PASSWORD_DB=None), daemon) == []
+    [refused] = _gate(_pinvi("sha256:after", PINVI_ADMIN_UI_PASSWORD_DB=None), daemon)
+    assert "prepare pinvi" in refused and "PinVi 웹 전체" in refused
+
+
+def test_pinvi_goes_back_only_to_the_image_it_came_from(_host: Any, _records: Path) -> None:
+    text = f"PINVI_ADMIN_UI_PASSWORD_HASH='{_HASH}'\nPINVI_ADMIN_UI_USERNAME=admin\n"
+    daemon = _Daemon(state={"version": 0}, live={})
+    daemon.old = {"sha256:live", "sha256:older"}
+    host = _host("pinvi", daemon, text)
+    assert "sha256:live" in store.enable("pinvi", image="sha256:new", host=host)[1]
+    # 이전 이미지는 변경 기능이 없어도 된다. 저장소는 똑같이 본다.
+    assert _gate(_pinvi("sha256:live"), daemon) == [] == _gate(_pinvi("sha256:new"), daemon)
+    routes = {call[call.index("sha256:live") + 3] for call in daemon.calls if store._CHECK in call and "sha256:live" in call}
+    assert routes == {"/"}
+    [check] = [call for call in daemon.calls if store._CHECK in call and "sha256:new" in call][-1:]
+    assert _PINVI.route in check
+    daemon.state = {"error": "owner"}
+    assert _gate(_pinvi("sha256:live"), daemon)
+    daemon.state = {"error": "route"}  # 다른 이미지는 저장소 검사가 기능을 본다
+    assert "변경 기능이 없다" in _gate(_pinvi("sha256:older"), daemon)[0]
+
+    daemon.state = {"version": 0}
+    with pytest.raises(store.UiPasswordError, match="이전 이미지로 돌고 있다"):
+        store.forget_previous("pinvi", host=host)
+    daemon.old = {"sha256:older"}  # 새 이미지를 배포했다
+    store.forget_previous("pinvi", host=host)
+    assert "previous_image" not in rotation.enabled_record(_PINVI)
+    # 다시 켜도 허용이 되살아나지 않는다.
+    daemon.old = {"sha256:live"}
+    store.enable("pinvi", image="sha256:new", host=host)
+    assert "previous_image" not in rotation.enabled_record(_PINVI)
+    with pytest.raises(store.UiPasswordError, match="끌 수 없다"):
+        store.disable("pinvi", host=host)
+
+
 @pytest.mark.real_h1_preflight
 def test_the_gate_runs_at_the_boundary_every_compose_change_crosses(_records: Path) -> None:
     _record(_records)
@@ -252,7 +307,7 @@ def _host(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     def build(name: str, daemon: _Daemon, text: str) -> store.Host:
         env_file.write_text(text, encoding="utf-8")
         env_file.chmod(0o600)
-        monkeypatch.setattr(registry, "current_host", lambda config=None: "n150" if name == "forest" else "odroid")
+        monkeypatch.setattr(registry, "current_host", lambda config=None: "n150" if name in {"forest", "pinvi"} else "odroid")
         monkeypatch.setattr(store, "_deployment", lambda app, config: (env_file, "kor-travel-odroid"))
         return store.Host(name, docker=store.Docker(runner=daemon))
 
@@ -273,6 +328,7 @@ def test_each_app_edits_the_env_file_its_deploy_reads(monkeypatch: pytest.Monkey
         "weather": (Path("/opt/kor-travel-odroid/.env"), "kor-travel-odroid"),
         "transport": (Path("/home/digitie/apps/kor-travel-transport/.env.prod"), "kor-travel-transport"),
         "forest": (Path("/home/digitie/apps/kor-travel-forest/.env.prod"), "kor-travel-forest"),
+        "pinvi": manager,
     }
 
 

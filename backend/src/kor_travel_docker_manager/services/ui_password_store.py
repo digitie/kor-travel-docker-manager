@@ -192,6 +192,16 @@ class Docker:
         except (OSError, subprocess.SubprocessError) as exc:
             raise UiPasswordError(f"docker {argv[0]} 호출이 실패했다({type(exc).__name__})") from None
 
+    def image_id(self, image: str) -> str | None:
+        found = self.call("image", "inspect", "--format", "{{.Id}}", image)
+        return found.stdout.decode("ascii", "replace").strip() if found.returncode == 0 else None
+
+    def has_route(self, app: RotationApp, image: str) -> bool | None:
+        """이미지에 비밀번호 변경 기능이 있는가. 이미지를 돌려 보지 못하면 None이다."""
+
+        script = "process.exit(require('node:fs').existsSync(process.argv[1])?0:3)"
+        return {0: True, 3: False}.get(self.node(image, script, app.route).returncode)
+
     def volume_exists(self, name: str) -> bool:
         return self.call("volume", "inspect", name).returncode == 0
 
@@ -299,8 +309,11 @@ def _service_problem(app: RotationApp, service: Mapping[str, Any], document: Map
         return f"켠 기록을 읽지 못했다({type(exc).__name__})"
     volume = _mounted_volume(app, service, document, project)
     if path is None:
-        if record is None and not app.required:
+        if record is None and (not app.required or (
+                app.switched and not docker.has_route(app, str(service.get("image") or "")))):
             return _left_store_problem(app, env, docker, volume or (f"{project}_{app.volume_suffix}" if project else None), service)
+        if record is None and app.switched:
+            return f"이 이미지는 관리자 비밀번호 저장소가 있어야 한다. ktdctl ui-password prepare {app.app}부터 한다"
         return f"켠 앱인데 배포 구성에 {app.store_env}가 없다. 이대로 띄우면 처음 비밀번호가 다시 통한다"
     if path != app.store:
         return f"{app.store_env}는 {app.store}여야 한다. 끄려면 비우지 말고 줄을 지운다"
@@ -315,7 +328,10 @@ def _service_problem(app: RotationApp, service: Mapping[str, Any], document: Map
     image = service.get("image")
     if not isinstance(image, str) or not image:
         return "이미지가 지정되지 않았다"
-    observed = docker.store(app, image, volume, _actor(app, env))
+    # 켤 때 돌던 이미지는 변경 기능이 없어도 된다. 저장소와 볼륨은 똑같이 본다.
+    previous = record.get("previous_image")
+    observed = docker.store(app, image, volume, _actor(app, env),
+                            any_image=previous is not None and docker.image_id(image) == previous)
     if "error" in observed:
         return _problem(observed)
     # compose config는 `$`를 `$$`로 싣는다.
@@ -366,7 +382,7 @@ def problems(document: Mapping[str, Any], services: Iterable[str], *, docker: Do
         except UiPasswordError as exc:
             problem = str(exc)
         if problem is not None:
-            found.append(f"{app.title}: {problem}")
+            found.append(f"{app.title}: {problem}" + (f". {app.note}" if app.note else ""))
     return found
 
 
@@ -634,7 +650,7 @@ def _require_modules(host: Host, image: str, module_image: str | None) -> str:
     """배포할 이미지에 변경 기능이 있고, 해시와 저장소를 만들 모듈을 쓸 수 있는지 본다. 모듈이 있는 이미지를 돌려준다."""
 
     docker, module_image = host.docker, module_image or image
-    if docker.node(image, "process.exit(require('node:fs').existsSync(process.argv[1])?0:3)", host.app.route).returncode:
+    if not docker.has_route(host.app, image):
         raise UiPasswordError(_PROBLEM["route"])
     if docker.node(module_image, 'await import("@kor-travel/ui/admin-password-rotation")', module=True).returncode:
         raise UiPasswordError("이미지에 저장소를 만드는 공용 모듈이 없다. --module-image로 모듈이 있는 관리 화면 이미지를 준다")
@@ -703,12 +719,40 @@ def enable(name: str, *, image: str | None = None, host: Host | None = None) -> 
     if not host.was_enabled():
         _assert_recreatable(host)
     # 기록이 먼저다. 여기서 끊기면 관문이 배포를 막고, 이 명령을 다시 하면 이어진다. 반대 순서면 켠 앱인 줄 아무도 모른다.
-    path = rotation.RECORD_ROOT / f"{app.app}.json"
-    atomic_write_json(path, {"app": app.app, "volume": host.volume, "store": app.store, "image": image,
-                             "enabled_at": int(time.time())}, mode=0o644, directory_mode=0o755)
+    record = {"app": app.app, "volume": host.volume, "store": app.store, "image": image, "enabled_at": int(time.time())}
+    known = rotation.enabled_record(app)
+    previous = known.get("previous_image") if known is not None else None
+    if app.switched and known is None and host.live is not None and host.docker.has_route(app, str(host.live["Image"])) is False:
+        previous = str(host.live["Image"])
+    if previous is not None:
+        record["previous_image"] = previous
+    _write_record(app, record)
     host.write({app.store_env: app.store})
     return [f"{host.env_file}에 {app.store_env}를 넣고 켠 것으로 기록했다(버전 {version})",
+            *([f"되돌릴 수 있는 이전 이미지: {previous}. 되돌릴 일이 없어지면 ktdctl ui-password forget-previous {app.app}을 한다"]
+              if previous else []),
             f"이제 {app.title} 관리 화면을 다시 만든다. 명령은 docs/ui-password.md에 있다"]
+
+
+def _write_record(app: RotationApp, record: Mapping[str, Any]) -> None:
+    atomic_write_json(rotation.RECORD_ROOT / f"{app.app}.json", dict(record), mode=0o644, directory_mode=0o755)
+
+
+def forget_previous(name: str, *, host: Host | None = None) -> list[str]:
+    """켤 때 돌던 이전 이미지로 되돌리는 것을 막는다. 그 이미지로는 더 로그인할 수 없게 되기 전에 한다."""
+
+    _require_root()
+    host = host or Host(name)
+    app = host.app
+    record = rotation.enabled_record(app)
+    if record is None:
+        raise UiPasswordError("켠 기록이 없다")
+    if record.get("previous_image") is None:
+        return [f"{app.title}에 허용한 이전 이미지가 없다. 바꾼 것이 없다"]
+    if not host.docker.has_route(app, host.image(None)):
+        raise UiPasswordError("지금 이전 이미지로 돌고 있다. 새 이미지를 배포한 뒤에 한다")
+    _write_record(app, {key: value for key, value in record.items() if key != "previous_image"})
+    return [f"{app.title}은 이제 비밀번호 변경 기능이 있는 이미지로만 배포할 수 있다"]
 
 
 def disable(name: str, *, host: Host | None = None) -> list[str]:

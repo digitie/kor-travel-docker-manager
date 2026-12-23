@@ -27,6 +27,7 @@ k() { sudo -n /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl "$@"; }
 | weather | `kor-travel-weather-web` | 같음 | `/opt/kor-travel-odroid/.env` | `WEATHER_UI_PASSWORD_DB` | `kor-travel-odroid_kor-travel-weather-ui-auth` |
 | transport | `transport-admin-web` | Transport `docker-compose.transport-admin.yml` | Transport `.env.prod` | `TRANSPORT_UI_PASSWORD_DB` | `kor-travel-transport_kor-travel-transport-ui-auth` |
 | forest | `forest-admin-web` | Forest `docker-compose.forest-admin.yml` | Forest `.env.prod` | `FOREST_UI_PASSWORD_DB`(compose에 고정) | `kor-travel-forest_kor-travel-forest-ui-auth` |
+| pinvi | `pinvi-web` | Manager `docker-compose.yml` | Manager root `.env` | `PINVI_ADMIN_UI_PASSWORD_DB` | `kor-travel-docker-manager_kor-travel-pinvi-ui-auth` |
 
 경로 값은 `/var/lib/kor-travel/<앱>-ui/auth/password.sqlite`이고 Geo만 `/var/lib/ktg-ui-auth/private/password.sqlite`다. 앱의 정본 표는
 `services/ui_password_rotation.py`의 `APPS`다.
@@ -41,12 +42,13 @@ Transport와 Forest의 배포 스크립트, 손으로 돌리는 compose는 `ui-p
 - 아직 바꾸지 않았는데(버전 0) 해시가 없어 아무도 로그인할 수 없음
 - 경로 변수는 있는데 켠 기록이 없음(켜는 중에 끊김)
 - 껐거나 경로가 빠졌는데 볼륨에 이미 바꾼 비밀번호(버전 1 이상)가 있음
+- PinVi: 이 저장소를 쓰는 이미지인데 아직 켜지 않음. 사용자 화면도 같은 컨테이너라 **거절하면 PinVi 웹 전체의 배포가 멈춘다**
 
 **이전 배포 스크립트 막기.** Transport와 Forest의 스크립트는 파일을 바꾸기 전에 `service-release verify <앱>`을 부른다. 켠 앱에서 이 명령은
 `--ui-password-gated`가 없으면 2로 끝난다. 켠 기록이 사라졌어도 배포 env 파일에 경로 변수가 있으면 켠 앱으로 본다. 관문을 부르는 스크립트만 이 옵션을
 붙이므로, 관문이 생기기 전 커밋으로는 배포가 시작되지 않는다. 손으로 확인할 때도 붙인다.
 
-`verify`도 부르지 않는 아주 오래된 커밋은 이 방법으로 막지 못한다. 그래서 비밀번호를 바꾼 날 `retire-initial`과 재생성까지 끝낸다(3.7의 5). 그 뒤에는
+`verify`도 부르지 않는 아주 오래된 커밋은 이 방법으로 막지 못한다. 그래서 비밀번호를 바꾼 날 `retire-initial`과 재생성까지 끝낸다(3.8의 5). 그 뒤에는
 그런 커밋이 배포돼도 옛 비밀번호가 통하지 않는다.
 
 **계정이 여럿인 저장소.** 새 관리 화면은 같은 파일에 관리자 계정을 더 둔다(common `docs/architecture/admin-accounts.md`). 위 검사는 그대로 맞는다.
@@ -69,6 +71,7 @@ Transport와 Forest의 배포 스크립트, 손으로 돌리는 compose는 `ui-p
 | `k ui-password backup --keep N` | 켠 앱의 저장소를 `$KTDM_BACKUP_ROOT/ui_password`에 뜬다 |
 | `k ui-password restore <앱> --from <파일> --confirm` | 멈춘 앱의 저장소를 백업으로 되돌리고 모든 로그인을 끝낸다. 백업을 먼저 검사하고, 쓸 수 없으면 지금 저장소를 그대로 둔다 |
 | `k ui-password reset <앱> --confirm` | 비밀번호를 잊었거나 첫 계정으로 들어갈 수 없을 때. 멈춘 앱의 새 비밀번호를 터미널에서 묻고 저장소의 첫 계정만 되살린다. 쓸 수 있는 저장소가 없을 때만 처음 해시와 저장소를 새로 만든다(버전 0) |
+| `k ui-password forget-previous pinvi --confirm` | 켤 때 돌던 이전 이미지로 되돌리는 것을 막는다(3.7) |
 | `… config --format json \| k ui-password gate <앱>` | Manager 밖의 compose 배포가 부르는 관문. 0 통과, 1 거부, 2 확인 불가 |
 
 Weather의 `WEATHER_UI_PASSWORD`는 Dagster도 쓰므로 지우지 않는다. `prepare`는 `WEATHER_WEB_UI_PASSWORD=`(빈 값)를 더해 웹 컨테이너에서만 평문을 비운다.
@@ -175,7 +178,29 @@ k ui-password prepare forest --image <배포할 관리 웹 이미지 ID> --confi
 k ui-password enable forest --image <같은 이미지 ID> --confirm
 ```
 
-### 3.7 앱마다 확인
+### 3.7 PinVi (n150, 관리자 로그인을 나눌 때)
+
+PinVi의 새 웹 이미지는 이 저장소로 관리자를 확인한다. 그 이미지를 배포하기 **전에** 아래를 마친다. 첫 비밀번호와 아이디는 Map의 것을 서버 안에서 복사한다.
+
+```bash
+cd /opt/kor-travel-docker-manager
+sudo python3 -I scripts/seed-admin-password.py map pinvi     # 해시와 아이디만 옮긴다. 이미 있으면 바꾸지 않고 끝난다
+# root .env에 PINVI_ADMIN_UI_SESSION_SECRET을 새 난수로 넣는다. 다른 앱의 값을 쓰지 않는다
+k ui-password prepare pinvi --image <새 웹 이미지 ID> --module-image "$(docker inspect -f '{{.Image}}' kor-travel-concierge-ui-latest)" --confirm
+k ui-password enable pinvi --image <새 웹 이미지 ID> --confirm
+k service-release recreate pinvi --group ui --only pinvi-web --confirm --wait-timeout 180 --json
+```
+
+마지막 명령은 지금 이미지에 새 환경 변수와 볼륨을 넣는다. 그 뒤 새 이미지를 [후보 적용](pinvi-web-candidate.md)으로 배포한다.
+
+- **되돌리기.** `enable`은 그때 돌던 이미지의 ID를 켠 기록에 남긴다. 그 이미지로만 되돌릴 수 있고, 변경 기능이 없는 다른 이미지는 관문이 거절한다. 되돌릴 때도
+  저장소와 볼륨은 똑같이 검사한다.
+- **이전 이미지로는 관리자가 들어갈 수 없게 되기 전에** `forget-previous pinvi`를 한다. 그 뒤로는 변경 기능이 있는 이미지만 배포할 수 있고, 다시 켜도 허용은
+  되살아나지 않는다.
+- 복사는 한 번뿐이다. 그 뒤 한쪽에서 바꾼 비밀번호는 다른 쪽에 가지 않는다.
+- PinVi는 끌 수 없다(`disable` 거부).
+
+### 3.8 앱마다 확인
 
 1. `k ui-password status`가 "켜짐"이다.
 2. **지금 쓰는 비밀번호**로 로그인된다. 설정의 비밀번호 화면이 열리고 버전이 0이다.
@@ -292,7 +317,7 @@ k ui-password reset <앱> --confirm      # 새 비밀번호를 두 번 묻는다
 # 3절의 재생성 명령
 ```
 
-새 비밀번호는 화면과 같은 기준이다(12자 이상, 1024바이트 이하, 제어 문자 없음). 새 비밀번호로 로그인되는지 확인한다. Map은 3.3처럼 `--module-image`를 더한다. 백업을 새로 뜨고 3.7의 6~8을 한다.
+새 비밀번호는 화면과 같은 기준이다(12자 이상, 1024바이트 이하, 제어 문자 없음). 새 비밀번호로 로그인되는지 확인한다. Map은 3.3처럼 `--module-image`를 더한다. 백업을 새로 뜨고 3.8의 6~8을 한다.
 
 `reset`은 저장소를 남기고 첫 계정만 고친다. 꺼진 계정은 켜고, 만료된 임시 비밀번호 상태를 풀고, `admin` 권한을 주고, 그 계정의 로그인을 끝낸다. 버전은 1
 올라간다. 더한 계정, 계정 ID, 기록은 그대로다. 앱이 비정상 종료해 저널이 남은 저장소도 되살려 고친다.

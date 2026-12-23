@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""다른 앱의 관리자 비밀번호를 새 앱의 첫 값으로 넣는다. 소유자가 개발 PC에서 한 번 실행한다(docs/forest-onboarding.md §4).
+"""다른 앱의 관리자 비밀번호를 새 앱의 첫 값으로 넣는다. 소유자가 한 번 실행한다(docs/forest-onboarding.md §4, docs/ui-password.md §3).
 
-    python3 scripts/seed-admin-password.py <원본 앱>@<ssh 이름> <대상 앱>@<ssh 이름>
+    python3 scripts/seed-admin-password.py <원본 앱>@<ssh 이름> <대상 앱>@<ssh 이름>     개발 PC에서. 두 서버를 잇는다
+    sudo python3 -I scripts/seed-admin-password.py <원본 앱> <대상 앱>                   두 앱이 함께 있는 서버 안에서
+
+PinVi는 서버 안에서만 넣는다. 해시가 그 서버를 떠나지 않고, 관리자 아이디도 함께 옮긴다. 원본이 해시가 아니면 멈춘다.
 
 원본 서버에서 지금 통하는 비밀번호를 해시로 바꾸고(평문은 그 서버를 떠나지 않는다) 대상 앱의 env 파일(0600)에만 쓴다. 해시는 두 ssh 사이의
-파이프로만 지나간다. 화면, 명령 인자, 로그, 셸 기록에 값이나 해시가 남지 않는다. 값이 이미 있으면 덮어쓰지 않고 멈춘다.
+파이프(서버 안에서는 두 프로세스 사이의 파이프)로만 지나간다. 화면, 명령 인자, 로그, 셸 기록에 값이나 해시가 남지 않는다. 값이 이미 있으면 덮어쓰지 않고 멈춘다.
 
 두 서버에서는 이 파일을 그대로 `python3 -c`로 돌리므로 표준 라이브러리만 쓴다.
 """
@@ -34,12 +37,19 @@ SOURCES = {
     "transport": ("kor-travel-transport-transport-admin-web-1", "TRANSPORT_UI_PASSWORD_DB", "TRANSPORT_UI_USER",
                   ("TRANSPORT_UI_PASSWORD",)),
     "forest": ("kor-travel-forest-forest-admin-web-1", "FOREST_UI_PASSWORD_DB", "FOREST_UI_USER", ("FOREST_UI_PASSWORD",)),
+    "pinvi": ("pinvi-web-latest", "PINVI_ADMIN_UI_PASSWORD_DB", "PINVI_ADMIN_UI_USERNAME", ("PINVI_ADMIN_UI_PASSWORD_HASH",)),
 }
-#: 배포 계정이 env 파일을 가진 앱 → (env 파일, 해시 키). 나머지는 root 소유 env를 Manager 명령으로 고친다.
+#: 대상 앱 → (env 파일, 해시 키). 앞의 둘은 배포 계정이, PinVi는 root가 env 파일을 갖는다. 나머지는 Manager 명령으로 고친다.
 TARGETS = {
     "transport": ("/home/digitie/apps/kor-travel-transport/.env.prod", "TRANSPORT_UI_PASSWORD"),
     "forest": ("/home/digitie/apps/kor-travel-forest/.env.prod", "FOREST_UI_PASSWORD"),
+    "pinvi": ("/opt/kor-travel-docker-manager/.env", "PINVI_ADMIN_UI_PASSWORD_HASH"),
 }
+#: 서버 안에서만 넣는 앱 → (아이디 키, 저장소 볼륨, 볼륨 안의 저장소 파일).
+LOCAL = {
+    "pinvi": ("PINVI_ADMIN_UI_USERNAME", "kor-travel-docker-manager_kor-travel-pinvi-ui-auth", "auth/password.sqlite"),
+}
+USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,63}")
 # 변경 기능을 켠 뒤에는 저장소의 해시가 지금 비밀번호다. 버전 0이면 비어 있고 환경의 해시가 통한다.
 STORED = """
 const {DatabaseSync}=require("node:sqlite"),[path,user]=process.argv.slice(1);
@@ -57,7 +67,7 @@ class Stop(Exception):
 def _docker(*argv):
     done = subprocess.run(["docker", *argv], capture_output=True, check=False)
     if done.returncode:
-        raise Stop(f"원본 앱의 관리 화면 컨테이너를 읽지 못했다(docker {argv[0]})")
+        raise Stop(f"docker {argv[0]} 조회가 실패했다. 원본 앱의 관리 화면이 떠 있는지 본다")
     return done.stdout.decode()
 
 
@@ -69,8 +79,8 @@ def _hash(password):
     return f"pbkdf2_sha256$600000${encode(salt)}${encode(hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 600_000))}"
 
 
-def read(app):
-    """원본 서버: 지금 통하는 비밀번호의 해시를 표준 출력(파이프)에 쓴다."""
+def read(app, with_username=""):
+    """원본 서버: 지금 통하는 비밀번호의 해시를 표준 출력(파이프)에 쓴다. `with_username`이면 해시만 받고 아이디를 덧붙인다."""
 
     if sys.stdout.isatty():
         raise Stop("해시를 화면에 출력하지 않는다. 개발 PC에서 두 앱을 주고 실행한다")
@@ -85,8 +95,43 @@ def read(app):
         # 모양이 깨진 해시를 평문으로 보고 다시 해시하면 아무도 모르는 비밀번호가 된다.
         if value.startswith(MARK):
             raise Stop("원본 앱의 해시 형식이 올바르지 않다")
+        if with_username:
+            raise Stop("원본 앱의 비밀번호가 해시가 아니다. 원문은 옮기지 않는다")
         value = _hash(value)
-    sys.stdout.write(value + "\n")
+    name = (env.get(user) or "admin").strip()
+    if with_username and not USERNAME.fullmatch(name):
+        raise Stop("원본 앱의 관리자 아이디를 옮길 수 없는 모양이다")
+    sys.stdout.write(value + "\n" + (name + "\n" if with_username else ""))
+
+
+def _place_line(lines, path, key, value, *, same_ok=False):
+    """`key` 줄에 값을 넣는다. 다른 값이 이미 있으면 멈춘다."""
+
+    places = [index for index, line in enumerate(lines) if re.match(rf"\s*(?:export\s+)?{key}\s*[=:]", line)]
+    if len(places) > 1:
+        raise Stop(f"{path}에 {key}가 두 번 있다. 하나만 남긴다")
+    if places:
+        current = re.split("[=:]", lines[places[0]], maxsplit=1)[1].strip()
+        if current not in ("", "''", '""') and not (same_ok and current.strip("'\"") == value):
+            raise Stop(f"{path}에 {key}가 이미 있다. 덮어쓰지 않았다")
+    line = f"{key}='{value}'\n"  # 작은따옴표가 없으면 compose가 `$` 뒤를 변수로 읽는다.
+    if places:
+        lines[places[0]] = line
+    else:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(line)
+
+
+def _no_store(app):
+    """대상 앱에 이미 저장소가 있으면 멈춘다. 볼륨만 있고 비어 있는 것은 켜기 전의 보통 모양이다."""
+
+    _, volume, store = LOCAL[app]
+    if volume not in _docker("volume", "ls", "--quiet").split():
+        return
+    root = _docker("volume", "inspect", "--format", "{{.Mountpoint}}", volume).strip()
+    if os.path.lexists(os.path.join(root, store)):
+        raise Stop("대상 앱에 관리자 계정이 이미 있다. 아무것도 바꾸지 않았다")
 
 
 def write(app, path):
@@ -95,8 +140,11 @@ def write(app, path):
     path, key = path or TARGETS[app][0], TARGETS[app][1]
     # 앞쪽 ssh가 실패하면 빈 입력이 온다. 그때는 파일을 건드리지 않는다.
     value = sys.stdin.readline().rstrip("\n")
-    if not HASH.fullmatch(value):
-        raise Stop("원본 서버에서 해시를 받지 못했다. 파일을 바꾸지 않았다")
+    name = sys.stdin.readline().rstrip("\n") if app in LOCAL else ""
+    if not HASH.fullmatch(value) or (app in LOCAL and not USERNAME.fullmatch(name)):
+        raise Stop("원본에서 해시를 받지 못했다. 파일을 바꾸지 않았다")
+    if app in LOCAL:
+        _no_store(app)
     try:
         before = os.lstat(path)
     except OSError:
@@ -105,18 +153,9 @@ def write(app, path):
         raise Stop(f"{path}는 실행 계정이 소유한 권한 600의 일반 파일이어야 한다")
     with open(path, encoding="utf-8", newline="") as handle:
         lines = handle.read().splitlines(keepends=True)
-    places = [index for index, line in enumerate(lines) if re.match(rf"\s*(?:export\s+)?{key}\s*[=:]", line)]
-    if len(places) > 1:
-        raise Stop(f"{path}에 {key}가 두 번 있다. 하나만 남긴다")
-    if places and re.split("[=:]", lines[places[0]], maxsplit=1)[1].strip() not in ("", "''", '""'):
-        raise Stop(f"{path}에 {key}가 이미 있다. 덮어쓰지 않았다")
-    line = f"{key}='{value}'\n"  # 작은따옴표가 없으면 compose가 `$` 뒤를 변수로 읽는다.
-    if places:
-        lines[places[0]] = line
-    else:
-        if lines and not lines[-1].endswith("\n"):
-            lines[-1] += "\n"
-        lines.append(line)
+    _place_line(lines, path, key, value)
+    if app in LOCAL:
+        _place_line(lines, path, LOCAL[app][0], name, same_ok=True)
     temporary = f"{path}.ui-password.tmp"
     try:
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -131,7 +170,7 @@ def write(app, path):
     except BaseException:
         os.unlink(temporary)
         raise
-    sys.stderr.write(f"{path}에 {key}를 넣었다\n")
+    sys.stderr.write(f"{path}에 {key}를 넣었다" + (f". {LOCAL[app][0]}도 원본과 같게 했다" if app in LOCAL else "") + "\n")
 
 
 def copy(options):
@@ -150,11 +189,25 @@ def copy(options):
     return 1 if writer.wait() | reader.wait() else 0
 
 
+def copy_here(source, target, env_file):
+    """두 앱이 있는 서버: 두 과정을 파이프로 잇는다. 이 프로세스는 해시를 읽지 않는다."""
+
+    def run(*argv, **pipes):
+        return subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), *argv], **pipes)
+
+    reader = run("read", source, "username" if target in LOCAL else "", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    writer = run("write", target, env_file, stdin=reader.stdout)
+    reader.stdout.close()
+    return 1 if writer.wait() | reader.wait() else 0
+
+
 def _place(apps):
     def check(value):
         app, _, host = value.partition("@")
+        if app in apps and "@" not in value:
+            return value
         if app not in apps or not host or host.startswith("-"):
-            raise argparse.ArgumentTypeError(f"<앱>@<ssh 이름>이어야 한다(앱: {', '.join(sorted(apps))})")
+            raise argparse.ArgumentTypeError(f"<앱>@<ssh 이름>이나 <앱>이어야 한다(앱: {', '.join(sorted(apps))})")
         return value
 
     return check
@@ -162,7 +215,7 @@ def _place(apps):
 
 def main():
     if sys.argv[1:2] == ["read"]:
-        read(sys.argv[2])
+        read(*sys.argv[2:4])
         return 0
     if sys.argv[1:2] == ["write"]:
         write(sys.argv[2], sys.argv[3])
@@ -171,7 +224,15 @@ def main():
     parser.add_argument("source", type=_place(SOURCES), help="<원본 앱>@<ssh 이름>")
     parser.add_argument("target", type=_place(TARGETS), help="<대상 앱>@<ssh 이름>")
     parser.add_argument("--env-file", default="", help="대상 env 파일. 기본은 앱의 배포 위치다")
-    return copy(parser.parse_args())
+    options = parser.parse_args()
+    here = ["@" not in place for place in (options.source, options.target)]
+    if here[0] != here[1]:
+        parser.error("둘 다 <앱>@<ssh 이름>이거나 둘 다 <앱>이어야 한다")
+    if here[0]:
+        return copy_here(options.source, options.target, options.env_file)
+    if options.target.partition("@")[0] in LOCAL:
+        parser.error("이 앱은 서버 안에서만 넣는다. ssh 이름 없이 그 서버에서 실행한다")
+    return copy(options)
 
 
 if __name__ == "__main__":
