@@ -31,6 +31,8 @@ Map 또는 Pinvi UI current는 과거 pair receipt보다 전진했을 수 있다
 
 기존 component 환경 보존 helper를 재사용해 현재 effective 값을 유지하고 검증한 후보의 `PINVI_SOURCE_REVISION`만 전진시킨다. 후보 기본값을 합치고 raw 달러를 기존 Compose 경계에서 처리하며 env_file을 재독해 인증/세션/키를 바꾸지 않는다. API·코드 서버 환경은 수정하지 않는다.
 
+Compose에 새로 더하거나 바꾼 환경 변수(예: `PINVI_API_INTERNAL_URL`)는 이 경로로 들어가지 않는다. 후보를 적용한 뒤 `ktdctl service-release recreate pinvi --group ui --confirm`으로 웹만 다시 만들거나, 기존 pair 재구축으로 넣는다.
+
 ## 실행·실패·검증 경계
 
 기존 host-wide G를 source 재확인부터 자식 종료·사후 관측·current 발행까지 사용한다. render는 메모리에서 고정하며 기존 G FD 전달 helper로 `up -d --no-deps --no-build --pull never --force-recreate --wait`와 `pinvi-web` 하나만 실행한다. 새 락·일반 배포 프레임워크는 없다.

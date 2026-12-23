@@ -1392,6 +1392,17 @@ def test_proxy_hops_go_with_the_old_name_and_stay_empty_by_default(
     assert [key for key, value in compose["services"].items() if name in (value.get("environment") or {})] == [service]
 
 
+def test_only_the_pinvi_web_gets_the_internal_api_address() -> None:
+    """실행할 때 읽는 값이다. 바꾸면 웹만 다시 만들어지고 이미지는 다시 만들지 않는다."""
+
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    name = "PINVI_API_INTERNAL_URL"
+    assert services["pinvi-web"]["environment"][name] == f"${{{name}:-http://127.0.0.1:${{PINVI_API_PORT:-12801}}}}"
+    assert [key for key, service in services.items() if name in str(service)] == ["pinvi-web"]
+    assert name not in services["pinvi-web"]["build"]["args"]
+    assert not [key for key, service in services.items() if "pinvi-web" in (service.get("depends_on") or {})]
+
+
 def test_the_geo_ui_takes_its_proxy_hops_from_its_own_env_file() -> None:
     """compose에 적으면 빈 기본값이 Geo UI env 파일의 값을 가린다."""
 
