@@ -283,7 +283,9 @@ def _observe_remote_containers(
     entries: list[dict[str, Any]], remote: dict[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
     missing = {
-        entry["id"]: health_url(entry["connection"], remote[entry["id"]].get("health_path")) for entry in entries
+        entry["id"]: health_url(
+            entry["connection"], remote[entry["id"]].get("health_path"), remote[entry["id"]].get("health_port")
+        ) for entry in entries
         if entry["id"] in remote and entry["status"] in {"not_created", "offline"}
     }
     observations = probe_remote_connections(missing)

@@ -498,7 +498,9 @@ containers:
     role: forest-backend
     display_name: Kor Travel Forest 백엔드
     connection: "http://{host}:12402"
+    # 다른 서버에서는 API gateway로 본다. gateway의 `/health`는 백엔드의 `/health`다.
     health_path: /health
+    health_port: 12401
     metrics_enabled: true
     metrics_path: /v1/ops/metrics
     # 데이터셋 나이와 저장 키 상태를 수집마다 DB에서 읽는다. 전역 주기의 두 배 간격으로 수집한다.

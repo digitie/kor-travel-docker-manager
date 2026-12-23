@@ -20,14 +20,15 @@ def _http_urls(connection: str) -> list[str]:
     return list(dict.fromkeys(re.findall(r"https?://[^\s,;]+", connection)))
 
 
-def health_url(connection: str, health_path: str | None) -> str:
-    """등록한 상태 주소. 없으면 connection의 주소를 그대로 쓴다."""
+def health_url(connection: str, health_path: str | None, health_port: int | None = None) -> str:
+    """등록한 상태 주소. 없으면 connection의 주소를 그대로 쓴다. `health_port`가 있으면 connection의 포트 대신 쓴다."""
 
     urls = _http_urls(connection)
     if health_path is None or not urls:
         return connection
     parsed = urlsplit(urls[0])
-    return f"{parsed.scheme}://{parsed.netloc}{health_path}"
+    origin = parsed.netloc if health_port is None else f"{re.sub(r':[0-9]*$', '', parsed.netloc)}:{health_port}"
+    return f"{parsed.scheme}://{origin}{health_path}"
 
 
 def _refused(error: BaseException | None) -> bool:
