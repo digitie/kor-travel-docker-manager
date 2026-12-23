@@ -425,6 +425,35 @@ def _added_groups(location: str) -> list[dict[tuple[str, str], str]]:
     return [_FOREST_ADDED] if location == profiles.FOREST.location else []
 
 
+# 새 버전이 코드에서 지워 교체로 사라져도 되는 일정·센서. 앱의 위치마다 (종류, 정확한 이름)을 적는다.
+# weather #426이 지운다. 되돌릴 버전도 필요 없어지면 뺀다.
+_RETIRED = {
+    "kortravelweather_dagster.definitions": frozenset({("schedule", "weather_export_prebuild")}),
+}
+
+
+def _settle_retired(expected: dict, observed: dict, receipt: dict, location: str) -> frozenset[str]:
+    """지우기로 한 일정의 차이를 ``expected``에 반영하고 그 이름을 반환한다.
+
+    사라지는 것은 운영자가 멈추기 전부터 꺼져 있던 것만, 되돌린 이미지에서 다시 나타나는 것은 꺼진 것만 받는다.
+    반영하지 않은 차이는 호출자가 거절한다.
+    """
+    repositories = {key[1] for key in expected if key[0] == location}
+    settled = set()
+    for kind, name in _RETIRED.get(location, ()):
+        for repository in repositories:
+            key = (location, repository, kind, name)
+            if key in expected and key not in observed and receipt[key] == "STOPPED":
+                del expected[key]
+                settled.add(name)
+            elif key not in expected and observed.get(key) == "STOPPED":
+                expected[key] = "STOPPED"
+                settled.add(name)
+            elif key not in expected and key in observed:
+                raise ServiceReleaseError(f"지우기로 한 {name}이 켜진 채 되살아났습니다. 이 일정을 멈추세요")
+    return frozenset(settled)
+
+
 def _instigators(rows: list[dict], *, location: str = LOCATION) -> dict:
     if not isinstance(rows, list):
         raise ServiceReleaseError("instigator catalog가 필요합니다")
@@ -538,30 +567,29 @@ def _catalog(records: list[dict], config: dict) -> tuple[list[dict], list[dict]]
 def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd: int, *,
            location: str = LOCATION, docker_host: str | None = None,
            transport_post: bool = False) -> frozenset[str]:
-    """모든 정지 검사를 통과한 뒤 교체로 추가된 일정과 센서의 이름을 반환한다."""
+    """모든 정지 검사를 통과한 뒤 교체로 추가되거나 사라진 일정과 센서의 이름을 반환한다."""
     repositories, rows = _catalog(records, config)
     if len([r for r in repositories if r["location"]["name"] == location]) != 1:
         raise ServiceReleaseError(f"{location} repository가 없거나 모호합니다")
-    expected = {
-        k: "STOPPED" if k[0] == location else v
-        for k, v in _instigators(runtime["instigators"], location=location).items()
-    }
+    receipt = _instigators(runtime["instigators"], location=location)
+    expected = {k: "STOPPED" if k[0] == location else v for k, v in receipt.items()}
     observed = _instigators(rows, location=location)
-    added: frozenset[str] = frozenset()
+    changed: frozenset[str] = frozenset()
     if observed != expected and transport_post:
-        # 원본 증빙은 보존한다. 이미 일부가 있거나 역방향으로 사라지면 거부한다.
+        # 원본 증빙은 보존한다. 이미 일부가 있거나, 지우기로 적지 않은 것이 사라지면 거부한다.
         repository = next(k[1] for k in expected if k[0] == location)
         for group in _added_groups(location):
             additions = {(location, repository, *key): status for key, status in group.items()}
             if additions.keys().isdisjoint(expected) and additions.keys() <= observed.keys():
                 expected.update(additions)
-                added |= {name for _, name in group}
+                changed |= {name for _, name in group}
+        changed |= _settle_retired(expected, observed, receipt, location)
     if observed != expected:
         raise ServiceReleaseError(f"{location}이 pause되지 않았거나 다른 instigator가 변경되었습니다")
     _no_active_run(records, config, location)
     probe_options = {} if docker_host is None else {"docker_host": docker_host}
     _no_worker(cid, lease_fd, location, **probe_options)
-    return added
+    return changed
 
 
 def _no_worker(cid: str, lease_fd: int, location: str, **probe_options: Any) -> None:

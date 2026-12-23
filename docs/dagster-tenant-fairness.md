@@ -44,7 +44,7 @@ count ≥ limit). location 상한이 작을수록 이 문턱이 낮다(Map 10이
 - odroid 2026-11-28 소유자 승인(ADR-69): **전역 5→6, weather 3→4** — **같은 날 운영 실측 뒤 5·3으로 되돌렸다**(weather 대기 p75 239→592초,
   사전 구성 run 5번 모두 `statement_timeout`, ADR-69 "되돌림"). 아래는 올렸을 때의 근거와 위험 기록이다. transport 3·geo 1은 그대로다. weather 4 < 전역 6이라 규칙을
   지키고, weather가 몰려도 2자리가 transport·geo에 남는다(전에는 3 중 2). location 안 업무 상한(`external_weather` 2·
-  `external_weather_slow` 1)도 4보다 작아 둘이 함께 돌아도 1자리가 지역·특보·export 사전 구성 run에 남는다.
+  `external_weather_slow` 1)도 4보다 작아 둘이 함께 돌아도 1자리가 지역·특보 run에 남는다.
   - 왜: weather A3 export 사전 구성(`weather_export_prebuild_job`, cron `23,38`)이 queue에서 기다렸다 — 우선순위 10(아래 §3 예외)을
     단 뒤에도 생성→시작 p75 189초·최대 579초(시뮬레이션). weather 3자리가 긴 run(단기예보 1~2시간, slow 외부 sweep, 일별 보존)에
     잡히고 전역 5가 찼다(daemon tick 2,205번 중 1,034번 "Maximum is 5", 2026-11-25~26 odroid 읽기 전용 실측). 운영 이력 재현
@@ -105,7 +105,7 @@ count ≥ limit). location 상한이 작을수록 이 문턱이 낮다(Map 10이
 |---|---|
 | transport | 적용(실시간 10·유가 5·나머지 0) — transport DAGSTER-RUNTIME-PRIORITY-20261124. 다른 것 하나: `reference_export_prepare_job`(요청 실행 export) 5 — 규칙상 0, 확인 후속(`docs/tasks.md`) |
 | Map | 적용 PR(state job·feature schedule) |
-| weather | 적용(weather `JOB_PRIORITIES`). 예외 하나: `weather_export_prebuild_job`(A3 export 사전 구성, cron `23,38`) 10 — 규칙상 export라 0이지만 Map 순회 전에 끝나야 적중하므로 소유자가 10으로 정했다(2026-11-26, weather PR #312·`W-EXPORT-PREBUILT-TIMING-20261125`). weather 시험 `OWNER_EXCEPTIONS`가 이 하나만 허용한다 |
+| weather | 적용(weather `JOB_PRIORITIES`). 예외는 없다. 하나였던 `weather_export_prebuild_job`은 weather #426이 지운다 |
 | PinVi·Concierge·geo | 미적용(0) — 각 저장소 후속 |
 
 ## 4. 한계

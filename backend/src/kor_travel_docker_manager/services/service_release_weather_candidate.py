@@ -549,7 +549,11 @@ def _apply(plan, manifests, normal, runtime, sha, tree, source, lineage,
                 raise ServiceReleaseError("Weather 후보가 healthy하지 않습니다")
             if _schema(fd) != runtime["schema_target"] or state.semantic(core._fingerprint(new_cs, fd)) != state.semantic(runtime["state"]["fingerprint"]):
                 raise ServiceReleaseError("Weather 사후 schema/state가 다릅니다")
-            core._quiet(runtime, new_cs, candidate._inventory(client), config, fd, location=LOCATION)
+            changed = core._quiet(runtime, new_cs, candidate._inventory(client), config, fd,
+                                  location=LOCATION, transport_post=True)
+            before = {row["name"] for row in runtime["instigators"] if row["location"] == LOCATION}
+            # 멈춤 도구의 restore에 그대로 넘긴다. 예상한 차이와 아닌 것을 같은 목록으로 가른다.
+            result.update(instigators_removed=sorted(changed & before), instigators_added=sorted(changed - before))
 
         result["phase"] = "postproof"
         healthy()

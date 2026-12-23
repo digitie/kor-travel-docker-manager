@@ -31,10 +31,10 @@
 
 ## 3. 특보 슬롯 예약
 
-weather는 특보 두 job(`kma_regional_alert_events_job` 5분, `kma_weather_alerts_job` 매시)과 export 사전 구성
-(`weather_export_prebuild_job`)을 뺀 모든 job에 `kortravelweather/capacity=batch`를 단다(weather `capacity.py`). odroid 호스트
+weather는 특보 두 job(`kma_regional_alert_events_job` 5분, `kma_weather_alerts_job` 매시)을 뺀 모든 job에
+`kortravelweather/capacity=batch`를 단다(weather `capacity.py`). odroid 호스트
 튜닝(`hosts.odroid.dagster_tag_concurrency_limits`)은 **weather location 4·batch 3**이다(전역 5 그대로) — 슬롯 하나는 늘 예약
-job 몫이다. 5분 특보와 export 사전 구성은 `dagster/priority` 10이라 전역 상한이 찰 때도 다음 빈 슬롯을 먼저 받는다.
+job 몫이다. 5분 특보는 `dagster/priority` 10이라 전역 상한이 찰 때도 다음 빈 슬롯을 먼저 받는다.
 
 - 왜 4·3인가: batch 수요가 평균 약 2.21 동시 실행(weather 2.26 − 예약 0.05, 24시간)이다. batch 2면 coalescing schedule이 매시 tick을
   건너뛰어 nowcast·초단기·AirKorea·상세 상태가 Map의 :25/:40 읽기 때 낡는다. batch는 그대로 3, 늘어난 1자리가 예약 몫이다.

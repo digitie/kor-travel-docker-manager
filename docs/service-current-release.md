@@ -364,6 +364,18 @@ Forest의 재시도 센서는 켜진 채로 생겨야 받는다. 그 작업이 �
 그 뒤에는 새 일정이 없는 이전 release로 되돌리는 데 `apply-core-candidate`를 쓰지 않는다. 교체 뒤 검사가 사라진 일정을 거절해, 컨테이너만 옛 이미지로
 바뀐 채 실패한다. 일정 이름과 migration을 남긴 채 고친 release를 앞으로 배포한다.
 
+**일정이 없어지는 release.** 교체 뒤 검사는 `_RETIRED`에 앱별로 종류와 정확한 이름을 적은 일정만 없어져도 받는다. 지금은 weather의
+`weather_export_prebuild` 하나다. receipt의 원래 상태가 `STOPPED`인 것만 받으므로, 켜져 있던 일정은 배포 전에 따로 멈추고
+receipt를 만든다. 목록에 없거나 켜져 있던 일정이 사라지면 거절한다. 이미 사라진 뒤의 배포는 receipt에도 없어 그대로 통과한다.
+weather 결과의 `instigators_removed`와 `instigators_added`에 실제로 달라진 이름을 적는다. 멈춤 도구의 `restore`에 이 값을 넘긴다.
+
+그 일정이 있는 이전 버전으로 되돌리면 일정이 다시 나타난다. 꺼져 있으면 받고, 켜져 있으면 이름을 적어 거절한다. Dagster 1.13.35는 코드에서
+사라진 일정의 저장된 상태를 마지막 기록에서 12시간이 지나면 지운다. 기록은 한 시간마다 고치므로 **교체 뒤 약 11시간까지만** 꺼진 채
+돌아온다고 볼 수 있다. 그 뒤에 되돌리면 코드 기본값을 따른다. `weather_export_prebuild`의 기본값은 `RUNNING`이다. 되돌릴 버전의
+`default_status`를 `STOPPED`로 바꿔 배포한다. 이미지만 바꿔 되돌렸다면 위치를 읽자마자 이 일정을 멈춘다.
+
+Map 교체는 이 검사를 쓰지 않는다. Map의 `scripts/n150/dagster-freeze.py`는 켜져 있던 일정이 사라졌을 때만 끝나지 않은 것으로 본다.
+
 G 다음에 잡는 project lease는 `targets.transport.core_candidate.project_lease`에
 선언하며 승인 M의 기존 deploy-prod-remote.sh literal과 같아야 한다. 새 lock 경로나
 대체 lease를 만들지 않는다. state 전송 자식과 Compose 자식 모두 G와 lease FD를
