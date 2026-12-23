@@ -47,6 +47,8 @@ class _Daemon:
         #: 비밀번호 변경 기능이 없는 이미지.
         self.old: set[str] = set()
         self.interrupt = self.partial = False
+        #: 깨진 저장소의 사본 이름. None을 넣으면 사본을 남기지 못한다.
+        self.kept: list[str] | None = []
         self.calls: list[list[str]] = []
         self.inputs: list[bytes] = []
 
@@ -74,6 +76,11 @@ class _Daemon:
             out = words[-1].encode()
         elif any("existsSync(process.argv[1])?0:3" in word for word in words):
             code = 3 if any(image in words for image in self.old) else 0
+        elif store._KEEP in words:
+            assert writable and self.written == [] or self.kept, "덮은 뒤에 사본을 남겼다"
+            code = 1 if self.kept is None else 0
+            if self.kept is not None:
+                self.kept.append(words[-1])
         elif store._EDIT in words:
             asked = json.loads(input or b"{}")
             data = base64.b64decode(asked["data"]) if asked["data"] else b"edited"
@@ -622,6 +629,67 @@ def test_reset_sets_a_new_password_when_nobody_can_log_in(_host: Any) -> None:
     report += store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
     assert daemon.state == {"version": 0} and _verify(_NEW_PASSWORD, host.values()["WEATHER_UI_PASSWORD_HASH"])
     assert _NEW_PASSWORD not in json.dumps([report, daemon.calls], ensure_ascii=False)
+
+
+def _created(daemon: _Daemon) -> bool:
+    """볼륨이나 저장소를 만들었거나 썼는가."""
+
+    return bool(daemon.written) or daemon.ran(store._INITIALIZE) or any(call[1:3] == ["volume", "create"] for call in daemon.calls)
+
+
+@pytest.mark.parametrize("action", ["prepare", "enable", "reset"])
+def test_two_different_usernames_stop_before_anything_is_made(_host: Any, action: str) -> None:
+    text = f"WEATHER_UI_PASSWORD_HASH='{_HASH}'\nWEATHER_UI_USER=owner\n"
+    daemon = _Daemon(volume=action == "enable", state={"version": 0} if action == "enable" else None, live={"WEATHER_UI_USER": "admin"})
+    host = _host("weather", daemon, text)
+    if action == "reset":
+        _stopped(host)
+    with pytest.raises(store.UiPasswordError, match="WEATHER_UI_USER가 다르다"):
+        getattr(store, action)("weather", host=host, **({"ask": lambda: _NEW_PASSWORD} if action != "enable" else {}))
+    assert not _created(daemon) and host.env_file.read_text(encoding="utf-8") == text and not host.was_enabled()
+
+
+@pytest.mark.parametrize(("file", "live", "enabled", "expected"), [
+    ("owner", "", False, "owner"), ("", "owner", False, "owner"), ("", "", False, "admin"),
+    # 켠 앱의 저장소는 도는 컨테이너의 아이디로 만들어져 있다.
+    ("typo", "owner", True, "owner"), ("owner", "", True, "owner"),
+])
+def test_the_first_account_is_the_one_the_next_deploy_uses(
+    _host: Any, monkeypatch: pytest.MonkeyPatch, file: str, live: str, enabled: bool, expected: str
+) -> None:
+    host = _host("weather", _Daemon(live={"WEATHER_UI_USER": live}), f"WEATHER_UI_USER={file}\n")
+    monkeypatch.setattr(host, "was_enabled", lambda: enabled)
+    host.require_one_username()
+    assert host.actor == expected
+
+
+def test_an_unreadable_store_is_copied_before_it_is_replaced(_host: Any, tmp_path: Path) -> None:
+    daemon = _Daemon(state={"error": "unreadable"}, live={"WEATHER_UI_PASSWORD_HASH": _HASH})
+    host = _stopped(_host("weather", daemon, f"WEATHER_UI_PASSWORD_HASH='{_HASH}'\n"))
+    text = host.env_file.read_text(encoding="utf-8")
+    source = _backup_file(tmp_path, b"sqlite")
+    daemon.kept = None
+    for run in (lambda: store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD), lambda: store.restore("weather", source, host=host)):
+        with pytest.raises(store.UiPasswordError, match="사본을 남기지 못했다"):
+            run()
+    assert daemon.written == [] and host.env_file.read_text(encoding="utf-8") == text
+    daemon.kept = []
+    [report] = [line for line in store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD) if "남겼다" in line]
+    [kept] = daemon.kept
+    assert kept.startswith("password.sqlite.broken-") and kept in report
+    # 읽을 수 있는 저장소는 사본을 남기지 않는다.
+    store.reset("weather", host=host, ask=lambda: _NEW_PASSWORD)
+    assert daemon.kept == [kept]
+
+
+def test_pinvi_says_that_the_user_screen_stops_too(_host: Any, tmp_path: Path) -> None:
+    text = f"PINVI_ADMIN_UI_PASSWORD_HASH='{_HASH}'\n"
+    host = _host("pinvi", _Daemon(state={"version": 1}, live={}), text)
+    with pytest.raises(store.UiPasswordError, match="PinVi 사용자 화면도 열리지 않는다"):
+        store.reset("pinvi", host=host, ask=lambda: _NEW_PASSWORD)
+    assert "PinVi 사용자 화면" in store.reset("pinvi", host=_stopped(host), ask=lambda: _NEW_PASSWORD)[-1]
+    weather = _host("weather", _Daemon(state={"version": 1}, live={}), "")
+    assert "사용자 화면" not in str(store.reset("weather", host=_stopped(weather), ask=lambda: _NEW_PASSWORD))
 
 
 _REFUSED = {"short": "열한 글자 비밀번호", "bytes": "가" * 342, "blank": " " * 12, "tab": "tab\t" + "x" * 12, "escape": "\x1b[D" + "x" * 12,

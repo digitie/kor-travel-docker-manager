@@ -202,7 +202,12 @@ def test_reset_builds_a_store_only_when_none_is_usable(host: store.Host, tmp_pat
     image = host.image(None)
     broken = "require('node:fs').writeFileSync(process.argv[1],'broken')"
     assert host.docker.node(image, broken, _APP.store, volume=(host.volume, _APP.root), readonly=False).returncode == 0
-    assert "새로 만들었다" in store.reset("weather", host=host, ask=lambda: _PASSWORD)[0]
+    [report] = store.reset("weather", host=host, ask=lambda: _PASSWORD)[:1]
+    # 읽지 못한 저장소는 앱의 소유자만 읽는 사본으로 남는다.
+    listed = host.docker.node(image, "const fs=require('node:fs'),d=process.argv[1];for(const n of fs.readdirSync(d).filter(n=>n.includes('broken')))"
+                              "{const s=fs.statSync(d+'/'+n);console.log([n,s.uid===fs.statSync(d).uid,(s.mode&0o777).toString(8),fs.readFileSync(d+'/'+n)].join(' '))}",
+                              str(Path(_APP.store).parent), volume=(host.volume, _APP.root), user="0").stdout.decode().split()
+    assert listed[1:] == ["true", "600", "broken"] and "새로 만들었다" in report and listed[0] in report
 
     # 계정이 다르거나 표의 모양이 다르면 만들지 않고 멈춘다.
     for change, reason in (("UPDATE credential SET actor='someone'", "계정"), ("ALTER TABLE account DROP COLUMN roles", "고치지 못했다")):

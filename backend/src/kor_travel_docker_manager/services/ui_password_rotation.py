@@ -87,6 +87,8 @@ class RotationApp:
     secrets: tuple[str, ...] = ()
     #: 관문이 거절할 때 덧붙이는 말.
     note: str = ""
+    #: 같은 컨테이너가 함께 여는 화면. `reset`과 `restore`가 컨테이너를 멈추므로 확인과 결과에 적는다.
+    shares: str = ""
     name: str | None = None
     route: str = f"/app/{_NEXT_ROUTE}"
 
@@ -129,7 +131,7 @@ APPS: Final = (
                 "PINVI_ADMIN_UI_USERNAME", ("PINVI_ADMIN_UI_PASSWORD_HASH",), "PINVI_ADMIN_UI_PASSWORD_HASH",
                 required=True, switched=True, route=f"/app/apps/web/{_NEXT_ROUTE}",
                 secrets=("PINVI_ADMIN_UI_SESSION_SECRET", "PINVI_ADMIN_PROXY_SECRET"),
-                note="사용자 화면도 같은 컨테이너라 PinVi 웹 전체의 배포가 멈춘다"),
+                note="사용자 화면도 같은 컨테이너라 PinVi 웹 전체의 배포가 멈춘다", shares="PinVi 사용자 화면"),
 )
 BY_APP: Final = {app.app: app for app in APPS}
 BY_SERVICE: Final = {app.service: app for app in APPS}

@@ -103,6 +103,14 @@ const file=fs.openSync(temporary,"wx",0o600);fs.writeFileSync(file,fs.readFileSy
 for(const suffix of ["-wal","-shm","-journal"]) fs.rmSync(path+suffix,{{force:true}});
 fs.renameSync(temporary,path);
 """
+# 깨진 저장소와 저널을 이름만 바꾼 0600 사본으로 남긴다. 있던 파일은 덮지 않는다.
+_KEEP: Final = """
+const fs=require("node:fs"),{dirname}=require("node:path"),[path,name]=process.argv.slice(1),dir=dirname(path);
+process.umask(0o077);const {uid,gid}=fs.statSync(dir);
+for(const suffix of ["","-journal","-wal","-shm"]) if(fs.existsSync(path+suffix)){
+  const copy=dir+"/"+name+suffix;fs.writeFileSync(copy,fs.readFileSync(path+suffix),{flag:"wx",mode:0o600});fs.chownSync(copy,uid,gid);
+}
+"""
 # 저장소의 사본을 고쳐 내보낸다. 볼륨에는 쓰지 않는다. 앱이 비정상 종료해 남긴 저널도 함께 옮겨야 SQLite가 되살린다.
 # `hash`가 있으면 첫 계정을 그 비밀번호로 되살리고, 없으면 모든 로그인을 끝낸다. 표는 `@kor-travel/ui`의 admin-accounts와
 # admin-password-rotation이 만든다. 모양이 다르면 오류로 끝나고 아무것도 바뀌지 않는다.
@@ -441,7 +449,22 @@ class Host:
 
     @property
     def actor(self) -> str:
-        return _actor(self.app, {**self.values(), **{key: value for key, value in self.live_env().items() if value}})
+        """저장소의 첫 계정. 켠 앱은 컨테이너가, 아직 켜지 않은 앱은 다음 배포가 쓸 env 파일이 맞다."""
+
+        file, live = self._usernames()
+        return (live or file if self.was_enabled() else file or live) or "admin"
+
+    def _usernames(self) -> tuple[str, str]:
+        file, live = ((source.get(self.app.user_env) or "").strip() for source in (self.values(), self.live_env()))
+        return file, live
+
+    def require_one_username(self) -> None:
+        """아직 켜지 않은 앱의 아이디가 env 파일과 컨테이너에서 다르면, 무엇이든 만들기 전에 멈춘다."""
+
+        file, live = self._usernames()
+        if file and live and file != live and not self.was_enabled():
+            raise UiPasswordError(f"{self.env_file}와 실행 중인 컨테이너의 {self.app.user_env}가 다르다. "
+                                  "맞는 값을 env 파일에 두고 관리 화면을 다시 만든 뒤 한다. 바꾼 것은 없다")
 
     @property
     def initial(self) -> str:
@@ -457,7 +480,8 @@ class Host:
 
     def require_stopped(self) -> None:
         if self.live is not None and self.live.get("State", {}).get("Running") is not False:
-            raise UiPasswordError(f"{self.container}가 실행 중이다. 먼저 멈춘다")
+            raise UiPasswordError(f"{self.container}가 실행 중이다. 먼저 멈춘다"
+                                  + (f". 멈춰 있는 동안 {self.app.shares}도 열리지 않는다" if self.app.shares else ""))
 
     def write(self, changes: Mapping[str, str | None]) -> None:
         """env 파일의 키를 바꾼다(None이면 지운다). 소유자와 권한, 다른 줄은 그대로 둔다."""
@@ -633,6 +657,7 @@ def prepare(name: str, *, image: str | None = None, module_image: str | None = N
 
     _require_root()
     host = host or Host(name)
+    host.require_one_username()
     image = host.image(image)
     module_image = _require_modules(host, image, module_image)
     enabled = host.was_enabled()
@@ -683,6 +708,16 @@ def _install(host: Host, image: str, data: bytes, *, empty: bool) -> None:
         raise UiPasswordError("저장소를 볼륨에 쓰지 못했다")
 
 
+def _keep_broken(host: Host, image: str) -> str:
+    """읽지 못한 저장소를 덮기 전에 같은 볼륨에 0600 사본으로 남기고 그 이름을 돌려준다. 남기지 못하면 멈춘다."""
+
+    kept = f"{PurePosixPath(host.app.store).name}.broken-{int(time.time())}"
+    if host.docker.node(image, _KEEP, host.app.store, kept, volume=(host.volume, host.app.root), readonly=False,
+                        user="0").returncode:
+        raise UiPasswordError("읽지 못한 저장소의 사본을 남기지 못했다. 지금 저장소는 그대로다")
+    return kept
+
+
 def _open_directory(host: Host, image: str, *, empty: bool) -> str:
     """볼륨과 앱 사용자 소유 0700 디렉터리를 만들고 `uid:gid`를 돌려준다. `empty`면 안에 무엇이든 있을 때 멈춘다."""
 
@@ -718,6 +753,7 @@ def enable(name: str, *, image: str | None = None, host: Host | None = None) -> 
 
     _require_root()
     host = host or Host(name)
+    host.require_one_username()
     app = host.app
     image = host.image(image)
     version = host.version(image)
@@ -809,6 +845,7 @@ def reset(name: str, *, image: str | None = None, module_image: str | None = Non
     _require_root()
     host = host or Host(name, absent_ok=image is not None)
     host.require_stopped()
+    host.require_one_username()
     image = host.image(image)
     module_image = _require_modules(host, image, module_image)
     hashed = _verified_hash(host, module_image, _new_password(ask))
@@ -816,17 +853,19 @@ def reset(name: str, *, image: str | None = None, module_image: str | None = Non
               if host.docker.volume_exists(host.volume) else {"error": "missing"})
     if edited.get("error") in {"missing", "unreadable"}:
         fresh = _new_store(host, module_image)
+        kept = _keep_broken(host, image) if edited["error"] == "unreadable" else ""
         host.write({host.app.hash_key: hashed})
         _install(host, image, fresh, empty=False)
         done = (f"쓸 수 있는 저장소가 없어 {host.env_file}의 {host.app.hash_key}와 볼륨 {host.volume}의 저장소를 새로 만들었다"
-                f"(버전 {host.version(image)}). 더한 계정이 있었다면 없어졌다. 그 아이디를 다른 사람에게 주지 않는다")
+                f"(버전 {host.version(image)}). 더한 계정이 있었다면 없어졌다. 그 아이디를 다른 사람에게 주지 않는다"
+                + (f". 읽지 못한 저장소는 볼륨의 {kept}에 남겼다" if kept else ""))
     elif "error" in edited:
         raise UiPasswordError(_problem(edited))
     else:
         _install(host, image, base64.b64decode(edited["data"], validate=True), empty=False)
         done = (f"볼륨 {host.volume}의 첫 계정에 새 비밀번호를 넣고 그 계정의 로그인을 끝냈다(버전 {host.version(image)}). "
                 f"더한 계정 {edited['others']}개는 그대로다")
-    return [done, f"{host.app.title} 관리 화면을 다시 만들고 새 비밀번호로 로그인한다. {_RECREATE}"]
+    return [done, f"{host.app.title} 관리 화면을 다시 만들고 새 비밀번호로 로그인한다. {_RECREATE}", *_still_closed(host.app)]
 
 
 # ── 백업 ─────────────────────────────────────────────────────────────────────
@@ -915,6 +954,7 @@ def restore(name: str, source: Path, *, image: str | None = None, host: Host | N
         observed = host.docker.edit(host.app, image, host.actor, data=data)
     if "error" in observed:
         raise UiPasswordError(f"넣을 저장소가 올바르지 않다. 지금 저장소는 그대로다: {_problem(observed)}")
+    kept = _keep_broken(host, image) if host.store(image).get("error") == "unreadable" else ""
     _install(host, image, base64.b64decode(observed["data"], validate=True), empty=False)
     version = host.version(image)
     ended = ("모든 로그인을 끝냈다" if observed["ended"] else
@@ -922,6 +962,11 @@ def restore(name: str, source: Path, *, image: str | None = None, host: Host | N
     accounts = ([f"더한 계정 {observed['others']}개도 그때로 돌아갔다. 로그인한 뒤 계정 목록을 보고, 껐던 계정이 켜졌으면 다시 끈다"]
                 if observed["others"] else [])
     return [f"볼륨 {host.volume}을 백업 {source.name}(버전 {version})으로 되돌렸다. {ended}", *accounts,
+            *([f"읽지 못한 저장소는 볼륨의 {kept}에 남겼다"] if kept else []),
             f"{host.env_file}의 처음 비밀번호로 로그인한다" if version == 0 else
             "이 백업을 뜬 때의 비밀번호가 다시 통한다. 그 비밀번호를 폐기했다면 화면을 띄우고 바로 바꾼다",
-            f"이제 {host.app.title} 관리 화면을 다시 만든다. {_RECREATE}"]
+            f"이제 {host.app.title} 관리 화면을 다시 만든다. {_RECREATE}", *_still_closed(host.app)]
+
+
+def _still_closed(app: RotationApp) -> list[str]:
+    return [f"다시 만들 때까지 {app.shares}도 열리지 않는다. 바로 한다"] if app.shares else []

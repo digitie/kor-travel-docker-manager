@@ -152,7 +152,9 @@ def _cmd_ui_password_change(args: argparse.Namespace) -> int:
         if action == "backup":
             report = ui_password_store.backup(keep=args.keep)
         elif not args.confirm:
-            print("변경하려면 --confirm이 필요합니다", file=sys.stderr)
+            shares = ui_password_rotation.BY_APP[args.app].shares if action in {"reset", "restore"} else ""
+            print("변경하려면 --confirm이 필요합니다"
+                  + (f". 관리 화면을 멈추고 하는 일이라 그동안 {shares}도 열리지 않습니다" if shares else ""), file=sys.stderr)
             return 2
         else:
             with manager_mutation_lock():
