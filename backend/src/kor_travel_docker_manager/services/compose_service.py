@@ -161,6 +161,7 @@ from kor_travel_docker_manager.services.pinned_runtime_release import (
     current_pinned_runtime_release,
 )
 from kor_travel_docker_manager.services.pinned_runtime_sources import (
+    MAP_PYTHON_BASE_STAGE,
     PinnedRuntimeSourceMaterialization,
     materialize_pinned_runtime_sources,
     prune_pinned_runtime_sources,
@@ -2817,12 +2818,7 @@ def map_application_300_python_base_references_from_root(
             raise DeploymentContractError(
                 "Map application candidate base image contract is invalid"
             )
-        stages = tuple(
-            re.fullmatch(
-                r"FROM (python@sha256:[0-9a-f]{64}) AS (builder|runtime)", line
-            )
-            for line in from_lines
-        )
+        stages = tuple(MAP_PYTHON_BASE_STAGE.fullmatch(line) for line in from_lines)
         if any(stage is None for stage in stages):
             raise DeploymentContractError(
                 "Map application candidate base image contract is invalid"

@@ -516,14 +516,15 @@ def test_rebuild_requires_root_execution(monkeypatch: pytest.MonkeyPatch) -> Non
         ComposeService().rebuild_pinned_runtime()
 
 
+@pytest.mark.parametrize("base", ["python@sha256:" + "a" * 64, "python:3.12-slim-trixie@sha256:" + "a" * 64])
 def test_map_application_300_python_base_images_pull_and_reinspect_missing_base(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    base: str,
 ) -> None:
     sources = _paired_builder_inputs(tmp_path)
     docker_directory = sources.source_for("map").root / "docker"
     docker_directory.mkdir()
-    base = "python@sha256:" + "a" * 64
     for name in ("api.Dockerfile", "dagster.Dockerfile"):
         (docker_directory / name).write_text(
             f"FROM {base} AS builder\nFROM {base} AS runtime\n",
@@ -555,18 +556,31 @@ def test_map_application_300_python_base_images_pull_and_reinspect_missing_base(
     ]
 
 
+@pytest.mark.parametrize(
+    "base",
+    [
+        "python:latest",
+        "python:3.12-slim-trixie",
+        "python:@sha256:" + "a" * 64,
+        "python:3.12-slim-trixie@sha256:" + "a" * 63,
+        "python:3.12-slim-trixie@sha256:" + "A" * 64,
+        "python:3.12-slim-trixie@sha512:" + "a" * 64,
+        "registry.example/python:3.12-slim-trixie@sha256:" + "a" * 64,
+        "python-other:3.12@sha256:" + "a" * 64,
+        "node:26@sha256:" + "a" * 64,
+    ],
+)
 def test_map_application_300_python_base_images_reject_invalid_source_contract(
     tmp_path: Path,
+    base: str,
 ) -> None:
     sources = _paired_builder_inputs(tmp_path)
     docker_directory = sources.source_for("map").root / "docker"
     docker_directory.mkdir()
-    (docker_directory / "api.Dockerfile").write_text(
-        "FROM python:latest AS builder\n", encoding="utf-8"
-    )
-    (docker_directory / "dagster.Dockerfile").write_text(
-        "FROM python:latest AS builder\n", encoding="utf-8"
-    )
+    for name in ("api.Dockerfile", "dagster.Dockerfile"):
+        (docker_directory / name).write_text(
+            f"FROM {base} AS builder\nFROM {base} AS runtime\n", encoding="utf-8"
+        )
 
     with pytest.raises(
         DeploymentContractError,
