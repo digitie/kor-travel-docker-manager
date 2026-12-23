@@ -6114,9 +6114,10 @@ class ComposeService:
             if family.shared and (image := (replacing or {}).get(family.code_server)) is not None
         }
         reader = app_versions.Reader()
+        known = tuple(apps)
         if not only_replacing:
             apps = app_versions.attached_apps(reader, owners, known=apps)
-        problems = reader.compare(services[plane.webserver]["image"], apps, raising_apps=only_replacing)
+        problems = reader.compare(services[plane.webserver]["image"], apps, raising_apps=only_replacing, known=known)
         if problems:
             raise DeploymentContractError(". ".join(problems))
 
