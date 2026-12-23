@@ -349,6 +349,33 @@ def test_amenity_alert_fires_two_hundred_days_after_the_last_success(config, now
     assert not fires or "최근 200.0일 동안" in findings[0].title
 
 
+_KRIC = (_FUEL[0], "kric_route_collection_job_schedule")
+_KRIC_CRON = "50 21 12-16 1,4,7,10 *"
+
+
+@pytest.mark.parametrize(("success_at", "now_at", "fires"), [
+    ("2027-07-12T12:50:00Z", "2027-10-16T12:40:00Z", False),  # 성공 사이가 가장 긴 정상 회차: 12일 성공, 다음 회차는 16일 21:50 KST
+    ("2027-07-16T12:50:00Z", "2027-10-16T13:00:00Z", False),  # 10월 회차가 모두 실패한 날. 연속 실패가 먼저 알린다
+    ("2027-07-16T12:50:00Z", "2027-10-24T13:00:00Z", True),
+])
+def test_kric_route_alert_fires_only_after_a_missed_quarter(config, success_at, now_at, fires):
+    rule, now = config.rule("schedule_no_success"), _epoch(now_at)
+    values = {"job": "kric_route_collection_job", "schedule": _KRIC[1]}
+    october = [at for day in range(12, 17) if (at := _epoch(f"2027-10-{day:02d}T12:50:00Z")) <= now]
+    row = _schedule(_KRIC[1], _KRIC_CRON, last_tick=october[-1])
+    assert wd._schedule_window(row, rule) > 260 * _DAY  # 지정이 없으면 아홉 달 뒤에야 알린다
+    runs = (*_fuel_runs([now - at for at in october], now, **values),
+            *_fuel_runs([now - _epoch(success_at)], now, "SUCCESS", **values))
+    findings = wd.evaluate_schedule_no_success(
+        [row], [], {_KRIC: pr.ScheduleHistory(runs, 0.0)}, now, now - 48 * 3600, rule, 24, config.schedule_overrides)
+    assert bool(findings) is fires
+    # 하루 한 번이라 최근 48시간에는 실패가 두 건까지만 남는다. 그 두 건에서 먼저 알린다.
+    feed = [run for run in runs if run.updated >= now - 48 * 3600]
+    counts = wd.consecutive_failure_counts(feed, {}, config.schedule_overrides)
+    alerts = wd.evaluate_consecutive_failures(feed, now, config.rule("consecutive_failures"), (), counts)
+    assert bool(alerts) is (len(feed) >= 2)
+
+
 def test_gap_override_does_not_change_the_tick_stall_threshold(config):
     rule, now = config.rule("location_tick_stall"), 10_000_000.0
     _, states = wd.evaluate_location_stalls([_schedule(_FUEL[1], _FUEL_AFTER, last_tick=now)], now, rule)
@@ -736,6 +763,8 @@ class FakeProbes:
         # 중앙 Prometheus 경보(ADR-70). None이면 "이 호스트에 Prometheus 없음".
         self.prometheus_value: list[dict[str, Any]] | None = None
         self.prometheus_error: str | None = None
+        # 관리 화면 접속 제한. None이면 켠 앱이 없고, 글자면 볼 수 없는 이유다.
+        self.access: dict[str, Any] | str | None = None
 
     def host(self) -> str:
         return "test-host"
@@ -777,6 +806,11 @@ class FakeProbes:
     def io_pressure(self):
         return None
 
+    def admin_access(self):
+        if isinstance(self.access, str):
+            raise pr.ProbeError(self.access)
+        return self.access
+
     def dagster_fds(self):
         return self.fds, []
 
@@ -798,6 +832,73 @@ def _watchdog(config, probes: FakeProbes, sent: list[dict[str, Any]] | None = No
         settings = {**config.notifiers["webhook"], "enabled": True}
         watchdog._notifier = wd.WebhookNotifier(settings, host="test-host", transport=httpx.MockTransport(handler))
     return watchdog
+
+
+def _access(state: str, *problems: str) -> dict[str, Any]:
+    return {"state": state, "problems": list(problems), "targets": [{"target": "one", "limited": True},
+                                                                     {"target": "two", "limited": False}]}
+
+
+@pytest.mark.parametrize(("access", "severity"), [
+    (_access("drift", "저장된 규칙이 걸려 있지 않습니다"), "critical"), ("nft 실행 실패", "critical"),
+    (_access("outdated", "프록시 주소가 바뀌었습니다"), "warning"), (_access("on", "재부팅하면 규칙이 사라집니다"), "warning"),
+])
+def test_lost_admin_access_rules_are_reported(config, access, severity):
+    probes = FakeProbes()
+    watchdog = _watchdog(config, probes)
+
+    def evaluate(value) -> tuple[str, list[str]]:
+        probes.access = value
+        watchdog.evaluate_once()
+        payload = watchdog.status_payload()
+        state = next(item["state"] for item in payload["checks"] if item["rule"] == "admin_access")
+        return state, [alert["severity"] for alert in payload["alerts"] if alert["rule"] == "admin_access"]
+
+    assert evaluate(None) == ("not_applicable", [])
+    assert evaluate(_access("on")) == ("ok", []) == evaluate(_access("pending"))
+    assert evaluate(access) == ("unavailable", [])  # 넣는 순간과 겹쳤을 수 있다
+    assert evaluate(_access("on")) == ("ok", [])
+    assert evaluate(access)[1] == [] and evaluate(access) == ("firing", [severity])
+    assert evaluate(_access("on")) == ("ok", [])
+
+
+def test_a_restarted_manager_does_not_resolve_lost_admin_access_rules(config):
+    probes = FakeProbes()
+    probes.access = _access("drift", "저장된 규칙이 걸려 있지 않습니다")
+    watchdog = _watchdog(config, probes)
+    seen: list[set[str]] = []
+    watchdog._telegram.reconcile = lambda alerts, observed: seen.append(set(observed))
+    watchdog.evaluate_once()
+    watchdog.evaluate_once()
+    assert ["admin_access" in observed for observed in seen] == [False, True]
+
+
+def test_the_host_probe_uses_the_command_status(config, monkeypatch, tmp_path):
+    from kor_travel_docker_manager.services import admin_access
+
+    manager = admin_access.AdminAccess(state_dir=tmp_path)
+    monkeypatch.setattr(admin_access, "AdminAccess", lambda: manager)
+    probes = wd.HostProbes(config)
+    result: Any = {"state": "off", "problems": []}
+
+    def status(used):
+        assert used is manager
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(admin_access, "current_status", status)
+    assert probes.admin_access() is None
+    result = _access("drift", "사라짐")
+    assert probes.admin_access() == result
+    result = admin_access.AdminAccessError("nft 실행 실패: FileNotFoundError")
+    assert probes.admin_access() is None  # 켠 적이 없는 서버
+    (tmp_path / "confirmed.nft").write_text("", encoding="utf-8")
+    with pytest.raises(pr.ProbeError, match="nft 실행 실패"):
+        probes.admin_access()
+    result = ValueError("내용을 옮기지 않는다")
+    with pytest.raises(pr.ProbeError, match="^ValueError$"):
+        probes.admin_access()
 
 
 def test_stall_fires_once_captures_diagnostics_and_resolves(config, monkeypatch):

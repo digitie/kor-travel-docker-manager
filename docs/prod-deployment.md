@@ -481,7 +481,7 @@ readlink "$K"'
 - 컨테이너는 건드리지 않는다. 디렉터리 이름만 바뀌므로 이미 붙은 bind는 그대로 돌고, bind 문자열
   (`/opt/kor-travel-docker-manager/...`)도 바뀌지 않는다. 단 폴더째 붙인 것은 그 release를 지우면 빈다(§3의 7번).
 - 확인: `readlink /opt/kor-travel-docker-manager`, `/health`, `ktdctl pin verify` 0, M05 launcher
-  preflight, 같은 pair 수렴(`run-pinned-rebuild-once`)에서 컨테이너 재생성 0(#760을 설치한 뒤 첫 번째만 `pinvi-web` 하나).
+  preflight, 같은 pair 수렴(`run-pinned-rebuild-once`)에서 컨테이너 재생성 0. 새 release가 `docker-compose.yml`의 서비스 정의를 바꿨으면 첫 번째 수렴에서 그 서비스만 다시 만든다.
 
 역전환(평평한 설치본으로 되돌리기 — 옛 installer로 I-1 아래로 내려갈 때만):
 
@@ -937,9 +937,8 @@ Manager용 공개 host는 §14-29 결정((가) backend만이면 없음) 전까�
 ### 5.1 신뢰 프록시 설정 (필수 — 로그인 rate limit 정상 동작)
 
 엣지 프록시(HAProxy 등) 뒤에서 백엔드는 모든 공개 트래픽을 프록시의 소켓 IP 하나로 본다.
-로그인 rate limit은 client IP별로 실패를 집계하는데, 프록시를 신뢰하도록 설정하지 않으면
-**모든 WAN 클라이언트가 같은 버킷을 공유**한다 — 인터넷의 아무나 10분 창에 잘못된 로그인
-5회를 보내면 진짜 관리자의 로그인·비밀번호 변경이 함께 429로 잠긴다(외부 DoS). 그래서 아래
+로그인 실패는 접속 주소마다 센다. 프록시를 신뢰하도록 설정하지 않으면 주소를 알 수 없어 **모두 함께 센다**.
+이때는 남의 실패로 관리자의 로그인·비밀번호 변경이 429로 막힐 수 있다. 그래서 아래
 두 값은 **선택이 아니라 필수**다.
 
 ```bash

@@ -36,6 +36,7 @@ healthcheck는 healthy였다(평소 fd 13~24개).
 | `analytics_refresh_lag` | transport 공항 수집 run의 사전집계 상태 태그가 최근 `consecutive_runs`회 연속 경보 | 그 job의 최근 종료 run과 태그 하나(§3.2) |
 | `disk_usage` | 사용률(df Capacity 식) | statvfs: `/`, Docker root, 공용 PG 데이터 mount |
 | `io_pressure` | PSI `io full avg300`이 `for_evaluations`회 연속 임계 이상 | `/proc/pressure/io`(없으면 "확인 불가") |
+| `admin_access` | 관리 화면 접속 제한이 확정한 것과 다르거나 볼 수 없는 평가가 `for_evaluations`회 연속(§3.5) | `ktdctl admin-access status`와 같은 판정 |
 | `dagster_fd_usage` | Dagster 컨테이너 안 **프로세스별** 열린 fd / 그 pid의 nofile soft 한도의 최댓값 | `/proc/<pid>/fd`·`limits`(호스트 PID는 `docker top`) |
 | `dagster_role_connections` | 공용 Dagster role의 client 연결 수 / 그 role의 `CONNECTION LIMIT`이 최근 `for_evaluations`회 연속 임계 이상(§3.3) | `pg_stat_activity`·`pg_roles`(storage DB owner) |
 | `prometheus_alerts` | 중앙 Prometheus에서 firing인 경보 규칙 하나마다(§3.4) | `127.0.0.1:<prometheus 포트>/api/v1/alerts` |
@@ -54,11 +55,11 @@ healthcheck는 healthy였다(평소 fd 13~24개).
   못 받은 회차 하나가 실패를 여러 건 남기기 때문이다. `max_gap_hours`는 경보 창과 run을 따로 읽는 판정에 쓰는 최소 간격이다. cron이 더 느리면
   cron을 따른다. `consecutive_failures`는 그 schedule이 띄우는 job의 연속 실패 횟수다. 최근 48시간의 run만 세므로 하루 한 번 도는
   schedule에는 2를 쓴다. 3 이상이면 울리지 않는다. tick 정지 판정은 바뀌지 않는다.
-  몇 달에 한 번 도는 schedule은 `max_gap_hours` 대신 `window_days`로 창을 정한다(역 편의시설 200일). 3주기를 기다리면 1년 반 뒤에야 알리기 때문이다.
+  몇 달에 한 번 도는 schedule은 `max_gap_hours` 대신 `window_days`로 창을 정한다(역 편의시설 200일, 도시철도 노선 순서 100일). 3주기를 기다리면 역 편의시설은 1년 반 뒤, 노선 순서는 9개월 뒤에야 알리기 때문이다.
   실패한 run은 90일 뒤 정리되므로 이 경보는 마지막 실패에서 90일까지만 켜져 있다.
   schedule이 꺼져 있거나 한 번도 돌지 않으면 이 경보는 울리지 않는다. 그래서 `window_days`를 쓰는 schedule을 배포할 때 두 가지를 한다.
   - 켜기 전에 그 job을 손으로 한 번 성공시켜 둔다. 성공한 적이 없으면 첫 실패에서 바로 울린다.
-  - 배포한 뒤 운영 화면에서 그 schedule이 RUNNING이고 이름이 `schedule_overrides`에 적은 것과 같은지 본다. 빠뜨리면 창이 지난 뒤(역 편의시설은 200일)에야 안다.
+  - 배포한 뒤 운영 화면에서 그 schedule이 RUNNING이고 이름이 `schedule_overrides`에 적은 것과 같은지 본다. 빠뜨리면 창이 지난 뒤(역 편의시설은 200일, 노선 순서는 100일)에야 안다.
 - **지정이 쓰이지 않을 때**(`schedule_override_unused`): 이름이 바뀌면 지정이 조용히 풀리므로 주의 경보를 낸다. 그 location이 최근
   `activity_lookback_hours` 안에 tick했을 때만 본다. 옛 행만 남은 호스트와 location 전체가 멈춘 때는 내지 않는다.
   - 이름이 바뀌었거나 꺼졌으면 마지막 tick에서 경보 창이 지난 뒤 낸다. 일부러 껐다면 지정을 지운다.
@@ -162,6 +163,15 @@ Alertmanager 없이 Prometheus 경보 규칙(지금은 weather 규칙 — [weath
   `prometheus_unreachable`(위험)을 낸다 — 그동안 규칙 경보는 보낼 수 없다는 뜻이다. 다시 읽히면 풀린다. 실패 횟수는 메모리에만
   있으므로 한도 밑의 실패는 `prometheus_unreachable`도 "관측됨"으로 치지 않는다(Manager 재시작 직후 첫 실패가 이미 알린 경보를
   거짓으로 해소하지 않게). 이 규칙의 예상 밖 예외는 이 규칙의 "확인 불가"로 끝나고 같은 평가의 다른 점검을 멈추지 않는다.
+
+### 3.5 관리 화면 접속 제한(`admin_access`)
+
+`ktdctl admin-access status`가 0이 아닌 종료 코드를 낼 때와 같은 판정을 평가마다 한다. 켠 앱이 없는 서버는 "해당 없음"이다.
+
+- **위험**: 확정한 규칙이 걸려 있지 않거나 다르다(`drift`), 또는 규칙을 읽지 못한다.
+- **주의**: 등록 정보나 프록시 주소가 바뀌었다(`outdated`), 부팅 때 규칙을 넣는 unit이 꺼져 있다.
+- `apply`가 도는 순간에는 잠시 달라 보이므로 `for_evaluations`회 연속일 때만 낸다. 그 전에는 "관측됨"으로 치지 않는다.
+- 할 일은 [admin-access.md](admin-access.md) 4절이다. 이 규칙은 Manager를 설치하면 바로 돈다.
 
 ## 4. storage 질의(읽기 전용)
 

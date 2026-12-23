@@ -1997,6 +1997,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     add_ops_console_parsers(subparsers)
 
+    from kor_travel_docker_manager.admin_access_cli import add_admin_access_parser
+
+    add_admin_access_parser(subparsers)
+
     targets = subparsers.add_parser(
         "targets", help="관리 target 목록을 조회하거나 config를 검증합니다."
     )
@@ -2489,7 +2493,8 @@ def main(argv: list[str] | None = None) -> int:
     parsed_argv = list(sys.argv[1:] if argv is None else argv)
     try:
         # 신규 instance 명령의 설정 오류는 자신의 고정 exit2 경계에서 처리한다.
-        if (parsed_argv and parsed_argv[0] != "dagster-instance-config"
+        # admin-access off는 등록 파일이 없거나 깨졌을 때도 제한을 풀어야 한다.
+        if (parsed_argv and parsed_argv[0] not in {"dagster-instance-config", "admin-access"}
                 and parsed_argv[0] in _direct_ensure_aliases()):
             parsed_argv = ["ensure", parsed_argv[0], *parsed_argv[1:]]
         parser = build_parser()

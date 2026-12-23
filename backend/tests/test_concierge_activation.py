@@ -137,6 +137,7 @@ def _canonical_tree(tmp_path: Path) -> tuple[Path, Path]:
         "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PASSWORD_HASH='pbkdf2_sha256$100000$testhash$quotetest'\n"
         "KOR_TRAVEL_CONCIERGE_UI_SESSION_SECRET='session-$#value-012345678901234567890123'\n"
         "KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET='proxy-$#value-01234567890123456789012345'\n"
+        "KOR_TRAVEL_CONCIERGE_UI_TRUSTED_PROXY_HOPS='1'\n"
         "KOR_TRAVEL_CONCIERGE_UI_TRUST_FORWARDED_IPS='false'\n"
         "KOR_TRAVEL_CONCIERGE_UI_PUBLIC_ORIGINS='https://concierge.example.test'\n"
         "KOR_TRAVEL_CONCIERGE_UI_VWORLD_SERVICE_KEY='VWORLD-0123-browser_key'\n"
@@ -334,6 +335,25 @@ def test_activation_refuses_resolved_runtime_boundary_drift(
             compose_up_runner=_must_not_run,  # type: ignore[arg-type]
             require_root=False,
         )
+
+
+@pytest.mark.parametrize(("hops", "valid"), [
+    (None, True), ("", True), ("0", True), ("1", True), ("16", True),
+    ("17", False), ("-1", False), ("01", False), ("true", False), (" 1", False),
+])
+def test_only_a_number_of_proxies_the_app_understands_is_accepted(tmp_path: Path, hops: str | None, valid: bool) -> None:
+    """앱은 범위 밖의 값을 0으로 읽는다. 켰다고 믿고 꺼진 채 두지 않는다."""
+
+    _root, root_env = _canonical_tree(tmp_path)
+    values = {
+        name: value.strip("'") for name, _, value in
+        (line.partition("=") for line in root_env.read_text(encoding="utf-8").splitlines())
+    }
+    name = c6c_module._CONCIERGE_ROOT_TRUSTED_PROXY_HOPS_ENV
+    values.pop(name)
+    if hops is not None:
+        values[name] = hops
+    assert c6c_module._concierge_ui_root_values_are_valid(values) is valid
 
 
 def test_activation_refuses_api_auth_downgrade_in_root_environment(tmp_path: Path) -> None:

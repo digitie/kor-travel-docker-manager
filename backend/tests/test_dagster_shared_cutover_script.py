@@ -526,3 +526,13 @@ def test_every_tup_recreate_is_guarded_by_the_h1_preflight_on_the_same_render() 
     rollback = text.index('PHASE="f-precheck"')
     assert rollback < text.index('h1_guard "$CODE" "$OLD_WEBSERVER"') < text.index('PHASE="f-plane"')
 
+
+def test_a_suspended_run_counts_as_live_and_is_closed() -> None:
+    """멈춰 둔 run을 세지 않으면 옛 DB에 끝나지 않은 run을 남긴 채 옮긴다."""
+
+    script = _SCRIPT.read_text(encoding="utf-8")
+    [live] = re.findall(r"^LIVE=\"\((.*?)\)\"", script, re.MULTILINE)
+    assert {word.strip("'") for word in live.split(",")} == {
+        "QUEUED", "NOT_STARTED", "STARTING", "STARTED", "CANCELING", "SUSPENDED"}
+    body = _bash_function("cancel_runs_py")
+    assert 'if hasattr(DagsterRunStatus, "SUSPENDED")' in body and "live.append(DagsterRunStatus.SUSPENDED)" in body

@@ -6,6 +6,9 @@ import ipaddress
 import json
 import os
 import secrets
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from uuid import uuid4
 
@@ -39,6 +42,8 @@ DEFAULT_TRUSTED_PROXY_CIDRS = ("127.0.0.1/32", "::1/128")
 
 _db_initialized = False
 _db_engine_id: int | None = None
+_login_buckets_in_use: set[str | None] = set()
+_login_buckets_lock = threading.Lock()
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,11 +282,35 @@ def check_login_rate_limit(request: Request) -> int | None:
         ).all()
     if len(failure_times) < LOGIN_FAILURE_LIMIT:
         return None
-    oldest = failure_times[0]
+    # 창 안에 남는 실패가 한도보다 적어지는 때.
+    oldest = failure_times[-LOGIN_FAILURE_LIMIT]
     retry_after = int(
         (oldest + datetime.timedelta(seconds=LOGIN_FAILURE_WINDOW_SECONDS) - now).total_seconds()
     )
     return max(retry_after, 1)
+
+
+@contextmanager
+def login_attempt(request: Request) -> Iterator[int | None]:
+    """로그인 시도 하나를 감싸고, 막아야 하면 다시 시도할 때까지의 초를 준다.
+
+    확인과 실패 기록 사이에 같은 주소의 다른 시도가 끼면 함께 확인을 통과해 한도를 넘긴다. 그래서 주소마다 한 번에
+    하나만 검증하고, 겹친 시도는 1초 뒤로 돌린다. 이 자리는 프로세스 안에서만 지킨다.
+    """
+
+    bucket = _client_ip_hash(request)
+    with _login_buckets_lock:
+        busy = bucket in _login_buckets_in_use
+        if not busy:
+            _login_buckets_in_use.add(bucket)
+    if busy:
+        yield 1
+        return
+    try:
+        yield check_login_rate_limit(request)
+    finally:
+        with _login_buckets_lock:
+            _login_buckets_in_use.discard(bucket)
 
 
 def record_login_audit_event(
@@ -593,7 +622,7 @@ def login_bucket_is_shared_fallback(request: Request) -> bool:
 
     엣지 프록시가 X-Forwarded-For를 붙여 보내는데 그 프록시가 신뢰 대상이 아니면,
     ``_client_ip``는 XFF를 무시하고 프록시의 소켓 IP 하나로 떨어진다 — 그러면 WAN의
-    모든 클라이언트가 같은 버킷을 공유해, 외부인이 5회 실패만으로 진짜 관리자를
+    모든 클라이언트가 같은 버킷을 공유해, 외부인의 실패가 진짜 관리자까지
     잠글 수 있다(GM-05). 이 사실을 감사 detail에 남겨 운영자가 원인을 알게 한다.
     """
 

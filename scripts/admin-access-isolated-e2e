@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# 관리 화면 접속 제한(docs/admin-access.md)을 진짜 nftables와 systemd로 본다. 개발 PC 전용이다(운영 서버에서 돌리지 않는다).
+# systemd가 도는 컨테이너 하나를 서버로, 다른 컨테이너 셋을 프록시·상대 서버·그 밖의 PC로 쓴다. 약 12분 걸린다.
+#   scripts/admin-access-isolated-e2e [시험이 끝나도 남기려면 KEEP=1]
+set -euo pipefail
+ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+RUN="ktdm-aa-$$"
+WORK="$(mktemp -d)"
+FAILED=0
+[[ ! -e /opt/kor-travel-docker-manager ]] || { echo "Manager가 설치된 서버에서는 돌리지 않는다" >&2; exit 2; }
+
+cleanup() {
+  [[ -z "${KEEP:-}" ]] || { echo "남김: ${RUN}"; return; }
+  docker rm -f "${RUN}-server" "${RUN}-proxy" "${RUN}-peer" "${RUN}-other" >/dev/null 2>&1 || true
+  docker network rm "${RUN}" >/dev/null 2>&1 || true
+  docker image rm ktdm-admin-access-e2e >/dev/null 2>&1 || true
+  rm -rf -- "${WORK}"
+}
+trap cleanup EXIT
+
+# 문서용 주소만 쓴다. IPv6로 들어오는 접속도 본다.
+SERVER=192.0.2.10 PROXY=192.0.2.2 PEER=192.0.2.20 OTHER=192.0.2.30
+SERVER6=2001:db8:aa::10
+cat > "${WORK}/Dockerfile" <<'D'
+FROM python:3.14-slim-trixie
+RUN apt-get update -qq && apt-get install -y -qq systemd systemd-sysv nftables curl iproute2 >/dev/null
+RUN systemctl mask systemd-logind getty.target console-getty.service
+COPY README.md /srv/
+COPY backend /srv/app
+RUN pip install -q --root-user-action=ignore -c /srv/app/constraints.txt -e /srv/app
+CMD ["/sbin/init"]
+D
+mkdir "${WORK}/backend"
+cp "${ROOT}/README.md" "${WORK}/"
+tar -C "${ROOT}/backend" --exclude=__pycache__ -cf - src pyproject.toml constraints.txt | tar -C "${WORK}/backend" -xf -
+docker build -q -t ktdm-admin-access-e2e "${WORK}" >/dev/null
+
+# 시험용 등록. 화면 둘(20005는 상대 서버도 허용, 20205는 프록시만)과 제한하지 않는 API 하나.
+cat > "${WORK}/e2e.py" <<'P'
+import sys
+from kor_travel_docker_manager import admin_access_cli
+from kor_travel_docker_manager.cli import build_parser
+
+CONFIG = {
+    "version": 2,
+    "hosts": {"alpha": {"addr": "192.0.2.10", "default": True}, "beta": {"addr": "192.0.2.20"}},
+    "containers": {"one-ui": {"connection": "http://{host}:20005"}, "api": {"connection": "http://{host}:20001"}},
+    "targets": {
+        "one": {"host": "alpha", "containers": ["one-ui"], "admin_access": {"container": "one-ui"}},
+        "two": {"host": "alpha", "admin_access": {"port": 20205}},
+    },
+}
+r = admin_access_cli.registry
+r.load_targets_config = lambda: CONFIG
+r.current_host = lambda config: "alpha"
+r.resolve_target_name = lambda name: name
+r.root_env_value = lambda name: "192.0.2.2"
+args = build_parser().parse_args(["admin-access", *sys.argv[1:]])
+sys.exit(args.func(args))
+P
+cat > "${WORK}/listen.service" <<'U'
+[Service]
+ExecStart=/usr/local/bin/python -c "import http.server,socket,threading;S=type('S',(http.server.ThreadingHTTPServer,),{'address_family':socket.AF_INET6});[threading.Thread(target=S(('::',p),http.server.SimpleHTTPRequestHandler).serve_forever).start() for p in (22,20001,20005,20205)]"
+WorkingDirectory=/srv/app
+[Install]
+WantedBy=multi-user.target
+U
+
+docker network create --ipv6 --subnet 192.0.2.0/24 --subnet 2001:db8:aa::/64 "${RUN}" >/dev/null
+docker run -d --name "${RUN}-server" --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock \
+  --network "${RUN}" --ip "${SERVER}" --ip6 "${SERVER6}" ktdm-admin-access-e2e >/dev/null
+for who in "proxy ${PROXY}" "peer ${PEER}" "other ${OTHER}"; do
+  read -r name address <<< "${who}"
+  docker run -d --name "${RUN}-${name}" --network "${RUN}" --ip "${address}" ktdm-admin-access-e2e sleep infinity >/dev/null
+done
+
+on() { docker exec "${RUN}-server" "$@"; }
+aa() { on python /srv/app/e2e.py "$@"; }
+wait_up() { for _ in $(seq 60); do on curl -fsS -m 2 -o /dev/null http://127.0.0.1:20001/ 2>/dev/null && return; sleep 1; done; echo "서버가 뜨지 않음"; exit 1; }
+docker cp "${WORK}/e2e.py" "${RUN}-server:/srv/app/e2e.py" >/dev/null
+docker cp "${WORK}/listen.service" "${RUN}-server:/etc/systemd/system/listen.service" >/dev/null
+docker cp "${ROOT}/deploy/systemd/ktdm-admin-access.service" "${RUN}-server:/etc/systemd/system/" >/dev/null
+for _ in $(seq 30); do on systemctl is-system-running --wait >/dev/null 2>&1 && break; on systemctl is-system-running 2>/dev/null | grep -q degraded && break; sleep 1; done
+on systemctl daemon-reload
+on systemctl enable --now listen.service 2>/dev/null
+on systemctl enable ktdm-admin-access.service 2>/dev/null
+wait_up
+# 남의 표를 건드리지 않는지 보려고 Docker 모양의 표를 하나 둔다.
+on nft -f - <<< '' ; on sh -c 'nft add table ip filter && nft add chain ip filter DOCKER-USER'
+
+reach() { # reach <누가> <주소> <포트> → 200 또는 000
+  local code; code="$(docker exec "${RUN}-$1" curl -s -m 4 -o /dev/null -w '%{http_code}' "http://$2:$3/" || true)"; echo "${code}"
+}
+check() { # check <설명> <기대> <실제>
+  if [[ "$2" == "$3" ]]; then echo "PASS $1"; else echo "FAIL $1: 기대 $2, 실제 $3"; FAILED=1; fi
+}
+screen() { # 화면(20005, 20205)에 프록시 / 상대 / 그 밖 / 그 밖(IPv6) / 자신이 닿는가
+  local port out=""
+  for port in 20005 20205; do
+    out+="$(reach proxy "${SERVER}" "${port}") $(reach peer "${SERVER}" "${port}") $(reach other "${SERVER}" "${port}") "
+    out+="$(reach other "[${SERVER6}]" "${port}") $(reach server 127.0.0.1 "${port}") $(reach server "${SERVER}" "${port}")/"
+  done
+  echo "${out}"
+}
+others() { echo "$(reach other "${SERVER}" 20001) $(reach other "[${SERVER6}]" 20001) $(reach other "${SERVER}" 22) $(on nft list chain ip filter DOCKER-USER | grep -c DOCKER-USER)"; }
+OPEN="200 200 200 200 200 200/200 200 200 200 200 200/"
+ONE="200 200 000 000 200 200/200 200 200 200 200 200/"
+BOTH="200 200 000 000 200 200/200 000 000 000 200 200/"
+rc() { set +e; "$@" >/dev/null 2>&1; local code=$?; set -e; echo "${code}"; }
+
+check "규칙이 없을 때 모두 열림" "${OPEN}" "$(screen)"
+check "status: 없음" 0 "$(rc aa status)"
+
+aa apply one
+check "apply: 화면 하나만 막힘(IPv6 포함)" "${ONE}" "$(screen)"
+check "apply: API·SSH·남의 표 그대로" "200 200 200 1" "$(others)"
+check "막힌 곳은 기다리지 않고 바로 거절됨" 7 "$(rc docker exec "${RUN}-other" curl -s -m 4 "http://${SERVER}:20005/")"
+check "기다리는 중에 다시 apply는 거절" 2 "$(rc aa apply two)"
+start=$(date +%s)
+while on nft list table inet ktdm_admin_access >/dev/null 2>&1 && (( $(date +%s) - start < 240 )); do sleep 2; done
+waited=$(( $(date +%s) - start ))
+check "confirm하지 않으면 3분 뒤 풀림(${waited}초 뒤)" yes "$( (( waited > 140 && waited < 190 )) && echo yes || echo no)"
+check "풀린 뒤 모두 열림" "${OPEN}" "$(screen)"
+check "늦은 confirm은 거절" 2 "$(rc aa confirm)"
+
+aa apply one; aa confirm
+check "confirm 뒤 막힘" "${ONE}" "$(screen)"
+aa apply one; aa confirm
+check "두 번 적용해도 같음" "${ONE}" "$(screen)"
+check "status: 정상" 0 "$(rc aa status)"
+docker restart "${RUN}-server" >/dev/null; wait_up
+check "재부팅 뒤에도 막힘" "${ONE}" "$(screen)"
+check "재부팅 뒤 status 정상" 0 "$(rc aa status)"
+
+aa apply two
+check "둘째 앱까지 막힘" "${BOTH}" "$(screen)"
+docker restart "${RUN}-server" >/dev/null; wait_up
+check "확정 전에 재부팅하면 확정된 앱만" "${ONE}" "$(screen)"
+
+# 규칙을 넣는 순간 nft가 실패하는 경우. pending 파일을 넣을 때만 실패하는 nft로 바꿔 끼운다.
+on sh -c 'mv /usr/sbin/nft /usr/sbin/nft.real; printf "%s\n" "#!/bin/sh" "[ \"\$1 \${2##*/}\" != \"-f pending.nft\" ] || [ -n \"\$(readlink /proc/self/ns/net | grep -vxF \$(readlink /proc/1/ns/net))\" ] || { echo \"Error: broken\" >&2; exit 1; }" "exec /usr/sbin/nft.real \"\$@\"" > /usr/sbin/nft; chmod 755 /usr/sbin/nft'
+check "중간 실패는 오류로 끝남" 2 "$(rc aa apply two)"
+check "중간 실패 뒤 확정된 앱만" "${ONE}" "$(screen)"
+check "중간 실패 뒤 타이머 없음" 0 "$(rc on sh -c '! systemctl is-active --quiet ktdm-admin-access-rollback.timer')"
+on mv /usr/sbin/nft.real /usr/sbin/nft
+
+# 명령이 규칙을 넣은 직후 죽는 경우(ssh가 끊김). 타이머만으로 풀려야 한다.
+on sh -c 'python - <<"P" || true
+import os, sys
+sys.argv = ["x", "apply", "two"]
+from kor_travel_docker_manager.services import admin_access as a
+a.AdminAccess._live = lambda self: os._exit(9)
+exec(open("/srv/app/e2e.py").read())
+P'
+check "명령이 죽어도 규칙은 걸려 있음" "${BOTH}" "$(screen)"
+sleep 185
+check "명령이 죽어도 시간이 되면 풀림" "${ONE}" "$(screen)"
+
+# confirm이 도중에 죽는 경우. 어디서 죽든 타이머가 끝나면 풀리거나 확정돼야 한다.
+die_in_confirm() { # die_in_confirm <죽일 자리: before = 확정본을 바꾸기 직전, after = 바꾼 직후>
+  on sh -c 'python - "$1" <<"P" || true
+import os, sys
+where = sys.argv[1]
+sys.argv = ["x", "confirm"]
+from kor_travel_docker_manager.services import admin_access as a
+real = a.os.replace
+def replace(source, target):
+    if where == "after":
+        real(source, target)
+    os._exit(9)
+a.os.replace = replace
+exec(open("/srv/app/e2e.py").read())
+P' sh "$1"
+}
+aa apply two
+die_in_confirm before
+check "confirm이 확정 직전에 죽음: 아직 막힘" "${BOTH}" "$(screen)"
+sleep 185
+check "confirm이 확정 직전에 죽음: 시간이 되면 풀림" "${ONE}" "$(screen)"
+check "confirm이 확정 직전에 죽음: status 정상" 0 "$(rc aa status)"
+aa apply two
+die_in_confirm after
+sleep 185
+check "confirm이 확정 직후에 죽음: 시간이 지나도 막힘" "${BOTH}" "$(screen)"
+check "confirm이 확정 직후에 죽음: status 정상" 0 "$(rc aa status)"
+docker restart "${RUN}-server" >/dev/null; wait_up
+check "confirm이 확정 직후에 죽음: 재부팅 뒤에도 막힘" "${BOTH}" "$(screen)"
+
+on nft delete table inet ktdm_admin_access
+check "규칙이 사라지면 status가 알림" 1 "$(rc aa status)"
+aa apply two; aa confirm
+check "다시 넣으면 둘 다 막힘" "${BOTH}" "$(screen)"
+aa off two
+check "off 앱 하나" "${ONE}" "$(screen)"
+aa off
+check "off 전부" "${OPEN}" "$(screen)"
+docker restart "${RUN}-server" >/dev/null; wait_up
+check "off는 재부팅 뒤에도 유지" "${OPEN}" "$(screen)"
+check "off를 두 번 해도 정상" 0 "$(rc aa off)"
+
+# 등록 파일이 없는 곳에서 실제 명령으로 푼다(이 컨테이너에는 config가 없다).
+aa apply one; aa confirm
+check "등록 파일이 없으면 status는 확인 불가" 2 "$(rc on ktdctl admin-access status)"
+check "등록 파일이 없어도 off all" 0 "$(rc on ktdctl admin-access off all)"
+check "off all 뒤 모두 열림" "${OPEN}" "$(screen)"
+exit "${FAILED}"

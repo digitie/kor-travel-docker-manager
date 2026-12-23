@@ -267,7 +267,7 @@ installer가 만든 release 아래 실행(`.ktdm-source-revision` 존재; `servi
 |---|---|
 | `ensure`·`start`·`restart`·`db-backup`·`pin`·C6c 재구축 | `KTDM_HOST ∈ target의 host 집합`일 때만(`all`은 항상). 아니면 `target geo is on host odroid`로 거부 |
 | `stop`·`logs`·`status`(로컬) | **로컬 소켓에 그 컨테이너명이 조회되면** host 무관 — 옛 스택 해체용. 판정은 Docker SDK 조회 성공 여부(효과 기반, label 없음) |
-| `status`(원격 target) | `connection`이 `http(s)://`인 항목은 **전부** HTTP probe → `up`(2xx/3xx) / `down`(비정상 응답) / `unreachable`(connect timeout·거부); `http(s)://`가 아닌 항목(설명 문자열·gRPC·DB)은 `remote(not probed)`. registry에 방화벽 개방 필드는 없다 — odroid의 HAProxy 전용 포트(`12505`·`12205`·`14002`·`12301`·`12305`·`11001`, `ports.md` 방화벽 집합)는 n150에서 `unreachable`이 **정상**(거짓 빨강 아님) |
+| `status`(원격 target) | `connection`이 `http(s)://`인 항목은 **전부** HTTP probe(`health_path`가 있으면 그 주소) → `up`(2xx/3xx) / `auth`(상태 주소가 없는 항목의 401, 떠 있고 로그인 필요) / `denied`(403, 또는 등록한 상태 주소의 401) / `down`(404·5xx 등) / `refused`(연결 거절) / `unreachable`(시간 초과 등); `http(s)://`가 아닌 항목(설명 문자열·gRPC·DB)은 `remote(not probed)`. registry에 방화벽 개방 필드는 없다 — odroid의 HAProxy 전용 포트(`12505`·`12205`·`14002`·`12301`·`12305`·`11001`, `ports.md` "포트를 부르는 곳")는 다른 서버의 Manager를 허용하지 않으면 `refused`나 `unreachable`이 **정상**(거짓 빨강 아님) |
 | `targets validate` | 전체 구문 + 자기 호스트 좌표(`--check-coordinates`) + consumer origin 기대값(R2) 대조 + 설치된 `workspace.<host>.yaml` sha256[:16] == digest env(효과) + `--json` |
 
 R4의 직접 소유권은 조회용 `containers` 합집합이 아니라 target의 실행 `services`와 기존 init 선언에서 파생한다.
@@ -281,6 +281,13 @@ R4의 직접 소유권은 조회용 `containers` 합집합이 아니라 target�
 조회하고 redirect·재시도·본문 읽기를 하지 않는다. HTTP `up`은 Docker `running`이 아니며 metrics와 로컬 config를
 제공하지 않는다. UI의 로컬 제어·inspect·설정도 비활성화한다. gRPC·DB·설명 문자열은 `remote`(미관측)이고,
 `unreachable`은 방화벽 구성에서도 정상적으로 생길 수 있는 연결 관측 결과다. 추가 계정·SSH agent·원격 쓰기는 없다.
+
+원격 항목은 앱에 실제로 있는 상태 주소를 `containers.<이름>.health_path`에 적어 그 주소로 본다. 로그인이 필요한 주소를 부르려고
+토큰이나 비밀번호를 넣지 않는다. 상태 주소가 없으면 `connection`을 그대로 부르고, 이때 401은 떠 있는 것으로 본다. 등록한 상태 주소는
+로그인 없이 열려야 하므로 401과 403은 `denied`다. 앱은 답했지만 접근 규칙이 바뀌었거나 등록이 틀렸을 수 있다. 404는 등록이
+틀렸을 수 있어 `down`이다. `refused`는 앱이 멈췄을 때와 접속 제한에 막혔을 때 똑같이 나온다. 그 서버에서 컨테이너를 먼저 보고,
+떠 있으면 접속 제한을 본다.
+
 HTTPX 런타임 지원 범위는 `>=0.28.1,<0.29.0`이며 CI의 `httpx==0.28.1`과 일치한다.
 trusted offline 설치의 해당 host/Python/아키텍처 wheelhouse에도 이 범위의 HTTPX와 전이 의존성이 필요하다.
 기존 venv의 시험 통과나 backend wheel 생성만으로 새 설치의 resolver 성공을 판단하지 않는다.
@@ -677,6 +684,18 @@ prod 전환 순서는 다음과 같다.
   `TRANSPORT_SERVICE_EXPORT_TOKEN`과 일치해야 한다. Map 서비스 토큰과는 분리한다. Map·브라우저·Dagster에
   전달하지 않는다. 빈 값은 렌더 호환용이며 전환 승인이 아니다. 전환 절차는 7.3b를 따른다.
   Map의 다른 공급자가 쓰는 `KRTOUR_MAP_DATA_GO_KR_SERVICE_KEY` 등은 유지한다.
+- Pinvi API만 forest API의 주소와 토큰을 `PINVI_KOR_TRAVEL_FOREST_BASE_URL`과 `PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN`으로 받는다.
+  토큰은 forest의 `FOREST_SERVICE_EXPORT_TOKEN`과 같은 값이다. 32자 이상이고 다른 서비스의 토큰·키와 달라야 한다. 둘 다 비우면 forest는 꺼진다.
+  - `pinvi-api`를 만드는 명령은 하나만 있거나 값이 규칙에 맞지 않으면 바꾸기 전에 거절한다. 다른 앱의 명령은 막지 않는다. 토큰이 forest의 것과
+    같은지는 확인하지 않는다.
+  - **켜기**: 이 배선이 든 Manager를 설치하고 root `.env`에 두 값을 넣은 뒤 `pinvi-api`를 Compose에서 다시 만든다.
+    - `run-pinned-rebuild-once`는 두 값을 넣는다. 같은 pair면 이미지를 빌드하지 않고 설정이 달라진 컨테이너만 다시 만든다.
+    - `service-release apply-core-candidate pinvi`는 실행 중인 환경을 옮기므로 **두 값이 들어가지 않고, 거절하지도 않는다.** 이 경로로 이미지를 바꿨다면
+      `ktdctl service-release recreate pinvi --group core --only pinvi-api --confirm`을 이어서 실행한다. 토큰을 바꿀 때도 같다.
+    - 다시 만들면 실행 중인 환경과 root `.env`의 다른 차이도 함께 들어간다. 먼저 7.5b처럼 비교한다.
+  - 산사태 예보 안내는 `PINVI_LANDSLIDE_NOTICE_ENABLED`로 따로 켠다. 기본은 `false`다. forest의 산사태 첫 수집이 성공한 뒤 `true`로 바꾸고 위와
+    같은 방법으로 `pinvi-api`를 다시 만든다.
+  - 끝나면 컨테이너의 환경에 두 이름이 있고 비어 있지 않은지(값은 출력하지 않는다)와 PinVi에서 숲·산 장소 상세가 열리는지 확인한다.
 - `KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN`은 Odroid Weather API의 같은 이름 값과 일치해야 하는 읽기 전용
   자격이다. 관리자 자격과 분리한다. N150에서는 pinvi-api만 `PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN`으로
   받는다. 기존 `PINVI_KOR_TRAVEL_WEATHER_BASE_URL`의 `/v1/service/weather/*`에 사용한다.
@@ -1054,13 +1073,26 @@ Map UI runtime 인증의 `KOR_TRAVEL_MAP_UI_ADMIN_USERNAME`,
 같거나 그 일부여도 허용하지만, Map UI의 exact wiring/runtime equality와 Map UI 밖 username 환경변수 이름
 금지는 유지한다.
 
-#### Map UI 신뢰 프록시 (`KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`)
+#### 관리 화면의 프록시 단 수
 
-앞단 리버스 프록시의 단 수(`0`~`16`)다. Map UI가 요청을 보낸 클라이언트를 가를 때 쓴다. 해석은 공용
-`@kor-travel/ui/admin-request`의 `parseTrustedProxyHops`가 하고, 의미는 geo의 `KTG_UI_TRUSTED_PROXY_HOPS`와 같다. compose는 root `.env`의 값을
-그대로 넘기고 없으면 `0`이다.
+앱이 로그인한 사람의 접속 주소를 정할 때 쓰는 앞단 프록시의 단 수(`0`~`16`)다. 해석은 공용 `@kor-travel/ui/admin-request`의
+`parseTrustedProxyHops`가 한다. 이름은 `<앱 접두>UI_TRUSTED_PROXY_HOPS`로 통일하는 중이고, 모든 앱이 새 이름을 읽을 때까지 옛 이름도 함께 넘긴다.
 
-값은 배포 절차에서 바꾸지 않는다. 관리 화면 전체의 접속 경로와 함께 common [T-517](https://github.com/digitie/kor-travel-common/pull/304)에서 정한다.
+| 앱 | 컨테이너가 받는 이름 | 옛 이름 | 값을 두는 곳 |
+|---|---|---|---|
+| Map | `KOR_TRAVEL_MAP_UI_TRUSTED_PROXY_HOPS` | `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS` | root `.env`의 같은 이름 |
+| Concierge | `KTC_UI_TRUSTED_PROXY_HOPS` | `KTC_UI_TRUST_FORWARDED_IPS` | root `.env`의 `KOR_TRAVEL_CONCIERGE_UI_…` |
+| Weather | `WEATHER_UI_TRUSTED_PROXY_HOPS` | `WEATHER_UI_TRUST_PROXY` | root `.env`의 같은 이름 |
+| Geo | `KTG_UI_TRUSTED_PROXY_HOPS` | 없음 | `KOR_TRAVEL_GEO_UI_ENV_FILE`이 가리키는 파일. compose에는 적지 않는다 |
+| Transport, Forest | `<앱>_UI_TRUSTED_PROXY_HOPS` | `<앱>_UI_TRUST_PROXY` | 각 앱 저장소의 compose와 env 파일 |
+
+- 앱은 새 이름이 비었을 때만 옛 이름을 읽는다. 새 이름이 `0`이면 `0`이 이긴다. 그래서 compose의 기본값은 `0`이 아니라 빈 값이다.
+- 새 이름에 값을 넣기 전에 그 앱의 배포 이미지가 새 이름을 읽는지 본다. 읽지 않는 이미지는 옛 이름만 쓴다.
+- 이미지 후보 배포(`apply-*-candidate`)는 실행 중인 컨테이너의 환경을 그대로 옮긴다. 값을 바꾼 뒤에는 `service-release recreate`로 그 관리 화면을 다시 만든다.
+  Concierge는 `activate-concierge`를 쓴다.
+- 관리 화면에 프록시로만 접속할 수 있는지 확인하기 전에는 0보다 크게 두지 않는다. 배포하면서 값을 함께 바꾸지 않는다.
+- Weather는 운영 호스트의 Compose가 따로 있다. `deploy/ui-proxy-hops/odroid-host-compose.weather.patch`를
+  [ui-password.md §3.1](ui-password.md#31-weather-odroid)과 같은 방법으로 적용한다(백업, `--dry-run`, 적용).
 
 ### 7.7 pinned runtime 배포 (ADR-51 마이그레이션 전진)
 

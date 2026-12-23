@@ -456,7 +456,7 @@ names += ["sensor:" + s["name"] for s in d["sensors"] if s["sensorState"]["statu
 print("\n".join(sorted(names)))'; }
 installed_workspace_lists() { grep -q "location_name: $LOCATION" "$PLANE_WORKSPACE_SOURCE"; }
 TARGET_RUNS_SQL() { printf "SELECT count(*) FROM runs r JOIN run_tags t ON t.run_id = r.run_id WHERE t.key = 'dagster/code_location' AND t.value = '%s'%s" "$LOCATION" "${1:-}"; }
-LIVE="('QUEUED','NOT_STARTED','STARTING','STARTED','CANCELING')"
+LIVE="('QUEUED','NOT_STARTED','STARTING','STARTED','CANCELING','SUSPENDED')"  # DB의 글자라 이 상태가 없는 버전에서도 묻는다
 TARGET_TICKS_SQL() {  # 이 target의 tick만 — 공용 plane에는 다른 테넌트의 tick이 섞인다(적대 리뷰 H1)
   [[ -n "$SEL_IN" ]] || fail "internal: selector ids not loaded"
   printf "SELECT count(*) FROM job_ticks WHERE selector_id IN %s%s" "$SEL_IN" "${1:-}"
@@ -509,6 +509,8 @@ from dagster._core.storage.dagster_run import DagsterRunStatus, RunsFilter
 database, location = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "")
 live = [DagsterRunStatus.QUEUED, DagsterRunStatus.NOT_STARTED, DagsterRunStatus.STARTING,
         DagsterRunStatus.STARTED, DagsterRunStatus.CANCELING]
+if hasattr(DagsterRunStatus, "SUSPENDED"):  # 1.13.35부터 있다. 프로세스가 없으므로 아래에서 상태만 닫는다.
+    live.append(DagsterRunStatus.SUSPENDED)
 tags = {"dagster/code_location": location} if location else None
 with DagsterInstance.get() as instance:
     with instance.run_storage.connect() as conn:

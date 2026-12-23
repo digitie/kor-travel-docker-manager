@@ -163,9 +163,9 @@ _OPERAND = re.compile(
     r"(?:\[\d+[mh]\](?:\s+offset\s+(?:\d+h)?\d+m|\s+offset\s+\d+h)?)?"
     r"|time\(\)|\d+(?:\.\d+)?(?:e-\d+)?"
     rf"|(?P<open>(?:(?:sum|max|count)(?:\s+by\s*{_LABELS})?"
-    r"|rate|increase|absent|max_over_time|count_over_time|clamp_min)?\s*\()"
+    r"|rate|increase|absent|max_over_time|count_over_time|clamp_min|clamp_max)?\s*\()"
 )
-_OPERATOR = re.compile(rf"(?:and\b|or\b|unless\b|==|>=|<=|>|-|/)(?:\s+on\s*{_LABELS})?")
+_OPERATOR = re.compile(rf"(?:and\b|or\b|unless\b|==|>=|<=|>|\+|-|/)(?:\s+on\s*{_LABELS})?")
 
 
 def _selector_jobs(labels: str) -> set[str]:

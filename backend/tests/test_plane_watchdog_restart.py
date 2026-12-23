@@ -60,6 +60,7 @@ class Probes:
     def tagged_job_runs(self, location, job, tag_key, since, limit): return []
     def disks(self, paths): return [pr.DiskObservation("/", 100, 10, 90)], []
     def io_pressure(self): return None
+    def admin_access(self): return None
     def dagster_fds(self): return self.fds, []
     def role_connections(self): return pr.RoleConnections("kor_travel_dagster_shared_app", 13, 60, 36, 100, 3)
     def prometheus_alerts(self): return None

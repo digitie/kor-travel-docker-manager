@@ -10,7 +10,7 @@ REST 목록과 WebSocket 최초 화면·주기 방송은 같은 DockerService의
 공유하되 다음 요청용 cache에는 넣지 않는다. 정상 완료의 전체 복사는 기존처럼 private
 복사와 반환 복사 두 번이다. 이 캐시는 권한·변경 대상·배포 성공 판정에 쓰지 않는다.
 
-예외 및 error/offline/unreachable/down 행, 명시 inventory_complete=False 행은
+예외 및 error/offline/unreachable/refused/down/denied 행, 명시 inventory_complete=False 행은
 캐시하지 않는다. 로컬 exited/created/not_created 상태는 재사용할 수 있다.
 새 main의 미등록 컨테이너 목록 조회가 실패하면 inventory_complete=False를
 보존하고 다음 요청에서 수집을 다시 시도한다. 모든 원격 관측이 실패하면 정상

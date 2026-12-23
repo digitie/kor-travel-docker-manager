@@ -901,6 +901,14 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
             raise TargetsConfigError(
                 f"{label} containers.{container_id}.metrics_interval: must be like 30s or 1m next to metrics_path"
             )
+        health_path = spec.get("health_path")
+        if health_path is not None and (
+            not isinstance(health_path, str) or not re.fullmatch(r"/[A-Za-z0-9._~/-]*", health_path)
+            or health_path.startswith("//") or not re.match(r"https?://", str(spec["connection"]))
+        ):
+            raise TargetsConfigError(
+                f"{label} containers.{container_id}.health_path: must be an absolute path next to an http connection"
+            )
 
     seen_aliases: dict[str, str] = {}
     for target_id, spec in targets.items():
@@ -933,6 +941,9 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
         from kor_travel_docker_manager.services.ops_console import validate_ops_console_field
 
         validate_ops_console_field(config, target_id, label=label)
+        from kor_travel_docker_manager.services.admin_access import validate_admin_access_field
+
+        validate_admin_access_field(config, target_id, label=label)
 
         aliases = _require_list_field(spec, "aliases", target_id=target_id, label=label)
         for alias in [target_id, *aliases]:
@@ -1179,6 +1190,8 @@ def services_for_target(target: str | None) -> list[str]:
 #: `dependz_on` 오타 한 글자가 조용히 의존을 지웠다(적대 리뷰 2026-09-18 E-F8).
 _ALLOWED_TARGET_FIELDS: Final = frozenset(
     {
+        # 관리 화면 포트의 접속 제한 — `services/admin_access.py`가 내용을 검사한다.
+        "admin_access",
         "aliases",
         "consumer_origin",
         "retired_consumer_ports",
@@ -1213,6 +1226,8 @@ _ALLOWED_CONTAINER_FIELDS: Final = frozenset(
         "prod_url_path",
         "expected_ports",
         "external_project",
+        # 다른 서버의 Manager가 HTTP로 볼 상태 주소(`services/remote_status.py`). 없으면 `connection`을 그대로 부른다.
+        "health_path",
         "metrics_enabled",
         "metrics_path",
         "metrics_port",

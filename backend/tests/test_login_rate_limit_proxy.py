@@ -147,3 +147,104 @@ def test_readiness_ok_with_exact_proxy_and_secret(
     _install_release(monkeypatch, tmp_path)
     check = _check_login_rate_limit_proxy()
     assert check.state == "ok"
+
+
+def _record(peer: str, ages: list[int], *, success_age: int | None = None) -> None:
+    import datetime
+    from uuid import uuid4
+
+    from kor_travel_docker_manager import database
+    from kor_travel_docker_manager._time import utcnow
+    from kor_travel_docker_manager.models import LoginAuditEvent
+    from kor_travel_docker_manager.services import auth_service
+
+    auth_service._ensure_db()
+    rows = [("denied", "invalid_credentials", age) for age in ages]
+    if success_age is not None:
+        rows.append(("succeeded", "authenticated", success_age))
+    with database.get_db_session() as session:
+        session.query(LoginAuditEvent).filter(
+            LoginAuditEvent.client_ip_hash == auth_service._hash_value(peer)).delete()
+        session.add_all(LoginAuditEvent(
+            audit_event_id=str(uuid4()), event_type="login", outcome=outcome, reason=reason,
+            client_ip_hash=auth_service._hash_value(peer), occurred_at=utcnow() - datetime.timedelta(seconds=age),
+        ) for outcome, reason, age in rows)
+        session.commit()
+
+
+def _previous_retry_after(ages: list[int], success_age: int | None) -> int | None:
+    """공용 부품을 맞추기 전의 규칙. 지금 코드의 상수를 쓰지 않아야 기준이 바뀐 것도 잡는다."""
+
+    counted = [age for age in ages if age < 600 and (success_age is None or age < success_age)]
+    return max(600 - max(counted), 1) if len(counted) >= 5 else None
+
+
+_HISTORIES = [
+    ([0] * 4, None), ([0] * 5, None), ([0] * 19, None), ([0] * 20, None),
+    ([90] * 5, None), ([590] * 5, None), ([610] * 20, None),
+    ([500, 400, 300, 200, 100], None), ([500, 400, 300, 200, 100, 50, 10], None), ([550, 20, 20, 20, 20], None),
+    ([100] * 20, 50), ([100] * 20 + [10] * 4, 50), ([10] * 5, 50),
+]
+
+
+@pytest.mark.parametrize(("ages", "success_age"), _HISTORIES)
+@pytest.mark.parametrize(("trusted", "headers"), [
+    ("", []),
+    ("", [(b"x-forwarded-for", b"198.51.100.5")]),
+    ("", [(b"x-forwarded-for", b"198.51.100.5, 198.51.100.6")]),
+    ("", [(b"x-forwarded-for", b"198.51.100.5"), (b"x-forwarded-for", b"198.51.100.6")]),
+    ("", [(b"x-real-ip", b"198.51.100.5")]),
+    ("192.0.2.254/32", [(b"x-forwarded-for", b"198.51.100.5")]),  # 믿는 프록시가 아닌 곳에서 직접 온 요청
+    ("192.0.2.254/32", [(b"x-ktdm-proxy-secret", b"guess"), (b"x-forwarded-for", b"198.51.100.5")]),
+])
+def test_no_untrusted_request_gets_a_looser_limit_than_before(
+    monkeypatch: pytest.MonkeyPatch, trusted: str, headers: list[tuple[bytes, bytes]],
+    ages: list[int], success_age: int | None,
+) -> None:
+    from kor_travel_docker_manager.services.auth_service import check_login_rate_limit
+
+    monkeypatch.setenv("KTDM_TRUSTED_PROXY_CIDRS", trusted)
+    monkeypatch.setenv("KTDM_TRUSTED_PROXY_SECRET", "s3cret" if trusted else "")
+    peer = "192.0.2.201"
+    _record(peer, ages, success_age=success_age)
+    before = _previous_retry_after(ages, success_age)
+    after = check_login_rate_limit(_request(client_ip=peer, headers=headers))
+    if before is None:
+        assert after is None
+    else:
+        # 기다릴 시간은 전과 같거나 길다(기록과 확인 사이의 몇 초는 뺀다).
+        assert after is not None and after >= before - 5
+
+
+def test_changing_the_forwarded_address_does_not_start_a_new_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kor_travel_docker_manager.services.auth_service import (
+        LOGIN_FAILURE_LIMIT,
+        check_login_rate_limit,
+    )
+
+    monkeypatch.delenv("KTDM_TRUSTED_PROXY_CIDRS", raising=False)
+    monkeypatch.delenv("KTDM_TRUSTED_PROXY_SECRET", raising=False)
+    peer = "192.0.2.202"
+    _record(peer, [0] * LOGIN_FAILURE_LIMIT)
+    for forwarded in (b"198.51.100.5", b"198.51.100.6", b"127.0.0.1"):
+        assert check_login_rate_limit(_request(client_ip=peer, headers=[(b"x-forwarded-for", forwarded)])) is not None
+    assert check_login_rate_limit(_request(client_ip="192.0.2.203")) is None
+
+
+def test_attempts_from_one_address_are_verified_one_at_a_time() -> None:
+    from kor_travel_docker_manager.services.auth_service import login_attempt
+
+    first, other = _request(client_ip="192.0.2.204"), _request(client_ip="192.0.2.205")
+    with login_attempt(first) as retry_after:
+        assert retry_after is None
+        with login_attempt(first) as overlapped:
+            assert overlapped == 1
+        # 겹친 시도가 끝나도 먼저 온 시도의 자리는 남는다.
+        with login_attempt(first) as still_overlapped:
+            assert still_overlapped == 1
+        with login_attempt(other) as separate:
+            assert separate is None
+    with pytest.raises(RuntimeError), login_attempt(first):
+        raise RuntimeError
+    with login_attempt(first) as after_error:
+        assert after_error is None

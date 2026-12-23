@@ -1755,6 +1755,8 @@ services:
       KTC_UI_PASSWORD_DB:
       KTC_UI_SESSION_SECRET: ${KOR_TRAVEL_CONCIERGE_UI_SESSION_SECRET:?KOR_TRAVEL_CONCIERGE_UI_SESSION_SECRET must be explicitly set}
       KTC_ADMIN_PROXY_SECRET: ${KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET:?KOR_TRAVEL_CONCIERGE_UI_ADMIN_PROXY_SECRET must be explicitly set}
+      # 앞단 프록시의 단 수. 새 이름이 비었을 때만 앱이 옛 이름을 읽으므로 기본값을 비워 둔다(docs/docker-management.md "관리 화면의 프록시 단 수").
+      KTC_UI_TRUSTED_PROXY_HOPS: ${KOR_TRAVEL_CONCIERGE_UI_TRUSTED_PROXY_HOPS:-}
       KTC_UI_TRUST_FORWARDED_IPS: ${KOR_TRAVEL_CONCIERGE_UI_TRUST_FORWARDED_IPS:-false}
       KTC_UI_PUBLIC_ORIGINS: ${KOR_TRAVEL_CONCIERGE_UI_PUBLIC_ORIGINS:-}
       NEXT_PUBLIC_API_BASE_URL: ${KOR_TRAVEL_CONCIERGE_UI_PUBLIC_API_BASE_URL:-}
@@ -2019,7 +2021,8 @@ services:
       # 비밀번호 변경 저장소(docs/ui-password.md). 값 없는 선언이라 root `.env`에 줄이 없으면 변수도 없다(꺼짐). 빈 값을 넣지 않는다.
       KOR_TRAVEL_MAP_UI_PASSWORD_DB:
       KOR_TRAVEL_MAP_UI_SESSION_SECRET: ${KOR_TRAVEL_MAP_UI_SESSION_SECRET:?KOR_TRAVEL_MAP_UI_SESSION_SECRET must be explicitly set}
-      # 앞단 리버스 프록시의 단 수. 없으면 0이다(docs/docker-management.md "Map UI 신뢰 프록시").
+      # 앞단 프록시의 단 수. 새 이름이 비었을 때만 앱이 옛 이름을 읽으므로 기본값을 비워 둔다(docs/docker-management.md "관리 화면의 프록시 단 수").
+      KOR_TRAVEL_MAP_UI_TRUSTED_PROXY_HOPS: ${KOR_TRAVEL_MAP_UI_TRUSTED_PROXY_HOPS:-}
       KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS: ${KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS:-0}
       # 실시간 채널 ticket 서명 비밀(common ADR-022) — registry `ops_console.ticket_issuers`·`ticket_verifiers` 파생, 앱마다 하나인 root `.env` 키.
       KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_MAP:-}
@@ -2535,6 +2538,12 @@ services:
       # 전환 전에 전용 원천에 Transport export 자격을 설정한다. Map 자격으로 대체하지 않는다.
       PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL: ${PINVI_KOR_TRAVEL_TRANSPORT_BASE_URL:-http://192.168.1.13:12301}
       PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN: ${PINVI_KOR_TRAVEL_TRANSPORT_SERVICE_TOKEN:-}
+      # 숲·산 장소는 pinvi-api만 forest API에서 직접 읽는다. 둘 다 비면 꺼진다. 하나만 있거나 토큰이 PinVi의 규칙에 맞지 않으면
+      # `pinvi-api`를 만드는 명령이 거절한다(`services/pinvi_token_secrets.py`).
+      PINVI_KOR_TRAVEL_FOREST_BASE_URL: ${PINVI_KOR_TRAVEL_FOREST_BASE_URL:-}
+      PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN: ${PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN:-}
+      # 장소 상세의 산사태 예보 안내. 위 forest 연결과 forest의 산사태 첫 수집이 끝난 뒤 켠다. 이 이름을 모르는 PinVi 버전은 무시한다.
+      PINVI_LANDSLIDE_NOTICE_ENABLED: ${PINVI_LANDSLIDE_NOTICE_ENABLED:-false}
       # Pinvi API만 Weather의 /v1/service/weather/*를 직접 읽는다. 관리자 자격과 분리한다.
       # 기존 배포도 렌더할 수 있도록 빈 값을 허용하되, 전환 전 인증된 조회를 확인한다(docs/docker-management.md 7.3d).
       PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN: ${KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN:-}
@@ -2619,6 +2628,8 @@ services:
         condition: service_healthy
     environment:
       NEXT_PUBLIC_PINVI_API_URL: ${PINVI_PUBLIC_API_URL:-http://127.0.0.1:12801}
+      # 웹 서버가 첫 화면의 축제 목록을 받아 올 같은 서버의 API 주소. 실행할 때 읽으며 이미지에 굽지 않는다. 읽지 않는 옛 이미지에는 영향이 없다.
+      PINVI_API_INTERNAL_URL: ${PINVI_API_INTERNAL_URL:-http://127.0.0.1:${PINVI_API_PORT:-12801}}
     ports:
     - ${PINVI_WEB_PORT:-12805}:${PINVI_WEB_PORT:-12805}
     # H1: 이미지의 HEALTHCHECK(curl, 기본 CMD 포트 3000)는 이 서비스의 listen 포트(`-p ${PINVI_WEB_PORT}`)와 달라 여기서
@@ -3968,6 +3979,8 @@ services:
       # X-Forwarded-For 스푸핑 경로가 열리고, 동시에 로컬 CSRF 검사가 prod
       # HTTPS origin과 안 맞아 깨진다 — weather 자신의 deploy/compose.n150.yaml
       # 주석이 이 위험을 이미 명시한다).
+      # 새 이름이 비었을 때만 앱이 옛 이름을 읽는다(docs/docker-management.md "관리 화면의 프록시 단 수").
+      WEATHER_UI_TRUSTED_PROXY_HOPS: ${WEATHER_UI_TRUSTED_PROXY_HOPS:-}
       WEATHER_UI_TRUST_PROXY: ${WEATHER_UI_TRUST_PROXY:-}
       WEATHER_UI_PUBLIC_ORIGIN: ${WEATHER_UI_PUBLIC_ORIGIN:-}
     volumes:

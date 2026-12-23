@@ -251,19 +251,20 @@ _BOUNDARIES = {
     "self._run_frozen_recovery", "self._run_pinned_runtime_rebuild_compose", "self._ensure_target_unlocked",
 }
 #: argv만 돌려주는 함수 → 그것을 쓰는 곳이 부르는 경계.
-_ARGV_ONLY = {("docker_service", "_single_service_recreate_args"): {"compose_service.run", "compose_service._run_frozen_recovery"}}
+_ARGV_ONLY = {("services/docker_service.py", "_single_service_recreate_args"): {"compose_service.run", "compose_service._run_frozen_recovery"}}
 #: 앱이나 plane의 컨테이너를 만들지 않는 곳. 새로 더할 때는 compose 명령이 아닌지 확인한다.
 _NOT_COMPOSE = {
-    ("cli", "build_parser"): "CLI 하위 명령의 이름",
-    ("cli_db_restore", "register"): "CLI 하위 명령의 이름",
-    ("cli_db_restore", "<module>"): "CLI 하위 명령의 이름",
-    ("c6c_deployment", "<module>"): "이미지의 npm run 명령",
-    ("compose_service", "_run_pinned_runtime_static_command"): "이미지 점검용 docker run",
-    ("dagster_app_versions", "Reader"): "버전 읽기용 docker run",
-    ("h1_preflight", "Preflight"): "이미지 점검용 docker run",
-    ("map_application_candidate", "<module>"): "컨테이너 안의 dagster-daemon 인자",
-    ("ui_password_store", "Docker"): "볼륨 점검용 docker run",
-    ("ui_password_store", "_open_directory"): "docker volume create",
+    ("cli.py", "build_parser"): "CLI 하위 명령의 이름",
+    ("cli_db_restore.py", "register"): "CLI 하위 명령의 이름",
+    ("cli_db_restore.py", "<module>"): "CLI 하위 명령의 이름",
+    ("services/c6c_deployment.py", "<module>"): "이미지의 npm run 명령",
+    ("services/compose_service.py", "_run_pinned_runtime_static_command"): "이미지 점검용 docker run",
+    ("services/dagster_app_versions.py", "Reader"): "버전 읽기용 docker run",
+    ("services/h1_preflight.py", "Preflight"): "이미지 점검용 docker run",
+    ("services/map_application_candidate.py", "<module>"): "컨테이너 안의 dagster-daemon 인자",
+    ("services/ui_password_store.py", "Docker"): "볼륨 점검용 docker run",
+    ("services/ui_password_store.py", "_open_directory"): "docker volume create",
+    ("services/remote_status.py", "<module>"): "HTTP로 본 상태의 이름(`up`)",
 }
 
 
@@ -319,7 +320,9 @@ def _unchecked(module: str, source: str) -> list[str]:
 
 
 def _sources() -> dict[str, str]:
-    return {path.stem: path.read_text(encoding="utf-8") for path in sorted(_SRC.rglob("*.py")) if path.stem != "__init__"}
+    """패키지 안의 상대 경로 → 소스. 파일 이름만 쓰면 이름이 같은 파일 하나가 가려진다."""
+
+    return {path.relative_to(_SRC).as_posix(): path.read_text(encoding="utf-8") for path in sorted(_SRC.rglob("*.py"))}
 
 
 def test_every_manager_command_that_creates_containers_passes_the_version_boundary() -> None:
@@ -328,11 +331,11 @@ def test_every_manager_command_that_creates_containers_passes_the_version_bounda
         module for module, text in sources.items() if any(_makes_containers(unit) for _name, unit in _units(ast.parse(text)))
     }
     # 훑기 자체가 살아 있는지: 알려진 명령이 모두 잡힌다.
-    assert makers >= {
+    assert makers >= {f"services/{name}.py" for name in (
         "compose_service", "concierge_activation", "docker_service", "service_release_candidate",
         "service_release_compose", "service_release_core_candidate", "service_release_geo_candidate",
         "service_release_pinvi_candidate", "service_release_weather_candidate", "transport_runtime",
-    }
+    )}
     missing = [name for module, text in sources.items() for name in _unchecked(module, text)]
     assert not missing, f"Dagster 버전 비교를 지나지 않는 compose 명령: {missing}"
     for (module, name), boundaries in _ARGV_ONLY.items():
@@ -346,7 +349,7 @@ def test_every_manager_command_that_creates_containers_passes_the_version_bounda
 
 def test_every_boundary_reaches_the_version_check() -> None:
     bodies: dict[str, set[str]] = {}
-    for module in ("compose_service", "service_release_compose"):
+    for module in ("services/compose_service.py", "services/service_release_compose.py"):
         for name, unit in _units(ast.parse(_sources()[module])):
             bodies.setdefault(name.split(".")[-1], set()).update(call.split(".")[-1] for call in _calls(unit))
     reaches = {"assert_render_capabilities"}
@@ -502,3 +505,14 @@ def test_a_second_check_after_stopping_a_service_starts_no_container() -> None:
     assert app_versions.Reader(runner=docker).version(image_id) == (1, 13, 24)
     assert not docker.calls
 
+
+def test_only_a_leftover_container_is_named_for_removal() -> None:
+    """이 명령이 새로 만드는 앱의 컨테이너는 지우라고 하지 않는다."""
+
+    docker = FakeDocker({"host:1": "1.13.24", "geo:1": "1.13.35", "map:1": "1.13.35"})
+    reader = app_versions.Reader(runner=docker)
+    apps = {"geo": "geo:1", "map": "map:1"}
+    _higher, removal = reader.compare("host:1", apps, known=("map",))
+    assert "geo" in removal and "map" not in removal
+    [higher] = reader.compare("host:1", apps, known=apps)
+    assert "geo 1.13.35, map 1.13.35" in higher and "지운다" not in higher

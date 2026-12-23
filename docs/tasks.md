@@ -1,3 +1,13 @@
+## 2026-12-23 — 관리 화면 접속 제한과 프록시 단 수
+
+설계, 명령, 켜는 순서는 [admin-access.md](admin-access.md)다.
+
+## 2026-12-23 — 다음 Manager 설치 뒤 할 일
+
+- [ ] geo 백업 경보는 규칙 사본이라 설치만으로 켜지지 않는다. [weather-alerting.md](weather-alerting.md) §5의 명령으로 `prometheus`를 한 번 다시 만들고
+  `/api/v1/rules`에 새 규칙이 있는지 본다.
+- [x] 도시철도 노선 순서 경보와 관리 화면 접속 제한 경보는 Manager가 시작할 때 읽는 `config/plane-watchdog.yml`에 있다. 설치하면 바로 돈다.
+
 ## 2026-12-23 — [향후] Weather 교체가 중간에 멈추면 옛 컨테이너 다시 켜기
 
 - [ ] `T-WEATHER-CANDIDATE-RESTORE-20261223` [향후] — Weather 후보 교체는 세 서비스를 먼저 멈춘 뒤 상태 저장, 백업, migration, 새 컨테이너 만들기를 한다.
@@ -7,12 +17,12 @@
 
 ## 2026-12-23 — [향후] Dagster의 `SUSPENDED` 상태를 스크립트 두 개에 반영
 
-- [ ] `T-DAGSTER-SUSPENDED-20261223` [향후] — `dagster.yaml`의 `suspended_runs`를 **켜기 전에** 고친다. 꺼져 있으면 이 상태가 생기지 않는다.
-  - `scripts/n150_cache_retention.py`: 캐시를 지우기 전에 실행 중 작업을 세는 조건에 없다.
-  - `scripts/dagster-shared-cutover.sh`: 앱을 옮길 때 남은 작업을 세는 SQL(`LIVE`)과 취소할 작업의 조건에 없다.
-  - 1.13.24 host는 이 값이 든 조회를 거절한다. `service_release_core_candidate.py`처럼 host가 1.13.35 이상일 때만 넣는다.
-  - 공용 상태 목록(`services/_common/dagster_diagnostics.py`)은 common의 [T-513](https://github.com/digitie/kor-travel-common/blob/main/docs/tasks/T-513-consumer-followups.md)에서 고친 뒤 받는다.
-  - 위 스크립트는 자체 목록이라 Common을 받아도 고쳐지지 않는다. `plane_watchdog_restart.py`와 `plane_watchdog_probe.py`의 실행 중 목록도 자체 목록이다. 재시작하면 끊길 작업을 세는 곳이라, 멈춘 작업을 넣을지는 따로 정한다.
+- [/] `T-DAGSTER-SUSPENDED-20261223` [향후] — `dagster.yaml`의 `suspended_runs`를 **켜기 전에** 고친다. 꺼져 있으면 이 상태가 생기지 않는다.
+  - [x] `scripts/n150_cache_retention.py`: 캐시를 지우기 전에 실행 중 작업을 셀 때 host가 1.13.35 이상이면 함께 묻는다.
+  - [ ] 이 스크립트는 Manager 설치로 바뀌지 않는다. [설치 문서](n150-cache-retention.md)대로 서버의 사본을 바꾼다.
+  - [x] `scripts/dagster-shared-cutover.sh`: 앱을 옮길 때 남은 작업을 세는 SQL과 취소할 작업에 넣었다.
+  - [ ] 공용 상태 목록(`services/_common/dagster_diagnostics.py`)은 common의 [T-513](https://github.com/digitie/kor-travel-common/blob/main/docs/tasks/T-513-consumer-followups.md)에서 고친 뒤 받는다.
+  - [ ] `plane_watchdog_restart.py`와 `plane_watchdog_probe.py`의 실행 중 목록은 자체 목록이라 Common을 받아도 바뀌지 않는다. 재시작하면 끊길 작업을 세는 곳이라, 멈춘 작업을 넣을지는 따로 정한다.
 
 ## 2026-12-23 — [향후] 재구축 전 DB 버전 확인 다듬기
 
@@ -99,6 +109,9 @@
 ## 2026-12-18 — Map UI 신뢰 프록시 단 수 전달(향후, n150 배포 뒤)
 
 - [x] compose `kor-travel-map-ui` env에 `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`를 기본 `0`으로 전달한다([docker-management.md](docker-management.md)).
+- [x] 모든 관리 화면이 함께 쓸 새 이름(`<앱 접두>UI_TRUSTED_PROXY_HOPS`)을 옛 이름과 같이 넘긴다.
+- [ ] 여섯 앱의 배포 이미지가 새 이름을 읽으면 옛 이름을 지운다.
+- [ ] Manager 로그인도 공용 로그인 제한 기준에 맞춘다. Manager 화면의 접속 규칙과 프록시 설정을 정하는 2단계에서 함께 한다.
 - 값을 정하는 일은 common [T-517](https://github.com/digitie/kor-travel-common/pull/304)에서 한다.
 
 ## 2026-12-16 — 공용 1.3.0 전환

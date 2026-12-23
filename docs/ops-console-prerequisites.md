@@ -29,7 +29,7 @@ DB 활동(`ops_monitor`), 실패 경보(공용 Telegram)를 읽거나 보낸다.
 - odroid의 지금 호스트 파일(`/opt/kor-travel-odroid/compose-mon.yml`, cAdvisor 블록 포함)은 이 PR이 바꾸지 않는다 — T-OPS-01b에서 정본으로 수렴.
 - **노출은 의도한 절충이다**: 두 호스트 모두 `0.0.0.0:12106`(인증 없음, 읽기 전용 호스트 지표)이다. odroid는 n150 Prometheus가 LAN으로 긁어야
   하고, 한 정본 파일로 두 호스트를 같게 두려고 n150도 같은 값을 쓴다(n150 cAdvisor `12103`과 같은 노출 수준). 지표에는 비밀이 없지만 마운트
-  경로·커널·디스크 구성이 LAN에 보인다. 좁히려면 odroid 방화벽 exporter 집합(`ports.md`, n150 addr만)과 n150 호스트별 listen 주소를 함께 정한다(후속).
+  경로·커널·디스크 구성이 LAN에 보인다. 좁히려면 exporter를 부르는 곳(`ports.md` "포트를 부르는 곳")과 n150 호스트별 listen 주소를 함께 정한다(후속).
 
 앱이 쓸 PromQL 예(고정 목록은 앱 몫, host label로 고른다):
 

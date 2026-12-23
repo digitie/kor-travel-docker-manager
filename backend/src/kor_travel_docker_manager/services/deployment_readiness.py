@@ -847,7 +847,7 @@ def _check_login_rate_limit_proxy() -> ReadinessCheck:
     """설치된 release에서 신뢰 프록시 미설정 시 로그인 rate limit이 공유 버킷으로 붕괴한다.
 
     엣지 프록시(HAProxy 등) 뒤에서 신뢰 CIDR이 loopback 전용이면 모든 WAN 클라이언트가
-    프록시 소켓 IP 하나로 집계돼, 외부인이 5회 실패만으로 진짜 관리자를 잠글 수 있다
+    프록시 소켓 IP 하나로 집계돼, 외부인의 실패가 진짜 관리자까지 잠글 수 있다
     (GM-05). 설치된 release에서 이 상태를 warn으로 노출한다.
     """
 

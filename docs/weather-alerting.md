@@ -8,7 +8,7 @@
 | 무엇 | 어디 | 비고 |
 |---|---|---|
 | weather API `/metrics` | odroid `12201` | bearer token 필요(없으면 401) — `KOR_TRAVEL_WEATHER_METRICS_TOKEN` |
-| weather code-server metrics | odroid `12203` | 인증 없음(odroid 방화벽 exporter 집합) |
+| weather code-server metrics | odroid `12203` | 중앙 Prometheus만 부른다([ports.md](ports.md) "포트를 부르는 곳") |
 | 수집·규칙 평가 | n150 중앙 Prometheus `kor-travel-prometheus`(`12102`) | job `kor-travel-weather-api`·`kor-travel-weather-dagster`, 규칙 `config/prometheus/rules/*.yml` |
 | 발송 | n150 Manager backend 수집 경보 규칙 `prometheus_alerts` | `/api/v1/alerts`의 firing → 대시보드·로그·Telegram |
 | weather 자체 Prometheus(`14104`) | 없음 | odroid에 두지 않는다(ADR-70). registry·compose 잔재도 지웠다(T-MGR-06p) |
@@ -48,7 +48,7 @@
 | 앱 | 사본 파일 | 규칙 수 |
 |---|---|---:|
 | Manager | `kor-travel-docker-manager.yml` | 6 |
-| Geo | `kor-travel-geo.yml` | 4 |
+| Geo | `kor-travel-geo.yml` | 5 |
 | Weather | `kor-travel-weather.yml` | 15 |
 | Pinvi | `pinvi.yml` | 3 |
 | Map | `kor-travel-map.yml` | 7 |

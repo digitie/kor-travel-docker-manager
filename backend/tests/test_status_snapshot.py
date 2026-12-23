@@ -27,7 +27,7 @@ def test_cache_is_detached_and_expires_from_completion(monkeypatch):
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize("status", ["error", "offline", "unreachable", "down"])
+@pytest.mark.parametrize("status", ["error", "offline", "unreachable", "refused", "down"])
 def test_error_rows_are_not_cached(status):
     cache = StatusSnapshot()
     calls = []

@@ -93,6 +93,7 @@ RULE_LABELS: dict[str, str] = {
     "analytics_refresh_lag": "공항 통계 사전집계 갱신",
     "disk_usage": "디스크 사용률",
     "io_pressure": "IO 압력(PSI)",
+    "admin_access": "관리 화면 접속 제한",
     "dagster_fd_usage": "Dagster 열린 fd",
     "dagster_role_connections": "공용 Dagster role 연결 수",
     "prometheus_unreachable": "중앙 Prometheus 경보 읽기",
@@ -187,6 +188,7 @@ _RULE_KEYS: dict[str, dict[str, type | tuple[type, ...]]] = {
                    "critical_used_percent": (int, float), "paths": list},
     "io_pressure": {"enabled": bool, "severity": str, "full_avg300_percent": (int, float),
                     "for_evaluations": int},
+    "admin_access": {"enabled": bool, "for_evaluations": int},
     "dagster_fd_usage": {"enabled": bool, "warning_ratio": (int, float), "critical_ratio": (int, float)},
     "dagster_role_connections": {"enabled": bool, "warning_ratio": (int, float), "critical_ratio": (int, float),
                                  "for_evaluations": int},
@@ -304,6 +306,8 @@ def parse_config(document: Any) -> WatchdogConfig:
         raise ConfigError("rules.dagster_role_connections: 0 < warning_ratio ≤ critical_ratio ≤ 1이어야 합니다")
     if not 1 <= role_rule["for_evaluations"] <= 30:
         raise ConfigError("rules.dagster_role_connections.for_evaluations: 1~30이어야 합니다")
+    if not 1 <= rules["admin_access"]["for_evaluations"] <= 30:
+        raise ConfigError("rules.admin_access.for_evaluations: 1~30이어야 합니다")
     if rules["tick_failures"]["count"] < 1:
         raise ConfigError("rules.tick_failures.count: 1 이상이어야 합니다")
     stall_rule = rules["location_tick_stall"]
@@ -958,6 +962,22 @@ def evaluate_io_pressure(pressure: Mapping[str, Mapping[str, float]], rule: Mapp
     )]
 
 
+def evaluate_admin_access(status: Mapping[str, Any] | None, error: str | None) -> list[Finding]:
+    """`ktdctl admin-access status`가 0이 아닌 종료 코드를 내는 경우와 같다. 규칙이 사라졌거나 볼 수 없으면 위험이다."""
+
+    problems = [error] if error else list(status["problems"]) if status else []
+    if not problems:
+        return []
+    state = "unknown" if error or status is None else str(status["state"])
+    return [Finding(
+        rule="admin_access", subject="rules", severity="critical" if state in {"unknown", "drift"} else "warning",
+        title="관리 화면 접속 제한을 확인하지 못했습니다" if state == "unknown" else "관리 화면 접속 제한이 확정한 것과 다릅니다",
+        detail=f"{'; '.join(problems)}. `ktdctl admin-access status`를 보고 docs/admin-access.md 4절대로 다시 넣습니다. "
+               "바로 넣지 못하면 같은 절의 프록시 단 수 안내를 따릅니다.",
+        evidence={"state": state},
+    )]
+
+
 _PROM_TEXT_LIMIT = 600
 #: 재시작 판단 여유(초): for-grace-period 뒤 규칙 평가 한두 번(중앙 Prometheus evaluation_interval 15초)이 끝날 시간.
 _PROM_RESTART_MARGIN_SECONDS = 60.0
@@ -1313,6 +1333,7 @@ class Probes(Protocol):
         self, location: str, job: str, tag_key: str, since: float, limit: int) -> list[TaggedRun]: ...
     def disks(self, paths: Sequence[str]) -> tuple[list[DiskObservation], list[str]]: ...
     def io_pressure(self) -> dict[str, dict[str, float]] | None: ...
+    def admin_access(self) -> Mapping[str, Any] | None: ...
     def dagster_fds(self) -> tuple[list[ContainerFds], list[str]]: ...
     def role_connections(self) -> RoleConnections: ...
     def prometheus_alerts(self) -> PrometheusAlerts | None: ...
@@ -1354,6 +1375,21 @@ class HostProbes:
             return current_host() in target_hosts("dagster")
         except Exception:  # noqa: BLE001
             return True
+
+    def admin_access(self) -> Mapping[str, Any] | None:
+        """이 서버의 관리 화면 접속 제한. 켠 앱이 없으면 None이다."""
+
+        from kor_travel_docker_manager.services import admin_access
+
+        manager = admin_access.AdminAccess()
+        try:
+            status = admin_access.current_status(manager)
+        except Exception as exc:  # noqa: BLE001 - 등록, `.env`, nft 가운데 무엇을 못 읽어도 확인 불가다
+            if not manager.has_confirmed():
+                return None  # nft가 없는 개발 PC 등
+            reason = str(exc) if isinstance(exc, admin_access.AdminAccessError) else type(exc).__name__
+            raise ProbeError(reason) from exc
+        return None if status["state"] == "off" and not status["problems"] else status
 
     def instigators(self) -> list[Instigator]:
         return self._storage.instigators()
@@ -1522,6 +1558,7 @@ class PlaneWatchdog:
         self._backfill_at: dict[tuple[str, str], float] = {}
         self._storage_failures = 0
         self._prometheus_failures = 0
+        self._admin_access_failures = 0
         self._checks: dict[str, CheckState] = {}
         self._locations: list[LocationTickState] = []
         self._fds: list[ContainerFds] = []
@@ -1789,6 +1826,8 @@ class PlaneWatchdog:
                     f"full avg300 {value:.1f}%" if value is not None else "")
         else:
             checks["io_pressure"] = CheckState("io_pressure", "disabled")
+        if self._admin_access_round(findings, checks):
+            observed.add("admin_access")
         if self.config.enabled("dagster_fd_usage"):
             try:
                 observations_fd, unreadable = self._probes.dagster_fds()
@@ -1811,6 +1850,38 @@ class PlaneWatchdog:
         else:
             checks["dagster_fd_usage"] = CheckState("dagster_fd_usage", "disabled")
         return observed
+
+    def _admin_access_round(self, findings: list[Finding], checks: dict[str, CheckState]) -> bool:
+        """관리 화면 접속 제한. `apply`가 도는 순간에는 잠시 달라 보이므로 연속 N회일 때만 낸다."""
+
+        assert self.config is not None and self._probes is not None
+        if not self.config.enabled("admin_access"):
+            self._admin_access_failures = 0
+            checks["admin_access"] = CheckState("admin_access", "disabled")
+            return False
+        status, error = None, None
+        try:
+            status = self._probes.admin_access()
+        except ProbeError as exc:
+            error = str(exc)
+        produced = evaluate_admin_access(status, error)
+        if not produced:
+            self._admin_access_failures = 0
+            limited = ", ".join(item["target"] for item in status["targets"] if item["limited"]) if status else ""
+            checks["admin_access"] = CheckState("admin_access", "ok" if status else "not_applicable",
+                                                f"제한: {limited}" if status else "제한을 켠 앱이 없습니다")
+            return True
+        self._admin_access_failures += 1
+        needed = int(self.config.rule("admin_access")["for_evaluations"])
+        reason = error or "; ".join(status["problems"] if status else ())
+        if self._admin_access_failures < needed:
+            # 아직 판정하지 않았다 — 관측으로 치면 Manager 재시작 뒤 이미 알린 경보가 거짓으로 해소된다.
+            checks["admin_access"] = CheckState(
+                "admin_access", "unavailable", f"{reason} · {self._admin_access_failures}/{needed}회 연속")
+            return False
+        findings.extend(produced)
+        checks["admin_access"] = CheckState("admin_access", "firing", reason)
+        return True
 
     def _prometheus_round(self, now: float, findings: list[Finding], checks: dict[str, CheckState]) -> set[str]:
         """중앙 Prometheus의 firing 경보를 옮긴다(ADR-70). 읽지 못하면 기존 경보를 지키고, 연속 N회면 그 자체를 경보한다.
@@ -2366,6 +2437,7 @@ __all__ = [
     "RULE_LABELS",
     "WatchdogConfig",
     "WebhookNotifier",
+    "evaluate_admin_access",
     "evaluate_analytics_refresh",
     "judge_analytics_refresh",
     "evaluate_consecutive_failures",

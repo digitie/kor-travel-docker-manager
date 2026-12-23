@@ -105,27 +105,36 @@ def test_no_prune_unless_recheck_returns_only_selected_id(idle, docker, again):
 
 
 @pytest.mark.parametrize(
-    ("free", "pressure", "count", "expected"),
+    ("free", "pressure", "count", "version", "expected"),
     [
-        (21, "0", 0, False),
-        (20, "14.99", 0, True),
-        (20, "15", 0, False),
-        (20, "unknown", 0, False),
-        (20, "0", 1, False),
-        (20, "0", False, False),
+        (21, "0", 0, "1.13.35", False),
+        (20, "14.99", 0, "1.13.35", True),
+        (20, "14.99", 0, "1.13.24", True),
+        (20, "15", 0, "1.13.35", False),
+        (20, "unknown", 0, "1.13.35", False),
+        (20, "0", 1, "1.13.35", False),
+        (20, "0", False, "1.13.35", False),
+        (20, "0", 0, None, False),
+        (20, "0", 0, "1.13.36rc1", False),
     ],
 )
-def test_pressure_and_dagster_guards(monkeypatch, free, pressure, count, expected):
+def test_pressure_and_dagster_guards(monkeypatch, free, pressure, count, version, expected):
     fs = SimpleNamespace(f_blocks=100, f_bfree=free, f_bavail=free)
     monkeypatch.setattr(cache, "os", SimpleNamespace(statvfs=lambda _: fs))
     io_file = Mock()
     io_file.read_text.return_value = f"some avg60=0 total=1\nfull avg10=0 avg60={pressure} total=1"
     monkeypatch.setattr(cache, "Path", lambda _: io_file)
-    response = {"data": {"runsOrError": {"count": count}}}
-    opener = Mock()
-    opener.open.return_value = io.BytesIO(json.dumps(response).encode())
-    monkeypatch.setattr(cache, "build_opener", lambda _: opener)
+    queries = []
+
+    def answer(request, timeout):
+        queries.append(json.loads(request.data)["query"])
+        data = {"version": version} if queries[-1] == "{version}" else {"runsOrError": {"count": count}}
+        return io.BytesIO(json.dumps({"data": data}).encode())
+
+    monkeypatch.setattr(cache, "build_opener", lambda _: SimpleNamespace(open=answer))
     assert cache.ready() is expected
+    # 1.13.35보다 낮은 host에는 이 상태를 묻지 않는다.
+    assert all(("SUSPENDED" in query) is (version == "1.13.35") for query in queries[1:])
 
 
 @pytest.fixture

@@ -15,8 +15,8 @@ from kor_travel_docker_manager.services.admin_password_service import (
 from kor_travel_docker_manager.services.auth_service import (
     AdminSessionContext,
     admin_username,
-    check_login_rate_limit,
     list_login_audit_events,
+    login_attempt,
     login_bucket_is_shared_fallback,
     record_login_audit_event,
 )
@@ -151,7 +151,13 @@ def post_admin_password(
     현재 비밀번호 재검증이 typed confirmation 역할을 하지만, 세션을 쥔 상대가 현재
     비밀번호를 무제한 시도하는 것은 막아야 한다. 로그인과 같은 durable 카운터를 쓰려면
     실패 행의 `event_type`이 `login`이어야 하므로 그 경우에만 그렇게 기록한다."""
-    retry_after = check_login_rate_limit(request)
+    with login_attempt(request) as retry_after:
+        return _change_admin_password(payload, request, session, retry_after)
+
+
+def _change_admin_password(
+    payload: AdminPasswordChangeRequest, request: Request, session: AdminSessionContext, retry_after: int | None,
+):
     if retry_after is not None:
         record_login_audit_event(
             request,

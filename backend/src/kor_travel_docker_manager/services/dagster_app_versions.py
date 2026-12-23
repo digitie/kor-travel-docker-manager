@@ -160,10 +160,13 @@ class Reader:
             return None
         raise DeploymentContractError(f"컨테이너 {name}의 이미지를 확인할 수 없습니다: Docker 오류, 다시 시도한다")
 
-    def compare(self, host_image: str, apps: Mapping[str, str], *, raising_apps: bool = False) -> list[str]:
+    def compare(
+        self, host_image: str, apps: Mapping[str, str], *, raising_apps: bool = False, known: Iterable[str] = (),
+    ) -> list[str]:
         """host보다 높은 앱과 버전을 읽지 못한 앱을 사람이 읽을 문장으로. 비면 통과.
 
         ``raising_apps``: host는 그대로이고 앱을 올리는 명령이다. 할 일이 "앱을 먼저 내린다"가 아니라 "host를 먼저 올린다"다.
+        ``known``: 이 명령이 새로 만드는 앱. 남은 컨테이너가 아니므로 지우라고 하지 않는다.
         """
 
         if not apps:
@@ -185,12 +188,13 @@ class Reader:
             found.append(f"공용 host의 Dagster {show(host)}보다 높은 앱이 있습니다. {advice}: {', '.join(higher)}")
         if unreadable:
             found.append(f"Dagster 버전을 확인할 수 없는 앱: {', '.join(unreadable)}")
-        if higher and not raising_apps:
+        leftover = {entry.split(" ")[0] for entry in higher} - set(known)
+        if leftover and not raising_apps:
             # 옮겨 갔거나 그만 쓰는 앱의 꺼진 코드 서버도 막는다. 무엇을 지우면 되는지 함께 알린다.
             names = sorted(
                 family.container_name(family.code_server)
                 for family in topology.installed_location_owners().values()
-                if family.target in {entry.split(" ")[0] for entry in higher}
+                if family.target in leftover
             )
             found.append(f"이 서버에서 더 쓰지 않는 앱이면 남은 코드 서버 컨테이너를 지운다: {', '.join(names)}")
         return found
@@ -245,9 +249,10 @@ def problems(
         if family is not None and family.shared and (image := image_of(service)) is not None:
             apps[family.target] = image
     if plane:
+        known = tuple(apps)
         apps = attached_apps(reader, owners, known=apps)
         hosts = {image for service in plane if (image := image_of(service)) is not None}
-        return [problem for host in sorted(hosts) for problem in reader.compare(host, apps)]
+        return [problem for host in sorted(hosts) for problem in reader.compare(host, apps, known=known)]
     if not apps:
         return []
     running = _PLANNED_HOST.get() or reader.container_image(

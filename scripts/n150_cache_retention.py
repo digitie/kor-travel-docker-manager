@@ -40,6 +40,16 @@ def available() -> int:
     return fs.f_bavail * fs.f_frsize
 
 
+def graphql(query: str) -> dict:
+    request = Request(
+        "http://127.0.0.1:11002/graphql",
+        json.dumps({"query": query}).encode(),
+        {"Content-Type": "application/json"},
+    )
+    with build_opener(ProxyHandler({})).open(request, timeout=10) as response:
+        return json.load(response)
+
+
 def ready() -> bool:
     fs = os.statvfs("/")
     used = fs.f_blocks - fs.f_bfree
@@ -51,15 +61,14 @@ def ready() -> bool:
     if not match or not 0 <= float(match[1]) < 15:
         print("skip: io")
         return False
-    query = """{runsOrError(filter:{statuses:[QUEUED,NOT_STARTED,STARTING,STARTED,CANCELING]}){
-        ... on Runs { count }}}"""
-    request = Request(
-        "http://127.0.0.1:11002/graphql",
-        json.dumps({"query": query}).encode(),
-        {"Content-Type": "application/json"},
-    )
-    with build_opener(ProxyHandler({})).open(request, timeout=10) as response:
-        result = json.load(response)
+    # 1.13.35보다 낮은 host는 SUSPENDED가 든 조회를 통째로 거절한다. 버전을 읽지 못하면 지우지 않는다.
+    version = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)", str((graphql("{version}").get("data") or {}).get("version")))
+    if version is None:
+        print("skip: dagster")
+        return False
+    suspended = ",SUSPENDED" if tuple(map(int, version.groups())) >= (1, 13, 35) else ""
+    result = graphql(f"""{{runsOrError(filter:{{statuses:[QUEUED,NOT_STARTED,STARTING,STARTED,CANCELING{suspended}]}}){{
+        ... on Runs {{ count }}}}}}""")
     count = result["data"]["runsOrError"]["count"]
     if result.get("errors") or not isinstance(count, int) or isinstance(count, bool) or count != 0:
         print("skip: dagster")

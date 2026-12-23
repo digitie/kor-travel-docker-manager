@@ -1189,6 +1189,50 @@ def test_cli_only_excludes_host_files_and_unit_mutations():
     assert text.count("require_cli_services_stopped") == 3
 
 
+@pytest.mark.parametrize("has_unit", [True, False])
+def test_a_release_without_the_access_unit_still_installs(tmp_path: Path, has_unit: bool) -> None:
+    """이전 release로 되돌리는 설치. host 파일 구간 전체를 실제로 실행한다(host 경로와 명령만 바꿔 끼운다)."""
+
+    text = _INSTALLER.read_text(encoding="utf-8")
+    start = text.index("if ! ${CLI_ONLY}; then\n# host 파일")
+    end_mark = 'systemctl enable "${units[@]}"\nfi'
+    block = text[start:text.index(end_mark, start) + len(end_mark)]
+    release, host, bin_dir = tmp_path / "release", tmp_path / "host", tmp_path / "bin"
+    names = ["tmpfiles.d/kor-travel-docker-manager.conf", "systemd/ktdm-backend.service"]
+    for name in [*names, *(["systemd/ktdm-admin-access.service"] if has_unit else [])]:
+        path = release / "deploy" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"new {name}\n", encoding="utf-8")
+    (release / ".env").write_text("", encoding="utf-8")
+    python = release / "backend" / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    python.chmod(0o755)
+    for directory in ("etc/systemd/system", "etc/logrotate.d", "usr/lib/tmpfiles.d"):
+        (host / directory).mkdir(parents=True)
+    installed = host / "etc/systemd/system/ktdm-admin-access.service"
+    installed.write_text("already installed\n", encoding="utf-8")
+    bin_dir.mkdir()
+    for name in ("systemctl", "systemd-tmpfiles"):
+        (bin_dir / name).write_text(f'#!/bin/bash\necho "{name} $*" >> "{tmp_path}/calls"\n', encoding="utf-8")
+        (bin_dir / name).chmod(0o755)
+    block = re.sub(r"(?<![\w}])/(etc|usr/lib)/", rf"{host}/\1/", block).replace("-o root -g root ", "")
+
+    result = subprocess.run(
+        ["bash", "-c", f'set -euo pipefail\ndie() {{ echo "$*" >&2; exit 1; }}\nCLI_ONLY=false\nREL="{release}"\n{block}'],
+        capture_output=True, text=True, check=False, env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+    )
+
+    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert calls[-2:] == [
+        "systemctl daemon-reload",
+        "systemctl enable ktdm-backend.service" + (" ktdm-admin-access.service" if has_unit else ""),
+    ]
+    assert (host / "etc/systemd/system/ktdm-backend.service").read_text(encoding="utf-8").startswith("new ")
+    assert installed.read_text(encoding="utf-8").startswith("new " if has_unit else "already installed")
+
+
 def test_installer_has_no_control_bytes() -> None:
     """sed 역참조 `\1`이 편집 중 0x01로 바뀌어 pip 핀을 못 찾던 회귀(n150 설치 실패) 방지."""
     data = _INSTALLER.read_bytes()
