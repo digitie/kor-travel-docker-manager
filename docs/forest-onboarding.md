@@ -226,6 +226,7 @@ printf '%s\n' "${SHA:?}" | tee .release-sha .forest-admin-release-sha >/dev/null
 ```
 
 **9. 확인하고 자동 백업을 건다.** `k targets validate --check-coordinates`와 `k ops-monitor provision --target forest`를 돌린다.
+공개 지도를 띄우기 전에는(6절) 앞의 명령이 종료 코드 1로 끝난다. 출력이 `forest-public`의 `working_dir` 한 줄뿐이면 예상한 결과다. 다른 줄이 있으면 고친다.
 
 백업은 cron과 같은 계정(`digitie`), 같은 명령으로 먼저 한 번씩 돌린다. 둘 다 0이어야 한다. 폴더 권한은 [ui-password.md](ui-password.md) §5를 따른다.
 
@@ -319,7 +320,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
   새 이미지로 `migrate`를 먼저 한 번 돌린다. 3번의 준비를 새 커밋으로 다시 한 셸에서 `core run --rm --no-deps migrate`다. 끝나면 암호화 키를 셸에서 지운다.
 - 일정이나 센서가 늘거나 줄어든 배포는 교체 뒤 검사에서 거절된다. 이름을 코드(`service_release_core_candidate.py`)에 적은 것만 받는다. 지금 받는 것은
   숲·산 이전(forest #36)의 작업 12개뿐이다. 일정은 정지로, 재시도 센서는 켜진 채로 24개가 한꺼번에 생겨야 한다. 배포한 뒤 forest의 것은 32개(일정 15, 센서 17)다.
-- 그 배포 뒤에는 24개가 없는 이전 이미지로 `apply-core-candidate`를 쓸 수 없다. 스키마도 바뀌어 이전 이미지는 뜨지 않는다. 고친 이미지로 나아간다.
+- 그 배포는 forest의 일정과 센서를 멈추고 도는 실행이 끝난 뒤 `migrate`(`0002_place_ids`)와 `apply-core-candidate`를 **바로 이어서** 한다. 그 사이에 이전
+  백엔드가 다시 시작하면 뜨지 않는다. `converge`나 다른 컨테이너 변경을 겹치지 않는다.
+- 그 배포 뒤에는 24개가 없는 이전 이미지로 `apply-core-candidate`를 쓸 수 없다. 스키마도 바뀌어 이전 이미지는 그대로는 뜨지 않는다. 고친 이미지로 나아가는 것이
+  기본이다. 교체가 거절된 직후이고 Map 번호를 이어받기 전이면 아래처럼 손으로 되돌릴 수 있다.
 - 백엔드와 코드 서버의 환경은 도는 컨테이너의 값이 그대로 옮겨 간다. `.env.prod`를 고쳐도 이 명령으로는 반영되지 않는다.
 - `FOREST_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID`를 나중에 넣으면 센서가 하나 늘어 위 명령으로는 바꿀 수 없다. forest의 일정과 센서를 멈추고
   도는 실행이 끝난 뒤 `.env.prod`를 고치고, 3번의 준비를 한 셸에서 7번의 `core up … dagster-code-server`로 코드 서버를 손수 다시 만든다. 다음 배포부터
@@ -327,6 +331,33 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 - `service-release recreate forest --group core`는 쓰지 않는다. Manager root `.env`의 암호화 키를 읽지 않아, 저장한 제공자 키를 풀지 못하게 된다.
 - 관리 웹 스크립트는 `verify forest --ui-password-gated`와 `ui-password gate forest`를 부른다. 둘 중 하나라도 통과하지 못하면 컨테이너를 바꾸지 않는다
   ([ui-password.md](ui-password.md) §1).
+
+**숲·산 이전 배포 뒤의 `restore`.** `scripts/dagster-forest-quiesce.py restore`는 되돌리기를 마치고도 종료 코드 2로 끝난다. 새로 생긴 24개가 저장한 목록에 없기 때문이다.
+오류가 "instigator 집합이 snapshot과 다르다"뿐이면 예상한 결과다. 다른 오류가 함께 있으면 되돌리지 못한 것이 있다. 어느 쪽이든 `status`로 전에 있던 일정 3개와
+센서 5개가 멈추기 전 상태인지 직접 확인한다.
+
+**숲·산 이전 배포가 거절됐을 때 이전 이미지로 되돌리기.** Map 번호를 이어받은 뒤에는 쓰지 않는다. 이어받은 번호가 지워진다. 컨테이너가 바뀌기 전에 거절됐으면
+원인을 고쳐 다시 하고, 다시 할 수 없을 때만 되돌린다. 3번의 준비를 **새** 커밋으로 한 셸에서 두 컨테이너를 멈추고 스키마를 내린다.
+
+```bash
+core stop backend dagster-code-server
+core run --rm --no-deps migrate alembic downgrade 0001_initial
+```
+
+이어서 3번의 준비를 **이전** 커밋(`SHA`)으로 다시 하고 띄운다. `$APP`의 파일도 이전 커밋의 것으로 되돌린다. `ADMIN`은 지금 도는 관리 웹 이미지 그대로다.
+
+```bash
+core up -d --no-build --pull never --no-deps --wait --wait-timeout 1200 backend dagster-code-server
+core exec -T backend alembic current     # 0001_initial (head)
+MIGRATE="$(docker image inspect -f '{{.Id}}' "$BACKEND_RUNTIME_IMAGE")"
+k service-release adopt forest --confirm --replace-current --oneshot-image "migrate=${MIGRATE:?}"
+k service-release verify forest --ui-password-gated --json
+printf '%s\n' "${SHA:?}" > .release-sha
+unset KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY
+```
+
+코드 서버를 멈춘 때부터 6분 안에 끝낸다. 넘기면 공용 Dagster가 `unhealthy`로 보인다. 공용 Dagster에 forest의 일정 3개와 센서 5개가 보이면
+`scripts/dagster-forest-quiesce.py restore`로 멈추기 전 상태로 되돌린다.
 
 **실행 상태 기록(`--receipt`) 예시.** forest는 처음부터 볼륨을 쓰므로 `version`은 2이고 `state.seed`를 넣지 않는다. 넣으면 거절된다. 이미지만 되돌릴
 때도 같은 모양이다. 파일은 root 소유, 권한 600으로 둔다.
@@ -396,7 +427,7 @@ plane 감시([plane-watchdog.md](plane-watchdog.md))는 등록된 위치를 스�
 
 1. 공개 조회(`/v1/public/`)가 있는 백엔드가 떠 있고, 공개하는 자료의 첫 수집이 모두 끝났다.
 2. Map 번호를 이어받았다(forest 런북 "장소 번호").
-3. 공개 도메인으로 제한한 VWorld 브라우저 키로 만든 이미지가 있다. 키는 소유자가 발급한다.
+3. 관리 화면과 같은 VWorld 브라우저 키로 만든 이미지가 있다.
 4. HAProxy가 `fr` → 12408, `fr-api` → 12407로 보낸다. 컨테이너가 없으면 두 도메인은 503이다.
 
 **띄우기.** n150의 `digitie` 셸에서 한다. `SHA`는 이미지를 만든 forest 커밋이다.
@@ -431,7 +462,7 @@ docker logs --tail 3 kor-travel-forest-public-forest-public-1                   
 
 - 마지막 줄의 주소가 모두 같으면 `FOREST_MAP_TRUSTED_PROXY`가 틀린 것이다. 모든 사람이 속도 제한을 함께 쓰므로 고치고 다시 띄운다.
 - n150의 포트는 되는데 도메인이 503이면 HAProxy가 다른 서버나 포트를 가리키는 것이다. 소유자가 고친다.
-- 휴대전화로 `fr`을 열어 지도 타일이 보이는지 본다. 타일만 비면 VWorld 키에 그 도메인이 등록되지 않은 것이다.
+- 휴대전화로 `fr`을 열어 지도 타일이 보이는지 본다. 타일만 비면 지도 키 없이 만든 이미지인지 먼저 본다.
 
 **등록.** Manager root `.env`에 `KTDM_PROD_URL_FOREST_MAP`을 넣고 표식을 만든다.
 
