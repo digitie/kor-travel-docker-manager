@@ -18,6 +18,7 @@ import shutil
 import subprocess as sp
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import yaml
 
@@ -139,6 +140,19 @@ def migrate(image):
     return run(
         "migrate", image, ["/usr/local/bin/kor-travel-dagster-storage-migrate"], detach=False
     ).stdout
+
+
+def migrate_beside(image, tag):
+    """converge처럼 plane이 떠 있는 채로 migrate를 돌리고, 도는 동안 두 컨테이너의 상태 점검을 되풀이한다."""
+    seen = []
+    with ThreadPoolExecutor(1) as pool:
+        job = pool.submit(migrate, image)
+        while not job.done():
+            codes = probe("web")[0], probe("daemon")[0]
+            if not job.done():
+                seen.append(codes)
+        job.result()
+    ok(tag, bool(seen) and all(x == (0, 0) for x in seen), f"도는 동안 {len(seen)}번 확인 {sorted(set(seen))}")
 
 
 WS = [f"{W}/workspace.yaml:/opt/dagster/dagster_home/workspace.yaml:ro"]
@@ -449,10 +463,9 @@ try:
     n_old = int(psql("select count(*) from runs"))
     print("== 2. 새 host로 전환(앱은 그대로, 도는 run 하나를 둔 채)")
     # converge와 같은 순서: 옛 daemon·webserver가 떠 있는 채로 새 이미지의 migrate를 먼저 돌린다.
-    migrate(NEW)
+    migrate_beside(NEW, "새 migrate가 도는 동안 옛 host가 정상")
     mid = schema()
     migrate(NEW)
-    ok("새 migrate가 도는 동안 옛 host가 정상", probe("web")[0] == 0 and probe("daemon")[0] == 0)
     rm("web", "daemon")
     ok("storage revision·열·색인이 그대로", base == mid == schema(), f"{base[0]} → {mid[0]}")
     plane(NEW)
@@ -481,8 +494,7 @@ try:
     finish(new_run)
     print("== 4. 되돌리기: 앱을 먼저 옛것으로, 그다음 host")
     restart_app("새 host + 되돌린 앱", 6, APP)
-    migrate(OLD)
-    ok("옛 migrate가 도는 동안 새 host가 정상", probe("web")[0] == 0 and probe("daemon")[0] == 0)
+    migrate_beside(OLD, "옛 migrate가 도는 동안 새 host가 정상")
     rm("web", "daemon")
     plane(OLD)
     healthy("되돌린 host")
