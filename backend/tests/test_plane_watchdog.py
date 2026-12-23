@@ -315,6 +315,39 @@ def test_fuel_alert_and_backfill_use_the_same_window(config, cron):
         [fuel], [failure], {}, now, now - 20 * 3600, rule, 24, config.schedule_overrides) == []
 
 
+_AMENITY = (_FUEL[0], "rail_amenity_collection_job_schedule")
+_AMENITY_CRON = "20 4 2-8 1,7 *"
+_DAY = 86400.0
+
+
+def test_amenity_window_is_two_hundred_days_whatever_the_cron_gives(config):
+    rule, overrides = config.rule("schedule_no_success"), config.schedule_overrides
+    # 지정이 없으면 새 cron의 창은 3 × 178일이라 한 회차를 통째로 놓쳐도 1년 반 뒤에야 알린다.
+    assert wd._schedule_window(_schedule(_AMENITY[1], _AMENITY_CRON), rule) == 3 * 178 * _DAY + 1800
+    for cron in (_AMENITY_CRON, "20 4 2-8 * *", "읽을 수 없음"):
+        assert wd._schedule_window(_schedule(_AMENITY[1], cron), rule, overrides) == pytest.approx(200 * _DAY)
+
+
+@pytest.mark.parametrize(("now_at", "fires"), [
+    ("2027-07-08T20:00:00Z", False),  # 7월 회차가 모두 실패했다. 1월 성공에서 아직 200일이 아니다
+    ("2027-07-26T19:00:00Z", False),
+    ("2027-07-27T20:00:00Z", True),
+])
+def test_amenity_alert_fires_two_hundred_days_after_the_last_success(config, now_at, fires):
+    rule, now = config.rule("schedule_no_success"), _epoch(now_at)
+    success = _epoch("2027-01-07T19:20:00Z")  # 1월 8일 04:20 KST
+    july = [_epoch(f"2027-07-{day:02d}T19:20:00Z") for day in range(1, 8)]
+    values = {"job": "rail_amenity_collection_job", "schedule": _AMENITY[1]}
+    runs = (*_fuel_runs([now - at for at in july], now, **values), *_fuel_runs([now - success], now, "SUCCESS", **values))
+    row = _schedule(_AMENITY[1], _AMENITY_CRON, last_tick=july[-1])
+    start = now - 48 * 3600
+    assert wd.schedules_needing_backfill([row], now, start, rule, 24, config.schedule_overrides) == [_AMENITY]
+    findings = wd.evaluate_schedule_no_success(
+        [row], [], {_AMENITY: pr.ScheduleHistory(runs, 0.0)}, now, start, rule, 24, config.schedule_overrides)
+    assert bool(findings) is fires
+    assert not fires or "최근 200.0일 동안" in findings[0].title
+
+
 def test_gap_override_does_not_change_the_tick_stall_threshold(config):
     rule, now = config.rule("location_tick_stall"), 10_000_000.0
     _, states = wd.evaluate_location_stalls([_schedule(_FUEL[1], _FUEL_AFTER, last_tick=now)], now, rule)
@@ -372,6 +405,9 @@ _BAD = {"location": "a", "schedule": "b", "max_gap_hours": 8, "consecutive_failu
         0, -1, -0.5, 168.1, 10**400, float("inf"), float("nan"), True, "8", None)),
     *(([{**_BAD, "consecutive_failures": value}], "consecutive_failures") for value in (
         0, -1, 51, 10**400, 9.0, True, "9", None)),
+    *(([{"location": "a", "schedule": "b", "window_days": value, "consecutive_failures": 5}], "window_days")
+      for value in (0, 1, -1, 400.1, 10**400, float("inf"), float("nan"), True, "200", None)),
+    ([{**_BAD, "window_days": 200}], "키가 다릅니다"),
     ([_BAD] * 2, "두 번"),
 ])
 def test_config_rejects_broken_schedule_overrides(items, message):

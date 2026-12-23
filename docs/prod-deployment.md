@@ -1049,8 +1049,11 @@ API/MCP/Dagster 이미지 선택은 그대로 유지할 수 있지만 재생성 
 |---|---|---|
 | Concierge, PinVi | Manager의 `docker-compose.yml` | 새 Manager 설치 |
 | Weather | 운영 호스트에 따로 둔 Compose | 아래 patch 적용 |
-| Transport의 웹 세 개 | Transport 저장소의 Compose와 그 배포 사본 | 세 웹의 Compose를 모두 새 명령으로 바꾸기(Transport 배포 문서) |
+| Transport의 웹 네 개(공개 웹 포함) | Transport 저장소의 Compose와 그 배포 사본 | 네 웹의 Compose를 모두 새 명령으로 바꾸기(Transport 배포 문서). 공개 웹은 `docker-compose.shared.yml`의 `frontend`다 |
 | Map, Geo | 이미지의 기본 명령 | 없음 |
+
+Transport의 core 배포(`apply-core-candidate`)는 backend, code-server와 함께 공개 웹도 바꾼다. 그래서 core를 배포하기 전에 운영 폴더의
+`docker-compose.shared.yml`부터 새것으로 바꾼다. 옛 Compose로 두면 공개 웹이 재시작을 되풀이한다.
 
 Weather는 Manager를 설치한 뒤 `deploy/web-start/odroid-host-compose.weather.patch`를 [ui-password.md §3.1](ui-password.md#31-weather-odroid)과 같은
 방법으로 적용한다(백업, `--dry-run`, 적용). 백업 이름은 `compose.yml.before-web-start`로 한다. #760의 patch를 이미 적용했으면 그것을 `patch -R`로 먼저 뺀다.
