@@ -44,6 +44,23 @@ def test_shared_bucket_detected_when_xff_present_but_proxy_untrusted(
     assert login_bucket_is_shared_fallback(req) is True
 
 
+@pytest.mark.parametrize(("lines", "expected"), [
+    (["", "198.51.100.5"], True),
+    (["198.51.100.5", ""], True),
+    (["", " , "], False),
+])
+def test_shared_bucket_looks_at_every_forwarded_line(
+    monkeypatch: pytest.MonkeyPatch, lines: list[str], expected: bool
+) -> None:
+    monkeypatch.delenv("KTDM_TRUSTED_PROXY_CIDRS", raising=False)
+    monkeypatch.delenv("KTDM_TRUSTED_PROXY_SECRET", raising=False)
+    req = _request(
+        client_ip="203.0.113.9",
+        headers=[(b"x-forwarded-for", line.encode()) for line in lines],
+    )
+    assert login_bucket_is_shared_fallback(req) is expected
+
+
 def test_not_shared_bucket_when_no_forwarded_header(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("KTDM_TRUSTED_PROXY_CIDRS", raising=False)
     req = _request(client_ip="203.0.113.9")
