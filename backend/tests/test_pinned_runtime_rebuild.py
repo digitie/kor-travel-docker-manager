@@ -1662,6 +1662,9 @@ def _forward_harness(
             "pinvi": candidate.pinvi_head,
         },
         "pinvi_schema_table": True,
+        "map_schema_table": True,
+        # 후보 이미지의 Alembic 기록에 있는, head가 아닌 버전.
+        "known_revisions": {"earlier", "older-application-head", "older-pinvi-head"},
         # identity·head를 읽은 DB role(옛 `map_dagster`가 여기 나타나면 안 된다).
         "read_roles": set(),
         # readiness가 거부할 서비스(ADR-53: instance는 readiness로만 본다).
@@ -1693,6 +1696,12 @@ def _forward_harness(
     readiness_requests: list[tuple[str, ...]] = []
     image_labels: list[str] = []
     inspected_services: list[tuple[str, ...]] = []
+
+    def static_command(image_id: str, command: Sequence[str], **_kwargs: object) -> str:
+        if command[:2] != ("-I", "-c"):
+            return "{}"
+        return "known\n" if command[-1] in live["known_revisions"] else "unknown\n"
+
     mocks = SimpleNamespace(
         reset=Mock(),
         ensure_map=Mock(return_value="present"),
@@ -1712,6 +1721,7 @@ def _forward_harness(
         admin_preflight=Mock(),
         retention_generation=Mock(),
         retention_candidate=Mock(),
+        static_command=Mock(side_effect=static_command),
     )
 
     tag_for_service = {
@@ -1870,14 +1880,18 @@ def _forward_harness(
         "_load_application_300_candidate": Mock(return_value=map_candidate),
         "_local_image_present": lambda _image: images_present,
         "_local_image_compose_build_sha256": lambda image: live["candidate_build_labels"].get(image),
-        "_run_pinned_runtime_static_command": Mock(return_value="{}"),
+        "_run_pinned_runtime_static_command": mocks.static_command,
         "parse_candidate_static_head": Mock(return_value="head"),
         "build_candidate_generation": lambda **_kwargs: candidate,
         "ensure_generation_references": Mock(),
         "database_runtimes_from_frozen_contract": lambda **_kwargs: runtimes,
         "read_database_identity": read_identity,
         "read_database_schema_revision": read_head,
-        "schema_revision_table_exists": lambda _runtime: live["pinvi_schema_table"],
+        "schema_revision_table_exists": (
+            lambda runtime: live[
+                "pinvi_schema_table" if runtime.role == "pinvi" else "map_schema_table"
+            ]
+        ),
         "ensure_map_application_database": mocks.ensure_map,
         "reset_databases_for_application_300": mocks.reset,
         "ensure_map_databases_isolated": isolate,
@@ -2715,6 +2729,107 @@ def test_a_map_database_the_bootstrap_would_refuse_is_refused_before_the_runtime
     assert _mutating_operations(harness) == []
     assert read_deploy_status(harness.status_path) == previous
     assert compose_service_module.rebuild_failure_stage(captured.value) is None
+
+
+@pytest.mark.parametrize(
+    ("role", "slot"), [("map_application", "map_api"), ("pinvi", "pinvi_api")]
+)
+@pytest.mark.parametrize("adopt_reason", [None, "restored from backup"])
+def test_a_database_ahead_of_the_candidate_is_refused_before_the_runtime_stops(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+    slot: str,
+    adopt_reason: str | None,
+) -> None:
+    """옛 이미지로 되돌릴 때 DB가 이미 앞서 있으면 멈춘 뒤가 아니라 멈추기 전에 안다."""
+
+    previous = _committed_status(_candidate_generation(), map_revision="0" * 40)
+    harness = _forward_harness(monkeypatch, tmp_path, previous=previous)
+    harness.live["heads"][role] = "newer"
+
+    with pytest.raises(DeploymentContractError, match=f"{role} database is at newer") as captured:
+        harness.service.rebuild_pinned_runtime(adopt_reason=adopt_reason)
+
+    assert _mutating_operations(harness) == []
+    assert read_deploy_status(harness.status_path) == previous
+    assert compose_service_module.rebuild_failure_stage(captured.value) is None
+    assert harness.mocks.static_command.call_args.args[0] == harness.candidate.image_ids[slot]
+
+
+def test_an_image_that_cannot_answer_is_refused_before_the_runtime_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    previous = _committed_status(_candidate_generation(), map_revision="0" * 40)
+    harness = _forward_harness(monkeypatch, tmp_path, previous=previous)
+    harness.live["heads"]["map_application"] = "earlier"
+    answer = harness.mocks.static_command.side_effect
+
+    def broken(image_id: str, command: Sequence[str], **kwargs: object) -> str:
+        if "-I" in command:
+            raise DeploymentContractError("static inspection failed (exit 1)")
+        return answer(image_id, command, **kwargs)
+
+    harness.mocks.static_command.side_effect = broken
+
+    with pytest.raises(DeploymentContractError, match="exit 1.*earlier.*nothing was stopped") as captured:
+        harness.service.rebuild_pinned_runtime()
+
+    assert _mutating_operations(harness) == []
+    assert read_deploy_status(harness.status_path) == previous
+    assert compose_service_module.rebuild_failure_stage(captured.value) is None
+
+
+def test_a_database_behind_the_candidate_is_asked_of_the_image_and_deployed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    previous = _committed_status(_candidate_generation(), map_revision="0" * 40)
+    harness = _forward_harness(monkeypatch, tmp_path, previous=previous)
+    harness.live["heads"]["map_application"] = "earlier"
+
+    def migrate(*_args: object, **_kwargs: object) -> str:
+        harness.live["heads"]["map_application"] = harness.candidate.map_application_head
+        return "present"
+
+    harness.mocks.ensure_map.side_effect = migrate
+
+    assert harness.service.rebuild_pinned_runtime()["outcome"] == "deployed"
+    asked = [call.args for call in harness.mocks.static_command.call_args_list if "-I" in call.args[1]]
+    assert [(image, command[-1]) for image, command in asked] == [
+        (harness.candidate.image_ids["map_api"], "earlier")
+    ]
+
+
+@pytest.mark.parametrize("missing", ["database", "schema_table"])
+def test_a_database_without_a_schema_has_no_version_to_compare(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    harness = _forward_harness(monkeypatch, tmp_path)
+    harness.live["heads"]["pinvi"] = "newer"
+    if missing == "database":
+        harness.live["identities"]["pinvi"] = None
+    else:
+        harness.live["pinvi_schema_table"] = False
+
+    compose_service_module._require_candidate_knows_live_schemas(
+        harness.runtimes, harness.candidate
+    )
+
+    harness.mocks.static_command.assert_not_called()
+
+
+def test_restart_does_not_compare_the_databases_it_is_about_to_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _forward_harness(
+        monkeypatch, tmp_path, previous=_committed_status(_candidate_generation())
+    )
+    harness.live["heads"]["map_application"] = "newer"
+    harness.mocks.reset.side_effect = lambda *_args, **_kwargs: harness.live["heads"].update(
+        map_application=harness.candidate.map_application_head
+    )
+
+    assert harness.service.rebuild_pinned_runtime(restart_reason="rebuild")["outcome"] == "deployed"
 
 
 def test_restart_skips_the_map_database_precheck(
