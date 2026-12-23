@@ -31,12 +31,8 @@ PASSWORD_HASH_ITERATIONS = 310_000
 PASSWORD_SALT_BYTES = 16
 SESSION_ID_BYTES = 32
 SESSION_SECRET_MIN_LENGTH = 32
-# 여섯 앱의 관리 화면과 같은 기준이다(`@kor-travel/ui/admin-login-limit`의 `createAdminLoginLimit` 기본값).
-# 접속 주소를 알면 주소마다 세고, 모르면 함께 센다. 함께 셀 때는 남이 채운 한도가 빨리 풀리게 창을 짧게 둔다.
 LOGIN_FAILURE_LIMIT = 5
 LOGIN_FAILURE_WINDOW_SECONDS = 10 * 60
-SHARED_LOGIN_FAILURE_LIMIT = 20
-SHARED_LOGIN_FAILURE_WINDOW_SECONDS = 60
 LOGIN_AUDIT_MAX_ROWS = 5000
 # brute-force 카운트로 집계하는 로그인 실패 사유(rate_limited 응답 행은 제외).
 LOGIN_FAILURE_REASONS = ("invalid_credentials", "misconfigured")
@@ -252,18 +248,15 @@ def check_login_rate_limit(request: Request) -> int | None:
 
     인메모리 카운터와 달리 백엔드 재시작·다중 워커에서도 유지된다. 동일 client IP 해시의
     마지막 로그인 성공 이후 실패만 집계해, 성공 시 카운터가 리셋되는 효과를 보존한다.
-    접속 주소를 모르는 요청(믿지 않는 프록시 뒤)은 그 프록시의 주소 하나로 모이므로 함께 세는 기준을 쓴다.
     실패 행(invalid_credentials/misconfigured)은 호출부의 record_login_audit_event 가 남기므로
     별도 카운터 기록이 필요 없다.
     """
     _ensure_db()
     client_hash = _client_ip_hash(request)
-    if client_hash is None or login_bucket_is_shared_fallback(request):
-        limit, window_seconds = SHARED_LOGIN_FAILURE_LIMIT, SHARED_LOGIN_FAILURE_WINDOW_SECONDS
-    else:
-        limit, window_seconds = LOGIN_FAILURE_LIMIT, LOGIN_FAILURE_WINDOW_SECONDS
+    if client_hash is None:
+        return None
     now = utcnow()
-    window_start = now - datetime.timedelta(seconds=window_seconds)
+    window_start = now - datetime.timedelta(seconds=LOGIN_FAILURE_WINDOW_SECONDS)
     with database.get_db_session() as session:
         last_success = session.scalars(
             select(LoginAuditEvent.occurred_at)
@@ -287,11 +280,13 @@ def check_login_rate_limit(request: Request) -> int | None:
             )
             .order_by(LoginAuditEvent.occurred_at.asc())
         ).all()
-    if len(failure_times) < limit:
+    if len(failure_times) < LOGIN_FAILURE_LIMIT:
         return None
     # 창 안에 남는 실패가 한도보다 적어지는 때.
-    oldest = failure_times[-limit]
-    retry_after = int((oldest + datetime.timedelta(seconds=window_seconds) - now).total_seconds())
+    oldest = failure_times[-LOGIN_FAILURE_LIMIT]
+    retry_after = int(
+        (oldest + datetime.timedelta(seconds=LOGIN_FAILURE_WINDOW_SECONDS) - now).total_seconds()
+    )
     return max(retry_after, 1)
 
 
@@ -628,7 +623,7 @@ def login_bucket_is_shared_fallback(request: Request) -> bool:
     엣지 프록시가 X-Forwarded-For를 붙여 보내는데 그 프록시가 신뢰 대상이 아니면,
     ``_client_ip``는 XFF를 무시하고 프록시의 소켓 IP 하나로 떨어진다 — 그러면 WAN의
     모든 클라이언트가 같은 버킷을 공유해, 외부인의 실패가 진짜 관리자까지
-    잠글 수 있다(GM-05). 그래서 함께 세는 기준을 쓰고, 이 사실을 감사 detail에 남겨 운영자가 원인을 알게 한다.
+    잠글 수 있다(GM-05). 이 사실을 감사 detail에 남겨 운영자가 원인을 알게 한다.
     """
 
     has_forwarded = bool(_forwarded_for(request) or request.headers.get("x-real-ip"))
