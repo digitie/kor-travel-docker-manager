@@ -1708,6 +1708,8 @@ def _forward_harness(
         fence=Mock(),
         pinvi_bootstrap=Mock(),
         smoke=Mock(),
+        dump_running=Mock(return_value=False),
+        dump_wait=Mock(),
         paired_builder=Mock(),
         materialize=Mock(side_effect=lambda **_kwargs: _sources()),
         contract=Mock(),
@@ -1895,6 +1897,8 @@ def _forward_harness(
                 "pinvi_schema_table" if runtime.role == "pinvi" else "map_schema_table"
             ]
         ),
+        "database_dump_running": mocks.dump_running,
+        "wait_for_database_dump": mocks.dump_wait,
         "ensure_map_application_database": mocks.ensure_map,
         "reset_databases_for_application_300": mocks.reset,
         "ensure_map_databases_isolated": isolate,
@@ -3038,6 +3042,43 @@ def test_the_fast_path_retries_image_retention(
     assert result["outcome"] == "converged"
     harness.mocks.retention_generation.assert_called_once()
     harness.mocks.retention_candidate.assert_called_once()
+
+
+@pytest.mark.parametrize("restart_reason", [None, "clean slate"])
+@pytest.mark.parametrize("role", ["map_application", "pinvi"])
+def test_a_running_backup_is_refused_before_anything_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str, restart_reason: str | None
+) -> None:
+    previous = _committed_status(_candidate_generation(), pinvi_revision="0" * 40)
+    harness = _forward_harness(monkeypatch, tmp_path, previous=previous)
+    harness.mocks.dump_running.side_effect = lambda runtime: runtime.role == role
+
+    with pytest.raises(DeploymentContractError, match=rf"backup is running \({role}\); nothing was changed"):
+        harness.service.rebuild_pinned_runtime(restart_reason=restart_reason)
+
+    assert _mutating_operations(harness) == []
+    harness.mocks.reset.assert_not_called()
+    assert read_deploy_status(harness.status_path) == previous
+
+
+def test_each_migration_waits_for_a_backup_that_started_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _forward_harness(monkeypatch, tmp_path)
+    order: list[str] = []
+    harness.mocks.ensure_map.side_effect = lambda *_args, **_kwargs: order.append("map")
+    harness.mocks.dump_wait.side_effect = lambda runtime: order.append(f"wait {runtime.role}")
+    bootstrap = harness.mocks.pinvi_bootstrap.side_effect
+
+    def migrate(**kwargs: Any) -> Any:
+        order.append("migrate")
+        return None if bootstrap is None else bootstrap(**kwargs)
+
+    harness.mocks.pinvi_bootstrap.side_effect = migrate
+
+    harness.service.rebuild_pinned_runtime()
+
+    assert order == ["wait map_application", "map", "wait pinvi", "migrate"]
 
 
 def test_an_absent_pinvi_database_is_created_before_the_map_migrates(

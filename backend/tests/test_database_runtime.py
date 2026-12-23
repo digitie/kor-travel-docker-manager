@@ -665,6 +665,33 @@ def test_schema_revision_table_exists_reads_the_role_table(
     assert command[command.index("--dbname") + 1] == _runtime(role).database_name
 
 
+def test_a_running_dump_is_read_from_the_server_for_that_database_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = Mock(side_effect=[b"t\n", b"f\n"])
+    monkeypatch.setattr(database_runtime, "_run_checked", runner)
+    runtime = _runtime("pinvi")
+
+    assert database_runtime.database_dump_running(runtime) is True
+    assert database_runtime.database_dump_running(runtime) is False
+    query = runner.call_args.args[0][-1]
+    assert "application_name = 'pg_dump'" in query
+    assert f"datname = '{runtime.database_name}'" in query
+
+
+def test_waiting_for_a_dump_ends_with_it_or_gives_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(database_runtime.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(database_runtime.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
+    answers = iter([True, True, False])
+    monkeypatch.setattr(database_runtime, "database_dump_running", lambda _runtime: next(answers))
+    database_runtime.wait_for_database_dump(_runtime("pinvi"))
+
+    monkeypatch.setattr(database_runtime, "database_dump_running", lambda _runtime: True)
+    with pytest.raises(DeploymentContractError, match="Map and PinVi are stopped.*rerun the same rebuild"):
+        database_runtime.wait_for_database_dump(_runtime("pinvi"))
+
+
 def test_schema_revision_table_exists_rejects_ambiguous_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

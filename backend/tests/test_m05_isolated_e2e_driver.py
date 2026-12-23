@@ -84,6 +84,31 @@ def test_pinvi_manager_admission_contract_requires_the_gate_and_verifier(tmp_pat
         driver._assert_pinvi_manager_admission_contract(tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("source", "accepted"),
+    (
+        ('_url(web, "/api/auth/login")\nf"/api/admin-proxy{path}"\n', True),
+        ('_url(api, "/auth/login")\n_url(api, "/admin/feature-requests")\n', False),
+        ('_url(web, "/api/auth/login")\n_url(api, "/admin/feature-requests")\n', False),
+        (None, False),
+    ),
+)
+def test_a_pinvi_that_cannot_sign_in_through_its_admin_web_is_refused(
+    tmp_path: Path, source: str | None, accepted: bool
+) -> None:
+    driver = _driver()
+    script = tmp_path / "scripts/m05_activation_attestation.py"
+    script.parent.mkdir()
+    if source is not None:
+        script.write_text(source, encoding="utf-8")
+    if accepted:
+        driver._assert_pinvi_admin_web_login_supported(tmp_path)
+        return
+    with pytest.raises(driver._PhaseError, match="pinvi_manager_admission_contract_invalid") as refused:
+        driver._assert_pinvi_admin_web_login_supported(tmp_path)
+    assert "newer PinVi" in str(refused.value.diagnostic)
+
+
 def test_generated_pbkdf2_hash_verifies_the_original_value() -> None:
     value = "isolated-password"
     encoded = _driver()._pbkdf2_password_hash(value)
@@ -1424,9 +1449,10 @@ def test_pair_preflight_runs_before_the_one_shot_ledger_claim() -> None:
     )
     pair_preflight = source.index("pair, service_openapi_sha256, service_source_revision = _pair(")
     admission_contract = source.index("_assert_pinvi_manager_admission_contract(pinvi_root)")
+    admin_login = source.index("    _assert_pinvi_admin_web_login_supported(pinvi_root)\n")
     ledger_claim = source.index("claim_m05_isolated_harness_ledger(ledger_root=_LEDGER, plan=plan)")
 
-    assert pair_preflight < admission_contract < ledger_claim
+    assert pair_preflight < admission_contract < admin_login < ledger_claim
 
 
 def test_isolated_map_override_replaces_the_api_publish_instead_of_resetting_it() -> None:
@@ -3449,6 +3475,7 @@ def test_source_pair_preflight_binds_the_committed_deploy_status(
     monkeypatch.setattr(
         driver, "_assert_pinvi_manager_admission_contract", lambda _root: None
     )
+    monkeypatch.setattr(driver, "_assert_pinvi_admin_web_login_supported", lambda _root: None)
 
     pinned = driver.PINNED_RUNTIME_RELEASE.pinset_sha256
 

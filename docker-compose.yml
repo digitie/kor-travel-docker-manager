@@ -2474,6 +2474,8 @@ services:
       # 여는 공유 키 — `pinvi-dagster-code-server`가 같은 root `.env` 값을 받는다. 비우면 API는 그 경로를 404로 닫고
       # (PinVi `app/api/v1/telegram_planner.py`) 기동은 그대로다. 비밀이다 — 가림 규칙 `secret_scrub`의 `PLANNER_KEY`.
       PINVI_TELEGRAM_PLANNER_KEY: ${PINVI_TELEGRAM_PLANNER_KEY:-}
+      # 키를 바꾸는 동안에만 넣는 새 키. API가 두 키를 모두 받는다. 비우면 지금 키만 받는다.
+      PINVI_TELEGRAM_PLANNER_KEY_NEXT: ${PINVI_TELEGRAM_PLANNER_KEY_NEXT:-}
       PINVI_RUSTFS_ENDPOINT_URL: http://127.0.0.1:${RUSTFS_API_CONTAINER_PORT:-12101}
       PINVI_RUSTFS_PUBLIC_ENDPOINT_URL: http://127.0.0.1:${RUSTFS_API_PORT:-12101}
       PINVI_RUSTFS_BUCKET: ${PINVI_RUSTFS_BUCKET:-pinvi-media}

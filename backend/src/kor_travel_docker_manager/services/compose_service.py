@@ -101,6 +101,7 @@ from kor_travel_docker_manager.services.database_runtime import (
     DatabaseRole,
     DatabaseRuntime,
     create_database_if_absent,
+    database_dump_running,
     database_runtimes_from_frozen_contract,
     ensure_map_application_database,
     ensure_map_databases_isolated,
@@ -113,6 +114,7 @@ from kor_travel_docker_manager.services.database_runtime import (
     require_map_databases_isolatable,
     reset_databases_for_application_300,
     schema_revision_table_exists,
+    wait_for_database_dump,
 )
 from kor_travel_docker_manager.services.deploy_status import (
     RESET_DONE_STEP,
@@ -5786,6 +5788,13 @@ class ComposeService:
                     "--adopt-live-databases or rebuild them with --restart"
                 )
 
+            # 백업이 DB를 읽는 동안에는 migration이 잠금을 얻지 못해, Map과 PinVi를 멈춘 채로 실패한다.
+            dumping = [str(runtime.role) for runtime in runtimes if database_dump_running(runtime)]
+            if dumping:
+                raise DeploymentContractError(
+                    f"database backup is running ({', '.join(dumping)}); nothing was changed. "
+                    "Rerun the rebuild after it finishes"
+                )
             deploy_check = self._pinvi_deploy_check(runtime_transaction.resolved)
             # 전체 경로가 DB 앞에서 거부할 상태라면 런타임을 멈추기 **전에** 읽기만으로 거부한다.
             # 결박은 각 단계 안의 같은 판정이다 — 여기서는 멈춘 뒤의 거부를 앞당길 뿐이다.
@@ -7045,6 +7054,7 @@ class ComposeService:
             all_one_shot_containers_absent=True,
         )
 
+        wait_for_database_dump(runtimes[0])
         # PostgreSQL instance는 판정 전에 readiness만 봤다. 재구축은 그것을 띄우거나 다시 만들지
         # 않는다(R3) — 판정과 migration 사이에 cluster가 바뀔 자리를 만들지 않는다.
         if restart:
@@ -7127,6 +7137,7 @@ class ComposeService:
         # 고친다 — 둘 다 멱등이다.
         if not schema_revision_table_exists(runtimes[1]):
             self._ensure_pinvi_fresh_migration_fence(values=values)
+        wait_for_database_dump(runtimes[1])
         self._run_pinvi_admin_bootstrap(
             transaction=runtime_transaction,
             state_paths=state_paths,

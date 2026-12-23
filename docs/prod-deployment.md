@@ -276,11 +276,15 @@ sudo -n backend/.venv/bin/ktdctl pinvi-pair rebuild-pinned --confirm
 M05 source pair는 role별 `pin rotate` 두 번으로 바꾸지 않는다. 첫 write가 intermediate pinset을
 만들면 source pair 검증 실패가 one-shot ledger를 소비할 수 있으므로 `pin rotate-pair`만 사용한다.
 
-관리자 로그인을 웹으로 옮기기 전의 PinVi를 둔 채 Map만 급히 배포할 때는 M05를 돌리지 않고 건너뛴다.
-지금의 M05는 새 PinVi의 관리 웹에 로그인하므로 이전 PinVi에서는 실패하고, 그 실패가 이 pair의 실행권을 쓴다.
+M05는 PinVi의 `scripts/m05_activation_attestation.py`가 관리 웹의 `/api/auth/login`으로 로그인하는 버전에서만 돌린다.
+이 파일이 옛 방식(API의 `/auth/login`)이면 이전 PinVi이고, M05는 실행권을 쓰기 전에 거절한다.
+이전 PinVi를 둔 채 Map만 급히 배포할 때는 M05를 건너뛴다.
 재구축은 M05 결과를 보지 않으며, Map과 이전 PinVi의 연결은 재구축이 끝날 때 직접 확인한다. M05가 꼭 필요하면
 격리 환경에 이전 Manager 릴리스를 통째로 설치해 돌린다(운영 설치의 파일을 바꾸지 않는다). 건너뛴 시험은 PinVi를
 배포할 때 새 pair로 한 번 돌린다.
+
+재구축은 Map이나 PinVi의 DB를 백업하는 동안에는 시작하지 않는다. 멈춘 뒤에 백업이 시작되면 그 DB의 migration 앞에서 최대 10분
+기다린다. 그래도 끝나지 않으면 Map과 PinVi가 멈춘 채로 실패한다. 백업이 끝나기를 기다리거나 백업을 멈춘 뒤 같은 재구축을 다시 돌린다.
 
 `--reason`은 world-readable 공개 사본과 조회 API에 그대로 기록되므로 비밀을 적지 않는다.
 `--block-previous`는 직전 pinset을 terminal로 등재해 재시도를 영구 차단한다 — 회전 사유가

@@ -21,6 +21,7 @@ import hashlib
 import hmac
 import re
 import subprocess
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Final, Literal
@@ -972,6 +973,47 @@ def read_database_identity(runtime: DatabaseRuntime) -> tuple[str, int, str] | N
         _parse_positive_int(fields[1], f"{runtime.role} database oid"),
         _parse_system_identifier(fields[2], f"{runtime.role} PostgreSQL system identifier"),
     )
+
+
+#: migration 앞에서 백업을 기다리는 시간과 묻는 간격(초).
+_DUMP_WAIT_SECONDS: Final = 600.0
+_DUMP_POLL_SECONDS: Final = 5.0
+
+
+def database_dump_running(runtime: DatabaseRuntime) -> bool:
+    """이 DB를 지금 `pg_dump`가 읽고 있는가. 누가 띄운 백업이든 서버의 접속 목록으로 본다."""
+
+    _validate_runtime(runtime)
+    output = _run_checked(
+        [
+            *_database_admin_command(runtime, "psql"),
+            "--no-psqlrc",
+            "--tuples-only",
+            "--no-align",
+            "--dbname",
+            "postgres",
+            "--command",
+            (
+                "SELECT count(*) > 0 FROM pg_catalog.pg_stat_activity "
+                f"WHERE application_name = 'pg_dump' AND datname = '{runtime.database_name}'"
+            ),
+        ],
+        label=f"{runtime.role} running dump",
+    ).decode("ascii").strip()
+    return _parse_psql_bool(output, f"{runtime.role} running dump")
+
+
+def wait_for_database_dump(runtime: DatabaseRuntime) -> None:
+    """migration 앞에서 백업이 끝나기를 기다린다. 멈추기 전의 확인 뒤에 시작한 백업만 여기 걸린다."""
+
+    deadline = time.monotonic() + _DUMP_WAIT_SECONDS
+    while database_dump_running(runtime):
+        if time.monotonic() >= deadline:
+            raise DeploymentContractError(
+                f"{runtime.role} database backup did not finish in {_DUMP_WAIT_SECONDS / 60:.0f} minutes. "
+                "Map and PinVi are stopped: wait for the backup to end or stop it, then rerun the same rebuild"
+            )
+        time.sleep(_DUMP_POLL_SECONDS)
 
 
 def schema_revision_table_exists(runtime: DatabaseRuntime) -> bool:
