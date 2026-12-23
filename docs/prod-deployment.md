@@ -940,7 +940,7 @@ KTDM_TRUSTED_PROXY_SECRET=<프록시가 주입하는 헤더 시크릿>
   이중으로 방어한다.
 
 설정이 빠져 있으면 대시보드의 **배포 사전 점검**(`login_rate_limit_proxy` 체크)이
-production에서 `warn`으로 노출하고, rate-limit 429 감사 행에는 `shared_ip_bucket` 사실이
+설치된 release에서 `warn`으로 노출하고, rate-limit 429 감사 행에는 `shared_ip_bucket` 사실이
 기록된다.
 
 ## 6. 검증

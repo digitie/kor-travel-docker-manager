@@ -125,6 +125,8 @@ def test_transport_catalog_scope(monkeypatch, change):
     )
 
     def graphql(query, records, config):
+        if query == "{version}":
+            return {"version": "1.13.35"}
         if "repositoriesOrError" in query:
             return {
                 "repositoriesOrError": {
@@ -153,6 +155,8 @@ def quiet(monkeypatch, before, after, *, kind="schedule"):
         repo[kind_ + "s"].append({"name": name, kind_ + "State": {"status": status}})
 
     def graphql(query, records, config):
+        if query == "{version}":
+            return {"version": "1.13.35"}
         if "repositoriesOrError" in query:
             return {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [repo]}}
         return {"runsOrError": {"__typename": "Runs", "results": []}}

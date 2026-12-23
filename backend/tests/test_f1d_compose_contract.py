@@ -6329,6 +6329,43 @@ def test_nocopy_exception_is_limited_to_private_ui_volumes(change: dict) -> None
         list(_candidate_volume_mounts([mount], environment={}))
 
 
+def test_env_example_secret_values_are_in_published_examples() -> None:
+    lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    for name, examples in c6c_deployment_module._MAP_PUBLISHED_EXAMPLE_SECRET_VALUES.items():
+        assert [line for line in lines if line.startswith(f"{name}=")] == [f"{name}={examples[1]}"]
+
+
+@pytest.mark.parametrize("mode", ["local", "rehearsal", "production"])
+def test_installed_release_rejects_published_example_secrets(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str
+) -> None:
+    validators = (
+        validate_compose_candidate_protected_values,
+        validate_resolved_compose_candidate_protected_values,
+    )
+    monkeypatch.setenv("KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT", str(tmp_path))
+    paths = {
+        "compose_path": str(tmp_path / "docker-compose.yml"),
+        "root_env_path": str(tmp_path / ".env"),
+    }
+    examples = c6c_deployment_module._MAP_PUBLISHED_EXAMPLE_SECRET_VALUES
+    for installed in (False, True):
+        if installed:
+            (tmp_path / ".ktdm-source-revision").write_text("0" * 40)
+        for name, values in examples.items():
+            for value in (item for item in values if len(item) >= 32):
+                environment = {
+                    **_compose_contract_environment(),
+                    "KTDM_DEPLOYMENT_ENVIRONMENT": mode,
+                    name: value,
+                }
+                for validate in validators:
+                    with pytest.raises(ComposeCandidateContractError) as error:
+                        validate({}, environment=environment, **paths)
+                    rejected = f"{name} must not use a published example value" in str(error.value)
+                    assert rejected is installed
+
+
 @pytest.mark.parametrize(
     ("enabled", "token"),
     [("yes", ""), ("true", ""), ("true", "a" * 31), ("true", "x " * 32), ("true", "t" * 32)],

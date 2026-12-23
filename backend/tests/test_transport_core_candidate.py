@@ -298,6 +298,8 @@ def _core_case(scenario, monkeypatch, service):
     s.runs, s.workers = [], []
 
     def graphql(query, records, config):
+        if query == "{version}":
+            return {"version": "1.13.35"}
         if "repositoriesOrError" in query:
             repos = []
             for row in s.live_instigators:
@@ -1418,11 +1420,13 @@ def test_deploy_runs_gate(monkeypatch, kind):
         row["tags"] = [{"key": "dagster/code_location", "value": tag}] * (2 if kind == "duplicate" else 1)
 
     def graphql(query, records, config):
+        if query == "{version}":
+            return {"version": "1.13.35"}
         if query.startswith("{repositoriesOrError"):
             repo = {"name": "repo", "location": {"name": location}, "sensors": [],
                     "schedules": [{"name": "s", "scheduleState": {"status": "STOPPED"}}]}
             return {"repositoriesOrError": {"__typename": "RepositoryConnection", "nodes": [repo]}}
-        assert "statuses:[NOT_STARTED,QUEUED,STARTING,STARTED,CANCELING]},limit:1000" in query
+        assert "statuses:[NOT_STARTED,QUEUED,STARTING,STARTED,CANCELING,SUSPENDED]},limit:1000" in query
         assert "runId repositoryOrigin{repositoryLocationName} tags{key value}" in query
         return {} if kind == "missing" else {"runsOrError": {"__typename": "Runs", "results": rows}}
 
@@ -1445,6 +1449,38 @@ def test_deploy_runs_gate(monkeypatch, kind):
         with pytest.raises(ServiceReleaseError):
             core._quiet(runtime, "cs", [], {}, 42, location=location, docker_host="local")
     assert probes == (["cs"] if kind in {"empty", "other", "worker", "lease"} else [])
+
+
+@pytest.mark.parametrize(("version", "suspended"), [
+    ("1.13.24", False), ("1.13.34", False), ("1.13.35", True), ("1.13.36", True), ("1.14.0", True),
+])
+def test_suspended_is_queried_only_when_the_host_knows_it(monkeypatch, version, suspended):
+    queries = []
+    run = {"runId": "r", "repositoryOrigin": {"repositoryLocationName": "tenant"}, "tags": []}
+
+    def graphql(query, records, config):
+        queries.append(query)
+        if query == "{version}":
+            return {"version": version}
+        return {"runsOrError": {"__typename": "Runs", "results": [run] if "SUSPENDED" in query else []}}
+
+    monkeypatch.setattr(core, "_graphql", graphql)
+    if suspended:
+        with pytest.raises(core._ActiveWork):
+            core._no_active_run([], {}, "tenant")
+    else:
+        core._no_active_run([], {}, "tenant")
+    extra = ",SUSPENDED" if suspended else ""
+    assert len(queries) == 2
+    assert f"statuses:[NOT_STARTED,QUEUED,STARTING,STARTED,CANCELING{extra}]" in queries[1]
+
+
+@pytest.mark.parametrize("payload", [{}, {"version": None}, {"version": ""}, {"version": "1.13"}, {"version": "1.13.35rc1"}])
+def test_an_unreadable_host_version_blocks_replacement(monkeypatch, payload):
+    monkeypatch.setattr(core, "_graphql", lambda *args: payload)
+    with pytest.raises(ServiceReleaseError, match="Dagster 버전") as caught:
+        core._no_active_run([], {}, "tenant")
+    assert not isinstance(caught.value, core._ActiveWork)
 
 
 def test_deploy_runs_partial_graphql_error(monkeypatch):

@@ -492,9 +492,18 @@ _CURATION_PRINCIPAL_DIGEST_ENV_NAMES = frozenset(
     }
 )
 _MAP_PUBLISHED_EXAMPLE_SECRET_VALUES = {
-    _MAP_ADMIN_PROXY_ENV: "local-map-admin-proxy-secret-change-me",
-    _MAP_SERVICE_TOKEN_ENV: "local-map-service-token-change-me-now",
-    _MAP_CURSOR_SIGNING_SECRET_ENV: "local-map-cursor-signing-secret-change-me",
+    _MAP_ADMIN_PROXY_ENV: (
+        "local-map-admin-proxy-secret-change-me",
+        "change-me-map-admin-proxy-secret",
+    ),
+    _MAP_SERVICE_TOKEN_ENV: (
+        "local-map-service-token-change-me-now",
+        "change-me-map-service-token",
+    ),
+    _MAP_CURSOR_SIGNING_SECRET_ENV: (
+        "local-map-cursor-signing-secret-change-me",
+        "change-me-map-cursor-signing-secret",
+    ),
 }
 _MAP_PRODUCTION_API_LITERAL_VALUES = {
     _MAP_PROFILE_ENV: "production",
@@ -4168,7 +4177,7 @@ def _validate_map_production_secrets(config: C6cDeploymentConfig) -> None:
             _PINVI_ADMIN_PASSWORD_ENV: config.smoke.pinvi_admin_password,
             "KTDM_C6C_CONTRACT_GENERATION": config.contract_generation,
         },
-        reject_published_examples=config.production,
+        reject_published_examples=registry_module.root_env_operating(),
     )
 
 
@@ -4257,13 +4266,9 @@ def _validate_map_production_secret_values(
             )
         if any(character.isspace() for character in secret):
             raise error_type(f"{env_name} must not contain whitespace")
-        if reject_published_examples and hmac.compare_digest(
-            secret,
-            _MAP_PUBLISHED_EXAMPLE_SECRET_VALUES[env_name],
-        ):
+        if reject_published_examples and secret in _MAP_PUBLISHED_EXAMPLE_SECRET_VALUES[env_name]:
             raise error_type(
-                f"{env_name} must not use the published local example value "
-                "in production"
+                f"{env_name} must not use a published example value on an installed release"
             )
 
     protected_credential_names = (
@@ -4386,7 +4391,7 @@ def validate_resolved_compose_candidate_protected_values(
     _validate_map_production_secret_values(
         environment,
         error_type=ComposeCandidateContractError,
-        reject_published_examples=(environment.get("KTDM_DEPLOYMENT_ENVIRONMENT") == "production"),
+        reject_published_examples=registry_module.root_env_operating(),
     )
     _assert_candidate_single_file_boundary(resolved, environment=environment)
     map_dsn_identity = _validate_map_database_dsn_identities(environment)
@@ -4776,9 +4781,7 @@ def validate_compose_candidate_protected_values(
         _validate_map_production_secret_values(
             environment,
             error_type=ComposeCandidateContractError,
-            reject_published_examples=(
-                environment.get("KTDM_DEPLOYMENT_ENVIRONMENT") == "production"
-            ),
+            reject_published_examples=registry_module.root_env_operating(),
         )
     _assert_candidate_single_file_boundary(candidate, environment=environment)
     _validate_map_database_dsn_identities(environment)
