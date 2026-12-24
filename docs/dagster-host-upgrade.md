@@ -27,6 +27,7 @@ Dagster 1.13.35와 나머지 패키지는 그대로 두고 host의 Python과 Com
 - Manager는 앱과 host의 Dagster 버전만 비교한다. 이번에는 같으므로 어느 순서로 바꾸거나 되돌려도 막지 않는다. 순서는 사람이 지킨다.
 - **이 변경이 든 Manager를 설치하면 새 이미지가 정본이 된다.** 그때부터 `rebuild-pinned`는 host까지 함께 바꾸고, 새 이미지가 서버에 없으면 배포를 거부한다.
   그래서 이미지를 먼저 두 서버에 옮기고, 설치와 교체를 이어서 한다.
+- 되돌릴 때 쓰는 이전 Manager 릴리스는 바로 앞 것 하나만 서버에 남는다. host를 되돌려도 다른 기능이 함께 사라지지 않게, 먼저 병합된 변경은 따로 설치해 둔다. 하루를 지켜보는 동안에는 Manager를 또 설치하지 않는다.
 - storage migration이 없다. 켜고 끈 일정과 센서, 센서 커서는 DB에 있으므로 그대로 남는다.
 
 순서는 아래 [순서](#순서)와 같다. 바꾸기 전에 다음 셋을 적어 두고, 바꾼 뒤와 되돌린 뒤에 같은지 본다.
@@ -68,15 +69,17 @@ Dagster 1.13.35와 나머지 패키지는 그대로 두고 host의 Python과 Com
 
 1. 새 이미지를 서버로 옮긴다(`dagster_host_image.py load`).
 2. 새 Manager를 설치하고 [설치 뒤 확인](prod-deployment.md)의 `pin rebind-execution`까지 한다. 이때 떠 있는 컨테이너와 화면은 바뀌지 않는다.
-   **설치한 뒤 4번을 마칠 때까지 `rebuild-pinned`를 돌리지 않는다.** 돌리면 Map·PinVi 배포가 host까지 함께 바꾼다.
+   **설치한 뒤 4번을 마칠 때까지 host를 함께 바꾸는 명령을 쓰지 않는다.** `rebuild-pinned`, `rollback-pinvi`, `ensure dagster`, 그리고 화면에서 daemon이나 webserver를 재생성하는 것이다.
+   화면의 재생성은 고른 한쪽만 바꾸고 storage migrate도 돌리지 않는다.
 3. `ktdctl dagster-plane converge --dry-run`에서 `images`가 모두 `ready`이고, 바뀌는 것이 daemon과 webserver뿐인지 본다.
-4. 도는 run이 없고 다음 일정까지 여유가 있을 때 `converge --confirm`을 돌린다. 이 명령은 새 이미지의 storage migrate를 먼저 한 번 돌리고, 성공하면 daemon과 webserver만 다시 만든다. 이번 버전은 새 migration이 없어(두 버전 모두 head `29b539ebc72a`) DB가 바뀌지 않는다.
+4. 도는 run이 없고 다음 일정까지 여유가 있을 때 `converge --confirm`을 **서버의 tmux 안에서** 돌린다. ssh가 끊겨 도중에 멈추면 아래 "끊겼을 때"를 따라야 한다. 이 명령은 새 이미지의 storage migrate를 먼저 한 번 돌리고, 성공하면 daemon과 webserver만 다시 만든다. 이번 버전은 새 migration이 없어(두 버전 모두 head `29b539ebc72a`) DB가 바뀌지 않는다.
    도는 run이 없을 때 하는 까닭은, StartRun을 보내기 직전에 daemon이 멈추면 그 run이 10분 뒤 시작 시간 초과로 실패하기 때문이다.
    migrate는 옛 daemon과 webserver가 떠 있는 채로 돈다. 올릴 때와 되돌릴 때 모두 그 상태에서 성공하는지 아래 시험이 본다.
 
    | converge 결과 | 뜻과 할 일 |
    |---|---|
    | 이미지·앱 버전 확인이나 storage migrate에서 거부 | 아무 컨테이너도 바뀌지 않았다. 원인을 고치고 다시 한다 |
+   | `failed`(종료 코드 2), compose가 컨테이너를 만들다 실패 | daemon과 webserver 가운데 한쪽만 바뀌었을 수 있다. 아래 "끊겼을 때"처럼 이름과 상태부터 본다 |
    | `recreated_not_healthy`(종료 코드 2) | 새 컨테이너가 이미 떠 있다. 스스로 되돌리지 않는다. 로그를 보고 고치거나 아래 되돌리기를 한다 |
 5. 확인한다: 두 컨테이너 healthy, 코드 위치 수와 켜진 일정·센서 수가 전과 같음, 다음 일정 하나와 센서 tick 하나 성공, webserver의 `version`이 1.13.35.
 6. 앱은 그 뒤 저장소마다 따로 올린다. 급하지 않다.
@@ -85,6 +88,15 @@ Dagster 1.13.35와 나머지 패키지는 그대로 두고 host의 Python과 Com
 
 **멈추는 시간**: converge는 2~3분 걸리고, 그 가운데 화면과 GraphQL이 응답하지 않는 시간은 약 30초다(2026-12-23 다른 host 이미지로 바꿀 때 잰 값). 앱의 코드 서버와 API는 멈추지 않는다.
 도는 run은 코드 서버 안에서 계속 돈다. 그 사이에 돌아온 일정은 daemon이 뜬 뒤 실행한다. 한 일정의 예정 시각이 두 번 이상 지났으면 마지막 것만 실행한다(partition이 없는 일정, 두 버전 같음).
+
+### 끊겼을 때
+
+`converge --confirm`이 컨테이너를 바꾸다 끊기면, 옛 컨테이너는 멈춘 채 남고 새 컨테이너에는 `<12자리>_<이름>`이 붙을 수 있다. 다시 돌려도 임시 이름 그대로 떠서 Manager가 찾지 못한다.
+
+1. `rebuild-pinned`를 돌리지 않는다. 멈춘 daemon을 일부러 멈춘 것으로 보고 webserver만 바꾼 뒤 성공으로 끝낼 수 있다. 그러면 일정이 돌지 않는다.
+2. `docker ps -a --filter name=kor-travel-dagster-`로 이름과 상태를 본다.
+3. daemon과 webserver 가운데 **멈춘 것과 임시 이름이 붙은 것만** `docker rm -f`로 지운다. 앱의 코드 서버와 DB는 지우지 않는다. 일정과 센서의 상태는 DB에 있다.
+4. `converge --confirm`을 다시 돌리고, 두 컨테이너가 바른 이름으로 떠 있는지 본다.
 
 ### 되돌리기
 

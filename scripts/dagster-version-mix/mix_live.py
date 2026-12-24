@@ -453,7 +453,16 @@ def reload(tag, rev):
 def restart_app(tag, rev, image):
     (W / "app/rev").write_text(str(rev))
     rm("app")
+    # 코드 서버 안에서 돌던 run은 함께 죽지만 STARTED로 남아 동시 실행 자리를 차지한다. 치우지 않으면 느린 PC에서 다음 단계의 run이 밀린다.
+    lost = psql("select run_id from runs where status in ('STARTING','STARTED')").split()
     app(image)
+    for run_id in lost:
+        gql(
+            "mutation($r:String!){terminateRun(runId:$r,terminatePolicy:MARK_AS_CANCELED_IMMEDIATELY){__typename}}",
+            {"r": run_id},
+        )
+    if lost:
+        print(f"  코드 서버와 함께 끊긴 run {len(lost)}개를 취소로 표시")
     ok(
         f"{tag}: 코드 서버를 다시 만든 뒤 자동으로 다시 붙는다",
         until(lambda: f"added_in_rev_{rev}" in jobs(), 200, 5),
