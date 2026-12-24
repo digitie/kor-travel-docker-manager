@@ -144,7 +144,7 @@ const STATUS_MESSAGES: Record<number, HumanMessage> = {
   },
   403: {
     title: '허용되지 않은 요청입니다.',
-    hint: '대시보드 주소가 올바른지 확인하세요.',
+    hint: '접속한 주소가 올바른지 확인하세요.',
   },
   404: {
     title: '대상을 찾을 수 없습니다.',

@@ -287,6 +287,8 @@ print(json.dumps(seen))
 
 
 #: backend 사본은 Common 1.14.0이고 host wheel은 1.12.0이다. host 이미지가 쓰는 모듈은 두 판이 같아 이미지를 바꾸지 않았다.
+#: 쓰는 모듈은 `__init__`, `daemon_pool`, `dagster_webserver`, `_daemon_pool_plugin`, `_webserver_pool_plugin` 다섯 개다.
+#: 이 시험은 그 다섯 개를 보지 않으므로, 사본만 올릴 때마다 두 커밋에서 같은지 직접 견준다.
 _COPIES_COMMON = "8fb7e957931e29d9c5170296eb411e240a078da8"
 
 

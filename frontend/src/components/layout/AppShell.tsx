@@ -68,6 +68,8 @@ export default function AppShell({
   const menuGroups = managerMenuGroups({
     onOpenAdminSettings, onOpenBackupHistory, onOpenCommandPalette, onOpenRuntimePins, onOpenSourceStatus,
   });
+  // 본문 건너뛰기처럼 메뉴에 없는 앵커에서는 홈을 선택한 채로 둔다.
+  const activeItemId = menuGroups.some((group) => group.items.some((item) => item.id === activeHref)) ? activeHref : HOME_HREF;
   // 같은 문서 안 앵커(#…)는 페이지가 아니므로 페이지 이름은 홈 라벨을 쓴다.
   const pageTitle = title ?? ADMIN_HOME_MENU_LABEL;
   const identityRoles = adminIdentityRoles(roles);
@@ -98,7 +100,7 @@ export default function AppShell({
       description={description}
       mainClassName="manager-main"
       mainId={MAIN_CONTENT_ID}
-      menu={<AppMenu activeItemId={activeHref} groups={menuGroups} label="관리" />}
+      menu={<AppMenu activeItemId={activeItemId} groups={menuGroups} label="관리" />}
       navigationKey={activeHref}
       railFooter={({ collapsed }) => (
         <div className="flex flex-col gap-1">
