@@ -1,4 +1,4 @@
-import { ADMIN_SYSTEM_MENU_LABELS, buildAdminMenu } from '@kor-travel/ui/admin-menu';
+import { ADMIN_SYSTEM_MENU_LABELS, adminHomeItem, buildAdminMenu } from '@kor-travel/ui/admin-menu';
 import type { AppMenuGroup, AppMenuItem } from '@kor-travel/ui/app-menu';
 import {
   Activity,
@@ -6,14 +6,14 @@ import {
   Command,
   Database,
   GitCompare,
-  LayoutDashboard,
   Pin,
   Settings,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 export const HOME_HREF = '/';
-export const HOME_LABEL = '대시보드';
+/** 메뉴와 로그인 화면이 함께 쓰는 공용 메뉴 색 이름. */
+export const RAIL_SERVICE = 'manager';
 
 type NavItem = {
   id: string;
@@ -62,7 +62,7 @@ export function managerMenuGroups(actions: MenuActions): AppMenuGroup[] {
     { id: 'source-status', label: '배포 상태 확인', icon: GitCompare, onClick: actions.onOpenSourceStatus },
   ];
   return buildAdminMenu({
-    home: [toMenuItem({ id: HOME_HREF, label: HOME_LABEL, icon: LayoutDashboard, href: HOME_HREF })],
+    home: [adminHomeItem({ id: HOME_HREF, href: HOME_HREF })],
     domains: [
       { id: 'services', label: '서비스 관리', items: services.map(toMenuItem) },
       { id: 'tools', label: '운영 도구', items: tools.map(toMenuItem) },

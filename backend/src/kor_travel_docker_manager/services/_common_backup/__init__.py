@@ -4,7 +4,7 @@
 test_backup_engine이, 고정값이 Common 원본과 같은지는 저장소 루트 `kor-travel-common.backup.vendored.json`과
 Common의 `tools/check_vendored_copies.py`가 검증한다.
 
-원본은 kor-travel-common@921bb02bf8ca8affde867f4aa4f0e4ead1f6c512(py-v1.12.0)이다.
+원본은 kor-travel-common@8fb7e957931e29d9c5170296eb411e240a078da8(py 1.14.0)이다.
 백업 사본도 test_common_copy_pins_match_the_vendored_wheel_proof에서 같은 wheel과 대조한다.
 
 두 파일은 표준 라이브러리와 같은 디렉터리의 상대 import(`from .db_backup import`)만 쓴다. 갱신할 때는

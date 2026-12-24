@@ -19,8 +19,8 @@ test('관리자 셸: 한 줄 "영역 - 페이지" 상단 바와 좌측 rail·dra
 
   const header = page.locator('[data-slot="admin-shell-header"]');
   const heading = header.getByRole('heading', { level: 1 });
-  await expect(heading).toHaveText('Docker Manager - 대시보드');
-  await expect(page).toHaveTitle('Docker Manager - 대시보드');
+  await expect(heading).toHaveText('Docker Manager - 홈');
+  await expect(page).toHaveTitle('Docker Manager - 홈');
   // 페이지 설명은 상단 바 안에 작게, 앱 설명(별도 부제·eyebrow)은 없다.
   const description = header.locator('[data-slot="admin-shell-description"]');
   await expect(description).toHaveText('Docker 컨테이너 상태와 조작을 한 화면에서 확인합니다.');
@@ -53,7 +53,7 @@ test('관리자 셸: 한 줄 "영역 - 페이지" 상단 바와 좌측 rail·dra
     const drawer = await openMenu(page);
     // 좌측에서 들어와 화면 왼쪽 끝에 붙는다(애니메이션 종료까지 기다린다).
     await expectAdminDrawerLeft(drawer);
-    await expect(drawer.getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page');
+    await expect(drawer.getByRole('link', { name: '홈', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(drawer.getByRole('button', { name: '로그아웃' })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath('shell-mobile-drawer.png') });
 
@@ -75,7 +75,7 @@ test('관리자 셸: 한 줄 "영역 - 페이지" 상단 바와 좌측 rail·dra
     await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe('MAIN');
   } else {
     expect((await rail.boundingBox())!.width).toBeCloseTo(256, 0);
-    await expect(rail.getByRole('link', { name: '대시보드' })).toHaveAttribute('aria-current', 'page');
+    await expect(rail.getByRole('link', { name: '홈', exact: true })).toHaveAttribute('aria-current', 'page');
     await page.screenshot({ path: testInfo.outputPath('shell-desktop.png') });
 
     await rail.getByRole('button', { name: '메뉴 접기' }).click();
@@ -212,7 +212,7 @@ test('좁은 헤더에서 제목 전체와 두 동작을 표시한다', async ({
   const title = header.getByRole('heading', { level: 1 });
   for (const width of [320, 375, 390]) {
     await page.setViewportSize({ width, height: 844 });
-    await expect(title).toHaveText('Docker Manager - 대시보드');
+    await expect(title).toHaveText('Docker Manager - 홈');
     await expect.poll(() => title.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
     for (const name of ['새로고침', '빠른 명령']) {
       const action = header.getByRole('button', { name, exact: true });

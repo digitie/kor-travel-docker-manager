@@ -1,12 +1,13 @@
 'use client';
 
 import { AdminIdentity, adminIdentityRoles } from '@kor-travel/ui/admin-identity';
+import { ADMIN_HOME_MENU_LABEL } from '@kor-travel/ui/admin-menu';
 import { AdminRolesNotice, type AdminRolesState } from '@kor-travel/ui/admin-roles-notice';
 import { AdminBrandLink, AdminLogoutButton, AdminShell, formatAdminTitle } from '@kor-travel/ui/admin-shell';
 import { AppMenu } from '@kor-travel/ui/app-menu';
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { HOME_HREF, HOME_LABEL, managerMenuGroups } from './managerMenu';
+import { HOME_HREF, managerMenuGroups, RAIL_SERVICE } from './managerMenu';
 
 /** 공통 AdminShell의 rail/drawer 전환 기준(lg, 1024px)과 같은 값이다. 기존 export 호환용 이름이다. */
 export const DRAWER_MEDIA_QUERY = '(max-width: 63.999rem)';
@@ -70,7 +71,7 @@ export default function AppShell({
     onOpenAdminSettings, onOpenBackupHistory, onOpenCommandPalette, onOpenRuntimePins, onOpenSourceStatus,
   });
   // 같은 문서 안 앵커(#…)는 페이지가 아니므로 페이지 이름은 홈 라벨을 쓴다.
-  const pageTitle = title ?? HOME_LABEL;
+  const pageTitle = title ?? ADMIN_HOME_MENU_LABEL;
   const identityRoles = adminIdentityRoles(roles);
   const rolesStatus = roles && roles.status !== 'pending' ? roles.status : undefined;
 
@@ -114,7 +115,7 @@ export default function AppShell({
         </div>
       )}
       railTone="brand"
-      railService="manager"
+      railService={RAIL_SERVICE}
       title={pageTitle}
     >
       {roles && onRetryRoles ? (

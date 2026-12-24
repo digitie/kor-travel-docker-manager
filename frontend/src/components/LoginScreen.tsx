@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { AdminLoginPage, type AdminLoginResult, type LoginSubmission } from '@kor-travel/ui/login-form';
+import { RAIL_SERVICE } from '@/components/layout/managerMenu';
 import { ApiError, postJson } from '@/lib/api';
 
 async function authenticate({ credentials }: LoginSubmission): Promise<AdminLoginResult> {
@@ -19,6 +20,7 @@ export default function LoginScreen({ onLogin }: { onLogin: () => Promise<void> 
     <AdminLoginPage
       brand="Docker Manager UI"
       description="Docker 인프라 운영 콘솔에 로그인하세요."
+      railService={RAIL_SERVICE}
       surfaceClassName="bg-page"
       defaultUsername="admin"
       authenticate={authenticate}

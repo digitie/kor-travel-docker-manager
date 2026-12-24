@@ -12,9 +12,9 @@ P0·P7, 디자인 토큰과 룩앤필은 [`design-system.md`](design-system.md)�
 
 현재 화면의 셸은 `@kor-travel/ui` 0.2.6 `AdminShell`이다. 1024px 이상은 좌측 rail(16rem,
 접으면 4rem 아이콘)이고, 그 아래는 한 줄 상단 바의 메뉴 버튼으로 여는 좌측 drawer다. 상단 바에는
-"영역 - 페이지" 제목(`Docker Manager - 대시보드`, 문서 제목도 같다)만 두고 앱 설명 문구는 두지
+"영역 - 페이지" 제목(`Docker Manager - 홈`, 문서 제목도 같다)만 두고 앱 설명 문구는 두지
 않는다. 페이지 설명은 같은 줄에 작게 말줄임으로, 동작은 오른쪽에 두며 좁은 폭에서는 아이콘 버튼만
-남긴다. 페이지 이름은 nav 정본의 홈 라벨에서 파생하고, 같은 문서 앵커(`#service-ledger` 등)는
+남긴다. 페이지 이름은 공용 `ADMIN_HOME_MENU_LABEL`에서 파생하고, 같은 문서 앵커(`#service-ledger` 등)는
 페이지가 아니므로 제목을 바꾸지 않는다. 접힘 저장 키 `kor-travel-docker-manager:sidebar-collapsed`의
 기존 `"1"`/`"0"` 형식을 그대로 이어 쓴다. 내부 저장소·컨테이너·target 식별자는 운영 계약을 위해
 기존 값을 유지한다.

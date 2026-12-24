@@ -286,8 +286,12 @@ print(json.dumps(seen))
         assert expected[1] - expected[0] == 240
 
 
+#: backend 사본은 Common 1.14.0이고 host wheel은 1.12.0이다. host 이미지가 쓰는 모듈은 두 판이 같아 이미지를 바꾸지 않았다.
+_COPIES_COMMON = "8fb7e957931e29d9c5170296eb411e240a078da8"
+
+
 def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
-    """backend `services/_common/·_common_backup/` 사본은 host wheel과 같은 판이고 원본 해시가 같아야 한다.
+    """backend `services/_common/·_common_backup/` 사본은 host wheel 증명의 원본 해시와 모두 같아야 한다.
 
     두 곳(사본 `_SHA256`, `common-source.json` `package_files`)이 같은 사실을 따로 적으므로 여기서 결박한다
     (AGENTS.md 15). 사본의 `context.py`·`request_id.py`는 원본 `ops/` 아래 파일이다.
@@ -297,7 +301,7 @@ def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
     proof = json.loads((_VENDOR / "common-source.json").read_text())
     for suffix, module in (("", _common), (".backup", _common_backup)):
         manifest = json.loads((_ROOT / f"kor-travel-common{suffix}.vendored.json").read_text())
-        assert manifest["common_commit"] == proof["common"]
+        assert manifest["common_commit"] == _COPIES_COMMON
         assert module._SHA256 == {Path(c["path"]).name: c["sha256"] for c in manifest["copies"]}
         for copy in manifest["copies"]:
             assert proof["package_files"][copy["source"].split("/src/")[1]] == copy["sha256"]

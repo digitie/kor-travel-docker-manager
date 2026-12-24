@@ -13,9 +13,9 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 it('상단 바 한 줄에 "영역 - 페이지" 제목과 작은 설명을 두고 문서 제목도 맞춘다', () => {
   render(<AppShell {...props()} description="페이지 설명">본문</AppShell>);
   const heading = screen.getByRole('heading', { level: 1 });
-  expect(heading).toHaveTextContent(`${APP_AREA} - 대시보드`);
+  expect(heading).toHaveTextContent(`${APP_AREA} - 홈`);
   expect(heading.closest('[data-slot="admin-shell-header"]')).toHaveTextContent('페이지 설명');
-  expect(document.title).toBe(`${APP_AREA} - 대시보드`);
+  expect(document.title).toBe(`${APP_AREA} - 홈`);
   expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
 });
 
