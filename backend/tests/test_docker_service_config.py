@@ -924,6 +924,17 @@ def test_pinvi_retention_switches_default_off_and_reach_only_their_readers() -> 
         assert [line for line in env_example_lines if line.startswith(f"{name}=")] == [f"{name}=false"], name
 
 
+def test_pinvi_admin_auth_event_retention_reaches_only_the_api() -> None:
+    """관리자 로그인 기록을 두는 달 수. PinVi는 API만 읽고 빈 값을 받지 않는다."""
+
+    name = "PINVI_ADMIN_AUTH_EVENT_RETENTION_MONTHS"
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    holders = {key: service["environment"][name] for key, service in services.items() if name in (service.get("environment") or {})}
+    assert holders == {_PINVI_API_SERVICE: "${" + name + ":-12}"}
+    lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if line.startswith(f"{name}=")] == [f"{name}=12"]
+
+
 def test_retired_weather_routes_are_absent_even_from_interpolation_and_examples() -> None:
     """구 환경에 남은 입력으로 Map 날씨 경로를 되살릴 수 없다."""
     retired = ("KOR_TRAVEL_MAP_KOR_TRAVEL_WEATHER_", "PINVI_KOR_TRAVEL_MAP_WEATHER_")

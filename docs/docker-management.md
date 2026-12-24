@@ -843,6 +843,7 @@ worker 적재)가 **같은 원천 변수**로 받는다(legacy-dagster의 옛 we
 영수증 확인·승인 → 승인 24시간 뒤부터 실제 파기(PinVi runbook `retention-execution.md` §4.1). **멈출 때는 두 값 모두 `false`** →
 재구축(기동 때 꺼져 있으면 살아 있는 승인이 무효가 된다). **백업 복원·DB 복제 전에는 `PINVI_RETENTION_EXECUTE_ENABLED=false`로
 내리고 재구축한다** — 복원한 DB의 승인 행으로 예약 파기가 다시 무장되지 않게.
+관리자 로그인 기록을 두는 달 수는 `PINVI_ADMIN_AUTH_EVENT_RETENTION_MONTHS`(기본 12, 12~240)이고 pinvi-api에만 간다. 지난 기록은 위 파기가 켜져 있을 때만 지운다.
 Map TourAPI 부가 서비스(Map ADR-130 — 관광사진 장소 이미지·고캠핑 캠핑장·두루누비 코스)의 서비스별 kill switch
 `KOR_TRAVEL_MAP_TOURAPI_{PHOTO_GALLERY,GOCAMPING,DURUNUBI}_ENABLED`(compose 기본 `true` = Map 설정 기본값 — 빈 값은 bool 검증을
 깨므로 `:-true`)와 하루 호출 상한 `…_DAILY_BUDGET`(빈 기본 = Map 코드 기본 900)은 Map code-server(run worker)**에만** 간다.
@@ -2117,7 +2118,7 @@ cron의 root를 보기 시작하면 UI "만들기"가 cron의 자리에 쓰게 �
    - **(선택) 이미 있는 role 디렉터리에 UI에서도 만들려면** 공유 그룹을 이 단계에서 **함께** 한다(`docs/prod-deployment.md` §3.x, 아래
      "공유 그룹(setgid)"): `ktdm-backup` 그룹, `/home/digitie/backups` 아래 `chgrp -R` + 디렉터리 `2770` +
      파일 `0640`, live `.env`에 `KTDM_BACKUP_SHARED_GROUP=ktdm-backup`, 그리고 digitie crontab의 백업 줄
-     **위**(`CRON_TZ=UTC` 옆)에 같은 값의 환경 줄 하나(파일로 떠서 정확히 한 줄 추가를 확인). `ktdctl`은
+     **위**에 같은 값의 환경 줄 하나(파일로 떠서 정확히 한 줄 추가를 확인). `ktdctl`은
      `.env`를 읽지 않으므로 crontab에 없으면 cron의 다음 실행이 role 디렉터리를 `0700`으로 되돌려 setgid를
      벗기고, 그 뒤 UI 생성이 `not a shared setgid directory`로 거부된다. installer는 logrotate를
      `su root ktdm-backup`으로 렌더링한다.

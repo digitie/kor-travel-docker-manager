@@ -29,7 +29,7 @@ healthcheck는 healthy였다(평소 fd 13~24개).
 | `location_tick_stall` | location의 활성 schedule·sensor 전부가 `max(min_silence, cadence_multiplier × 가장 짧은 기대 간격)` 동안 tick 없음 | instigator별 마지막 tick |
 | `schedule_no_success` | 창(`cycles × 최대 간격 + grace`, 간격은 그달의 cron과 `schedule_overrides` 중 긴 쪽. 몇 달에 한 번 도는 schedule은 다음 회차가 끝날 때까지) 안 종료 run이 있는데 성공 0 | schedule의 job 종료 run |
 | `schedule_override_unused` | `schedule_overrides`에 적은 schedule만 창 동안 tick 없음 | instigator별 마지막 tick |
-| `long_schedule_off` | 길면 `min_gap_days`보다 뜸하게 도는 schedule이 꺼져 있음. `stopped_schedules`에 적은 것은 빼고 본다 | 공용 webserver가 읽어 둔 정의 |
+| `long_schedule_off` | 길면 `min_gap_days`보다 뜸하게 도는 schedule이 `grace_minutes` 넘게 꺼져 있음. `stopped_schedules`에 적은 것은 빼고 본다 | 공용 webserver가 읽어 둔 정의 |
 | `tick_failures` | location 안 schedule·sensor의 최근 tick `count`개가 모두 FAILURE | instigator별 최근 tick 5개와 오류 문구 |
 | `consecutive_failures` | job의 최근 종료 run이 `count`회(또는 `schedule_overrides`의 횟수, 몇 달에 한 번 도는 schedule은 줄인 횟수) 연속 FAILURE(CANCELED는 건너뜀) | 종료 run |
 | `launch_failure_streak` | location의 최근 종료 run이 `count`회 연속 "시작 없이 FAILURE" | 종료 run(`start_time IS NULL`) |
@@ -68,6 +68,8 @@ healthcheck는 healthy였다(평소 fd 13~24개).
   - 켜기 전에 그 job을 손으로 한 번 성공시켜 둔다. 성공한 적이 없으면 첫 실패에서 바로 울린다.
 - **꺼진 schedule**(`long_schedule_off`): 켜짐은 storage의 상태 행이 아니라 webserver가 읽어 둔 정의에서 본다. 다시 읽지 못하면 "확인 불가"로 두고 있던
   경보를 풀지 않는다. 일부러 껐으면 `stopped_schedules`에 이유와 함께 적는다. 다시 켤 날이 있으면 `until`에 적고, 그날부터 꺼져 있으면 다시 울린다.
+  배포는 schedule을 잠시 멈췄다 다시 켜므로, 꺼진 것을 처음 본 뒤 `grace_minutes`가 지나야 울린다. 켜짐은 10분마다 읽으므로 그만큼 더 늦을 수 있다.
+  처음 본 때는 Manager를 다시 시작해도 남는다(`plane-watchdog/off-schedules.json`). 배포 뒤 다시 켜는 것을 잊으면 이 시간이 지난 뒤 울린다.
   목록에 있는 schedule이 켜져 있으면 목록에서 지우라고 알린다. 지우기 전에 다시 꺼지면 알린다. 켜진 것을 본 기록은 Manager를 다시 시작해도
   남는다(`plane-watchdog/resumed-schedules.json`). 켰다가 일부러 다시 끈 것은 이유를 고쳐 적으면 새로 적은 것으로 본다.
 - **계절마다 주기가 다른 schedule**: 그달에 도는 cron의 간격으로 본다. 달이 바뀐 직후에는 앞 달의 주기도 함께 보고 느린 쪽을 쓴다.

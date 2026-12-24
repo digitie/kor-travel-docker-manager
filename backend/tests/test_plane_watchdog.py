@@ -478,9 +478,56 @@ def test_config_rejects_broken_stopped_schedules(item, message):
         wd.parse_config(document)
 
 
+def _off_grace(config, minutes):
+    rule = {**config.rules["long_schedule_off"], "grace_minutes": minutes}
+    return dataclasses.replace(config, rules={**config.rules, "long_schedule_off": rule})
+
+
+@pytest.mark.parametrize("minutes", [-1, 1441, float("nan"), float("inf"), True, "60"])
+def test_config_rejects_a_broken_off_grace(minutes):
+    document = yaml.safe_load((REPO_ROOT / "config" / "plane-watchdog.yml").read_text(encoding="utf-8"))
+    document["rules"]["long_schedule_off"]["grace_minutes"] = minutes
+    with pytest.raises(wd.ConfigError, match="grace_minutes"):
+        wd.parse_config(document)
+
+
+def test_a_schedule_paused_by_a_deploy_is_reported_only_after_the_grace(config, tmp_path):
+    """배포가 잠시 멈춘 schedule은 알리지 않는다. 계속 꺼져 있으면 알리고, Manager를 다시 시작해도 이어서 센다."""
+
+    path, key, step = tmp_path / "state" / "off.json", "/".join(_AMENITY), wd._LOADED_CRONS_REFRESH_SECONDS
+    start = FakeProbes().now
+    grace = config.rule("long_schedule_off")["grace_minutes"] * 60
+    assert 0 < grace and grace % step == 0
+
+    def run(probes: FakeProbes, states: list) -> list[list[str]]:
+        watchdog = _watchdog(config, probes, off_schedules_path=path)
+        seen = []
+        for running in states:
+            probes.crons = running if isinstance(running, str) else {_AMENITY: pr.LoadedSchedule(_AMENITY_CRON, running)}
+            watchdog.evaluate_once()
+            seen.append([alert["subject"] for alert in watchdog.status_payload()["alerts"] if alert["rule"] == "long_schedule_off"])
+            probes.now += step
+        return seen
+
+    rounds = int(grace / step)
+    probes = FakeProbes()
+    # 유예 안에 다시 켜면 조용하고, 다시 꺼지면 처음부터 센다.
+    assert run(probes, [False] * rounds + [True] + [False] * rounds) == [[]] * (2 * rounds + 1)
+    # 다시 시작한 Manager가 webserver를 바로 읽지 못해도 처음 본 때를 잊지 않는다.
+    assert run(probes, ["닿지 못했습니다", False]) == [[], [key]]
+    assert json.loads(path.read_text(encoding="utf-8")) == [[*_AMENITY, start + (rounds + 1) * step]]
+    assert run(probes, [True, False]) == [[], []]
+    for broken in ("[[1]]", "[" * 200_000, '{"a": 1}', '[["a", "b", 1e999]]', "null"):
+        path.write_text(broken, encoding="utf-8")
+        assert run(probes, [False] * (rounds + 1)) == [[]] * rounds + [[key]]
+    # 앞날의 시각이 남아 있어도 유예보다 오래 조용하지 않다.
+    path.write_text(json.dumps([[*_AMENITY, probes.now + 86400 * 365]]), encoding="utf-8")
+    assert run(probes, [False] * (rounds + 1)) == [[]] * rounds + [[key]]
+
+
 def test_watchdog_reports_a_rare_schedule_that_is_off(config):
     probes = FakeProbes()
-    watchdog = _watchdog(config, probes)
+    watchdog = _watchdog(_off_grace(config, 0), probes)
 
     def seen() -> tuple[list[str], str]:
         watchdog.evaluate_once()
@@ -506,7 +553,7 @@ def test_a_stopped_schedule_that_was_turned_on_is_watched_again(config, tmp_path
 
     def run(states: list[bool], reason: str = "첫 적재를 확인한 뒤 켠다") -> list[list[str]]:
         probes = FakeProbes()
-        listed = dataclasses.replace(config, stopped_schedules={_AMENITY: wd.StoppedSchedule(reason)})
+        listed = dataclasses.replace(_off_grace(config, 0), stopped_schedules={_AMENITY: wd.StoppedSchedule(reason)})
         watchdog = _watchdog(listed, probes, resumed_schedules_path=path)
         seen = []
         for running in states:

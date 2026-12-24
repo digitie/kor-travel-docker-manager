@@ -20,13 +20,12 @@
 # 배지가 cron dump를 보지 못한다 — 2026-09-28 n150이 그 상태다(docs/docker-management.md
 # "PostgreSQL 백업" 참고). 공유 백업 디렉터리(chgrp+2770)를 쓰면 KTDM_BACKUP_SHARED_GROUP을
 # **두 곳에** 선언한다: .env(backend, 그리고 logrotate가 group-writable 부모를 거부하지 않게)와
-# 이 crontab(CRON_TZ=UTC 아래 환경 줄 `KTDM_BACKUP_SHARED_GROUP=<group>` — ktdctl이 .env에서 읽는
+# 이 crontab(백업 줄 위의 환경 줄 `KTDM_BACKUP_SHARED_GROUP=<group>` — ktdctl이 .env에서 읽는
 # 값은 `KTDM_HOST` 하나뿐이다). backend와 cron이 다른 계정으로 같은 root를 쓰면(n150) 공유 그룹 없이는 UI 생성이
 # 409로 거절된다(cron의 role 디렉터리를 망가뜨리지 않게). UI로도 만들 때만 공유 그룹을 한다.
 # crontab이 가리키는 체크아웃은 설치본(/opt)과 별개다 — 설치 뒤 backend/src·
 # config/docker-targets.yml·이 파일을 함께 맞춘다(docs/docker-management.md "PostgreSQL 백업").
-# 다음 줄을 crontab에 한 번 넣어 host timezone과 무관하게 UTC로 고정한다:
-#   CRON_TZ=UTC
+# crontab에 넣을 줄이다. 시각은 서버 시간대가 UTC일 때의 값이다. Debian·Ubuntu의 cron은 `CRON_TZ`를 읽지 않고 서버 시간대를 쓴다:
 #   30 3 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /absolute/path/to/kor-travel-docker-manager/scripts/run-standalone-backup.sh concierge 7 >>/absolute/backup/root/concierge.log 2>&1
 #   55 3 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /absolute/path/to/kor-travel-docker-manager/scripts/run-standalone-backup.sh pinvi 7 >>/absolute/backup/root/pinvi.log 2>&1
 #   15 17 */3 * * KTDM_BACKUP_ROOT=/absolute/backup/root /absolute/path/to/kor-travel-docker-manager/scripts/run-standalone-backup.sh transport 3 >>/absolute/backup/root/transport.log 2>&1
@@ -43,7 +42,7 @@
 #   20 3 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh ui_password 14 >>/absolute/backup/root/ui_password.log 2>&1
 # **`KTDM_HOST`(#477, ADR-58).** 운영 설치본의 ktdctl은 자기 호스트를 프로세스 env `KTDM_HOST` →
 # root `.env`의 `KTDM_HOST` 순으로 정한다. root `.env`는 root:root 0600이라 **비-root cron 계정은 그
-# 파일을 읽지 못한다** — 그래서 호스트마다 crontab의 CRON_TZ 아래 환경 줄로 `KTDM_HOST=<host>`를 넣는다
+# 파일을 읽지 못한다** — 그래서 호스트마다 crontab의 환경 줄로 `KTDM_HOST=<host>`를 넣는다
 # (`docs/prod-deployment.md` "주기 백업 cron과 KTDM_HOST"). 빠지면 아래에서 바로 exit 2로 끝난다.
 #   KTDM_HOST=n150
 # 2단계 검증은 이 줄의 명령을 **cron 계정으로, 같은 경로·같은 env로** 한 번 손으로 돌리는 것이다 —

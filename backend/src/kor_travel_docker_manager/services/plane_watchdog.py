@@ -212,7 +212,8 @@ _RULE_KEYS: dict[str, dict[str, type | tuple[type, ...]]] = {
                             "cadence_multiplier": (int, float), "activity_lookback_hours": (int, float)},
     "schedule_no_success": {"enabled": bool, "severity": str, "cycles": int, "grace_minutes": (int, float)},
     "schedule_override_unused": {"enabled": bool, "severity": str},
-    "long_schedule_off": {"enabled": bool, "severity": str, "min_gap_days": (int, float)},
+    "long_schedule_off": {"enabled": bool, "severity": str, "min_gap_days": (int, float),
+                          "grace_minutes": (int, float)},
     "tick_failures": {"enabled": bool, "severity": str, "count": int},
     "consecutive_failures": {"enabled": bool, "severity": str, "count": int, "active_hours": (int, float)},
     "launch_failure_streak": {"enabled": bool, "severity": str, "count": int, "active_hours": (int, float)},
@@ -391,6 +392,8 @@ def parse_config(document: Any) -> WatchdogConfig:
     schedule_overrides = _parse_schedule_overrides(document["schedule_overrides"])
     if not (math.isfinite(rules["long_schedule_off"]["min_gap_days"]) and rules["long_schedule_off"]["min_gap_days"] >= 1):
         raise ConfigError("rules.long_schedule_off.min_gap_days: 1 이상이어야 합니다")
+    if not 0 <= rules["long_schedule_off"]["grace_minutes"] <= 1440:
+        raise ConfigError("rules.long_schedule_off.grace_minutes: 0 이상 1440 이하여야 합니다")
     _check_analytics_refresh(rules["analytics_refresh_lag"])
     prom_rule = rules["prometheus_alerts"]
     if not 1 <= float(prom_rule["timeout_seconds"]) <= 30:
@@ -715,9 +718,12 @@ def evaluate_schedule_override_targets(
 
 def evaluate_long_schedules_off(
     loaded: Mapping[tuple[str, str], LoadedSchedule], now: float, rule: Mapping[str, Any], stopped: StoppedSchedules,
-    resumed: Iterable[tuple[str, str]] = (),
+    resumed: Iterable[tuple[str, str]] = (), off_since: Mapping[tuple[str, str], float] | None = None,
 ) -> list[Finding]:
     """주기가 `min_gap_days`보다 긴데 꺼져 있는 schedule. 다음 회차가 멀어 꺼진 것을 오래 모른다.
+
+    배포는 schedule을 잠시 멈췄다 다시 켠다. 그래서 꺼진 것을 처음 본 때(`off_since`)부터 `grace_minutes`가 지나야 낸다.
+    처음 본 때를 모르면 바로 낸다.
 
     일부러 끈 것은 `stopped_schedules`에 적는다. `until`이 지났거나, 적은 뒤 켜진 적이 있는데(`resumed`) 꺼져 있으면 낸다.
     적어 둔 것이 켜져 있으면 목록에서 지우라고 알린다.
@@ -740,6 +746,9 @@ def evaluate_long_schedules_off(
         if (item.running or period is None or period.max_gap_seconds <= float(rule["min_gap_days"]) * 86400
                 or (known is not None and (location, name) not in again and known.expected(now))):
             continue
+        since = (off_since or {}).get((location, name))
+        if since is not None and now - since < float(rule["grace_minutes"]) * 60:
+            continue
         findings.append(Finding(
             rule="long_schedule_off", subject=f"{location}/{name}", severity=str(rule["severity"]),
             title=f"{name}이 꺼져 있습니다",
@@ -747,7 +756,7 @@ def evaluate_long_schedules_off(
                     + ("" if known is None else "끈 목록에 있지만 한 번 켜진 뒤 다시 꺼졌습니다. " if (location, name) in again
                        else f"{known.until}부터 다시 켜기로 한 것입니다. ")
                     + "Dagster에서 켜세요. 일부러 껐다면 config/plane-watchdog.yml의 stopped_schedules에 이유와 함께 적으세요."),
-            evidence={"cron": item.cron, "max_gap_seconds": round(period.max_gap_seconds)},
+            evidence={"cron": item.cron, "max_gap_seconds": round(period.max_gap_seconds), "off_seen_at": _iso(since)},
         ))
     return findings
 
@@ -1466,6 +1475,31 @@ def save_resumed_schedules(path: Path, entries: Iterable[_StoppedEntry]) -> bool
     return True
 
 
+def load_off_since(path: Path | None) -> dict[tuple[str, str], float]:
+    """꺼진 schedule을 처음 본 때. 없으면 비어 있다. 읽지 못하면 로그에 남기고 비운다(그때부터 다시 센다)."""
+
+    if path is None:
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return {(str(location), str(name)): since for location, name, value in data
+                if math.isfinite(since := float(value))}
+    except FileNotFoundError:
+        return {}
+    except (OSError, OverflowError, RecursionError, TypeError, ValueError) as exc:
+        logger.warning("plane watchdog off schedules not read: %s", type(exc).__name__)
+        return {}
+
+
+def save_off_since(path: Path, entries: Mapping[tuple[str, str], float]) -> bool:
+    try:
+        _write_state(path, [[*key, since] for key, since in sorted(entries.items())])
+    except OSError as exc:
+        logger.warning("plane watchdog off schedules not saved: %s", exc.strerror or type(exc).__name__)
+        return False
+    return True
+
+
 def _write_state(path: Path, payload: Any) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
@@ -1776,6 +1810,7 @@ class PlaneWatchdog:
         restart_ledger_path: Path | None = None,
         held_alerts_path: Path | None = None,
         resumed_schedules_path: Path | None = None,
+        off_schedules_path: Path | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.config = config
@@ -1800,6 +1835,11 @@ class PlaneWatchdog:
         self._resumed_path = resumed_schedules_path
         self._resumed = load_resumed_schedules(resumed_schedules_path)
         self._resumed_saved = set(self._resumed)
+        if off_schedules_path is None and probes is None:
+            off_schedules_path = _state_root() / "off-schedules.json"
+        self._off_path = off_schedules_path
+        self._off_since = load_off_since(off_schedules_path)
+        self._off_saved = dict(self._off_since)
         self._storage_failures = 0
         self._prometheus_failures = 0
         self._admin_access_failures = 0
@@ -1978,7 +2018,7 @@ class PlaneWatchdog:
                 self.config.schedule_overrides, self._override_active_since),
             "long_schedule_off": evaluate_long_schedules_off(
                 self._loaded, now, self.config.rule("long_schedule_off"), self.config.stopped_schedules,
-                self._remember_resumed()),
+                self._remember_resumed(), self._remember_off(now)),
             "tick_failures": evaluate_tick_failures(
                 instigators, now, self.config.rule("tick_failures"), lookback, containers),
             "consecutive_failures": evaluate_consecutive_failures(
@@ -2041,6 +2081,21 @@ class PlaneWatchdog:
                 self._resumed_path is None or save_resumed_schedules(self._resumed_path, self._resumed)):
             self._resumed_saved = set(self._resumed)
         return {(location, name) for location, name, _, _ in self._resumed}
+
+    def _remember_off(self, now: float) -> dict[tuple[str, str], float]:
+        """꺼진 schedule을 처음 본 때. 켜지거나 없어지면 지운다. Manager를 다시 시작해도 기억한다.
+
+        아직 한 번도 읽지 못했으면 기억을 그대로 둔다. 다시 시작한 직후 읽지 못했다고 처음부터 세지 않는다.
+        """
+
+        if self._loaded:
+            # 시계가 뒤로 갔으면 앞날의 시각이 남아 경보가 늦어진다. 지금보다 뒤면 지금으로 본다.
+            self._off_since = {key: min(self._off_since.get(key, now), now)
+                               for key, item in self._loaded.items() if not item.running}
+        if self._off_since != self._off_saved and (
+                self._off_path is None or save_off_since(self._off_path, self._off_since)):
+            self._off_saved = dict(self._off_since)
+        return self._off_since
 
     def _analytics_round(
         self, now: float, checks: dict[str, CheckState], instigators: Sequence[Instigator], lookback_hours: float,

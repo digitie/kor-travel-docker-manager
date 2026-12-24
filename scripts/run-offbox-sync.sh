@@ -7,8 +7,7 @@
 # 로그 로테이션은 KTDM_BACKUP_ROOT의 다른 role 로그와 같은 방식으로 직접 설정한다
 # (trusted installer의 logrotate 렌더링은 GM-03의 백업 role 로그만 다룬다 — 이
 # wrapper 로그는 별도로 등록해야 한다).
-# 다음 줄을 **root** crontab에 한 번 넣어 host timezone과 무관하게 UTC로 고정한다:
-#   CRON_TZ=UTC
+# **root** crontab에 넣을 줄이다. 시각은 서버 시간대가 UTC일 때의 값이다. Debian·Ubuntu의 cron은 `CRON_TZ`를 읽지 않고 서버 시간대를 쓴다:
 #   45 4 * * * KTDM_OFFBOX_HOST=backup-vault.example KTDM_OFFBOX_USER=ktdm-sync \
 #     KTDM_OFFBOX_REMOTE_ROOT=/srv/ktdm-offbox KTDM_OFFBOX_SSH_KEY=/etc/ktdm/offbox-sync-key \
 #     KTDM_BACKUP_ROOT=/absolute/backup/root \
