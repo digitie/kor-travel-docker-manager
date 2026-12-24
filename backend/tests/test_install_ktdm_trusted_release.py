@@ -849,7 +849,7 @@ def test_the_flip_keeps_relative_links_for_opt_and_absolute_links_elsewhere() ->
     assert "/opt/ktdm-release-*" not in text
     assert [line for line in text.splitlines() if "rm -rf --" in line] == [
         '  rm -rf -- "${REL}"',
-        '    rm -rf -- "${old}"',
+        '    if ! rm -f -- "${old}/.ktdm-source-revision" || ! rm -rf -- "${old}"; then',
     ]
 
 
