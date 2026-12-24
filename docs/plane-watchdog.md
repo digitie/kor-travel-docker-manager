@@ -29,7 +29,7 @@ healthcheck는 healthy였다(평소 fd 13~24개).
 | `location_tick_stall` | location의 활성 schedule·sensor 전부가 `max(min_silence, cadence_multiplier × 가장 짧은 기대 간격)` 동안 tick 없음 | instigator별 마지막 tick |
 | `schedule_no_success` | 창(`cycles × 최대 간격 + grace`, 간격은 그달의 cron과 `schedule_overrides` 중 긴 쪽. 몇 달에 한 번 도는 schedule은 다음 회차가 끝날 때까지) 안 종료 run이 있는데 성공 0 | schedule의 job 종료 run |
 | `schedule_override_unused` | `schedule_overrides`에 적은 schedule만 창 동안 tick 없음 | instigator별 마지막 tick |
-| `long_schedule_off` | 길면 `min_gap_days`보다 뜸하게 도는 schedule이 `grace_minutes` 넘게 꺼져 있음. `stopped_schedules`에 적은 것은 빼고 본다 | 공용 webserver가 읽어 둔 정의 |
+| `long_schedule_off` | 길면 `min_gap_days` 이상 쉬는 schedule(일주일에 한 번도 든다)이 `grace_minutes` 넘게 꺼져 있음. `stopped_schedules`에 적은 것은 빼고 본다 | 공용 webserver가 읽어 둔 정의 |
 | `tick_failures` | location 안 schedule·sensor의 최근 tick `count`개가 모두 FAILURE | instigator별 최근 tick 5개와 오류 문구 |
 | `consecutive_failures` | job의 최근 종료 run이 `count`회(또는 `schedule_overrides`의 횟수, 몇 달에 한 번 도는 schedule은 줄인 횟수) 연속 FAILURE(CANCELED는 건너뜀) | 종료 run |
 | `launch_failure_streak` | location의 최근 종료 run이 `count`회 연속 "시작 없이 FAILURE" | 종료 run(`start_time IS NULL`) |

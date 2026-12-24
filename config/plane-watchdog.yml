@@ -51,7 +51,7 @@ rules:
     enabled: true
     severity: warning
 
-  # 길면 min_gap_days보다 뜸하게 도는 schedule이 꺼져 있으면 낸다. 다음 회차가 멀어 꺼진 것을 오래 모른다. 켜짐은 storage가 아니라
+  # 길면 min_gap_days 이상 쉬는(일주일에 한 번도 든다) schedule이 꺼져 있으면 낸다. 다음 회차가 멀어 꺼진 것을 오래 모른다. 켜짐은 storage가 아니라
   # 공용 webserver가 읽어 둔 정의에서 본다. 일부러 끈 것은 아래 stopped_schedules에 적는다. 배포가 잠시 멈춘 것을 알리지 않게,
   # 꺼진 것을 처음 본 뒤 grace_minutes가 지나야 낸다.
   long_schedule_off:

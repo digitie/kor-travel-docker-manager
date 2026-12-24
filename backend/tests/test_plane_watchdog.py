@@ -450,7 +450,9 @@ def test_the_fixed_window_yields_when_the_schedule_starts_running_often(config):
     (_AMENITY_CRON, False, None, "2027-03-10T00:00:00Z", True),
     (_AMENITY_CRON, True, None, "2027-03-10T00:00:00Z", False),
     ("15 4 4 * *", False, None, "2027-03-10T00:00:00Z", True),  # 한 달에 한 번
-    ("0 4 * * 1", False, None, "2027-03-10T00:00:00Z", False),  # 일주일에 한 번까지는 다른 규칙이 본다
+    ("0 4 * * 1", False, None, "2027-03-10T00:00:00Z", True),  # 일주일에 한 번부터 본다
+    ("0 4 * * 1", True, None, "2027-03-10T00:00:00Z", False),
+    ("0 4 * * 1,2", False, None, "2027-03-10T00:00:00Z", False),  # 길어야 엿새
     (_AMENITY_CRON, False, wd.StoppedSchedule("이유"), "2027-03-10T00:00:00Z", False),
     (_AMENITY_CRON, False, wd.StoppedSchedule("이유", dt.date(2027, 3, 11)), "2027-03-10T14:59:00Z", False),
     (_AMENITY_CRON, False, wd.StoppedSchedule("이유", dt.date(2027, 3, 11)), "2027-03-10T15:00:00Z", True),  # KST로 그날이 됐다
