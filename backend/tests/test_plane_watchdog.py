@@ -1257,7 +1257,7 @@ def test_diagnostics_without_py_spy_record_threads_and_logs(tmp_path, monkeypatc
         if argv[:2] == ["docker", "ps"]:
             return subprocess.CompletedProcess(argv, 0, "kor-travel-dagster-daemon\nweather-code-server\nother-dagster\n", "")
         if argv[:2] == ["docker", "top"]:
-            body = {"kor-travel-dagster-daemon": "20 /usr/local/bin/python3.12 kor-travel-dagster-daemon run\n",
+            body = {"kor-travel-dagster-daemon": "20 /usr/local/bin/python3.14 kor-travel-dagster-daemon run\n",
                     "weather-code-server": "21 /opt/venv/bin/python -m dagster api grpc --location-name kortravelweather_dagster.definitions\n",
                     "other-dagster": "22 /opt/venv/bin/python -m dagster api grpc --location-name other.location\n"}[argv[2]]
             return subprocess.CompletedProcess(argv, 0, "PID ARGS\n" + body, "")
@@ -1289,7 +1289,7 @@ def test_diagnostics_use_py_spy_dump_when_available(tmp_path, monkeypatch):
         if argv[:2] == ["docker", "ps"]:
             return subprocess.CompletedProcess(argv, 0, "kor-travel-dagster-daemon\n", "")
         if argv[:2] == ["docker", "top"]:
-            return subprocess.CompletedProcess(argv, 0, "PID ARGS\n20 /usr/local/bin/python3.12 kor-travel-dagster-daemon run\n", "")
+            return subprocess.CompletedProcess(argv, 0, "PID ARGS\n20 /usr/local/bin/python3.14 kor-travel-dagster-daemon run\n", "")
         if argv[1:3] == ["dump", "--pid"]:
             return subprocess.CompletedProcess(argv, 0, "Thread 0x1 (idle): \"SchedulerDaemon\"\n", "")
         return subprocess.CompletedProcess(argv, 0, "", "")

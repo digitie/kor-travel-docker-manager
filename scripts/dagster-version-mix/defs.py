@@ -109,6 +109,27 @@ def ticker(context):
     return SkipReason("even")
 
 
+# 화면에서 끄거나 켠 상태가 host를 바꿔도 남는지 보는 것들이다. 코드 기본값과 반대로 둔다.
+@schedule(job=quick, cron_schedule="0 0 1 1 *", default_status=DefaultScheduleStatus.RUNNING)
+def stopped_by_hand():
+    return RunRequest()
+
+
+@schedule(job=quick, cron_schedule="0 0 1 1 *", default_status=DefaultScheduleStatus.STOPPED)
+def started_by_hand():
+    return RunRequest()
+
+
+@sensor(job=quick, default_status=DefaultSensorStatus.RUNNING)
+def sensor_stopped_by_hand():
+    return SkipReason("off")
+
+
+@sensor(job=quick, default_status=DefaultSensorStatus.STOPPED)
+def sensor_started_by_hand():
+    return SkipReason("on")
+
+
 jobs = [quick, slow, retried, failing, pooled, define_asset_job("things", "thing")]
 if REV != "1":
 
@@ -117,4 +138,9 @@ if REV != "1":
         hello()
 
     jobs.append(extra)
-defs = Definitions(assets=[thing], jobs=jobs, schedules=[every_minute], sensors=[ticker])
+defs = Definitions(
+    assets=[thing],
+    jobs=jobs,
+    schedules=[every_minute, stopped_by_hand, started_by_hand],
+    sensors=[ticker, sensor_stopped_by_hand, sensor_started_by_hand],
+)

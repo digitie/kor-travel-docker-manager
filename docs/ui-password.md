@@ -223,7 +223,7 @@ docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 | 떠 있는 것이 선언한 버전보다 앞이거나 다른 버전이다 | 선언한 버전을 먼저 배포하거나, 지금 떠 있는 커밋을 라벨에 적은 이미지를 다시 만든다 |
 | `apply-core-candidate`로 다른 버전을 올린 뒤다 | 그 버전을 고정(pin)해 재구축한다. 고정한 버전으로 돌아가려면 아래 옵션을 쓴다. API와 ETL만 바꾸는 명령이라 웹은 이전 커밋이고, 그 버전을 선언한 새 이미지도 멈춘다 |
 | 앞선 배포가 중간에 실패해 두 버전이 섞여 있다 | 되돌릴 수 있으면 `rollback-pinvi`부터 한다. 아니면 아래 옵션을 쓴다 |
-| 라벨이나 컨테이너를 읽지 못했다(`cannot tell …`) | 문구에 나온 이미지와 docker를 확인하고 같은 명령을 다시 돌린다. 옵션으로 넘기지 않는다 |
+| 라벨이나 컨테이너를 읽지 못했다(`cannot tell …`) | 문구에 나온 이미지와 docker를 확인하고 같은 명령을 다시 돌린다. 옵션으로 넘기지 않는다. 다만 되돌리기 기록이 깨졌다면(`rollback record`) 다시 돌려도 멈추므로 아래 옵션을 쓴다 |
 | 라벨이 커밋 40자가 아니다(`not a full commit`) | PinVi 이미지를 다시 만든다 |
 | 급해서 되돌릴 길 없이 배포한다 | `--accept-no-rollback "사유"`를 붙인다. launcher도 `--prebuilt-only` 뒤에 받는다. 새 버전이면 `rollback-pinvi`로 되돌릴 수 없다. 그 배포가 중간에 실패해 다시 할 때도 붙인다 |
 
