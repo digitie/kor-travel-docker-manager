@@ -200,11 +200,6 @@ stopped_schedules:
       - feature_route_tourapi_durunubi_courses_monthly_schedule
       - place_wikipedia_supplements_monthly_schedule
   - location: kortravelmap.dagster.definitions
-    reason: 한 번씩 손으로 받아 결과를 본 뒤 켤지 정한다
-    schedules:
-      - feature_place_tourapi_gocamping_weekly_schedule
-      - tourapi_photo_gallery_images_weekly_schedule
-  - location: kortravelmap.dagster.definitions
     reason: 원본을 다시 맞춘 뒤 손으로 적재하고 켠다. 다음 정기 회차(2월 2일) 전에 켜져 있어야 한다
     until: 2027-02-01
     schedules: [feature_place_mois_licenses_monthly_schedule]
