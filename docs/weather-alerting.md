@@ -49,11 +49,11 @@
 |---|---|---:|
 | Manager | `kor-travel-docker-manager.yml` | 6 |
 | Geo | `kor-travel-geo.yml` | 5 |
-| Weather | `kor-travel-weather.yml` | 15 |
+| Weather | `kor-travel-weather.yml` | 16 |
 | Pinvi | `pinvi.yml` | 3 |
 | Map | `kor-travel-map.yml` | 7 |
 | Concierge | `kor-travel-concierge.yml` | 6 |
-| Forest | `kor-travel-forest.yml` | 7 |
+| Forest | `kor-travel-forest.yml` | 8 |
 
 ## 4. 사본 갱신 절차
 

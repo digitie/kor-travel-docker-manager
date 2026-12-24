@@ -696,8 +696,9 @@ env `KTDM_HOST` → root `.env`의 `KTDM_HOST`** 순이다. root `.env`는 `root
 환경 줄로 `KTDM_HOST=<host>`를 넣는다. `<host>`는 `config/docker-targets.yml`의 `hosts` 키이고 그 주소가 이
 호스트에 할당돼 있어야 한다(아니면 `KTDM_HOST address is not assigned to this host`).
 
+시각은 서버 시간대로 적는다. Debian·Ubuntu의 cron은 `CRON_TZ`를 읽지 않으므로 넣어도 시각이 바뀌지 않는다. 두 운영 서버는 UTC라서 아래 시각도 UTC다.
+
 ```text
-CRON_TZ=UTC
 KTDM_HOST=n150
 30 3 * * * KTDM_BACKUP_ROOT=... /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh concierge 7 >>.../concierge.log 2>&1
 ```

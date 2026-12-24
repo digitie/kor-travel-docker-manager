@@ -241,7 +241,7 @@ f list forest
 남기고 지우므로 쓰지 않는다. 관리 화면의 백업 이력은 forest가 오래돼도 경고하지 않는다.
 
 비밀번호 저장소(`ui_password`)는 매일 자동으로 백업한다. 폴더 권한은 [ui-password.md](ui-password.md) §5를 따른다. 먼저 cron과 같은 계정과 명령으로 한 번 돌려 0인지 보고,
-`digitie`의 crontab(`crontab -e`)에 `CRON_TZ=UTC` 줄 아래로 더한다. 그 서버에 이미 있으면 더하지 않는다.
+`digitie`의 crontab(`crontab -e`)에 더한다. 그 서버에 이미 있으면 더하지 않는다.
 
 ```cron
 20 3 * * * KTDM_BACKUP_ROOT=/home/digitie/backups KTDM_HOST=n150 /opt/kor-travel-docker-manager/scripts/run-standalone-backup.sh ui_password 14 >>/home/digitie/backups/ui_password.log 2>&1

@@ -52,11 +52,13 @@ rules:
     severity: warning
 
   # 길면 min_gap_days보다 뜸하게 도는 schedule이 꺼져 있으면 낸다. 다음 회차가 멀어 꺼진 것을 오래 모른다. 켜짐은 storage가 아니라
-  # 공용 webserver가 읽어 둔 정의에서 본다. 일부러 끈 것은 아래 stopped_schedules에 적는다.
+  # 공용 webserver가 읽어 둔 정의에서 본다. 일부러 끈 것은 아래 stopped_schedules에 적는다. 배포가 잠시 멈춘 것을 알리지 않게,
+  # 꺼진 것을 처음 본 뒤 grace_minutes가 지나야 낸다.
   long_schedule_off:
     enabled: true
     severity: warning
     min_gap_days: 7
+    grace_minutes: 60
 
   # location별 "schedule·sensor의 최근 tick count개가 모두 FAILURE". 같은 OSError(fd 고갈 등)로
   # sensor가 연속 실패하는 것을 잡는다 — 감사: n150 PinVi 11-13 19:36~16 02:40(55시간)·concierge
