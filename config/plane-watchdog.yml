@@ -208,10 +208,6 @@ stopped_schedules:
     reason: 원본을 다시 맞춘 뒤 손으로 적재하고 켠다. 다음 정기 회차(2월 2일) 전에 켜져 있어야 한다
     until: 2027-02-01
     schedules: [feature_place_mois_licenses_monthly_schedule]
-  - location: kortravelmap.dagster.definitions
-    reason: 1월 4일 회차는 새 대조 방식을 배포하기 전이라 끈다. 첫 적재를 확인한 뒤 켠다
-    until: 2027-02-01
-    schedules: [feature_place_standard_parking_lots_monthly_schedule]
 
 # location 정지를 감지하면 daemon과 그 location code-server의 스레드 상태를 파일로 남긴다.
 # py-spy가 있으면 Python 스택을, 없으면 /proc의 스레드 상태·커널 대기 지점과 docker 로그 꼬리만 남긴다.
