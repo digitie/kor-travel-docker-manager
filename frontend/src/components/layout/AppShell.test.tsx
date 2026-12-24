@@ -2,8 +2,8 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseAdminRoles } from '@kor-travel/ui/admin-identity';
-import AppShell, { APP_AREA, SIDEBAR_COLLAPSED_KEY } from './AppShell';
-import { managerMenuGroups } from './managerMenu';
+import AppShell, { SIDEBAR_COLLAPSED_KEY } from './AppShell';
+import { APP_AREA, managerMenuGroups } from './managerMenu';
 
 const props = () => ({ isLoggingOut: false, onLogout: vi.fn(), onOpenAdminSettings: vi.fn(),
   onOpenBackupHistory: vi.fn(), onOpenCommandPalette: vi.fn(), onOpenRuntimePins: vi.fn(), onOpenSourceStatus: vi.fn() });
@@ -13,9 +13,9 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 it('상단 바 한 줄에 "영역 - 페이지" 제목과 작은 설명을 두고 문서 제목도 맞춘다', () => {
   render(<AppShell {...props()} description="페이지 설명">본문</AppShell>);
   const heading = screen.getByRole('heading', { level: 1 });
-  expect(heading).toHaveTextContent(`${APP_AREA} - 대시보드`);
+  expect(heading).toHaveTextContent(`${APP_AREA} - 홈`);
   expect(heading.closest('[data-slot="admin-shell-header"]')).toHaveTextContent('페이지 설명');
-  expect(document.title).toBe(`${APP_AREA} - 대시보드`);
+  expect(document.title).toBe(`${APP_AREA} - 홈`);
   expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
 });
 
@@ -43,6 +43,22 @@ it('기존 "1"/"0" 접힘 저장 형식을 이어 쓰고 접힌 rail에도 로�
   expect(handlers.onLogout).toHaveBeenCalledTimes(1);
   await user.click(within(rail).getByRole('button', { name: '백업 이력' }));
   expect(handlers.onOpenBackupHistory).toHaveBeenCalledTimes(1);
+});
+
+it('메뉴에 없는 앵커로 옮겨도 홈을 선택한 채로 둔다', () => {
+  const current = () => within(document.querySelector<HTMLElement>('[data-slot="admin-shell-rail"]')!)
+    .getAllByRole('link').filter((link) => link.getAttribute('aria-current')).map((link) => link.textContent);
+  try {
+    window.location.hash = '#main-content';
+    render(<AppShell {...props()}>본문</AppShell>);
+    expect(current()).toEqual(['홈']);
+    cleanup();
+    window.location.hash = '#plane-alerts';
+    render(<AppShell {...props()}>본문</AppShell>);
+    expect(current()).toEqual(['수집 경보']);
+  } finally {
+    window.location.hash = '';
+  }
 });
 
 it('인증 재확인 중에는 로그아웃 진행을 표시하고 재진입을 차단한다', async () => {

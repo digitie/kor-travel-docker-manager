@@ -1,20 +1,19 @@
 'use client';
 
 import { AdminIdentity, adminIdentityRoles } from '@kor-travel/ui/admin-identity';
+import { ADMIN_HOME_MENU_LABEL } from '@kor-travel/ui/admin-menu';
 import { AdminRolesNotice, type AdminRolesState } from '@kor-travel/ui/admin-roles-notice';
 import { AdminBrandLink, AdminLogoutButton, AdminShell, formatAdminTitle } from '@kor-travel/ui/admin-shell';
 import { AppMenu } from '@kor-travel/ui/app-menu';
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { HOME_HREF, HOME_LABEL, managerMenuGroups } from './managerMenu';
+import { APP_AREA, HOME_HREF, managerMenuGroups, RAIL_SERVICE } from './managerMenu';
 
 /** 공통 AdminShell의 rail/drawer 전환 기준(lg, 1024px)과 같은 값이다. 기존 export 호환용 이름이다. */
 export const DRAWER_MEDIA_QUERY = '(max-width: 63.999rem)';
 
 /** 기존 Manager rail이 "1"/"0"으로 저장해 온 키를 그대로 쓴다(공통 셸이 형식을 보존한다). */
 export const SIDEBAR_COLLAPSED_KEY = 'kor-travel-docker-manager:sidebar-collapsed';
-/** 상단 바와 문서 제목의 영역 이름. 페이지 이름은 활성 메뉴에서 파생한다. */
-export const APP_AREA = 'Docker Manager';
 const MAIN_CONTENT_ID = 'main-content';
 
 type AppShellProps = {
@@ -69,8 +68,10 @@ export default function AppShell({
   const menuGroups = managerMenuGroups({
     onOpenAdminSettings, onOpenBackupHistory, onOpenCommandPalette, onOpenRuntimePins, onOpenSourceStatus,
   });
+  // 본문 건너뛰기처럼 메뉴에 없는 앵커에서는 홈을 선택한 채로 둔다.
+  const activeItemId = menuGroups.some((group) => group.items.some((item) => item.id === activeHref)) ? activeHref : HOME_HREF;
   // 같은 문서 안 앵커(#…)는 페이지가 아니므로 페이지 이름은 홈 라벨을 쓴다.
-  const pageTitle = title ?? HOME_LABEL;
+  const pageTitle = title ?? ADMIN_HOME_MENU_LABEL;
   const identityRoles = adminIdentityRoles(roles);
   const rolesStatus = roles && roles.status !== 'pending' ? roles.status : undefined;
 
@@ -99,7 +100,7 @@ export default function AppShell({
       description={description}
       mainClassName="manager-main"
       mainId={MAIN_CONTENT_ID}
-      menu={<AppMenu activeItemId={activeHref} groups={menuGroups} label="관리" />}
+      menu={<AppMenu activeItemId={activeItemId} groups={menuGroups} label="관리" />}
       navigationKey={activeHref}
       railFooter={({ collapsed }) => (
         <div className="flex flex-col gap-1">
@@ -114,7 +115,7 @@ export default function AppShell({
         </div>
       )}
       railTone="brand"
-      railService="manager"
+      railService={RAIL_SERVICE}
       title={pageTitle}
     >
       {roles && onRetryRoles ? (

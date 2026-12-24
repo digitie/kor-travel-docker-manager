@@ -51,7 +51,7 @@ rules:
     enabled: true
     severity: warning
 
-  # 길면 min_gap_days보다 뜸하게 도는 schedule이 꺼져 있으면 낸다. 다음 회차가 멀어 꺼진 것을 오래 모른다. 켜짐은 storage가 아니라
+  # 길면 min_gap_days 이상 쉬는(일주일에 한 번도 든다) schedule이 꺼져 있으면 낸다. 다음 회차가 멀어 꺼진 것을 오래 모른다. 켜짐은 storage가 아니라
   # 공용 webserver가 읽어 둔 정의에서 본다. 일부러 끈 것은 아래 stopped_schedules에 적는다. 배포가 잠시 멈춘 것을 알리지 않게,
   # 꺼진 것을 처음 본 뒤 grace_minutes가 지나야 낸다.
   long_schedule_off:
@@ -200,18 +200,9 @@ stopped_schedules:
       - feature_route_tourapi_durunubi_courses_monthly_schedule
       - place_wikipedia_supplements_monthly_schedule
   - location: kortravelmap.dagster.definitions
-    reason: 한 번씩 손으로 받아 결과를 본 뒤 켤지 정한다
-    schedules:
-      - feature_place_tourapi_gocamping_weekly_schedule
-      - tourapi_photo_gallery_images_weekly_schedule
-  - location: kortravelmap.dagster.definitions
     reason: 원본을 다시 맞춘 뒤 손으로 적재하고 켠다. 다음 정기 회차(2월 2일) 전에 켜져 있어야 한다
     until: 2027-02-01
     schedules: [feature_place_mois_licenses_monthly_schedule]
-  - location: kortravelmap.dagster.definitions
-    reason: 1월 4일 회차는 새 대조 방식을 배포하기 전이라 끈다. 첫 적재를 확인한 뒤 켠다
-    until: 2027-02-01
-    schedules: [feature_place_standard_parking_lots_monthly_schedule]
 
 # location 정지를 감지하면 daemon과 그 location code-server의 스레드 상태를 파일로 남긴다.
 # py-spy가 있으면 Python 스택을, 없으면 /proc의 스레드 상태·커널 대기 지점과 docker 로그 꼬리만 남긴다.

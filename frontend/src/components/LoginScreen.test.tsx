@@ -25,7 +25,8 @@ it('공통 로그인 화면에서 관리자 기본값과 Manager 인증 요청�
 
   const main = screen.getByRole('main');
   expect(main).toHaveAttribute('data-kt-surface');
-  expect(main).toHaveTextContent('Docker Manager UI · 내부 전용 콘솔');
+  expect(main.querySelector('[data-slot="admin-login-rail"]')).toHaveTextContent(/^Docker Manager$/);
+  expect(main).toHaveTextContent('Docker Manager · 내부 전용 콘솔');
   expect(main).toHaveTextContent('Docker 인프라 운영 콘솔에 로그인하세요.');
   expect(screen.getByLabelText('아이디')).toHaveValue('admin');
   await user.type(screen.getByLabelText('비밀번호'), 'fixture-only');

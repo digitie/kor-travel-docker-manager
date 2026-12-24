@@ -720,7 +720,7 @@ def evaluate_long_schedules_off(
     loaded: Mapping[tuple[str, str], LoadedSchedule], now: float, rule: Mapping[str, Any], stopped: StoppedSchedules,
     resumed: Iterable[tuple[str, str]] = (), off_since: Mapping[tuple[str, str], float] | None = None,
 ) -> list[Finding]:
-    """주기가 `min_gap_days`보다 긴데 꺼져 있는 schedule. 다음 회차가 멀어 꺼진 것을 오래 모른다.
+    """주기가 `min_gap_days` 이상인데 꺼져 있는 schedule. 다음 회차가 멀어 꺼진 것을 오래 모른다.
 
     배포는 schedule을 잠시 멈췄다 다시 켠다. 그래서 꺼진 것을 처음 본 때(`off_since`)부터 `grace_minutes`가 지나야 낸다.
     처음 본 때를 모르면 바로 낸다.
@@ -743,7 +743,7 @@ def evaluate_long_schedules_off(
             ))
             continue
         period = cron_period(item.cron)
-        if (item.running or period is None or period.max_gap_seconds <= float(rule["min_gap_days"]) * 86400
+        if (item.running or period is None or period.max_gap_seconds < float(rule["min_gap_days"]) * 86400
                 or (known is not None and (location, name) not in again and known.expected(now))):
             continue
         since = (off_since or {}).get((location, name))

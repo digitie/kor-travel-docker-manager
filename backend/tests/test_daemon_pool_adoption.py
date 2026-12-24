@@ -286,8 +286,16 @@ print(json.dumps(seen))
         assert expected[1] - expected[0] == 240
 
 
+#: backend 사본은 Common 1.14.1이고 host wheel은 1.12.0이다. host 이미지가 쓰는 모듈은 두 판이 같아 이미지를 바꾸지 않았다.
+#: 쓰는 모듈은 `__init__`, `daemon_pool`, `dagster_webserver`, `_daemon_pool_plugin`, `_webserver_pool_plugin` 다섯 개다.
+#: 이 시험은 그 다섯 개를 보지 않으므로, 사본만 올릴 때마다 두 커밋에서 같은지 직접 견준다.
+_COPIES_COMMON = "2580ed42f08d5945f4e1ebc45ff9ff69bedc0b29"
+#: 두 판에서 내용이 다른 사본은 아래가 전부여야 한다. host wheel을 같은 판으로 올리면 빈 집합으로 바꾼다.
+_COPIES_AHEAD_OF_WHEEL = {"cron_period.py"}
+
+
 def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
-    """backend `services/_common/·_common_backup/` 사본은 host wheel과 같은 판이고 원본 해시가 같아야 한다.
+    """backend `services/_common/·_common_backup/` 사본은 알려진 차이만 빼고 host wheel 증명의 원본 해시와 같아야 한다.
 
     두 곳(사본 `_SHA256`, `common-source.json` `package_files`)이 같은 사실을 따로 적으므로 여기서 결박한다
     (AGENTS.md 15). 사본의 `context.py`·`request_id.py`는 원본 `ops/` 아래 파일이다.
@@ -295,9 +303,13 @@ def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
     from kor_travel_docker_manager.services import _common, _common_backup
 
     proof = json.loads((_VENDOR / "common-source.json").read_text())
+    ahead = set()
     for suffix, module in (("", _common), (".backup", _common_backup)):
         manifest = json.loads((_ROOT / f"kor-travel-common{suffix}.vendored.json").read_text())
-        assert manifest["common_commit"] == proof["common"]
+        assert manifest["common_commit"] == _COPIES_COMMON
         assert module._SHA256 == {Path(c["path"]).name: c["sha256"] for c in manifest["copies"]}
         for copy in manifest["copies"]:
-            assert proof["package_files"][copy["source"].split("/src/")[1]] == copy["sha256"]
+            source = copy["source"].split("/src/")[1]
+            if proof["package_files"][source] != copy["sha256"]:
+                ahead.add(Path(source).name)
+    assert ahead == _COPIES_AHEAD_OF_WHEEL

@@ -260,8 +260,13 @@ def cron_period(raw: str | None) -> CronPeriod | None:
     지금 늦었는지는 이 값이 아니라 `cron_season`으로 본다. 여름에만 도는 일정의 최대는 반년이다.
     해석할 수 없거나 실행이 둘 미만이면 ``None``.
     """
+    return _year_period(raw) if isinstance(raw, str) else None
+
+
+@lru_cache(maxsize=512)
+def _year_period(raw: str) -> CronPeriod | None:
     try:
-        return _period(_parse(raw or ""))
+        return _period(_parse(raw))
     except ValueError:
         return None
 
@@ -331,6 +336,7 @@ def cron_fires(raw: str, start: _dt.datetime, end: _dt.datetime) -> list[_dt.dat
     return sorted(moments)
 
 
+@lru_cache(maxsize=512)
 def max_daily_runs(raw: str) -> int:
     """하루에 가장 많이 실행되는 날의 실행 수. 400일 안에 한 번도 실행되지 않으면 0이다."""
     parts = _parse(raw)

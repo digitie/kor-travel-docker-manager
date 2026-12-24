@@ -111,6 +111,7 @@
     white-space: nowrap;
   }
 
+  #plane-alerts,
   #service-groups,
   #service-ledger {
     scroll-margin-top: 4.5rem;
