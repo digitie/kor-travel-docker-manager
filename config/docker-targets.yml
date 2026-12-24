@@ -168,6 +168,7 @@ containers:
     role: concierge-mcp
     display_name: Kor Travel Concierge MCP
     connection: http://{host}:12602/mcp
+    health_path: /health
     prod_url_env: KTDM_PROD_URL_CONCIERGE_MCP
     expected_ports:
       - "12602:12602"
