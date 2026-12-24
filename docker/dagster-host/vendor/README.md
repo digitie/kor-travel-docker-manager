@@ -3,7 +3,7 @@
 - Common 921bb02bf8ca8affde867f4aa4f0e4ead1f6c512, 패키지 트리 c7a74be236be8c7ee91ebd6186e8c930cbaadb4a
 - wheel SHA-256 1054f8533cf92db56b059a6d3b130c799be6ee49ef2dcbdeb8bb1eec66fd883a, sdist SHA-256 4a557b4e280b9fdc6dc75dc187e0ff93f2beb2c5845424fbcc08e8c87a0706e5
 - 패키지 파일 211개를 태그의 Git 원문과 대조했다. RECORD 해시 217개, 호스트 입력 태그 ec7527b8e90e8b12.
-- 이 이미지가 쓰는 `daemon_pool`, `dagster_webserver`, 두 SQLAlchemy plugin은 1.11.0과 같다. backend 사본도 같은 판이다.
+- 이 이미지가 쓰는 `daemon_pool`, `dagster_webserver`, 두 SQLAlchemy plugin은 1.11.0과 같다. backend 사본의 판은 `kor-travel-common.vendored.json`에 있다.
 
 ## 이전 기록
 
