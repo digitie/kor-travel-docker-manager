@@ -447,10 +447,13 @@ prune_releases() {
   local -a candidates=()
   local -A used=()
   for old in "${RELEASE_ROOT}"/ktdm-release-*; do
+    # 설치기가 만든 폴더만 본다. symlink를 따라가면 아래에서 활성 release의 표식을 지울 수 있다.
+    [[ -d "${old}" && ! -L "${old}" && "${old##*/}" =~ ^ktdm-release-[0-9a-f]{40}$ ]] || continue
     [[ "${old}" == "${REL}" || "${old}" == "${RELEASE_ROOT}/${PREV}" ]] || candidates+=("${old}")
   done
   [[ "${#candidates[@]}" -gt 0 ]] || return 0
-  if ! in_use="$(releases_in_use "${candidates[@]}")"; then
+  # 조회하는 사이에 컨테이너 하나가 없어져도 실패하므로 한 번 더 본다.
+  if ! in_use="$(releases_in_use "${candidates[@]}")" && ! in_use="$(releases_in_use "${candidates[@]}")"; then
     echo "could not tell which containers use the old releases; kept all of them: ${candidates[*]##*/}" >&2
     return 0
   fi
@@ -463,8 +466,9 @@ prune_releases() {
       continue
     fi
     # 표식부터 지운다 — 삭제가 중간에 끊겨도 반쪽 트리가 완성 release로 재사용되지 않는다.
-    rm -f -- "${old}/.ktdm-source-revision"
-    rm -rf -- "${old}"
+    if ! rm -f -- "${old}/.ktdm-source-revision" || ! rm -rf -- "${old}"; then
+      echo "could not remove old release ${old##*/}; the next install tries again" >&2
+    fi
   done
 }
 # <<< release-gc
