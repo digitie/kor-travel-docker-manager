@@ -192,23 +192,6 @@ schedule_overrides:
 # 켠 것은 지운다. 켰다가 다시 끈 것은 이유를 고쳐 적는다.
 stopped_schedules:
   - location: kortravelmap.dagster.definitions
-    reason: 숲·산 자료는 forest로 옮긴다. 이전이 끝날 때까지 Map에서 수집하지 않는다(소유자 결정 2026-12-22)
-    schedules:
-      - feature_geometry_knps_records_monthly_schedule
-      - feature_geometry_knps_records_protected_areas_monthly_schedule
-      - feature_place_knps_geosites_monthly_schedule
-      - feature_place_knps_points_monthly_schedule
-      - feature_place_knps_points_campgrounds_monthly_schedule
-      - feature_place_knps_points_restrooms_monthly_schedule
-      - feature_place_knps_points_shelters_monthly_schedule
-      - feature_place_krforest_arboretums_monthly_schedule
-      - feature_place_krforest_recreation_forests_monthly_schedule
-      - feature_place_krforest_welfare_monthly_schedule
-      - feature_place_krmount_points_monthly_schedule
-      - feature_route_krforest_dulle_trails_monthly_schedule
-      - feature_route_krforest_mountain_trails_monthly_schedule
-      - feature_route_krmount_courses_monthly_schedule
-  - location: kortravelmap.dagster.definitions
     reason: 첫 적재를 확인한 뒤 켠다
     schedules:
       - feature_place_datagokr_visiting_breweries_monthly_schedule
@@ -216,6 +199,11 @@ stopped_schedules:
       - feature_place_standard_rural_experience_villages_monthly_schedule
       - feature_route_tourapi_durunubi_courses_monthly_schedule
       - place_wikipedia_supplements_monthly_schedule
+  - location: kortravelmap.dagster.definitions
+    reason: 한 번씩 손으로 받아 결과를 본 뒤 켤지 정한다
+    schedules:
+      - feature_place_tourapi_gocamping_weekly_schedule
+      - tourapi_photo_gallery_images_weekly_schedule
   - location: kortravelmap.dagster.definitions
     reason: 원본을 다시 맞춘 뒤 손으로 적재하고 켠다. 다음 정기 회차(2월 2일) 전에 켜져 있어야 한다
     until: 2027-02-01
