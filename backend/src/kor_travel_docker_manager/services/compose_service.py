@@ -5760,6 +5760,14 @@ class ComposeService:
                 and self._observe_deployed_databases(runtimes) == dict(previous.databases)
                 and self._observe_schema_heads(runtimes) == dict(previous.schema_heads)
             ):
+                with _rebuild_stage("pinvi_rollback_check"):
+                    warnings.extend(self._check_converged_pinvi(
+                        state_paths.state_root,
+                        candidate=candidate,
+                        topology=topology,
+                        companions=companions,
+                        accepted=accept_no_rollback,
+                    ))
                 # target이 소유한 비-slot 서비스(지금은 없다 — 옛 Map Valkey, ADR-59) — 아래 전체 경로의 같은 자리 주석.
                 self._up_pinned_infrastructure(
                     runtime_transaction=runtime_transaction,
@@ -5972,6 +5980,75 @@ class ComposeService:
                 "settings that must differ have the same value (no service was changed): " + "; ".join(overlaps)
             )
 
+    @staticmethod
+    def _pinvi_services(topology: RuntimeTopology, companions: Mapping[str, RuntimeSlot]) -> dict[str, RuntimeSlot]:
+        """이 구성에서 PinVi 이미지를 쓰는 서비스와 그 slot."""
+
+        slots: dict[str, RuntimeSlot] = {
+            name: owner for name, owner in companions.items() if owner in pinvi_rollback.PINVI_SLOTS
+        }
+        for slot in pinvi_rollback.PINVI_SLOTS:
+            if (service := topology.service(slot)) is not None:
+                slots[service] = slot
+        return slots
+
+    def _installed_image(self, service: str) -> str | None:
+        """서비스 컨테이너의 이미지. 컨테이너가 없으면 None이고, 읽지 못하면 거부한다."""
+
+        container = installed_container_name(service)
+        if self._inspect_container_running(container, label=service) is None:
+            return None
+        return self._inspect_container_image_id(container, label=service)
+
+    def _require_accepted_pinvi_problem(
+        self, state_root: Path, *, candidate: PinnedRuntimeGeneration, services: Iterable[str], problem: str,
+        accepted: str | None,
+    ) -> None:
+        """새 PinVi가 되돌리기를 선언했으면 멈춘다. 사유를 받았으면 그 결정을 남기고 지나간다."""
+
+        try:
+            promised = pinvi_rollback.declared_revision(candidate) is not None
+        except DeploymentContractError:
+            promised = True  # 라벨을 읽지 못하면 약속이 없다고 볼 수 없다
+        if not promised or all(
+            self._inspect_container_running(installed_container_name(service), label=service) is None for service in services
+        ):
+            return
+        if accepted is None:
+            raise DeploymentContractError(
+                f"{problem}. Nothing was changed. Check which PinVi is running, or deploy anyway with "
+                "--accept-no-rollback REASON"
+            )
+        pinvi_rollback.record_accepted(state_root, {
+            "at": _utc_now(),
+            "reason": accepted,
+            "problem": problem,
+            "pinvi_revision": candidate.pinvi_source_revision,
+        })
+
+    def _check_converged_pinvi(
+        self, state_root: Path, *, candidate: PinnedRuntimeGeneration, topology: RuntimeTopology,
+        companions: Mapping[str, RuntimeSlot], accepted: str | None,
+    ) -> list[str]:
+        """이미 끝난 배포를 다시 맞추기 전에 다른 버전의 PinVi를 덮어쓰지 않는지 본다. 되돌리기 기록은 그대로 둔다."""
+
+        services = self._pinvi_services(topology, companions)
+        try:
+            existing = pinvi_rollback.read(state_root)
+        except DeploymentContractError:
+            existing = None  # 떠 있는 이미지의 커밋만으로 본다
+        try:
+            problem = pinvi_rollback.another_running(
+                existing, candidate=candidate, running=lambda: services, image_of=self._installed_image)
+        except DeploymentContractError as exc:
+            problem = str(exc)
+        if problem is None:
+            return []
+        problem = f"this run would replace another PinVi: {problem}"
+        self._require_accepted_pinvi_problem(
+            state_root, candidate=candidate, services=services, problem=problem, accepted=accepted)
+        return [problem]
+
     def _plan_pinvi_rollback(
         self,
         state_root: Path,
@@ -5991,15 +6068,6 @@ class ComposeService:
         사유를 준다. 선언이 없는 이미지, DB를 비우는 배포, PinVi 컨테이너가 하나도 없는 호스트는 멈추지 않는다.
         """
 
-        def running() -> dict[str, RuntimeSlot]:
-            slots: dict[str, RuntimeSlot] = {
-                name: owner for name, owner in companions.items() if owner in pinvi_rollback.PINVI_SLOTS
-            }
-            for slot in pinvi_rollback.PINVI_SLOTS:
-                if (service := topology.service(slot)) is not None:
-                    slots[service] = slot
-            return slots
-
         if restart:  # DB를 비우면 돌아갈 상태가 없다
             return _PinviRollbackPlan(None, ())
         existing: pinvi_rollback.PinviRollback | None = None
@@ -6011,10 +6079,8 @@ class ComposeService:
                 existing,
                 candidate=candidate,
                 environment=environment,
-                running=running,
-                image_of=lambda service: self._inspect_container_image_id(
-                    installed_container_name(service), label=service
-                ),
+                running=lambda: self._pinvi_services(topology, companions),
+                image_of=self._installed_image,
                 head=lambda: (self._observe_schema_heads(runtimes) or {}).get("pinvi"),
                 unfinished=unfinished,
             )
@@ -6026,26 +6092,9 @@ class ComposeService:
             record, problem = None, str(exc)
         warnings: list[str] = []
         if problem is not None:
-            try:
-                promised = pinvi_rollback.declared_revision(candidate) is not None
-            except DeploymentContractError:
-                promised = True  # 라벨을 읽지 못하면 약속이 없다고 볼 수 없다
-            must_ask = promised and any(
-                self._inspect_container_running(installed_container_name(service), label=service) is not None
-                for service in running()
-            )
-            if must_ask and accepted is None:
-                raise DeploymentContractError(
-                    f"this deploy could not be undone with rollback-pinvi: {problem}. Nothing was changed. "
-                    "Check which PinVi is running, or deploy without a way back with --accept-no-rollback REASON"
-                )
-            if must_ask and accepted is not None:
-                pinvi_rollback.record_accepted(state_root, {
-                    "at": _utc_now(),
-                    "reason": accepted,
-                    "problem": problem,
-                    "pinvi_revision": candidate.pinvi_source_revision,
-                })
+            self._require_accepted_pinvi_problem(
+                state_root, candidate=candidate, services=self._pinvi_services(topology, companions),
+                problem=f"this deploy could not be undone with rollback-pinvi: {problem}", accepted=accepted)
             warnings.append(f"this deploy cannot be undone with rollback-pinvi: {problem}")
         if unfinished and existing is not None and record is None:
             lost = (f"the way back to PinVi {existing.previous_revision[:12]}, kept for the unfinished deploy of "

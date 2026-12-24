@@ -231,6 +231,87 @@ def test_after_going_back_the_same_version_deploys_again_and_a_wrong_one_stops(s
     assert not site.changed() and subject.read(site.root) == record
 
 
+def _put_another_on(site: _Site, services: tuple[str, ...] = ("pinvi-api",)) -> None:
+    """배포가 끝난 뒤 `apply-core-candidate`로 다른 버전을 올린 상태. 배포 기록은 그대로다."""
+
+    other = "sha256:" + "7" * 64
+    site.labels[other] = {subject.REVISION_LABEL: "7" * 40}
+    site.images.update(dict.fromkeys(services, other))
+    site.harness.operations.clear()
+
+
+@pytest.mark.parametrize("map_changed", [True, False])
+def test_a_finished_deploy_does_not_silently_replace_another_version(site: _Site, map_changed: bool) -> None:
+    site.deploy()
+    record = subject.read(site.root)
+    if map_changed:  # Map만 바뀐 pair는 수렴이 아니라 전체 경로로 간다
+        status = json.loads(site.harness.status_path.read_text())
+        site.harness.status_path.write_text(json.dumps({**status, "map_revision": "d" * 40}))
+    _put_another_on(site)
+    before, status_before = dict(site.images), site.harness.status_path.read_bytes()
+    with pytest.raises(DeploymentContractError, match="pinvi-api is on 777777777777.*--accept-no-rollback") as stopped:
+        site.deploy()
+    assert compose_module.rebuild_failure_stage(stopped.value) == "pinvi_rollback_check"
+    assert not site.changed() and site.images == before and site.harness.status_path.read_bytes() == status_before
+    assert subject.read(site.root) == record
+
+    result = site.deploy(accept_no_rollback="고정한 버전으로 되돌린다")
+    assert result["outcome"] == ("deployed" if map_changed else "converged")
+    assert any("777777777777" in line for line in result["warnings"])
+    assert site.images["pinvi-api"] == site.candidate.image_ids["pinvi_api"]
+    assert len((site.root / subject.ACCEPTED_FILENAME).read_text(encoding="utf-8").splitlines()) == 1
+    # 다시 맞추기만 했으면 앞선 버전으로 돌아갈 길은 그대로다.
+    assert subject.read(site.root) == (None if map_changed else record)
+
+
+@pytest.mark.parametrize("map_changed", [True, False])
+@pytest.mark.parametrize("change", [
+    lambda site: None,
+    lambda site: site.missing.add("pinvi-web"),  # 되돌리기가 이때 재구축하라고 안내한다
+    lambda site: site.back(),
+    lambda site: site.images.update({"pinvi-api": _OLD["pinvi_api"]}),
+])
+def test_a_finished_deploy_can_still_be_run_again(site: _Site, map_changed: bool, change: Any) -> None:
+    site.deploy()
+    record = subject.read(site.root)
+    if map_changed:
+        status = json.loads(site.harness.status_path.read_text())
+        site.harness.status_path.write_text(json.dumps({**status, "map_revision": "d" * 40}))
+    change(site)
+    up = site.harness.service._run_pinned_runtime_rebuild_compose
+
+    def created(arguments: list[str], *, transaction: Any) -> Any:
+        if arguments[0] == "up":
+            site.missing -= set(arguments)
+        return up(arguments, transaction=transaction)
+
+    site.monkeypatch.setattr(site.harness.service, "_run_pinned_runtime_rebuild_compose", created)
+    assert site.deploy()["outcome"] == ("deployed" if map_changed else "converged")
+    assert subject.read(site.root) == record and not (site.root / subject.ACCEPTED_FILENAME).exists()
+
+
+def test_an_unlabelled_finished_deploy_converges_as_before(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    site = _Site(monkeypatch, tmp_path, declared=None)
+    site.deploy()
+    _put_another_on(site)
+    assert site.deploy()["outcome"] == "converged" and not (site.root / subject.ACCEPTED_FILENAME).exists()
+
+
+def test_a_missing_container_is_named(site: _Site) -> None:
+    site.missing.add("pinvi-web")
+    with pytest.raises(DeploymentContractError, match="pinvi-web has no container"):
+        site.deploy()
+    assert not site.changed()
+
+
+def test_a_decision_after_a_cut_line_stays_readable(tmp_path: Path) -> None:
+    (tmp_path / subject.ACCEPTED_FILENAME).write_text('{"at": "끊', encoding="utf-8")
+    subject.record_accepted(tmp_path, {"reason": "하나"})
+    subject.record_accepted(tmp_path, {"reason": "둘"})
+    lines = (tmp_path / subject.ACCEPTED_FILENAME).read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["reason"] for line in lines[1:]] == ["하나", "둘"] and len(lines) == 3
+
+
 def test_an_interrupted_way_back_does_not_block_finishing_it(site: _Site) -> None:
     """되돌리기가 `up` 중간에 끊겨 두 버전이 섞여도 되돌리기와 같은 배포는 라벨 확인에 막히지 않는다."""
 

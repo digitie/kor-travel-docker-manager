@@ -109,9 +109,12 @@ def record_accepted(state_root: Path, entry: Mapping[str, str]) -> None:
     line = json.dumps(dict(entry), ensure_ascii=False, sort_keys=True) + "\n"
     try:
         descriptor = os.open(state_root / ACCEPTED_FILENAME,
-                             os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        with os.fdopen(descriptor, "ab") as handle:
-            handle.write(line.encode("utf-8"))
+                             os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(descriptor, "a+b") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(size - 1, 0))
+            cut = handle.read(1) not in (b"", b"\n")  # 앞선 쓰기가 끊겼으면 그 줄 뒤에 붙이지 않는다
+            handle.write((b"\n" if cut else b"") + line.encode("utf-8"))
             handle.flush()
             os.fsync(handle.fileno())
     except OSError as exc:
@@ -136,19 +139,51 @@ def declared_revision(candidate: PinnedRuntimeGeneration) -> str | None:
     return image_labels(candidate.image_ids["pinvi_api"]).get(DECLARATION_LABEL)
 
 
+def another_running(
+    existing: PinviRollback | None,
+    *,
+    candidate: PinnedRuntimeGeneration,
+    running: Callable[[], Mapping[str, RuntimeSlot]],
+    image_of: Callable[[str], str | None],
+) -> str | None:
+    """앞서 끝난 배포를 다시 돌릴 때, 그 배포도 바로 앞 버전도 아닌 PinVi가 떠 있으면 그 까닭.
+
+    배포한 뒤 `apply-core-candidate`로 다른 버전을 올렸으면 배포 기록만 보고 덮어쓰게 된다. 없는 컨테이너는 막지 않는다.
+    """
+
+    declared = declared_revision(candidate)
+    if declared is None:
+        return None
+    known = set(candidate.image_ids.values())
+    if existing is not None and existing.deployed_revision == candidate.pinvi_source_revision:
+        known |= {*existing.previous_images.values(), *existing.deployed_images.values()}
+    others = {}
+    for service in running():
+        image = image_of(service)
+        if image is None or image in known:
+            continue
+        revision = image_labels(image).get(REVISION_LABEL)
+        if revision not in {declared, candidate.pinvi_source_revision}:
+            others[service] = (revision or "unknown")[:12]
+    if not others:
+        return None
+    found = ", ".join(f"{service} is on {revision}" for service, revision in sorted(others.items()))
+    return f"{found}, which is neither {candidate.pinvi_source_revision[:12]} nor the version before it ({declared[:12]})"
+
+
 def plan(
     existing: PinviRollback | None,
     *,
     candidate: PinnedRuntimeGeneration,
     environment: Mapping[str, str],
     running: Callable[[], Mapping[str, RuntimeSlot]],
-    image_of: Callable[[str], str],
+    image_of: Callable[[str], str | None],
     head: Callable[[], str | None],
     unfinished: bool = False,
 ) -> tuple[PinviRollback | None, str | None]:
     """이번 배포를 되돌릴 기록과, 선언은 있는데 기록하지 못한 까닭. 까닭이 있으면 재구축은 멈춘다.
 
-    `running`은 떠 있는 PinVi 서비스와 그 slot, `image_of`는 그 서비스의 이미지다. 같은 버전의 배포를 다시 돌릴 때는 떠 있는
+    `running`은 떠 있는 PinVi 서비스와 그 slot, `image_of`는 그 서비스의 이미지다(컨테이너가 없으면 None). 같은 버전의 배포를 다시 돌릴 때는 떠 있는
     것이 이미 새 이미지일 수 있으므로 앞서 남긴 이전 이미지를 그대로 둔다. 앞선 배포가 끝나지 않았고(`unfinished`) 다른 버전으로
     다시 배포할 때도, 새 이미지가 같은 이전 커밋을 선언했으면 그대로 둔다.
     """
@@ -165,12 +200,17 @@ def plan(
     if existing is not None and existing.deployed_revision == candidate.pinvi_source_revision:
         if existing.previous_revision != declared:
             return None, "the declared previous revision changed"
+        if not unfinished and (other := another_running(existing, candidate=candidate, running=running, image_of=image_of)):
+            return None, other
         return replace(existing, **fresh), None
     if existing is not None and unfinished and existing.previous_revision == declared:
         return replace(existing, **fresh), None
     images: dict[RuntimeSlot, str] = {}
     for service, slot in running().items():
-        if images.setdefault(slot, image_of(service)) != image_of(service):
+        image = image_of(service)
+        if image is None:
+            return None, f"{service} has no container"
+        if images.setdefault(slot, image) != image:
             return None, "the running PinVi containers do not share one image per role"
     revisions = {image_labels(image).get(REVISION_LABEL) for image in images.values()}
     if revisions == {candidate.pinvi_source_revision}:
