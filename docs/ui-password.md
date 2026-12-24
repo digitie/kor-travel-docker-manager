@@ -209,7 +209,9 @@ k ui-password enable pinvi --image <새 웹 이미지 ID> --confirm
 `apply-core-candidate pinvi`로는 배포하지 않는다. 재구축이 새 환경 변수와 볼륨도 함께 넣는다.
 
 **재구축은 되돌릴 수 있는지 먼저 본다.** 새 API 이미지는 되돌아갈 수 있는 이전 커밋을 라벨로 선언한다. 떠 있는 PinVi가 그 커밋이 아니면
-재구축은 아무것도 바꾸지 않고 멈춘다(`pinvi_rollback_check`). 배포하기 전에 두 값이 같은지 직접 볼 수도 있다.
+재구축은 아무것도 바꾸지 않고 멈춘다(`pinvi_rollback_check`). 라벨이나 떠 있는 컨테이너를 읽지 못해도 멈춘다.
+같은 PinVi를 다시 재구축할 때는 떠 있는 것이 그 버전이나 바로 앞 버전이면 지나가고, `apply-core-candidate`로 올린 다른 버전이면 멈춘다. 끝나지 않은
+배포를 같은 버전으로 다시 할 때는 멈추지 않는다. 배포하기 전에 두 값이 같은지 직접 볼 수도 있다.
 
 ```bash
 docker image inspect -f '{{index .Config.Labels "io.kor-travel-pinvi.rollback-revision"}}' <새 API 이미지 ID>
@@ -219,10 +221,13 @@ docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 | 멈췄을 때 | 할 일 |
 |---|---|
 | 떠 있는 것이 선언한 버전보다 앞이거나 다른 버전이다 | 선언한 버전을 먼저 배포하거나, 지금 떠 있는 커밋을 라벨에 적은 이미지를 다시 만든다 |
+| `apply-core-candidate`로 다른 버전을 올린 뒤다 | 그 버전을 고정(pin)해 재구축한다. 고정한 버전으로 돌아가려면 아래 옵션을 쓴다. API와 ETL만 바꾸는 명령이라 웹은 이전 커밋이고, 그 버전을 선언한 새 이미지도 멈춘다 |
 | 앞선 배포가 중간에 실패해 두 버전이 섞여 있다 | 되돌릴 수 있으면 `rollback-pinvi`부터 한다. 아니면 아래 옵션을 쓴다 |
-| 급해서 되돌릴 길 없이 배포한다 | `--accept-no-rollback "사유"`를 붙인다. launcher도 `--prebuilt-only` 뒤에 받는다. 이 배포는 `rollback-pinvi`로 되돌릴 수 없다 |
+| 라벨이나 컨테이너를 읽지 못했다(`cannot tell …`) | 문구에 나온 이미지와 docker를 확인하고 같은 명령을 다시 돌린다. 옵션으로 넘기지 않는다 |
+| 라벨이 커밋 40자가 아니다(`not a full commit`) | PinVi 이미지를 다시 만든다 |
+| 급해서 되돌릴 길 없이 배포한다 | `--accept-no-rollback "사유"`를 붙인다. launcher도 `--prebuilt-only` 뒤에 받는다. 새 버전이면 `rollback-pinvi`로 되돌릴 수 없다. 그 배포가 중간에 실패해 다시 할 때도 붙인다 |
 
-옵션을 쓴 결정은 state root의 `pinvi-no-rollback.jsonl`에 시각, 사유, 다른 점, 새 커밋으로 한 줄씩 쌓인다. 실제로 필요했을 때만 남고, 남기지 못하면 배포하지 않는다.
+옵션을 써서 배포하기로 한 결정은 state root의 `pinvi-no-rollback.jsonl`에 시각, 사유, 다른 점, 새 커밋으로 한 줄씩 쌓인다. 실제로 필요했을 때만 남고, 남기지 못하면 배포하지 않는다. 사유는 그대로 남으니 비밀을 적지 않는다.
 라벨이 없는 이미지, `--restart`, PinVi 컨테이너가 하나도 없는 호스트는 멈추지 않는다. `apply-core-candidate pinvi`는 DB를 바꾸지 않고 이전 이미지로 돌아갈 때도 쓰므로 라벨을 보지 않는다.
 
 **재구축의 확인.** 비밀번호는 쓰지 않는다. 일반 사용자 쪽은 로그인 화면이 열리는지와 틀린 로그인 한 번이 거절되는지만 본다. API 이미지에 읽기 명령(`pinvi-deploy-check`)이 있으면 컨테이너 안에서 그 명령으로 Map 연결을 보고,
@@ -236,7 +241,7 @@ docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 | 재구축 성공, 종료 코드 3, 맨 앞에 "바로 확인" | 틀린 로그인이 통과했다. 그 화면을 닫고 원인을 찾는다. 배포는 끝났고 기록도 남았다 |
 | 재구축 성공, 경고 "일반 사용자 로그인을 확인해야 함" | 문구가 가리킨 화면이나 응답을 본다. "확인하지 못했다"면 틀렸다는 뜻이 아니다. 직접 열어 본다 |
 | 재구축 성공, 경고 "관리자 로그인을 확인해야 함" | 문구가 가리킨 설정을 고치고 `k service-release recreate pinvi`로 `--group core --only pinvi-api`, `--group ui --only pinvi-web`을 차례로 다시 만든다 |
-| 재구축 실패, 단계 `pinvi_rollback_check` | 새 이미지가 선언한 이전 버전이 떠 있지 않다. 아무것도 바뀌지 않았다. 위 표를 본다 |
+| 재구축 실패, 단계 `pinvi_rollback_check` | 새 이미지가 선언한 이전 버전이 떠 있지 않거나, 그것을 확인하지 못했다. 아무것도 바뀌지 않았다. 위 표를 본다 |
 | 경고 `cannot be undone with rollback-pinvi` | 배포는 됐지만 되돌릴 이미지를 남기지 못했다. 이유가 함께 나온다 |
 | 경고 `the way back to PinVi … is gone` | 앞서 실패한 배포의 이전 이미지로 돌아갈 길이 없어졌다 |
 

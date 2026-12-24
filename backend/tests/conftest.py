@@ -69,6 +69,15 @@ def _no_real_telegram_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _restore_umask() -> Iterator[None]:
+    """드라이버의 `main()`처럼 umask를 바꾸는 코드를 시험 안에서 불러도 같은 프로세스의 다음 시험에 남기지 않는다."""
+    before = os.umask(0o022)
+    os.umask(before)
+    yield
+    os.umask(before)
+
+
+@pytest.fixture(autouse=True)
 def restart_watch_seconds(monkeypatch: pytest.MonkeyPatch) -> float:
     """컨테이너를 다시 볼 때까지의 간격을 시험에서 실제로 기다리지 않는다. 원래 값을 돌려준다."""
     from kor_travel_docker_manager.services import service_release as module

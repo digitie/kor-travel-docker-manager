@@ -2149,7 +2149,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="REASON",
         help=(
             "새 PinVi가 선언한 이전 버전이 떠 있는 것과 달라도 배포합니다. rollback-pinvi로 되돌릴 수 "
-            "없습니다. 사유(한 줄, 200자 이하)는 state root의 pinvi-no-rollback.jsonl에 남습니다."
+            "없습니다. 사유(한 줄, 200자 이하)는 state root의 pinvi-no-rollback.jsonl에 그대로 남으니 비밀을 적지 않습니다."
         ),
     )
     pair_rebuild.set_defaults(func=_cmd_pinvi_pair)
