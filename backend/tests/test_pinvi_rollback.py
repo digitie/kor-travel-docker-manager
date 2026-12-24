@@ -297,6 +297,39 @@ def test_an_unlabelled_finished_deploy_converges_as_before(monkeypatch: pytest.M
     assert site.deploy()["outcome"] == "converged" and not (site.root / subject.ACCEPTED_FILENAME).exists()
 
 
+def test_converging_says_when_it_cannot_tell_what_is_running(site: _Site) -> None:
+    site.deploy()
+    site.harness.operations.clear()
+
+    def unread(image: str) -> dict[str, str]:
+        raise DeploymentContractError("PinVi image labels cannot be read")
+
+    site.monkeypatch.setattr(subject, "image_labels", unread)
+    with pytest.raises(DeploymentContractError, match="^cannot tell which PinVi this run would replace: PinVi image labels"):
+        site.deploy()
+    assert not site.changed()
+
+
+@pytest.mark.parametrize("declared", ["", _BEFORE[:12], _BEFORE + " ", _BEFORE.upper()])
+def test_a_malformed_declaration_says_so(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, declared: str) -> None:
+    site = _Site(monkeypatch, tmp_path, declared=declared)
+    with pytest.raises(DeploymentContractError, match="label of the new PinVi image is not a full commit"):
+        site.deploy()
+    assert not site.changed()
+
+
+@pytest.mark.parametrize(("done", "said"), [
+    (subprocess.CompletedProcess([], 1, "", "Error response from daemon:\n No such image: x\n"), "from daemon: No such image: x$"),
+    (subprocess.CompletedProcess([], 1, "", ""), "docker exited with 1$"),
+    (subprocess.TimeoutExpired("docker", 60), "TimeoutExpired$"),
+    (FileNotFoundError("docker"), "FileNotFoundError$"),
+])
+def test_unread_labels_name_the_image_and_what_docker_said(done: Any, said: str) -> None:
+    with patch.object(subject.subprocess, "run", side_effect=[done]), \
+            pytest.raises(DeploymentContractError, match="cannot be read: sha256:a1a1a1a1a1a1: .*" + said):
+        subject.image_labels(_OLD["pinvi_api"])
+
+
 def test_a_missing_container_is_named(site: _Site) -> None:
     site.missing.add("pinvi-web")
     with pytest.raises(DeploymentContractError, match="pinvi-web has no container"):

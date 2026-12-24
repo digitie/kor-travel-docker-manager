@@ -6041,10 +6041,11 @@ class ComposeService:
             problem = pinvi_rollback.another_running(
                 existing, candidate=candidate, running=lambda: services, image_of=self._installed_image)
         except DeploymentContractError as exc:
-            problem = str(exc)
-        if problem is None:
-            return []
-        problem = f"this run would replace another PinVi: {problem}"
+            problem = f"cannot tell which PinVi this run would replace: {exc}"
+        else:
+            if problem is None:
+                return []
+            problem = f"this run would replace another PinVi: {problem}"
         self._require_accepted_pinvi_problem(
             state_root, candidate=candidate, services=services, problem=problem, accepted=accepted)
         return [problem]
@@ -6073,6 +6074,7 @@ class ComposeService:
         existing: pinvi_rollback.PinviRollback | None = None
         record: pinvi_rollback.PinviRollback | None = None
         problem: str | None = None
+        unsure = False
         try:
             existing = pinvi_rollback.read(state_root)
             record, problem = pinvi_rollback.plan(
@@ -6089,12 +6091,13 @@ class ComposeService:
                     (candidate,), cwd=get_project_root(), keep=record.previous_images
                 )
         except DeploymentContractError as exc:
-            record, problem = None, str(exc)
+            record, problem, unsure = None, str(exc), True
         warnings: list[str] = []
         if problem is not None:
             self._require_accepted_pinvi_problem(
                 state_root, candidate=candidate, services=self._pinvi_services(topology, companions),
-                problem=f"this deploy could not be undone with rollback-pinvi: {problem}", accepted=accepted)
+                problem=("cannot tell whether this deploy could be undone with rollback-pinvi: " if unsure else
+                         "this deploy could not be undone with rollback-pinvi: ") + problem, accepted=accepted)
             warnings.append(f"this deploy cannot be undone with rollback-pinvi: {problem}")
         if unfinished and existing is not None and record is None:
             lost = (f"the way back to PinVi {existing.previous_revision[:12]}, kept for the unfinished deploy of "

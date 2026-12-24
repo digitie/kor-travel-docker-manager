@@ -127,16 +127,21 @@ def image_labels(image: str) -> Mapping[str, str]:
                               text=True, capture_output=True, check=False, timeout=60)
         labels = json.loads(done.stdout) if done.returncode == 0 else None
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise DeploymentContractError("PinVi image labels cannot be read") from exc
+        raise DeploymentContractError(
+            f"PinVi image labels cannot be read: {image[:19]}: {type(exc).__name__}") from exc
     if done.returncode != 0:
-        raise DeploymentContractError("PinVi image labels cannot be read")
+        said = " ".join(done.stderr.split())[-200:] or f"docker exited with {done.returncode}"
+        raise DeploymentContractError(f"PinVi image labels cannot be read: {image[:19]}: {said}")
     return cast(Mapping[str, str], labels or {})
 
 
 def declared_revision(candidate: PinnedRuntimeGeneration) -> str | None:
     """새 PinVi가 되돌아갈 수 있다고 선언한 소스 커밋. 없으면 되돌리기를 약속하지 않은 이미지다."""
 
-    return image_labels(candidate.image_ids["pinvi_api"]).get(DECLARATION_LABEL)
+    declared = image_labels(candidate.image_ids["pinvi_api"]).get(DECLARATION_LABEL)
+    if declared is not None and not _matches(_REVISION, declared):
+        raise DeploymentContractError(f"the {DECLARATION_LABEL} label of the new PinVi image is not a full commit: {declared[:60]!r}")
+    return declared
 
 
 def another_running(

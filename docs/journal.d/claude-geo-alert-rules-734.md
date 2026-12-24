@@ -8,4 +8,5 @@
 - 새 PinVi 이미지가 선언한 이전 커밋과 떠 있는 PinVi의 커밋이 다르면 `rebuild-pinned`가 바꾸기 전에 멈춘다. 전에는 경고만 하고 배포했다.
 - 급할 때는 `--accept-no-rollback "사유"`로 배포한다. 결정은 state root의 `pinvi-no-rollback.jsonl`에 남는다. launcher는 `--prebuilt-only`와 함께 받는다.
 - 같은 PinVi를 다시 재구축하거나 다시 맞출 때도, 그 버전도 바로 앞 버전도 아닌 PinVi가 떠 있으면 멈춘다. 전에는 배포 기록만 보고 덮어썼다.
+- 비밀번호 저장소 시험 8개가 가끔 실패하던 원인은 umask였다. 다른 시험이 부른 드라이버가 umask를 077로 바꾸고 되돌리지 않아, 같은 프로세스에서 뒤에 만든 시험용 이미지의 파일을 읽지 못했다. 시험마다 umask를 되돌린다.
 - 라벨이 없는 이미지는 전과 같다. DB를 바꾸지 않는 `apply-core-candidate pinvi`에는 넣지 않았다. 이전 이미지로 돌아갈 때도 쓰는 명령이라 라벨을 보면 되돌리기가 막힌다.
