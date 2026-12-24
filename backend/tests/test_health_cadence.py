@@ -106,11 +106,12 @@ def test_mcp_probe_accepts_any_answer_until_every_image_has_a_health_route(answe
         def log_message(self, *_: object) -> None:
             pass
 
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with HTTPServer(("127.0.0.1", 0), Handler, bind_and_activate=False) as server:
+        server.server_bind()
         address = f"http://127.0.0.1:{server.server_port}/health"
-        if answer == "refused":
-            server.server_close()
-        elif answer != "silent":  # silent는 listen만 하고 요청을 읽지 않는다
+        if answer != "refused":  # refused는 포트를 쥔 채 listen하지 않는다. 닫으면 다른 프로세스가 그 포트를 쓸 수 있다
+            server.server_activate()
+        if isinstance(answer, int):  # silent는 listen만 하고 요청을 읽지 않는다
             threading.Thread(target=server.handle_request, daemon=True).start()
         assert subprocess.run([*command, address], check=False, timeout=10).returncode == code
 

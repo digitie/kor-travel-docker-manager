@@ -2,31 +2,21 @@
 # n150 pinned rebuild의 구조화된 결과를 durable하게 보존하는 단발 launcher.
 set -euo pipefail
 
-usage="usage: run-pinned-rebuild-once EXPECTED_MANAGER_SOURCE_REVISION ROOT_OWNED_OUTPUT_DIRECTORY [--prebuilt-only | --adopt-live-databases REASON]"
-if [[ "$#" -lt 2 || "$#" -gt 4 ]]; then
+usage="usage: run-pinned-rebuild-once EXPECTED_MANAGER_SOURCE_REVISION ROOT_OWNED_OUTPUT_DIRECTORY [--prebuilt-only | --adopt-live-databases REASON] [--accept-no-rollback REASON]"
+if [[ "$#" -lt 2 ]]; then
   echo "${usage}" >&2
   exit 2
 fi
 
-# 옵션은 빌드를 금지하는 `--prebuilt-only` 또는 `--adopt-live-databases REASON`이다.
+# 옵션은 빌드를 금지하는 `--prebuilt-only` 또는 `--adopt-live-databases REASON`이고, 그 뒤에 되돌릴 길 없이
+# 배포하는 `--accept-no-rollback REASON`을 붙일 수 있다.
 # `--restart`는 세 DB를
 # 지우는 유일한 길이라 launcher로 넘기지 않는다 — 사람이 ktdctl을 직접, 일부러 부를 때만 탄다.
 # 사유는 lock·claim·출력 디렉터리보다 **먼저** 검증한다: ktdctl이 거부할 사유로 원장에 claim을
 # 남기고 끝나지 않게, CLI 규칙(한 줄, 1~200자, 공백만은 아님)과 같게 보되 제어 문자와 `-` 시작은 여기서 막는다
-# (`-`로 시작하면 argparse가 `--reason`의 값이 아니라 옵션으로 읽는다).
-rebuild_arguments=()
-if [[ "$#" -eq 3 ]]; then
-    if [[ "$3" != "--prebuilt-only" ]]; then
-        echo "${usage}" >&2
-        exit 2
-    fi
-    rebuild_arguments=(--prebuilt-only)
-elif [[ "$#" -eq 4 ]]; then
-  if [[ "$3" != "--adopt-live-databases" ]]; then
-    echo "${usage}" >&2
-    exit 2
-  fi
-  if ! /usr/bin/python3 -I -S - "$4" <<'PY'
+# (`-`로 시작하면 argparse가 옵션의 값이 아니라 옵션으로 읽는다).
+require_reason() {
+  if ! /usr/bin/python3 -I -S - "$2" <<'PY'
 import sys
 
 reason = sys.argv[1]
@@ -39,10 +29,29 @@ if not (
     raise SystemExit(1)
 PY
   then
-    echo "adopt reason must be one non-blank line of 1-200 printable characters not starting with '-'" >&2
+    echo "$1 reason must be one non-blank line of 1-200 printable characters not starting with '-'" >&2
     exit 2
   fi
-  rebuild_arguments=(--adopt-live-databases --reason "$4")
+}
+
+options=("${@:3}")
+rebuild_arguments=()
+if [[ "${options[0]:-}" == "--prebuilt-only" ]]; then
+  rebuild_arguments=(--prebuilt-only)
+  options=("${options[@]:1}")
+elif [[ "${options[0]:-}" == "--adopt-live-databases" && "${#options[@]}" -ge 2 ]]; then
+  require_reason adopt "${options[1]}"
+  rebuild_arguments=(--adopt-live-databases --reason "${options[1]}")
+  options=("${options[@]:2}")
+fi
+if [[ "${options[0]:-}" == "--accept-no-rollback" && "${#options[@]}" -ge 2 ]]; then
+  require_reason no-rollback "${options[1]}"
+  rebuild_arguments+=(--accept-no-rollback "${options[1]}")
+  options=("${options[@]:2}")
+fi
+if [[ "${#options[@]}" -ne 0 ]]; then
+  echo "${usage}" >&2
+  exit 2
 fi
 
 if [[ "$(/usr/bin/id -u)" != "0" ]]; then

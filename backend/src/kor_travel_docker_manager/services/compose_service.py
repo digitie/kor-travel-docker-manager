@@ -557,6 +557,14 @@ _FROZEN_COMPOSE_PROFILES = ("bootstrap",)
 _REBUILD_STAGE_ATTRIBUTE = "_ktdm_rebuild_stage"
 
 
+@dataclass(frozen=True)
+class _PinviRollbackPlan:
+    """멈추지 않고 배포할 때 남길 되돌리기 기록과 경고."""
+
+    record: pinvi_rollback.PinviRollback | None
+    warnings: tuple[str, ...]
+
+
 @contextmanager
 def _rebuild_stage(stage: str) -> Iterator[None]:
     """실패한 재구축 단계 이름을 예외에 붙이고 **원래 예외를 그대로** 다시 던진다.
@@ -5491,10 +5499,12 @@ class ComposeService:
         restart_reason: str | None = None,
         adopt_reason: str | None = None,
         prebuilt_only: bool = False,
+        accept_no_rollback: str | None = None,
     ) -> dict[str, Any]:
         """핀된 Map·PinVi pair를 **마이그레이션 전진**으로 배포한다(ADR-51).
 
-        prebuilt_only는 후보가 없거나 입력이 다르면 runtime 교체 전에 중단한다.
+        prebuilt_only는 후보가 없거나 입력이 다르면 runtime 교체 전에 중단한다. 새 PinVi가 선언한 이전 버전이 떠 있는
+        것과 다르면 무엇도 바꾸기 전에 멈춘다. ``accept_no_rollback``은 되돌릴 길 없이 배포하기로 한 사유다.
 
         DB는 배포를 넘어 보존된다. 같은 pair·같은 build 입력이면 빌드 없이 수렴만 하고, 새
         pair는 멱등 one-shot으로 head까지 올린다. DB를 지우는 길은 ``restart_reason``을
@@ -5511,6 +5521,10 @@ class ComposeService:
             raise DeploymentContractError(
                 "a deploy either restarts or adopts the live databases, not both"
             )
+        if accept_no_rollback is not None and not (
+            0 < len(accept_no_rollback) <= 200 and accept_no_rollback.isprintable() and accept_no_rollback.strip()
+        ):
+            raise DeploymentContractError("the reason to deploy without a way back must be one line of 1-200 characters")
         _require_pinned_runtime_rebuild_root()
         restart = (
             None
@@ -5746,6 +5760,14 @@ class ComposeService:
                 and self._observe_deployed_databases(runtimes) == dict(previous.databases)
                 and self._observe_schema_heads(runtimes) == dict(previous.schema_heads)
             ):
+                with _rebuild_stage("pinvi_rollback_check"):
+                    warnings.extend(self._check_converged_pinvi(
+                        state_paths.state_root,
+                        candidate=candidate,
+                        topology=topology,
+                        companions=companions,
+                        accepted=accept_no_rollback,
+                    ))
                 # target이 소유한 비-slot 서비스(지금은 없다 — 옛 Map Valkey, ADR-59) — 아래 전체 경로의 같은 자리 주석.
                 self._up_pinned_infrastructure(
                     runtime_transaction=runtime_transaction,
@@ -5821,6 +5843,19 @@ class ComposeService:
                     environment=runtime_transaction.environment.effective,
                 )
 
+            with _rebuild_stage("pinvi_rollback_check"):
+                rollback = self._plan_pinvi_rollback(
+                    state_paths.state_root,
+                    candidate=candidate,
+                    environment=runtime_environment,
+                    topology=topology,
+                    companions=companions,
+                    runtimes=runtimes,
+                    restart=restart is not None,
+                    unfinished=previous is not None and previous.state != "committed",
+                    accepted=accept_no_rollback,
+                )
+
             # target이 소유한 비-slot 서비스(지금은 없다 — 옛 Map Valkey, ADR-59)는 읽기 전용 거부 판정이 **모두 끝난 뒤**, 무엇도 멈추거나
             # `in_progress`를 쓰기 **전에** 올린다. 실패하면 떠 있던 Map·PinVi와 deploy-status.json을 건드리지 않은 채
             # 끝난다 — 전체 경로의 실패 정리(`stop`)는 아래 `_deploy_forward`의 try 안에만 있다.
@@ -5829,17 +5864,8 @@ class ComposeService:
                 topology=topology,
                 companions=companions,
             )
-            self._record_pinvi_rollback(
-                state_paths.state_root,
-                candidate=candidate,
-                environment=runtime_environment,
-                topology=topology,
-                companions=companions,
-                runtimes=runtimes,
-                restart=restart is not None,
-                unfinished=previous is not None and previous.state != "committed",
-                warnings=warnings,
-            )
+            pinvi_rollback.store(state_paths.state_root, rollback.record)
+            warnings.extend(rollback.warnings)
 
             from kor_travel_docker_manager.services.runtime_execution_registry import (
                 trusted_manager_source_revision,
@@ -5954,7 +5980,77 @@ class ComposeService:
                 "settings that must differ have the same value (no service was changed): " + "; ".join(overlaps)
             )
 
-    def _record_pinvi_rollback(
+    @staticmethod
+    def _pinvi_services(topology: RuntimeTopology, companions: Mapping[str, RuntimeSlot]) -> dict[str, RuntimeSlot]:
+        """이 구성에서 PinVi 이미지를 쓰는 서비스와 그 slot."""
+
+        slots: dict[str, RuntimeSlot] = {
+            name: owner for name, owner in companions.items() if owner in pinvi_rollback.PINVI_SLOTS
+        }
+        for slot in pinvi_rollback.PINVI_SLOTS:
+            if (service := topology.service(slot)) is not None:
+                slots[service] = slot
+        return slots
+
+    def _installed_image(self, service: str) -> str | None:
+        """서비스 컨테이너의 이미지. 컨테이너가 없으면 None이고, 읽지 못하면 거부한다."""
+
+        container = installed_container_name(service)
+        if self._inspect_container_running(container, label=service) is None:
+            return None
+        return self._inspect_container_image_id(container, label=service)
+
+    def _require_accepted_pinvi_problem(
+        self, state_root: Path, *, candidate: PinnedRuntimeGeneration, services: Iterable[str], problem: str,
+        accepted: str | None,
+    ) -> None:
+        """새 PinVi가 되돌리기를 선언했으면 멈춘다. 사유를 받았으면 그 결정을 남기고 지나간다."""
+
+        try:
+            promised = pinvi_rollback.declared_revision(candidate) is not None
+        except DeploymentContractError:
+            promised = True  # 라벨을 읽지 못하면 약속이 없다고 볼 수 없다
+        if not promised or all(
+            self._inspect_container_running(installed_container_name(service), label=service) is None for service in services
+        ):
+            return
+        if accepted is None:
+            raise DeploymentContractError(
+                f"{problem}. Nothing was changed. Check which PinVi is running, or deploy anyway with "
+                "--accept-no-rollback REASON"
+            )
+        pinvi_rollback.record_accepted(state_root, {
+            "at": _utc_now(),
+            "reason": accepted,
+            "problem": problem,
+            "pinvi_revision": candidate.pinvi_source_revision,
+        })
+
+    def _check_converged_pinvi(
+        self, state_root: Path, *, candidate: PinnedRuntimeGeneration, topology: RuntimeTopology,
+        companions: Mapping[str, RuntimeSlot], accepted: str | None,
+    ) -> list[str]:
+        """이미 끝난 배포를 다시 맞추기 전에 다른 버전의 PinVi를 덮어쓰지 않는지 본다. 되돌리기 기록은 그대로 둔다."""
+
+        services = self._pinvi_services(topology, companions)
+        try:
+            existing = pinvi_rollback.read(state_root)
+        except DeploymentContractError:
+            existing = None  # 떠 있는 이미지의 커밋만으로 본다
+        try:
+            problem = pinvi_rollback.another_running(
+                existing, candidate=candidate, running=lambda: services, image_of=self._installed_image)
+        except DeploymentContractError as exc:
+            problem = f"cannot tell which PinVi this run would replace: {exc}"
+        else:
+            if problem is None:
+                return []
+            problem = f"this run would replace another PinVi: {problem}"
+        self._require_accepted_pinvi_problem(
+            state_root, candidate=candidate, services=services, problem=problem, accepted=accepted)
+        return [problem]
+
+    def _plan_pinvi_rollback(
         self,
         state_root: Path,
         *,
@@ -5965,53 +6061,50 @@ class ComposeService:
         runtimes: tuple[DatabaseRuntime, DatabaseRuntime],
         restart: bool,
         unfinished: bool,
-        warnings: list[str],
-    ) -> None:
-        """떠 있는 PinVi를 멈추기 전에 되돌릴 이미지를 기록하고 태그로 남긴다(`pinvi_rollback`).
+        accepted: str | None,
+    ) -> _PinviRollbackPlan:
+        """떠 있는 PinVi를 멈추기 전에 되돌릴 이미지를 정하고 태그로 붙든다(`pinvi_rollback`).
 
-        되돌릴 수 없어도 배포는 한다. 새 이미지가 되돌리기를 선언했는데 준비하지 못했을 때만 경고한다.
+        새 이미지가 되돌릴 버전을 선언했는데 그 버전이 떠 있지 않거나 확인하지 못하면 멈춘다. 배포하려면 `accepted`에
+        사유를 준다. 선언이 없는 이미지, DB를 비우는 배포, PinVi 컨테이너가 하나도 없는 호스트는 멈추지 않는다.
         """
 
-        def running() -> dict[str, RuntimeSlot]:
-            slots: dict[str, RuntimeSlot] = {
-                name: owner for name, owner in companions.items() if owner in pinvi_rollback.PINVI_SLOTS
-            }
-            for slot in pinvi_rollback.PINVI_SLOTS:
-                if (service := topology.service(slot)) is not None:
-                    slots[service] = slot
-            return slots
-
+        if restart:  # DB를 비우면 돌아갈 상태가 없다
+            return _PinviRollbackPlan(None, ())
         existing: pinvi_rollback.PinviRollback | None = None
         record: pinvi_rollback.PinviRollback | None = None
         problem: str | None = None
-        if not restart:  # DB를 비우면 돌아갈 상태가 없다
-            try:
-                existing = pinvi_rollback.read(state_root)
-                record, problem = pinvi_rollback.plan(
-                    existing,
-                    candidate=candidate,
-                    environment=environment,
-                    running=running,
-                    image_of=lambda service: self._inspect_container_image_id(
-                        installed_container_name(service), label=service
-                    ),
-                    head=lambda: (self._observe_schema_heads(runtimes) or {}).get("pinvi"),
-                    unfinished=unfinished,
+        unsure = False
+        try:
+            existing = pinvi_rollback.read(state_root)
+            record, problem = pinvi_rollback.plan(
+                existing,
+                candidate=candidate,
+                environment=environment,
+                running=lambda: self._pinvi_services(topology, companions),
+                image_of=self._installed_image,
+                head=lambda: (self._observe_schema_heads(runtimes) or {}).get("pinvi"),
+                unfinished=unfinished,
+            )
+            if record is not None:
+                ensure_generation_references(
+                    (candidate,), cwd=get_project_root(), keep=record.previous_images
                 )
-                if record is not None:
-                    ensure_generation_references(
-                        (candidate,), cwd=get_project_root(), keep=record.previous_images
-                    )
-            except DeploymentContractError as exc:
-                record, problem = None, str(exc)
-        pinvi_rollback.store(state_root, record)
+        except DeploymentContractError as exc:
+            record, problem, unsure = None, str(exc), True
+        warnings: list[str] = []
         if problem is not None:
+            self._require_accepted_pinvi_problem(
+                state_root, candidate=candidate, services=self._pinvi_services(topology, companions),
+                problem=("cannot tell whether this deploy could be undone with rollback-pinvi: " if unsure else
+                         "this deploy could not be undone with rollback-pinvi: ") + problem, accepted=accepted)
             warnings.append(f"this deploy cannot be undone with rollback-pinvi: {problem}")
         if unfinished and existing is not None and record is None:
             lost = (f"the way back to PinVi {existing.previous_revision[:12]}, kept for the unfinished deploy of "
                     f"{existing.deployed_revision[:12]}, is gone; its images are removed when this deploy finishes")
             warnings.append(lost)
             logger.warning(lost)  # 이 배포도 실패하면 결과에 경고가 실리지 않는다
+        return _PinviRollbackPlan(record, tuple(warnings))
 
     @invalidates_status
     def rollback_pinvi(self, *, dry_run: bool) -> dict[str, Any]:

@@ -82,6 +82,7 @@ def image(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     root = tmp_path_factory.mktemp("image")
     for name, text in _MODULES.items():
         (root / name).write_text(text, encoding="utf-8")
+        (root / name).chmod(0o644)  # 이미지 안의 node 사용자가 읽는다. 실행한 쪽의 umask에 기대지 않는다
     (root / "Dockerfile").write_text(
         f"FROM {_NODE}\nCOPY *.mjs package.json /app/node_modules/@kor-travel/ui/\n"
         f"RUN mkdir -p $(dirname {_APP.route}) && touch {_APP.route}\nUSER node\nWORKDIR /app\n", encoding="utf-8")
