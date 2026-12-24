@@ -843,7 +843,9 @@ worker 적재)가 **같은 원천 변수**로 받는다(legacy-dagster의 옛 we
 영수증 확인·승인 → 승인 24시간 뒤부터 실제 파기(PinVi runbook `retention-execution.md` §4.1). **멈출 때는 두 값 모두 `false`** →
 재구축(기동 때 꺼져 있으면 살아 있는 승인이 무효가 된다). **백업 복원·DB 복제 전에는 `PINVI_RETENTION_EXECUTE_ENABLED=false`로
 내리고 재구축한다** — 복원한 DB의 승인 행으로 예약 파기가 다시 무장되지 않게.
-관리자 로그인 기록을 두는 달 수는 `PINVI_ADMIN_AUTH_EVENT_RETENTION_MONTHS`(기본 12, 12~240)이고 pinvi-api에만 간다. 지난 기록은 위 파기가 켜져 있을 때만 지운다.
+관리자 로그인 기록을 두는 달 수는 `PINVI_ADMIN_AUTH_EVENT_RETENTION_MONTHS`(기본 12, 12~240)이다. 지난 기록은 위 파기가 켜져 있을 때만 지운다.
+root `.env`에서 바꾼 뒤 짝 배포나 `compose up`으로 컨테이너를 다시 만들어야 반영된다. 이미지만 바꾸는 `apply-candidate`나 `apply-core-candidate`는 실행 중인 환경을 옮기므로 반영되지 않는다.
+짝 배포는 앱을 멈추기 전에 `pinvi-admin-bootstrap`으로 값을 읽어 보고, 범위를 벗어나면 거기서 멈춘다.
 Map TourAPI 부가 서비스(Map ADR-130 — 관광사진 장소 이미지·고캠핑 캠핑장·두루누비 코스)의 서비스별 kill switch
 `KOR_TRAVEL_MAP_TOURAPI_{PHOTO_GALLERY,GOCAMPING,DURUNUBI}_ENABLED`(compose 기본 `true` = Map 설정 기본값 — 빈 값은 bool 검증을
 깨므로 `:-true`)와 하루 호출 상한 `…_DAILY_BUDGET`(빈 기본 = Map 코드 기본 900)은 Map code-server(run worker)**에만** 간다.

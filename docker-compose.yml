@@ -2533,7 +2533,7 @@ services:
       # pinvi-dagster-code-server(예약 영수증 실패·멈춤 판정)가 둘 다 읽는다.
       PINVI_RETENTION_EXECUTE_ENABLED: ${PINVI_RETENTION_EXECUTE_ENABLED:-false}
       PINVI_RETENTION_AUTO_EXECUTE_ENABLED: ${PINVI_RETENTION_AUTO_EXECUTE_ENABLED:-false}
-      # 관리자 로그인 기록을 두는 달 수. 지난 것은 위 파기가 지운다. 앱은 12~240만 받고 벗어나면 뜨지 않는다. pinvi-api만 읽는다.
+      # 관리자 로그인 기록을 두는 달 수. 지난 것은 위 파기가 지운다. 앱은 12~240만 받고 벗어나면 뜨지 않는다.
       PINVI_ADMIN_AUTH_EVENT_RETENTION_MONTHS: ${PINVI_ADMIN_AUTH_EVENT_RETENTION_MONTHS:-12}
       # 공용 Dagster webserver(ADR-54, loopback 전용). admin_etl은 `repositoryOrError`·`runsOrError`를
       # `pinvi_dagster_location_name`(= `pinvi.etl.definitions`)으로 좁혀 부른다.
@@ -2615,6 +2615,8 @@ services:
       PINVI_KOR_TRAVEL_MAP_ADMIN_BASE_URL: ${PINVI_KOR_TRAVEL_MAP_ADMIN_BASE_URL:-http://127.0.0.1:${KOR_TRAVEL_MAP_API_CONTAINER_PORT:-12701}}
       PINVI_KOR_TRAVEL_MAP_OPS_READ_TOKEN: ${KOR_TRAVEL_MAP_API_OPS_READ_TOKEN:-}
       PINVI_KOR_TRAVEL_MAP_OPS_CANCEL_TOKEN: ${KOR_TRAVEL_MAP_API_OPS_CANCEL_TOKEN:-}
+      # 로그인 기록을 두는 달 수(pinvi-api와 같은 값). 짝 배포가 앱을 멈추기 전에 이 서비스로 설정을 읽어 보므로 잘못된 값이 거기서 걸린다.
+      PINVI_ADMIN_AUTH_EVENT_RETENTION_MONTHS: ${PINVI_ADMIN_AUTH_EVENT_RETENTION_MONTHS:-12}
   pinvi-web:
     image: ${PINVI_WEB_IMAGE:-pinvi-web:latest-main}
     build:
