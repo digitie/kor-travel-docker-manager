@@ -6026,7 +6026,11 @@ class ComposeService:
             record, problem = None, str(exc)
         warnings: list[str] = []
         if problem is not None:
-            must_ask = pinvi_rollback.declared_revision(candidate) is not None and any(
+            try:
+                promised = pinvi_rollback.declared_revision(candidate) is not None
+            except DeploymentContractError:
+                promised = True  # 라벨을 읽지 못하면 약속이 없다고 볼 수 없다
+            must_ask = promised and any(
                 self._inspect_container_running(installed_container_name(service), label=service) is not None
                 for service in running()
             )

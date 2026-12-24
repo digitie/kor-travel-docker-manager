@@ -194,6 +194,55 @@ def test_another_running_version_stops_the_deploy_until_someone_accepts_it(site:
     assert subject.read(site.root) is None
 
 
+@pytest.mark.parametrize("unreadable", ["new", "running"])
+def test_labels_that_cannot_be_read_stop_the_deploy_until_someone_accepts_it(site: _Site, unreadable: str) -> None:
+    broken = site.candidate.image_ids["pinvi_api"] if unreadable == "new" else _OLD["pinvi_dagster"]
+
+    def labels(image: str) -> dict[str, str]:
+        if image == broken:
+            raise DeploymentContractError("PinVi image labels cannot be read")
+        return site.labels.get(image, {})
+
+    site.monkeypatch.setattr(subject, "image_labels", labels)
+    with pytest.raises(DeploymentContractError, match="labels cannot be read.*--accept-no-rollback"):
+        site.deploy()
+    assert not site.changed() and not site.harness.status_path.exists()
+    assert site.deploy(accept_no_rollback="급하다")["outcome"] == "deployed"
+    [entry] = (site.root / subject.ACCEPTED_FILENAME).read_text(encoding="utf-8").splitlines()
+    assert "labels cannot be read" in json.loads(entry)["problem"]
+
+
+def test_after_going_back_the_same_version_deploys_again_and_a_wrong_one_stops(site: _Site) -> None:
+    site.deploy()
+    record = subject.read(site.root)
+    site.back()
+    # 되돌아온 버전 위에 같은 배포를 다시 올린다. 물을 것이 없고 돌아갈 길도 그대로다.
+    assert site.deploy()["outcome"] in {"deployed", "converged"}
+    assert subject.read(site.root) == record and not (site.root / subject.ACCEPTED_FILENAME).exists()
+
+    # 되돌아온 상태에서 다른 버전을 선언한 이미지는 멈추고, 앞선 되돌리기는 그대로 할 수 있다.
+    site.back()
+    site.labels[site.candidate.image_ids["pinvi_api"]][subject.DECLARATION_LABEL] = "c" * 40
+    site.images["kor-travel-map-ui"] = "sha256:" + "9" * 64  # 수렴으로 끝나지 않게 한다
+    site.harness.status_path.unlink()
+    site.harness.operations.clear()
+    with pytest.raises(DeploymentContractError, match="--accept-no-rollback"):
+        site.deploy()
+    assert not site.changed() and subject.read(site.root) == record
+
+
+def test_an_interrupted_way_back_does_not_block_finishing_it(site: _Site) -> None:
+    """되돌리기가 `up` 중간에 끊겨 두 버전이 섞여도 되돌리기와 같은 배포는 라벨 확인에 막히지 않는다."""
+
+    site.deploy()
+    site.images["pinvi-api"] = _OLD["pinvi_api"]  # API만 이전 이미지로 돌아갔다
+    assert site.back(dry_run=True)["outcome"] == "would_roll_back"
+    site.harness.status_path.write_text(json.dumps(
+        {**json.loads(site.harness.status_path.read_text()), "state": "in_progress", "committed_at": None}))
+    assert site.deploy()["outcome"] == "deployed" and not (site.root / subject.ACCEPTED_FILENAME).exists()
+    assert site.back()["outcome"] == "rolled_back"
+
+
 def test_the_acceptance_is_only_recorded_when_it_was_needed(site: _Site) -> None:
     assert site.deploy(accept_no_rollback="혹시 몰라서")["outcome"] == "deployed"
     assert subject.read(site.root) is not None and not (site.root / subject.ACCEPTED_FILENAME).exists()

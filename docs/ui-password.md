@@ -209,7 +209,7 @@ k ui-password enable pinvi --image <새 웹 이미지 ID> --confirm
 `apply-core-candidate pinvi`로는 배포하지 않는다. 재구축이 새 환경 변수와 볼륨도 함께 넣는다.
 
 **재구축은 되돌릴 수 있는지 먼저 본다.** 새 API 이미지는 되돌아갈 수 있는 이전 커밋을 라벨로 선언한다. 떠 있는 PinVi가 그 커밋이 아니면
-재구축은 아무것도 바꾸지 않고 멈춘다(`pinvi_rollback_check`). 배포하기 전에 두 값이 같은지 직접 볼 수도 있다.
+재구축은 아무것도 바꾸지 않고 멈춘다(`pinvi_rollback_check`). 라벨이나 떠 있는 컨테이너를 읽지 못해도 멈춘다. 배포하기 전에 두 값이 같은지 직접 볼 수도 있다.
 
 ```bash
 docker image inspect -f '{{index .Config.Labels "io.kor-travel-pinvi.rollback-revision"}}' <새 API 이미지 ID>
