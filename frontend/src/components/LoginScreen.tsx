@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
 import { AdminLoginPage, type AdminLoginResult, type LoginSubmission } from '@kor-travel/ui/login-form';
-import { APP_AREA } from '@/components/layout/AppShell';
-import { RAIL_SERVICE } from '@/components/layout/managerMenu';
+import { APP_AREA, RAIL_SERVICE } from '@/components/layout/managerMenu';
 import { ApiError, postJson } from '@/lib/api';
 
 async function authenticate({ credentials }: LoginSubmission): Promise<AdminLoginResult> {

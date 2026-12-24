@@ -7,15 +7,13 @@ import { AdminBrandLink, AdminLogoutButton, AdminShell, formatAdminTitle } from 
 import { AppMenu } from '@kor-travel/ui/app-menu';
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { HOME_HREF, managerMenuGroups, RAIL_SERVICE } from './managerMenu';
+import { APP_AREA, HOME_HREF, managerMenuGroups, RAIL_SERVICE } from './managerMenu';
 
 /** 공통 AdminShell의 rail/drawer 전환 기준(lg, 1024px)과 같은 값이다. 기존 export 호환용 이름이다. */
 export const DRAWER_MEDIA_QUERY = '(max-width: 63.999rem)';
 
 /** 기존 Manager rail이 "1"/"0"으로 저장해 온 키를 그대로 쓴다(공통 셸이 형식을 보존한다). */
 export const SIDEBAR_COLLAPSED_KEY = 'kor-travel-docker-manager:sidebar-collapsed';
-/** 상단 바와 문서 제목의 영역 이름. 페이지 이름은 활성 메뉴에서 파생한다. */
-export const APP_AREA = 'Docker Manager';
 const MAIN_CONTENT_ID = 'main-content';
 
 type AppShellProps = {

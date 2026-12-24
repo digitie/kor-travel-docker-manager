@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
+/** 메뉴, 상단 바, 문서 제목, 로그인 화면이 함께 쓰는 이름. 페이지 이름은 활성 메뉴에서 파생한다. */
+export const APP_AREA = 'Docker Manager';
 export const HOME_HREF = '/';
 /** 메뉴와 로그인 화면이 함께 쓰는 공용 메뉴 색 이름. */
 export const RAIL_SERVICE = 'manager';

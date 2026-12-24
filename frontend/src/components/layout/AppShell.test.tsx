@@ -2,7 +2,8 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseAdminRoles } from '@kor-travel/ui/admin-identity';
-import AppShell, { APP_AREA, SIDEBAR_COLLAPSED_KEY } from './AppShell';
+import AppShell, { SIDEBAR_COLLAPSED_KEY } from './AppShell';
+import { APP_AREA } from './managerMenu';
 import { managerMenuGroups } from './managerMenu';
 
 const props = () => ({ isLoggingOut: false, onLogout: vi.fn(), onOpenAdminSettings: vi.fn(),
