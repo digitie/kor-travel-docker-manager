@@ -1,10 +1,12 @@
-"""host(webserver·daemon·storage migrate)와 앱 코드 서버의 Dagster 버전을 섞어 일회용 컨테이너로 실제로 돌린다.
+"""host(webserver·daemon·storage migrate)와 앱 코드 서버의 Dagster나 Python 버전을 섞어 일회용 컨테이너로 실제로 돌린다.
 
 사용(개발 PC의 WSL, 저장소 밖 임시 폴더를 WORK로):
     WORK=<임시 폴더> python3 mix_live.py <옛 host 이미지> <새 host 이미지> <앱 이미지> <저장소 경로>
 
 앱 역할은 `defs.py`를 올린 `<앱 이미지>`의 코드 서버다. 새 버전 앱은 새 host 이미지로 띄운다. 상태 점검은 compose의 원문을 쓴다.
-순서: 기준(옛 host + 옛 앱) → host만 올림 → 앱도 올림 → 앱, host 순서로 되돌림 → 순서를 어긴 조합을 상태 점검이 막는지.
+순서: 기준(옛 host + 옛 앱) → host만 올림 → 앱도 올림 → 앱, host 순서로 되돌림 → 옛 host + 새 앱.
+마지막 조합은 새 앱의 Dagster가 host보다 높으면 상태 점검이 막아야 하고, 두 이미지의 Dagster가 같으면(Python만 바꿀 때) 그대로 돌아야 한다.
+손으로 끄거나 켠 일정과 센서, 센서 커서가 단계마다 그대로인지도 본다.
 `WORK`는 아직 없는 경로여야 한다. arm64를 에뮬레이션으로 돌리면 `SLOW=4`로 기다리는 시간을 늘린다. 둘을 함께 돌리면 `PREFIX`를 다르게 준다.
 `CPUSET=0-3`처럼 주면 그 CPU에서만 돈다.
 """
@@ -356,6 +358,72 @@ def exercise(tag):
     ok(f"{tag}: 실패한 tick 없음", not bad, str(bad)[:200])
 
 
+def switch(kind, name, on):
+    """화면에서 하듯 일정이나 센서를 켜고 끈다. 끄는 mutation은 지금 상태의 ID를 받는다."""
+    field = f"{kind}Name"
+    selector = {"repositoryLocationName": LOC, "repositoryName": "__repository__", field: name}
+    K = kind.capitalize()
+    if on:
+        q = f"mutation($s:{K}Selector!){{r:start{K}({kind}Selector:$s){{__typename}}}}"
+        got = gql(q, {"s": selector})["r"]["__typename"]
+    else:
+        state = gql(
+            f"query($s:{K}Selector!){{r:{kind}OrError({kind}Selector:$s){{... on {K}{{{kind}State{{id}}}}}}}}",
+            {"s": selector},
+        )["r"][f"{kind}State"]["id"]
+        verb = "stopRunningSchedule" if kind == "schedule" else "stopSensor"
+        got = gql(f"mutation($i:String!){{r:{verb}(id:$i){{__typename}}}}", {"i": state})["r"][
+            "__typename"
+        ]
+    if "Error" in got:
+        raise RuntimeError(f"{kind} {name}: {got}")
+
+
+def switches():
+    """일정과 센서마다 (켜짐, 코드 기본값에서 바뀐 것인지)와 센서 커서."""
+    d = gql(
+        "query($r:RepositorySelector!){repositoryOrError(repositorySelector:$r){... on Repository{"
+        "schedules{name scheduleState{status hasStartPermission}}"
+        " sensors{name sensorState{status typeSpecificData{... on SensorData{lastCursor}}}}}}}",
+        {"r": {"repositoryLocationName": LOC, "repositoryName": "__repository__"}},
+    )["repositoryOrError"]
+    state = {x["name"]: x["scheduleState"]["status"] for x in d["schedules"]}
+    state |= {x["name"]: x["sensorState"]["status"] for x in d["sensors"]}
+    cursors = {
+        x["name"]: (x["sensorState"]["typeSpecificData"] or {}).get("lastCursor")
+        for x in d["sensors"]
+    }
+    return state, int(cursors["ticker"] or 0)
+
+
+CHOSEN = {
+    "every_minute": "RUNNING",
+    "stopped_by_hand": "STOPPED",
+    "started_by_hand": "RUNNING",
+    "ticker": "RUNNING",
+    "sensor_stopped_by_hand": "STOPPED",
+    "sensor_started_by_hand": "RUNNING",
+}
+seen_cursor = 0
+
+
+def kept(tag):
+    """켜고 끈 상태가 그대로이고 센서 커서가 처음으로 돌아가지 않았는지 본다."""
+    global seen_cursor
+    state, cursor = switches()
+    ok(
+        f"{tag}: 켜고 끈 일정과 센서, 센서 커서가 그대로",
+        state == CHOSEN and cursor >= seen_cursor and (cursor or not seen_cursor),
+        f"커서 {seen_cursor} → {cursor}" + ("" if state == CHOSEN else f" {state}"),
+    )
+    seen_cursor = cursor
+
+
+def versions(image):
+    code = "import importlib.metadata as m,platform;print(m.version('dagster'),platform.python_version())"
+    return sh("docker", "run", "--rm", "--network", "none", "--entrypoint", "python", image, "-I", "-c", code).stdout.split()
+
+
 def jobs():
     return {
         j["name"]
@@ -411,6 +479,8 @@ def errors(c):
 
 
 rm("web", "daemon", "app", "migrate", "pg")
+VERSIONS = {name: versions(image) for name, image in (("옛 host", OLD), ("새 host", NEW), ("옛 앱", APP))}
+print("Dagster와 Python:", VERSIONS, flush=True)
 try:
     sh(
         "docker",
@@ -455,7 +525,15 @@ try:
     app(APP)
     plane(OLD)
     healthy("기준")
+    for kind, name, on in (
+        ("schedule", "stopped_by_hand", False),
+        ("schedule", "started_by_hand", True),
+        ("sensor", "sensor_stopped_by_hand", False),
+        ("sensor", "sensor_started_by_hand", True),
+    ):
+        switch(kind, name, on)
     exercise("기준")
+    kept("기준")
     held = launch("slow", {"ops": {"nap": {"config": {"seconds": 100}}}})
     until(lambda: status(held) == "STARTED", 90)
     old_run = launch("quick")
@@ -475,6 +553,7 @@ try:
         "옛 run을 읽는다",
         status(old_run) == "SUCCESS" and int(psql("select count(*) from runs")) >= n_old,
     )
+    kept("새 host + 옛 앱")
     exercise("새 host + 옛 앱")
     reload("새 host + 옛 앱", 2)
     restart_app("새 host + 옛 앱", 3, APP)
@@ -486,8 +565,9 @@ try:
         "\n  앱 오류 줄:",
         [x for x in errors("app") if "on purpose" not in x][:6],
     )
-    print("== 3. 앱도 1.13.35로")
+    print("== 3. 앱도 새 버전으로")
     restart_app("새 host + 새 앱", 4, NEW)
+    kept("새 host + 새 앱")
     exercise("새 host + 새 앱")
     reload("새 host + 새 앱", 5)
     new_run = launch("quick")
@@ -500,18 +580,25 @@ try:
     healthy("되돌린 host")
     ok("되돌린 뒤 storage가 그대로", schema() == base)
     ok("새 host가 남긴 run을 옛 host가 읽는다", status(new_run) == "SUCCESS")
+    kept("되돌린 host")
     exercise("되돌린 host")
     print("  daemon 오류 줄:", errors("daemon")[:6])
-    print("== 5. 순서를 어기면: 옛 host + 새 앱")
-    rm("app")
-    app(NEW)
-    time.sleep(5)
-    gql(
-        "mutation($n:String!){reloadRepositoryLocation(repositoryLocationName:$n){__typename}}",
-        {"n": LOC},
-    )
-    r = until(lambda: (p := probe("web")) and p[0] != 0 and "ceiling" in p[1] and p, 180, 5)
-    ok("옛 host에 새 앱을 붙이면 상태 점검이 막는다", r, str(r)[:300])
+    print("== 5. 옛 host + 새 앱")
+    if VERSIONS["옛 host"][0] == VERSIONS["새 host"][0]:
+        restart_app("옛 host + 새 앱", 7, NEW)
+        healthy("옛 host + 새 앱")
+        kept("옛 host + 새 앱")
+        exercise("옛 host + 새 앱")
+    else:
+        rm("app")
+        app(NEW)
+        time.sleep(5)
+        gql(
+            "mutation($n:String!){reloadRepositoryLocation(repositoryLocationName:$n){__typename}}",
+            {"n": LOC},
+        )
+        r = until(lambda: (p := probe("web")) and p[0] != 0 and "ceiling" in p[1] and p, 180, 5)
+        ok("옛 host에 새 앱을 붙이면 상태 점검이 막는다", r, str(r)[:300])
 finally:
     for c in ("daemon", "web", "app"):
         o = sh("docker", "logs", P + c, check=False)
