@@ -1,9 +1,17 @@
+# Common Python py-v1.12.0
+
+- Common 921bb02bf8ca8affde867f4aa4f0e4ead1f6c512, 패키지 트리 c7a74be236be8c7ee91ebd6186e8c930cbaadb4a
+- wheel SHA-256 1054f8533cf92db56b059a6d3b130c799be6ee49ef2dcbdeb8bb1eec66fd883a, sdist SHA-256 4a557b4e280b9fdc6dc75dc187e0ff93f2beb2c5845424fbcc08e8c87a0706e5
+- 패키지 파일 211개를 태그의 Git 원문과 대조했다. RECORD 해시 217개, 호스트 입력 태그 ec7527b8e90e8b12.
+- 이 이미지가 쓰는 `daemon_pool`, `dagster_webserver`, 두 SQLAlchemy plugin은 1.11.0과 같다. backend 사본도 같은 판이다.
+
+## 이전 기록
+
 # Common Python py-v1.11.0
 
 - Common 38e00854b93ba5364a1252a1c17eb8f506c4094c, 패키지 트리 79437fa94711fd627d2eb214e5d63e8f1682261b
 - wheel SHA-256 1a85232f7da74b9178628a5caeb6a2efeef87eb66682b4e63ebab304361254bd, sdist SHA-256 26a520e2fc70315b80cfff7bfcc08600f8ea4b2f125b6ac5594014575633dbef
 - 패키지 파일 182개, RECORD 해시 188개, 호스트 입력 태그 97579da91d9b2d3d.
-- backend 사본은 py-v1.12.0이다. 다른 파일은 `context`, `cron_period`, `request_id` 셋이고 이 이미지는 셋 다 쓰지 않는다. 이미지가 쓰는 모듈은 두 판이 같아 이미지를 바꾸지 않았다.
 
 ## 이전 기록
 

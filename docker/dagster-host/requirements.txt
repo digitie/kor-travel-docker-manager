@@ -1,5 +1,5 @@
 # 잠금본 — 손으로 고치지 않는다. 기존 잠금을 제약으로 유지하고 vendor wheel에서 재생성한다:
-#   uv pip compile requirements.in --python-version 3.12 --python-platform x86_64-manylinux_2_28 --generate-hashes --no-header --find-links vendor --constraint requirements.txt -o requirements.txt
+#   uv pip compile requirements.in --python-version 3.14 --python-platform x86_64-manylinux_2_28 --generate-hashes --no-header --find-links vendor --constraint requirements.txt -o requirements.txt
 # (그 뒤 이 머리 세 줄을 다시 붙인다.) Dockerfile은 --require-hashes --no-deps로 설치한다.
 alembic==1.20.0 \
     --hash=sha256:77eb101048d95f982c0353e9233404889dcd7a6fc244c107836c0e2fc9cf7d9d \
@@ -544,8 +544,8 @@ jinja2==3.1.6 \
     # via
     #   -c requirements.txt
     #   dagster
-kor-travel-common==1.11.0 \
-    --hash=sha256:1a85232f7da74b9178628a5caeb6a2efeef87eb66682b4e63ebab304361254bd
+kor-travel-common==1.12.0 \
+    --hash=sha256:1054f8533cf92db56b059a6d3b130c799be6ee49ef2dcbdeb8bb1eec66fd883a
     # via -r requirements.in
 mako==1.4.3 \
     --hash=sha256:723296007c870bfd6b3f0c3230dba7198096e5269297ebf5e4eff9e7ffa39d4f \
