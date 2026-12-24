@@ -283,4 +283,4 @@ def test_registered_health_paths_match_what_compose_checks() -> None:
         if "health_path" in spec and not spec.get("external_project") and urls:
             compared[name] = (spec["health_path"], urls[0])
     assert all(registered == checked for registered, checked in compared.values()), compared
-    assert {"kor-travel-geo-api", "kor-travel-weather-api", "kor-travel-weather-web", "kor-travel-map-api"} <= set(compared)
+    assert {"kor-travel-geo-api", "kor-travel-weather-api", "kor-travel-weather-web", "kor-travel-map-api", "kor-travel-concierge-mcp"} <= set(compared)

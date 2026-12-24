@@ -1,5 +1,8 @@
 """승인된 배포 health 간격만 고정하고 Weather를 다시3배로 늘리지 않는다."""
 
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -85,6 +88,31 @@ def test_http_probes_are_exec_form_curl_and_apps_run_under_init(service_name: st
     timeout = int(service["healthcheck"]["timeout"][:-1])
     assert int(seconds) < timeout
     assert service["init"] is True
+
+
+@pytest.mark.parametrize("answer", [200, 404, None])
+def test_mcp_probe_accepts_any_answer_until_every_image_has_a_health_route(answer: int | None) -> None:
+    """`/health`가 없는 옛 이미지(404)도 정상이고, 답하지 않으면 비정상이다. 실제 curl로 확인한다."""
+    service = load_yaml_rejecting_duplicate_keys((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["kor-travel-concierge-mcp"]
+    kind, *command, url = service["healthcheck"]["test"]
+    assert kind == "CMD" and command[0] == "curl" and service["init"] is True
+    assert url == "http://127.0.0.1:" + service["environment"]["MCP_PORT"] + "/health"
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(answer or 500)
+            self.end_headers()
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        address = f"http://127.0.0.1:{server.server_port}/health"
+        if answer is None:
+            server.server_close()
+        else:
+            threading.Thread(target=server.handle_request, daemon=True).start()
+        assert (subprocess.run([*command, address], check=False, timeout=10).returncode == 0) is (answer is not None)
 
 
 @pytest.mark.parametrize(("service_name", "url"), [
