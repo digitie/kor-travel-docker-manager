@@ -1151,18 +1151,18 @@ readiness·image·secret isolation과 C6c smoke가 통과하면 `committed`를 �
 그때도 배포는 끝났고 `committed`다.
 
 재구축한 PinVi는 `pinvi-pair rollback-pinvi`로 바로 앞 이미지로 되돌릴 수 있다. DB는 그대로 두며, 새 이미지가 이전 버전과의 호환을 선언했을 때만 한다
-([ui-password.md 3.7](ui-password.md)). 되돌릴 이미지는 state root의 `pinvi-rollback.json`에 적고, 다음 재구축이 이 기록을 바꿀 때까지 이미지 정리에서
+([ui-password.md 3.7](ui-password.md)). 선언한 이전 버전이 떠 있지 않으면 재구축이 바꾸기 전에 멈춘다. 되돌릴 이미지는 state root의 `pinvi-rollback.json`에 적고, 다음 재구축이 이 기록을 바꿀 때까지 이미지 정리에서
 제외한다.
 
 n150에서는 이 명령을 root launcher로 한 번 돌린다(전역 mutation lock·원장 claim·root 0600 결과).
 
 ```bash
 sudo /opt/kor-travel-docker-manager/scripts/run-pinned-rebuild-once SHA OUT \
-  [--adopt-live-databases REASON]
+  [--prebuilt-only | --adopt-live-databases REASON] [--accept-no-rollback REASON]
 ```
 
-- 인자는 둘 또는 넷이다. 선택 쌍은 정확히 `--adopt-live-databases REASON` 하나이고, launcher는 그것을
-  `ktdctl … --json` 뒤에 `--adopt-live-databases --reason REASON`으로 붙인다. 둘인 형태의 argv는 바뀌지 않았다.
+- 옵션은 이 순서로만 받는다. launcher는 `ktdctl … --json` 뒤에 그대로 붙이고, `--adopt-live-databases REASON`만
+  `--adopt-live-databases --reason REASON`으로 바꾼다. `--accept-no-rollback`은 [ui-password.md 3.7](ui-password.md)을 본다.
 - REASON은 한 줄, 1~200자의 printable 문자이고 공백만이 아니며 `-`로 시작하지 않는다(CLI 규칙과 같다).
   lock·claim·출력 디렉터리보다 **먼저**
   검증한다 — 거부된 사유는 원장에 아무것도 남기지 않는다.

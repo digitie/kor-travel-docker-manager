@@ -591,6 +591,7 @@ def _cmd_pinvi_pair(args: argparse.Namespace) -> int:
             restart_reason=reason if restart else None,
             adopt_reason=reason if adopt else None,
             prebuilt_only=args.prebuilt_only,
+            accept_no_rollback=args.accept_no_rollback,
         )
         if not args.json:
             # launcher는 --json으로 경고를 받는다. 사람이 직접 돌릴 때도 보여야 한다.
@@ -2142,6 +2143,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--prebuilt-only",
         action="store_true",
         help="운영 호스트에서 빌드하지 않고 준비된 이미지로만 배포합니다.",
+    )
+    pair_rebuild.add_argument(
+        "--accept-no-rollback",
+        metavar="REASON",
+        help=(
+            "새 PinVi가 선언한 이전 버전이 떠 있는 것과 달라도 배포합니다. rollback-pinvi로 되돌릴 수 "
+            "없습니다. 사유(한 줄, 200자 이하)는 state root의 pinvi-no-rollback.jsonl에 남습니다."
+        ),
     )
     pair_rebuild.set_defaults(func=_cmd_pinvi_pair)
     pair_rollback = pair_subparsers.add_parser(

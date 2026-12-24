@@ -156,22 +156,74 @@ def test_a_declared_rebuild_goes_back_to_the_images_that_were_running(
     assert site.back()["outcome"] == "rolled_back"
 
 
-@pytest.mark.parametrize(("declared", "running", "warned"), [
-    (None, _BEFORE, False), ("c" * 40, _BEFORE, True), (_BEFORE, "c" * 40, True),
-])
-def test_only_the_declared_version_can_be_restored(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, declared: str | None, running: str, warned: bool
-) -> None:
-    site = _Site(monkeypatch, tmp_path, declared=declared)
-    site.labels[_OLD["pinvi_web"]][subject.REVISION_LABEL] = running
-    (site.root / subject.FILENAME).write_text("{}", encoding="utf-8") if declared is None else None
+def test_an_image_that_promises_no_way_back_is_deployed_as_before(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    site = _Site(monkeypatch, tmp_path, declared=None)
+    site.labels[_OLD["pinvi_web"]][subject.REVISION_LABEL] = "c" * 40
+    (site.root / subject.FILENAME).write_text("{}", encoding="utf-8")  # 읽을 수 없는 지난 기록도 막지 않는다
     result = site.deploy()
-    assert result["outcome"] == "deployed"  # 되돌릴 수 없어도 배포는 한다
-    assert any("cannot be undone" in line for line in result["warnings"]) is (warned or declared is None)
-    assert subject.read(site.root) is None
+    assert result["outcome"] == "deployed" and any("cannot be undone" in line for line in result["warnings"])
+    assert subject.read(site.root) is None and not (site.root / subject.ACCEPTED_FILENAME).exists()
     with pytest.raises(DeploymentContractError, match="left no PinVi image"):
         site.back()
     assert not site.changed()
+
+
+@pytest.mark.parametrize("doubt", [
+    lambda site: site.labels[site.candidate.image_ids["pinvi_api"]].update({subject.DECLARATION_LABEL: "c" * 40}),
+    lambda site: site.labels[_OLD["pinvi_web"]].update({subject.REVISION_LABEL: "c" * 40}),
+    lambda site: site.labels[_OLD["pinvi_web"]].clear(),
+    lambda site: (site.root / subject.FILENAME).write_text("{", encoding="utf-8"),
+])
+def test_another_running_version_stops_the_deploy_until_someone_accepts_it(site: _Site, doubt: Any) -> None:
+    doubt(site)
+    kept = (site.root / subject.FILENAME).read_bytes() if (site.root / subject.FILENAME).exists() else None
+    before = dict(site.images)
+    with pytest.raises(DeploymentContractError, match="--accept-no-rollback") as stopped:
+        site.deploy()
+    # 멈춘 컨테이너도, 바뀐 이미지와 기록도 없다.
+    assert compose_module.rebuild_failure_stage(stopped.value) == "pinvi_rollback_check"
+    assert not site.changed() and site.images == before and not site.harness.status_path.exists()
+    assert (site.root / subject.FILENAME).exists() is (kept is not None)
+    assert not (site.root / subject.ACCEPTED_FILENAME).exists()
+
+    result = site.deploy(accept_no_rollback="로그인이 막혀 급하다")
+    assert result["outcome"] == "deployed" and any("cannot be undone" in line for line in result["warnings"])
+    [entry] = [json.loads(line) for line in (site.root / subject.ACCEPTED_FILENAME).read_text(encoding="utf-8").splitlines()]
+    assert entry["reason"] == "로그인이 막혀 급하다" and entry["pinvi_revision"] == site.candidate.pinvi_source_revision
+    assert entry["problem"] and entry["at"] and (site.root / subject.ACCEPTED_FILENAME).stat().st_mode & 0o777 == 0o600
+    assert subject.read(site.root) is None
+
+
+def test_the_acceptance_is_only_recorded_when_it_was_needed(site: _Site) -> None:
+    assert site.deploy(accept_no_rollback="혹시 몰라서")["outcome"] == "deployed"
+    assert subject.read(site.root) is not None and not (site.root / subject.ACCEPTED_FILENAME).exists()
+
+
+def test_a_decision_that_cannot_be_recorded_stops_the_deploy(site: _Site) -> None:
+    site.labels[_OLD["pinvi_web"]][subject.REVISION_LABEL] = "c" * 40
+    (site.root / subject.ACCEPTED_FILENAME).mkdir()
+    with pytest.raises(DeploymentContractError, match="cannot be recorded"):
+        site.deploy(accept_no_rollback="급하다")
+    assert not site.changed()
+
+
+@pytest.mark.parametrize("reason", ["", " ", "두\n줄", "가" * 201])
+def test_the_acceptance_needs_a_one_line_reason(site: _Site, reason: str) -> None:
+    with pytest.raises(DeploymentContractError, match="one line"):
+        site.deploy(accept_no_rollback=reason)
+    assert not site.harness.operations
+
+
+def test_a_host_without_pinvi_has_nothing_to_compare(site: _Site) -> None:
+    def gone(_container: str, *, label: str) -> str:
+        raise DeploymentContractError(f"{label} runtime image ID is not immutable")
+
+    site.monkeypatch.setattr(site.harness.service, "_inspect_container_image_id", gone)
+    site.missing |= set(site.pinvi)
+    with site.monkeypatch.context() as patch_:
+        patch_.setattr(site.harness.service, "_deploy_forward", Mock(side_effect=DeploymentContractError("reached")))
+        with pytest.raises(DeploymentContractError, match="reached"):
+            site.deploy()
 
 
 def test_running_the_same_deploy_again_keeps_the_first_previous_images(site: _Site) -> None:
@@ -255,7 +307,11 @@ def test_another_version_after_a_failed_deploy_keeps_or_names_the_way_back(
     labels.pop(subject.DECLARATION_LABEL)
     if declared is not None:
         labels[subject.DECLARATION_LABEL] = declared
-    result = site.deploy()
+    if declared is not None and (declared != _BEFORE or finished):
+        with pytest.raises(DeploymentContractError, match="--accept-no-rollback"):
+            site.deploy()
+        assert subject.read(site.root) is not None  # 멈춘 배포는 돌아갈 길을 지우지 않는다
+    result = site.deploy(accept_no_rollback="고친 버전을 올린다")
     assert result["outcome"] == "deployed"
     lost = [line for line in result["warnings"] if "is gone" in line]
     if declared == _BEFORE and not finished:

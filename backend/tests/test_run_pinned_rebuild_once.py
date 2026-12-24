@@ -279,6 +279,30 @@ def test_adopt_pass_through_reaches_ktdctl_with_reason(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(("arguments", "expected"), [
+    (("--prebuilt-only",), ["--prebuilt-only"]),
+    (("--accept-no-rollback", "급하다"), ["--accept-no-rollback", "급하다"]),
+    (("--prebuilt-only", "--accept-no-rollback", "급하다"), ["--prebuilt-only", "--accept-no-rollback", "급하다"]),
+    (("--adopt-live-databases", "복원", "--accept-no-rollback", "급하다"),
+     ["--adopt-live-databases", "--reason", "복원", "--accept-no-rollback", "급하다"]),
+])
+def test_deploying_without_a_way_back_reaches_ktdctl_with_its_reason(
+    tmp_path: Path, arguments: tuple[str, ...], expected: list[str]
+) -> None:
+    completed, argv = _recorded_ktdctl_argv(tmp_path, _REVISION, str(tmp_path / "out"), *arguments)
+
+    assert completed.returncode == 0, completed.stderr
+    assert argv == ["pinvi-pair", "rebuild-pinned", "--confirm", "--json", *expected]
+
+
+@pytest.mark.parametrize("reason", ["", " ", "two\nlines", "x" * 201, "--restart"])
+def test_a_bad_no_rollback_reason_never_reaches_the_lock(tmp_path: Path, reason: str) -> None:
+    completed, marker, _output = _run_until_the_lock(tmp_path, "--prebuilt-only", "--accept-no-rollback", reason)
+
+    assert completed.returncode == 2 and "no-rollback reason must be" in completed.stderr
+    assert not marker.exists()
+
+
 def test_two_argument_form_is_unchanged(tmp_path: Path) -> None:
     completed, argv = _recorded_ktdctl_argv(tmp_path, _REVISION, str(tmp_path / "out"))
 
@@ -355,6 +379,10 @@ def test_prebuilt_only_reaches_the_lock(tmp_path: Path) -> None:
         ("--adopt-live-databases", "move", "--restart"),
         ("--adopt-live-databases", "move", "--restart", "again"),
         ("--reason", "move"),
+        ("--accept-no-rollback",),
+        ("--accept-no-rollback", "move", "--prebuilt-only"),
+        ("--prebuilt-only", "--accept-no-rollback", "move", "again"),
+        ("--prebuilt-only", "--restart"),
     ],
 )
 def test_restart_is_not_accepted_by_the_launcher(
