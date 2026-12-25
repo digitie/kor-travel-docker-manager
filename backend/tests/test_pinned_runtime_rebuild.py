@@ -1838,6 +1838,8 @@ def _forward_harness(
 
     def container_running(container_name: str, *, label: str) -> bool | None:
         del label
+        if container_name == "pinvi-admin-web-latest":
+            return None  # 나눈 관리 화면의 순서는 test_pinvi_admin_web_split.py가 본다.
         container_checks.append(container_name)
         # 검사도 같은 기록에 남겨 "무엇을 멈추기 전에"를 순서로 단언할 수 있게 한다.
         operations.append(("container-inspect", container_name))

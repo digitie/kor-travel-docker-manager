@@ -174,3 +174,28 @@ def test_the_ops_origin_follows_the_admin_address() -> None:
     assert origin({"KTDM_PROD_URL_PINVI": "https://web.example"}) == "https://web.example"
     assert origin({"KTDM_PROD_URL_PINVI": "https://web.example", "PINVI_ADMIN_WEB_ORIGIN": "https://admin.example"}) == "https://admin.example"
     assert origin({}) == ""
+
+
+@pytest.mark.parametrize(("split", "admin_running", "commands", "refused"), [
+    (False, None, [], False),
+    (False, True, [], True),
+    (True, None, [["stop", _WEB]], False),
+    (True, False, [["stop", _WEB]], False),
+    (True, True, [], False),
+])
+def test_two_webs_never_open_the_password_store_together(
+    monkeypatch: pytest.MonkeyPatch, split: bool, admin_running: bool | None, commands: list[list[str]], refused: bool
+) -> None:
+    """처음 나눌 때는 옛 공개 웹을 먼저 멈추고, 되돌릴 때 관리 웹이 남아 있으면 아무것도 바꾸지 않는다."""
+
+    service, ran = compose_service.ComposeService(), []
+    monkeypatch.setattr(service, "_inspect_container_running", lambda *_a, **_k: admin_running)
+    monkeypatch.setattr(service, "_run_pinned_runtime_rebuild_compose", lambda args, **_k: ran.append(args))
+    resolved = {"services": {_WEB: {}, **({_ADMIN: {}} if split else {})}}
+    if refused:
+        with pytest.raises(compose_service.DeploymentContractError, match="remove its container first"):
+            service._require_no_stray_admin_web(resolved)
+    else:
+        service._require_no_stray_admin_web(resolved)
+    service._stop_web_before_split(SimpleNamespace(resolved=resolved))  # type: ignore[arg-type]
+    assert ran == commands
