@@ -1,4 +1,4 @@
-# source: kor-travel-transport@25498cdc685516df4d1b2d2db6caaa43fee1dd86 deploy/prometheus/alerts.yml
+# source: kor-travel-transport@263b32c426f864192688714ada0f7fad4853a07d deploy/prometheus/alerts.yml
 groups:
   - name: kor-travel-transport
     rules:

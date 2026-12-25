@@ -943,6 +943,7 @@ def test_a_health_path_is_a_plain_path_next_to_an_http_connection(connection: st
 
 @pytest.mark.parametrize(("connection", "accepted"), [
     ("http://{host}:1", True), ("http://{host}:1/v1", True), ("http://{host}", False), ("http://{host}/a:1", False),
+    ("http://{host}:65535", True), ("http://{host}:0", False), ("http://{host}:99999", False),
 ])
 def test_a_ready_path_needs_a_port_in_the_connection(connection: str, accepted: bool) -> None:
     config = _minimal_valid_config()
