@@ -336,13 +336,14 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
   ([ui-password.md](ui-password.md) §1).
 
 **일정을 멈추고 되살리는 도구.** forest의 `scripts/_common/dagster_quiesce.py`(Common 도구의 사본)를 쓴다. `pause`, `check`, `restore`에는 같은 상태 파일을 준다. `status`는 `--state` 없이 부른다.
+도구 두 파일(`dagster_quiesce.py`, `dagster_deploy_runs.py`)과 상태 파일은 앱 폴더 밖에 복사해 두고 거기서 부른다. 앱 폴더를 앞 커밋으로 되돌리면 도구가 없어져 `restore`를 할 수 없다.
 
 ```bash
-python3 scripts/_common/dagster_quiesce.py --location kor-travel-forest \
+python3 <앱 폴더 밖의 폴더>/dagster_quiesce.py --location kor-travel-forest \
   --code-server kor-travel-forest-dagster-code-server-1 pause --state <상태 파일의 절대 경로>
 ```
 
-`restore`가 종료 코드 6으로 끝나면 켤 것은 켰지만 이름이나 상태가 예상과 다른 것이다. 켜진 채 새로 생긴 이름이 있어도 6이다. 4는 꺼진 것이 남았거나 켜졌는지
+`restore`가 종료 코드 6으로 끝나면 켤 것은 켰지만 이름이나 상태가 예상과 다른 것이다. 새 일정이 켜진 채 생겼거나 `--expect-added`에 적지 않은 이름이 있을 때다. 새 재시도 센서가 켜진 채 생긴 것은 문제가 아니며, 늘어난 이름을 `--expect-added`에 모두 적으면 0으로 끝난다. 4는 꺼진 것이 남았거나 켜졌는지
 확인하지 못한 것이다. 어느 쪽이든 `status`로 확인한다. `reset`을 쓰지 않으므로 되살린 것은 "직접 켬"으로 남는다.
 
 **숲·산 이전 배포가 거절됐을 때 이전 이미지로 되돌리기.** Map 번호를 이어받은 뒤에는 쓰지 않는다. 이어받은 번호가 지워진다. 컨테이너가 바뀌기 전에 거절됐으면

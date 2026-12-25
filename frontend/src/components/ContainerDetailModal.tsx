@@ -276,9 +276,9 @@ return (
 
         {props.dagsterActions}
 
-        {/* 탭: 좁은 화면에서는 가로 스크롤되어 본문과 겹치지 않는다. */}
+        {/* 탭: 좁으면 여러 줄이 된다. 공용 높이(한 줄)를 풀어 본문과 겹치지 않게 한다. */}
         <Tabs className="flex-grow min-h-0 overflow-hidden" value={tab} onValueChange={(value) => setTab(value as TabId)}>
-          <TabsList aria-label="상세 정보 분류" className="grid grid-cols-2 sm:flex w-full gap-1 px-6 pt-3 border-b border-line shrink-0">
+          <TabsList aria-label="상세 정보 분류" className="grid grid-cols-2 sm:flex w-full gap-1 px-6 py-2 group-data-horizontal/tabs:h-auto border-b border-line shrink-0">
             {TABS.map(({ id, label, Icon }) => <TabsTrigger key={id} value={id}
               id={`container-detail-tab-${id}`} aria-controls="container-detail-panel">
               <Icon className="w-3.5 h-3.5" />{label}
@@ -432,10 +432,10 @@ function ContainerNetworksTab({ model }: { model: ContainerDetailModel }) {
                     <p className="text-strong font-semibold mb-2 break-all">{name}</p>
                     <dl>
                       <Row label="IP" value={n?.ip_address} />
-                      <Row label="gateway" value={n?.gateway} />
+                      <Row label="게이트웨이" value={n?.gateway} />
                       <Row label="MAC" value={n?.mac_address} />
                       <Row
-                        label="aliases"
+                        label="다른 이름"
                         value={n?.aliases?.length ? n.aliases.join(', ') : undefined}
                       />
                     </dl>
@@ -508,11 +508,11 @@ function ContainerOverviewTab({ model }: { model: ContainerDetailModel }) {
               <Row label="일시정지" value={optionalBooleanLabel(data.state?.paused)} />
               <Row label="OOM 종료" value={optionalBooleanLabel(data.state?.oom_killed)} />
               <Row label="오류" value={data.state?.error || undefined} />
-              <Row label="restart" value={data.host_config?.restart_policy?.Name} />
-              <Row label="network mode" value={data.host_config?.network_mode} />
-              <Row label="workdir" value={data.config?.working_dir} />
+              <Row label="재시작 정책" value={data.host_config?.restart_policy?.Name} />
+              <Row label="네트워크 방식" value={data.host_config?.network_mode} />
+              <Row label="작업 폴더" value={data.config?.working_dir} />
               <Row
-                label="command"
+                label="실행 명령"
                 value={data.config?.cmd?.length ? data.config.cmd.join(' ') : undefined}
               />
             </dl>
