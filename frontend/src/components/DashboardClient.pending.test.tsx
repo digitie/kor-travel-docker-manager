@@ -129,3 +129,24 @@ it('설정 반영: 입력 칸의 Enter, 폼 제출, 단추를 겹쳐도 한 번�
   expect(writes).toHaveLength(1);
   expect(dialog.getByRole('button', { name: '기본값 원복' })).toBeDisabled();
 });
+
+it('Dagster 제어: 확인을 연달아 눌러도 한 번만 보낸다', async () => {
+  containers.push({ id: 'app-dagster-code-server', name: 'app-dagster', display_name: '수집 서비스', status: 'running', state: 'running', ports: [], config: row });
+  try {
+    const actions = await open('수집 서비스');
+    await userEvent.click(actions.getByTitle(/^inspect 상세/));
+    const controls = within(await screen.findByRole('group', { name: 'Dagster 서비스 제어' }));
+    const [restart] = controls.getAllByRole('button').filter((button) => button.textContent !== '서비스 로그');
+    await userEvent.click(restart);
+    const confirm = within(await screen.findByRole('alertdialog')).getAllByRole('button').at(-1)!;
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes).toEqual(['/api/v1/containers/app-dagster-code-server/action {"action":"dagster-restart"}']);
+    for (const button of controls.getAllByRole('button', { hidden: true })) {
+      if (button.textContent !== '서비스 로그') expect(button).toBeDisabled();
+    }
+  } finally {
+    containers.pop();
+  }
+});
