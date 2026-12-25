@@ -110,7 +110,7 @@ Poetry 없이 수동으로 생성한 가상환경(`ktd_venv`)을 사용할 경�
 ```bash
 PYTHONPATH=src ktd_venv/bin/python -m uvicorn kor_travel_docker_manager.main:app --host 0.0.0.0 --port 12901 --reload
 ```
-실행 후 `http://localhost:12901/docs`에서 OpenAPI 대화식 문서를 확인할 수 있다.
+OpenAPI 대화식 문서(`http://localhost:12901/docs`)는 기본으로 꺼져 있다(404). 보려면 `KTDM_API_DOCS_ENABLED=true`를 주고 실행한다.
 
 > [!IMPORTANT]
 > WSL2 내부에서 백엔드를 실행하는 경우, 호스트 Windows 브라우저에서 WSL 가상 IP(예: `172.26.51.35`)로 직접 통신하면 방화벽 필터링 장치 등으로 인해 접속 연결이 거부되는 현상이 빈번히 발생합니다.

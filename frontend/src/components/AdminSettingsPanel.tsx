@@ -22,6 +22,7 @@ import OpsDialog from './OpsDialog';
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { withRequestId } from '@kor-travel/ui/request-id';
 import { RefreshButton } from '@kor-travel/ui/refresh-button';
 import {
   LoginAuditEvent,
@@ -112,9 +113,12 @@ function useAdminSettingsPanelModel({ onClose, canEdit, sessionKey }: AdminSetti
   const passwordValues = useWatch({ control: passwordForm.control });
   const passwordReady = passwordSchema.safeParse(passwordValues).success;
 
+  // 다시 그리기 전에 온 두 번째 제출도 막는다.
+  const changing = useRef(false);
   const changePassword = useCallback(
     async () => {
-      if (!active.current || !canEdit || !passwordReady || passwordState.busy) return;
+      if (!active.current || !canEdit || !passwordReady || changing.current) return;
+      changing.current = true;
       patchPasswordState({ busy: true, message: null, error: null });
       try {
         await postJson<{ ok: true }>('/api/v1/admin/password', {
@@ -135,10 +139,12 @@ function useAdminSettingsPanelModel({ onClose, canEdit, sessionKey }: AdminSetti
         loadAuditEvents();
       } catch (error) {
         const humanized = humanizeError(error, '비밀번호 변경');
-        patchPasswordState({ busy: false, error: `${humanized.title} ${humanized.hint}` });
+        patchPasswordState({ busy: false, error: withRequestId(`${humanized.title} ${humanized.hint}`, humanized.requestId) });
+      } finally {
+        changing.current = false;
       }
     },
-    [canEdit, loadAuditEvents, passwordReady, passwordState.busy, passwordValues, passwordForm, patchPasswordState]
+    [canEdit, loadAuditEvents, passwordReady, passwordValues, passwordForm, patchPasswordState]
   );
 
   // PublicApiKeyPanel이 진행·성공·실패 안내와 확인창을 그린다. 여기서는 전송과 목록 갱신만 한다.
@@ -253,12 +259,13 @@ function SessionSettingsPanel(props: AdminSettingsPanelProps) {
 
 function PublicKeySettings({ model }: { model: AdminSettingsPanelModel }) {
   const { canEdit, keys, keyQuery, createKey, revokeKey } = model;
+  const keyFailure = humanizeError(keyQuery.error, '공개 API 키 목록 조회');
   return (
     <PublicApiKeyPanel
       canEdit={canEdit}
       createLabel="랜덤 키 생성"
       description="키 원문은 발급 직후 한 번만 표시됩니다. 이후에는 키 힌트로 구분하세요."
-      error={keyQuery.failed ? humanizeError(keyQuery.error, '공개 API 키 목록 조회').title : undefined}
+      error={keyQuery.failed ? withRequestId(keyFailure.title, keyFailure.requestId) : undefined}
       headingLevel={3}
       keys={keys}
       labelPlaceholder="운영 콘솔, 테스트 클라이언트"
