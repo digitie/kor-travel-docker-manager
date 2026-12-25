@@ -114,7 +114,7 @@ _SEVERITIES = ("warning", "critical")
 _RESOLVED_HISTORY = 50
 _RETAIN_FEED_HOURS = 48
 _FEED_OVERLAP_SECONDS = 300
-#: 따로 읽는 schedule 하나의 run 수. 유가는 하루 12회까지 돌아(정기 3회와 재시도 9회) 24시간 30분 창에 14회가 들어간다.
+#: 따로 읽는 schedule 하나의 run 수. 유가는 하루 12회까지 돌아(정기 3회와 재시도 9회) 29시간 창에 15회가 들어간다.
 _SCHEDULE_BACKFILL_LIMIT = 30
 #: `window_days`의 상한. 일 년에 한 번 도는 schedule까지 받는다.
 _OVERRIDE_MAX_WINDOW_DAYS = 400

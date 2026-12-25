@@ -728,6 +728,8 @@ def test_real_compose_generation_companions_are_every_dagster_process_sharing_an
 
     compose_path = Path(__file__).resolve().parents[2] / "docker-compose.yml"
     document = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    # 나눈 관리 화면은 켜기 전에는 render에 없다(test_pinvi_admin_web_split.py).
+    del document["services"]["pinvi-admin-web"]
     image_ids = _candidate_generation().image_ids
     image_by_variable = {
         variable: image_ids[slot]
@@ -4168,6 +4170,8 @@ def _own_fingerprint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[st
     document = yaml.safe_load(
         (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text(encoding="utf-8")
     )
+    # 나눈 관리 화면은 켜기 전에는 render에 없다(test_pinvi_admin_web_split.py).
+    del document["services"]["pinvi-admin-web"]
     by_variable = {
         variable: generation.image_ids[slot]
         for slot, variable in pinned_runtime_rebuild_module._IMAGE_ENVIRONMENT.items()

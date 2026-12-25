@@ -747,7 +747,8 @@ def _carry_referenced_named_volumes(fragment: dict[str, object]) -> None:
     assert isinstance(source_volumes, dict)
     referenced = sorted(
         {
-            str(mount["source"] if isinstance(mount, dict) else mount).split(":", 1)[0]
+            re.sub(r"^\$\{[A-Z_]+:-([^}]+)\}$", r"\1", str(mount["source"]))
+            if isinstance(mount, dict) else mount.split(":", 1)[0]
             for service in services.values()
             if isinstance(service, dict)
             for mount in service.get("volumes") or []
@@ -1147,7 +1148,7 @@ def test_map_services_carry_no_dagster_storage_permit_in_source_compose() -> Non
     services = yaml.safe_load(text)["services"]
     # 키는 (service, target, read_only)뿐이라 source **값**은 검사 대상이 아니다.
     environment = {
-        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text))
+        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text)) - {"PINVI_WEB_AUTH_VOLUME"}
     }
     _assert_map_permit_is_gone(services, environment=environment)
 
@@ -2508,7 +2509,7 @@ def test_every_real_compose_bind_is_declared_in_a_candidate_bind_allowlist() -> 
     # 키는 (service, target, read_only)뿐이라 source **값**은 검사 대상이 아니다.
     # 기본값 없는 `${VAR}`에서 파서가 죽지 않게만 채운다.
     environment = {
-        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text))
+        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text)) - {"PINVI_WEB_AUTH_VOLUME"}
     }
 
     undeclared: list[tuple[str, str | None, str, bool]] = []
@@ -2545,7 +2546,7 @@ def test_every_real_compose_bind_source_matches_its_allowlist_source() -> None:
     text = _COMPOSE_PATH.read_text(encoding="utf-8")
     services = yaml.safe_load(text)["services"]
     environment = {
-        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text))
+        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text)) - {"PINVI_WEB_AUTH_VOLUME"}
     }
     allowlist = load_compose_bind_allowlist()
 
@@ -6436,6 +6437,18 @@ def test_nocopy_exception_is_limited_to_private_ui_volumes(change: dict) -> None
     mount.update(change)
     with pytest.raises(ComposeCandidateContractError):
         list(_candidate_volume_mounts([mount], environment={}))
+
+
+def test_the_split_public_web_may_mount_only_its_empty_volume() -> None:
+    """관리 화면을 나누면 공개 웹에 빈 볼륨이 붙는다. 그 밖의 이름은 받지 않는다."""
+
+    volumes = _source_compose()["services"]["pinvi-web"]["volumes"]
+    name = "PINVI_WEB_AUTH_VOLUME"
+    for source in ("kor-travel-pinvi-web-empty", "kor-travel-pinvi-ui-auth"):
+        mount, = _candidate_volume_mounts(volumes, environment={name: source})
+        assert (mount.kind, mount.source) == ("volume", source)
+    with pytest.raises(ComposeCandidateContractError):
+        list(_candidate_volume_mounts(volumes, environment={name: "kor-travel-map-ui-auth"}))
 
 
 def test_env_example_secret_values_are_in_published_examples() -> None:

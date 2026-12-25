@@ -191,7 +191,7 @@ def _report(
     docker = _Docker((0, {**_READS, "admin_login": fault}), secret)
     check = _check(docker)
     check.read_map()
-    found = check.logins(api_url=site.url, web_url=site.url)
+    found = check.logins(api_url=site.url, web_url=site.url, admin_url=site.url)
     assert docker.calls[1][:5] == ["docker", "exec", "web", "node", "-e"] and len(docker.calls) == 2
     return found
 
@@ -274,7 +274,7 @@ def test_a_wrong_login_that_works_comes_before_everything_else(site: SimpleNames
 
 def test_no_answer_is_a_problem_for_each_check_and_never_an_exception() -> None:
     check = _check(_Docker((1, b"")))
-    found = check.logins(api_url="http://127.0.0.1:9", web_url="http://127.0.0.1:9")
+    found = check.logins(api_url="http://127.0.0.1:9", web_url="http://127.0.0.1:9", admin_url="http://127.0.0.1:9")
     assert [text.partition(":")[0] for text in found.admin] == [
         "API의 관리자 설정", "API와 웹의 비밀이 같은지 확인하지 못했다(HTTP 없음)", "로그인 화면", "관리자 로그인"]
     assert [text.partition(":")[0] for text in found.user] == ["로그인 화면", "일반 사용자 로그인"]
