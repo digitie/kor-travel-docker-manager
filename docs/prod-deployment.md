@@ -388,11 +388,13 @@ docker ps --format '{{.Names}}' | grep -i prometheus    # 나오면 Prometheus�
 ```
 
 - "예시 값"이 하나라도 `true`면 설치를 멈추고 알린다. 이 값은 Map과 PinVi가 함께 쓰므로 바꾸는 순서를 먼저 정한다.
-- `KTDM_METRICS_TOKEN`은 모든 서버에 같은 값으로 있어야 한다(공백 없는 ASCII 32자 이상). 없거나 짧으면 어느 서버에서든 installer가 멈춘다. 설치 순서는 Prometheus가 있는 서버가 먼저다. 그 서버에서는 아래 두 명령을 **한 묶음으로** 이어서 돌린다. 새 Manager는 토큰이 없는 수집을 받지 않으므로, 사이가 벌어지면 자기 수집이 실패로 잡히고 경보가 울린다. 두 서버의 `up{job="kor-travel-docker-manager"}`가 1인지 본 뒤 다른 서버에 설치한다.
+- `KTDM_METRICS_TOKEN`은 모든 서버에 같은 값으로 있어야 한다(공백 없는 ASCII 32자 이상). 없거나 짧으면 어느 서버에서든 installer가 멈춘다. 설치 순서는 Prometheus가 있는 서버가 먼저다. 그 서버에서는 아래 명령을 **한 묶음으로** 이어서 돌린다. 첫 줄은 새 compose가 요구하는 값이 root `.env`에 모두 있는지 본다. 없으면 이름을 알리고 설치하기 전에 멈춘다. 새 Manager는 토큰이 없는 수집을 받지 않으므로, 사이가 벌어지면 자기 수집이 실패로 잡히고 경보가 울린다. 두 서버의 `up{job="kor-travel-docker-manager"}`가 1인지 본 뒤 다른 서버에 설치한다.
 
   ```bash
-  sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$SHA" --wheelhouse "$WHEELHOUSE" "$CLONE" &&
-    R=/opt/kor-travel-docker-manager &&
+  R=/opt/kor-travel-docker-manager &&
+    sudo docker compose --project-directory "$R" --env-file "$R/.env" -f "$CLONE/docker-compose.yml" \
+      config --quiet prometheus &&
+    sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$SHA" --wheelhouse "$WHEELHOUSE" "$CLONE" &&
     sudo docker compose --project-directory "$R" --env-file "$R/.env" -f "$R/docker-compose.yml" \
       up -d --no-deps --no-build --pull never --force-recreate prometheus
   ```
