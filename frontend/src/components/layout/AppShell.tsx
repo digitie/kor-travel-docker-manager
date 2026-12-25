@@ -3,7 +3,7 @@
 import { AdminIdentity, adminIdentityRoles } from '@kor-travel/ui/admin-identity';
 import { ADMIN_HOME_MENU_LABEL } from '@kor-travel/ui/admin-menu';
 import { AdminRolesNotice, type AdminRolesState } from '@kor-travel/ui/admin-roles-notice';
-import { AdminBrandLink, AdminLogoutButton, AdminShell, formatAdminTitle } from '@kor-travel/ui/admin-shell';
+import { AdminBrandLink, AdminLogoutButton, AdminShell } from '@kor-travel/ui/admin-shell';
 import { AppMenu } from '@kor-travel/ui/app-menu';
 import { useEffect, useState, type ReactNode } from 'react';
 
@@ -74,12 +74,6 @@ export default function AppShell({
   const pageTitle = title ?? ADMIN_HOME_MENU_LABEL;
   const identityRoles = adminIdentityRoles(roles);
   const rolesStatus = roles && roles.status !== 'pending' ? roles.status : undefined;
-
-  useEffect(() => {
-    const previous = document.title;
-    document.title = formatAdminTitle(APP_AREA, pageTitle);
-    return () => { document.title = previous; };
-  }, [pageTitle]);
 
   return (
     <AdminShell
