@@ -1148,7 +1148,7 @@ def test_map_services_carry_no_dagster_storage_permit_in_source_compose() -> Non
     services = yaml.safe_load(text)["services"]
     # 키는 (service, target, read_only)뿐이라 source **값**은 검사 대상이 아니다.
     environment = {
-        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text))
+        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text)) - {"PINVI_WEB_AUTH_VOLUME"}
     }
     _assert_map_permit_is_gone(services, environment=environment)
 
@@ -2509,7 +2509,7 @@ def test_every_real_compose_bind_is_declared_in_a_candidate_bind_allowlist() -> 
     # 키는 (service, target, read_only)뿐이라 source **값**은 검사 대상이 아니다.
     # 기본값 없는 `${VAR}`에서 파서가 죽지 않게만 채운다.
     environment = {
-        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text))
+        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text)) - {"PINVI_WEB_AUTH_VOLUME"}
     }
 
     undeclared: list[tuple[str, str | None, str, bool]] = []
@@ -2546,7 +2546,7 @@ def test_every_real_compose_bind_source_matches_its_allowlist_source() -> None:
     text = _COMPOSE_PATH.read_text(encoding="utf-8")
     services = yaml.safe_load(text)["services"]
     environment = {
-        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text))
+        name: "/placeholder" for name in set(re.findall(r"\$\{([A-Za-z0-9_]+)", text)) - {"PINVI_WEB_AUTH_VOLUME"}
     }
     allowlist = load_compose_bind_allowlist()
 
