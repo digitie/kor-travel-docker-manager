@@ -50,11 +50,17 @@ export interface ContainerStatus {
   };
 }
 
+export const NOT_READY = '준비 안 됨';
+
 /** 떠 있지만 정상으로 볼 수 없는 까닭. Docker 상태 점검이나 앱의 준비 상태 확인에 실패했을 때만 있다. */
 export function containerProblem(container: ContainerStatus): string | null {
   if (container.health === 'unhealthy') return '상태 점검 실패';
-  return container.ready === false ? '준비 안 됨' : null;
+  return container.ready === false ? NOT_READY : null;
 }
+
+/** "준비 안 됨"일 때 상태 아래에 늘 보이는 설명. 응답이 없거나 늦을 때도 준비 안 됨이라 원인을 하나로 말하지 않는다. */
+export const NOT_READY_HELP =
+  '앱은 켜져 있지만 DB 같은 연결 대상을 쓰지 못하거나 답이 늦습니다. 다시 켜도 풀리지 않을 수 있으니 먼저 로그를 확인하세요.';
 
 /** 원격 HTTP·미생성 선언은 로컬 Docker 실행 원장에 섞지 않는다. */
 export function visibleLocalContainers(containers: ContainerStatus[], includeStopped = false): ContainerStatus[] {

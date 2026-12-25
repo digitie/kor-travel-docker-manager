@@ -74,6 +74,8 @@ import {
   getStatusConfig,
   roleLabel,
   containerProblem,
+  NOT_READY,
+  NOT_READY_HELP,
   statusLabel,
   visibleLocalContainers,
 } from '@/lib/containerPresentation';
@@ -1728,6 +1730,9 @@ function FleetLedger({ model }: { model: DashboardModel }) {
                             {containerProblem(container) ?? statusLabel(container.status)}
                           </span>
                         </div>
+                        {containerProblem(container) === NOT_READY && (
+                          <p className="mt-1 text-xs text-secondary md:max-w-52">{NOT_READY_HELP}</p>
+                        )}
                       </div>,
 <div key="컨테이너" data-label="컨테이너">
                         <div className="flex items-center gap-3">

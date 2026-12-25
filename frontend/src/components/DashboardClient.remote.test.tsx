@@ -76,6 +76,8 @@ it('떠 있어도 준비되지 않은 앱은 그 까닭을 보이고 오류로 �
   vi.stubGlobal('WebSocket', class { close() {} });
   render(<DashboardClient />);
   expect(within(screen.getByText('앱 API').closest('tr')!).getByText('준비 안 됨')).toBeInTheDocument();
+  expect(within(screen.getByText('앱 API').closest('tr')!).getByText(/다시 켜도 풀리지 않을 수 있으니 먼저 로그를/)).toBeInTheDocument();
+  expect(screen.getAllByText(/다시 켜도 풀리지 않을 수 있으니/)).toHaveLength(1);
   expect(within(screen.getByText('앱 화면').closest('tr')!).getByText('실행 중')).toBeInTheDocument();
   const errorStat = screen.getByText('상태·관측 오류').closest('.ops-stat')!;
   expect(within(errorStat as HTMLElement).getByText('1')).toBeInTheDocument();

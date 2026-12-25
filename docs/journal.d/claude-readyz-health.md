@@ -1,7 +1,7 @@
 ## 2026-12-25 — 앱의 준비 상태를 화면과 경보에 표시
 
 - Map, PinVi, Forest, Transport, 공개 유가 API gateway, Concierge, Weather, Geo의 준비 상태 주소를 `ready_path`로 등록했다. 다른 서버의 앱은 이 주소로 보고, 앱이 도는 서버의 Manager는 수집할 때마다 부른다.
-- 앱이 떠 있어도 준비되지 않았으면 화면에 "준비 안 됨"이 나오고, 3분 넘게 이어지면 `KorTravelManagerAppNotReady` 경보가 울린다. 컨테이너를 다시 띄우지는 않는다. compose의 상태 점검은 `/health`를 그대로 쓴다.
+- 앱이 떠 있어도 준비되지 않았으면 화면에 "준비 안 됨"과 그 뜻, 먼저 할 일이 나오고, 3분 넘게 이어지면 `KorTravelManagerAppNotReady` 경보가 울린다. 컨테이너를 다시 띄우지는 않는다. compose의 상태 점검은 `/health`를 그대로 쓴다.
 - 일곱 앱의 Common 1.16 채택판이 모두 배포된 뒤에 설치한다.
 - 권장 백업 시각을 새 수집 시각과 겹치지 않게 고쳤다.
 - Forest 일정을 멈추고 되살리는 도구의 이름과 사용법을 Common 도구에 맞춰 고쳤다.
