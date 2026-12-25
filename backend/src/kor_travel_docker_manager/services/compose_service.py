@@ -481,7 +481,6 @@ def _odroid_plane_document(document: Mapping[str, Any]) -> dict[str, Any]:
     aliases = {
         "kor-travel-geo-metrics-token": "KOR_TRAVEL_GEO_METRICS_TOKEN",
         "kor-travel-map-metrics-token": "KOR_TRAVEL_MAP_API_METRICS_TOKEN",
-        "kor-travel-transport-metrics-token": "TRANSPORT_METRICS_TOKEN",
         "kor-travel-forest-metrics-token": "FOREST_METRICS_TOKEN",
         "pinvi-metrics-token": "PINVI_METRICS_TOKEN",
         MANAGER_BEARER_SECRET: MANAGER_METRICS_TOKEN_ENV,
