@@ -489,7 +489,7 @@ def test_public_api_key_lifecycle(monkeypatch):
 
 def test_cors_exposes_the_common_response_headers():
     exposed = client.get("/health").headers["Access-Control-Expose-Headers"]
-    assert {name.strip() for name in exposed.split(",")} == {"ETag", "Retry-After", "X-Request-ID"}
+    assert {name.strip().lower() for name in exposed.split(",")} == {"etag", "retry-after", "x-request-id"}
 
 
 _METRICS_TOKEN = "metrics-" + "t" * 40

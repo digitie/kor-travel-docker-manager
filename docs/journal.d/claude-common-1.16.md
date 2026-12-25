@@ -5,3 +5,4 @@
 - 중앙 Prometheus가 geo에 전용 토큰을 보내고 transport 백엔드를 수집한다. transport 경보 규칙 9개의 사본을 더했다. 두 토큰은 n150의 root `.env`에 있어야 하고, 없으면 compose 후보 검사가 멈춘다([설치 전 확인](prod-deployment.md)).
 - installer는 수집 토큰이 없거나 비어 있으면 그 이름을 알리고 새 버전으로 바꾸기 전에 멈춘다. 전에는 compose 검사 실패라고만 나왔다.
 - Manager와 PinVi의 지표도 전용 토큰으로 수집한다(`KTDM_METRICS_TOKEN`, `PINVI_METRICS_TOKEN`). Manager의 것은 모든 서버에 같은 값으로 두고 installer가 확인한다. 설정 `KTDM_METRICS_REQUIRE_KEY`와 주소의 `?key=`는 없앴다.
+- 배포 직전 점검 `scripts/check-host-package-window`를 더했다. 운영체제의 자동 패키지 업데이트가 돌고 있거나 30분 안에 시작하면 기다리게 한다. installer도 먼저 돌린다([작업 원칙](prod-deployment.md)).

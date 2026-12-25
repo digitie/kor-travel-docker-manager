@@ -40,8 +40,10 @@ _REBUILD_ENVIRONMENT = {
     "KOR_TRAVEL_MAP_API_OPS_PRINCIPAL_REQUIRED": "true",
 }
 _IMAGE_ID = "sha256:" + "e" * 64
-# 중앙 Prometheus가 있는 서버의 root `.env`에만 있는 수집 토큰. weather 값은 두 서버에 다 있다.
-_N150_SCRAPE_TOKENS = tuple(f"kor-travel-{app}-metrics-token" for app in ("geo", "map", "transport", "forest"))
+# 중앙 Prometheus가 쓰는 수집 토큰. Prometheus가 없는 서버의 plane 문서에서는 빠진다. weather 값은 앱도 써서 남는다.
+_N150_SCRAPE_TOKENS = tuple(f"kor-travel-{app}-metrics-token" for app in ("geo", "map", "transport", "forest")) + (
+    "pinvi-metrics-token", "kor-travel-docker-manager-metrics-token",
+)
 _ONESHOTS = ("kor-travel-dagster-storage-migrate",)
 
 

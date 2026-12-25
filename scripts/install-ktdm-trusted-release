@@ -64,6 +64,8 @@ if [[ -n "${BACKEND_WHEEL}" || -n "${BACKEND_WHEEL_SHA256}" ]]; then
     || die "--backend-wheel and its full --expected-backend-wheel-sha256 are required together"
 fi
 [[ "$(id -u)" == "0" ]] || die "trusted release install must run as root"
+# 자동 패키지 업데이트가 containerd를 다시 시작하면 설치가 도중에 끊긴다. 겹치면 아무것도 바꾸기 전에 멈춘다.
+"${BASH_SOURCE[0]%/*}/check-host-package-window" || die "package update window is not clear; nothing was changed (docs/prod-deployment.md §1)"
 SRC="$(cd -- "${SRC:-${PWD}}" 2>/dev/null && pwd -P)" || die "source clone is missing"
 # 아래는 cwd에 의존하지 않는다 — root python이 운영자 디렉터리의 모듈을 import하지 않게 한다.
 cd /
