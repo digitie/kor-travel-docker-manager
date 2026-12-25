@@ -1,4 +1,4 @@
-# source: kor-travel-map@4cbf0770fea21b97e71168590ce1fda810d7402e deploy/prometheus/alerts.yml
+# source: kor-travel-map@83acb01db2588f0a6c3a7bd45255d5f14540002a deploy/prometheus/alerts.yml
 groups:
   - name: kor-travel-map
     rules:

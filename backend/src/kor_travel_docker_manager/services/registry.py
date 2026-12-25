@@ -901,16 +901,23 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
             raise TargetsConfigError(
                 f"{label} containers.{container_id}.metrics_interval: must be like 30s or 1m next to metrics_path"
             )
-        health_path = spec.get("health_path")
-        if health_path is not None and (
-            not isinstance(health_path, str) or not re.fullmatch(r"/[A-Za-z0-9._~/-]*", health_path)
-            or health_path.startswith("//") or not re.match(r"https?://", str(spec["connection"]))
-        ):
-            raise TargetsConfigError(
-                f"{label} containers.{container_id}.health_path: must be an absolute path next to an http connection"
-            )
+        for field in ("health_path", "ready_path"):
+            path = spec.get(field)
+            if path is not None and (
+                not isinstance(path, str) or not re.fullmatch(r"/[A-Za-z0-9._~/-]*", path)
+                or path.startswith("//") or not re.match(r"https?://", str(spec["connection"]))
+            ):
+                raise TargetsConfigError(
+                    f"{label} containers.{container_id}.{field}: must be an absolute path next to an http connection"
+                )
+        # 준비 상태는 connection의 포트를 loopback으로 부른다. 포트가 없으면 수집 전체가 실패한다.
+        ready_port = re.match(r"https?://[^/\s,;]+:([0-9]{1,5})(?:[/\s,;]|$)", str(spec.get("connection")))
+        if spec.get("ready_path") and not (ready_port and 0 < int(ready_port[1]) < 65536):
+            raise TargetsConfigError(f"{label} containers.{container_id}.ready_path: connection must name a port")
         health_port = spec.get("health_port")
-        if health_port is not None and (type(health_port) is not int or not 0 < health_port < 65536 or health_path is None):
+        if health_port is not None and (
+            type(health_port) is not int or not 0 < health_port < 65536 or spec.get("health_path") is None
+        ):
             raise TargetsConfigError(
                 f"{label} containers.{container_id}.health_port: must be a port number next to health_path"
             )
@@ -1236,6 +1243,9 @@ _ALLOWED_CONTAINER_FIELDS: Final = frozenset(
         "external_project",
         # 다른 서버의 Manager가 HTTP로 볼 상태 주소(`services/remote_status.py`). 없으면 `connection`을 그대로 부른다.
         "health_path",
+        # 요청을 받을 준비가 됐는지(DB 연결 등) 답하는 주소. 앱이 도는 서버의 Manager가 수집할 때마다 부르고, 다른 서버의
+        # Manager는 `health_path` 대신 이것을 본다. 결과는 화면과 지표에만 쓴다. 컨테이너를 멈추거나 다시 띄우지 않는다.
+        "ready_path",
         # 그 주소를 `connection`과 다른 포트(앱의 gateway)로 열 때만 적는다.
         "health_port",
         "metrics_enabled",

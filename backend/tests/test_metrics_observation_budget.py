@@ -32,7 +32,11 @@ def load_collector(source=None):
         ):
             continue
         nodes.append(node)
+    async def probe_readiness(_specs):
+        return {}
+
     ns = {
+        "probe_readiness": probe_readiness,
         "docker": SimpleNamespace(DockerClient=object, errors=SimpleNamespace(DockerException=type("DockerException", (Exception,), {}))),
         "observed_container_specs": observed_container_specs,
         "utc_iso": utc_iso,

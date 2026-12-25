@@ -4,6 +4,7 @@ import asyncio
 import errno
 import re
 from collections.abc import Mapping
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -29,6 +30,22 @@ def health_url(connection: str, health_path: str | None, health_port: int | None
     parsed = urlsplit(urls[0])
     origin = parsed.netloc if health_port is None else f"{re.sub(r':[0-9]*$', '', parsed.netloc)}:{health_port}"
     return f"{parsed.scheme}://{origin}{health_path}"
+
+
+def readiness_urls(specs: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    """이 서버에서 부를 준비 상태 주소(`ready_path`). 앱의 자기 포트를 loopback으로 부르므로 gateway(`health_port`)를 지나지 않는다."""
+
+    return {
+        name: f"http://127.0.0.1:{urlsplit(_http_urls(str(spec['connection']))[0]).port}{spec['ready_path']}"
+        for name, spec in specs.items() if spec.get("ready_path")
+    }
+
+
+async def probe_readiness(specs: Mapping[str, Mapping[str, Any]]) -> dict[str, bool]:
+    """준비됐다고 답한 앱만 `True`다. 503, 시간 초과, 없는 주소는 모두 `False`다."""
+
+    states = await _probe_connections(readiness_urls(specs))
+    return {name: state == "up" for name, state in states.items()}
 
 
 def _refused(error: BaseException | None) -> bool:
@@ -64,8 +81,11 @@ async def _probe_connections(
     limiter = asyncio.Semaphore(_PARALLEL_PROBES)
     endpoints = {name: _http_urls(connection) for name, connection in connections.items()}
 
+    # client를 만들 때 인증서 묶음을 읽느라 event loop가 멈춘다. http 주소만 부를 때는 쓸 일이 없으므로 읽지 않는다.
+    secure = any(url.startswith("https://") for urls in endpoints.values() for url in urls)
     async with httpx.AsyncClient(
         timeout=timeout_seconds, follow_redirects=False, trust_env=False,
+        verify=secure,
         limits=httpx.Limits(max_connections=_PARALLEL_PROBES), transport=transport,
     ) as client:
         async def probe(url: str) -> str:

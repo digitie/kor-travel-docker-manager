@@ -268,7 +268,7 @@ installer가 만든 release 아래 실행(`.ktdm-source-revision` 존재; `servi
 |---|---|
 | `ensure`·`start`·`restart`·`db-backup`·`pin`·C6c 재구축 | `KTDM_HOST ∈ target의 host 집합`일 때만(`all`은 항상). 아니면 `target geo is on host odroid`로 거부 |
 | `stop`·`logs`·`status`(로컬) | **로컬 소켓에 그 컨테이너명이 조회되면** host 무관 — 옛 스택 해체용. 판정은 Docker SDK 조회 성공 여부(효과 기반, label 없음) |
-| `status`(원격 target) | `connection`이 `http(s)://`인 항목은 **전부** HTTP probe(`health_path`가 있으면 그 주소) → `up`(2xx/3xx) / `auth`(상태 주소가 없는 항목의 401, 떠 있고 로그인 필요) / `denied`(403, 또는 등록한 상태 주소의 401) / `down`(404·5xx 등) / `refused`(연결 거절) / `unreachable`(시간 초과 등); `http(s)://`가 아닌 항목(설명 문자열·gRPC·DB)은 `remote(not probed)`. registry에 방화벽 개방 필드는 없다 — odroid의 HAProxy 전용 포트(`12505`·`12205`·`14002`·`12301`·`12305`·`11001`, `ports.md` "포트를 부르는 곳")는 다른 서버의 Manager를 허용하지 않으면 `refused`나 `unreachable`이 **정상**(거짓 빨강 아님) |
+| `status`(원격 target) | `connection`이 `http(s)://`인 항목은 **전부** HTTP probe(`ready_path`나 `health_path`가 있으면 그 주소) → `up`(2xx/3xx) / `auth`(상태 주소가 없는 항목의 401, 떠 있고 로그인 필요) / `denied`(403, 또는 등록한 상태 주소의 401) / `down`(404·5xx 등) / `refused`(연결 거절) / `unreachable`(시간 초과 등); `http(s)://`가 아닌 항목(설명 문자열·gRPC·DB)은 `remote(not probed)`. registry에 방화벽 개방 필드는 없다 — odroid의 HAProxy 전용 포트(`12505`·`12205`·`14002`·`12301`·`12305`·`11001`, `ports.md` "포트를 부르는 곳")는 다른 서버의 Manager를 허용하지 않으면 `refused`나 `unreachable`이 **정상**(거짓 빨강 아님) |
 | `targets validate` | 전체 구문 + 자기 호스트 좌표(`--check-coordinates`) + consumer origin 기대값(R2) 대조 + 설치된 `workspace.<host>.yaml` sha256[:16] == digest env(효과) + `--json` |
 
 R4의 직접 소유권은 조회용 `containers` 합집합이 아니라 target의 실행 `services`와 기존 init 선언에서 파생한다.
@@ -289,6 +289,15 @@ R4의 직접 소유권은 조회용 `containers` 합집합이 아니라 target�
 로그인 없이 열려야 하므로 401과 403은 `denied`다. 앱은 답했지만 접근 규칙이 바뀌었거나 등록이 틀렸을 수 있다. 404는 등록이
 틀렸을 수 있어 `down`이다. `refused`는 앱이 멈췄을 때와 접속 제한에 막혔을 때 똑같이 나온다. 그 서버에서 컨테이너를 먼저 보고,
 떠 있으면 접속 제한을 본다.
+
+`ready_path`는 앱이 요청을 받을 준비가 됐는지(DB 연결 등) 답하는 주소다. 다른 서버에서는 `health_path` 대신 이것을 보고, 앱이 도는 서버의
+Manager는 수집할 때마다 loopback으로 부른다. 실패하면 화면의 상태가 "준비 안 됨"이 되고 `ktdm_container_ready`가 0이 되며, 3분 넘게
+이어지면 `KorTravelManagerAppNotReady`가 울린다. 화면과 경보에만 쓴다. compose의 상태 점검은 `health_path`를 그대로 부르므로 DB가 끊겨도
+Docker의 상태와 `depends_on`은 바뀌지 않고, Manager도 컨테이너를 다시 띄우지 않는다. 앱의 이미지가 이 주소를 열기 전에는 등록하지 않는다.
+
+이 주소가 없는 옛 버전으로 앱을 되돌리면 앱이 정상이어도 "준비 안 됨"으로 보이고, 다른 서버의 화면에는 `down`으로 나오며, 3분 뒤 경보가 울린다.
+`health_path`가 200이고 화면이 열리면 앱은 정상이다. 경보는 새 버전을 다시 올리면 풀린다. 옛 버전에 오래 머물 때는 그 앱의 `ready_path`를
+뺀 Manager를 설치하고, 새 버전을 올린 뒤 다시 등록한다.
 
 HTTPX는 `backend/constraints.txt`에 고정한 버전만 쓴다. 런타임과 CI가 같은 값을 설치한다.
 trusted offline 설치의 해당 host/Python/아키텍처 wheelhouse에도 그 HTTPX와 전이 의존성이 필요하다.
@@ -894,9 +903,23 @@ Map·PinVi 서비스는 env_file 없이 compose `environment` 키만 받는다. 
 | `KOR_TRAVEL_MAP_STANDARD_CITY_PARKS_ENABLED` | code-server | `true` | `feature_place_standard_city_parks`가 원천을 받기 전에 재시도 없이 실패로 멈춘다(기존 Feature는 은퇴하지 않고 남는다) | Map ADR-132 결정 10 |
 | `KOR_TRAVEL_MAP_STANDARD_RURAL_EXPERIENCE_VILLAGES_ENABLED` | code-server | `true` | `feature_place_standard_rural_experience_villages` — 위와 같다 | Map ADR-132 결정 10 |
 | `KOR_TRAVEL_MAP_STANDARD_RETIRE_MAX_ABSENT_RATIO` | code-server | 빈 값 = Map 기본 0.10 | 두 표준데이터 적재의 은퇴 가드 상한(0~1, 1.0이면 가드를 끈다). 원천이 정말 줄었음을 확인한 run 한 번만 올리고 되돌린다 | Map ADR-132 |
+| `KOR_TRAVEL_MAP_MCST_THEME_ATTACH_MODE` | code-server | `off` | 문체부 테마 목록을 기존 장소에 붙인다(`dry_run`은 개수만 센다). 장소를 합친 뒤 수집을 멈춘 채 `apply`로 바꾸고 code-server를 다시 만든다. 합친 뒤 `off`로 적재하면 옛 목록이 내린 장소를 다시 잡으므로 되돌리기가 아니다. 모르는 값이면 Manager가 code-server를 만들기 전에 멈춘다 | Map ADR-121, Map runbook `mcst-theme-transition-r4.md` |
 
 표준데이터 세 이름과 기본값은 Map #1588(`feat/standard-data-files`, head `ffa7cf3c`)에서 확정됐다. 셋 다 Dagster 적재
 asset(`kortravelmap.dagster.assets`)만 읽고 Map API는 읽지 않으므로 code-server에만 간다.
+
+**장소를 합친 뒤의 붙임 모드.** 아래 두 경우에는 오타가 아니어도 모드가 `off`로 돌아간다.
+
+- Manager를 이 이름을 넘기지 않는 앞 버전으로 되돌린 뒤 code-server를 다시 만들 때
+- root `.env`에서 이 줄이 빠지거나 빈 채로 code-server를 다시 만들 때
+
+그래서 합친 뒤에는 Manager를 되돌리거나 code-server를 다시 만들기 전에 문체부 수집 일정을 멈춘다. 다시 만든 뒤에는 일정을 켜기 전에
+컨테이너가 받은 값이 `apply`인지 본다. 빈 줄이나 `off`가 나오면 일정을 켜지 않는다.
+
+```bash
+sudo docker exec "${KOR_TRAVEL_MAP_DAGSTER_CODE_SERVER_CONTAINER:-kor-travel-map-dagster-code-server-latest}" \
+  printenv KOR_TRAVEL_MAP_MCST_THEME_ATTACH_MODE
+```
 
 - **기본값 형식.** 스위치는 앱 기본값과 같은 `${…:-true}`다(빈 값은 bool 검증을 깬다). 숫자는 빈 기본 `${…:-}`다 — Map 설정이
   `env_ignore_empty`라 비면 Map 코드 기본값을 쓴다. 숫자를 compose에 적으면 Map 기본값과 두 정본이 된다.
@@ -2061,10 +2084,10 @@ Map application DB는 서버의 별도 스크립트가 한 달에 한 번 뜬다
 같은 환경 변수로 그 스크립트에 `--check`를 주면 아무것도 바꾸지 않고 지금 할 수 있는지, 다음 할 날이 언제인지 알려 준다.
 
 2026-09-28부터 wrapper가 `transport`·`transport_dagster`도 받는다. 권장 주기(UTC):
-`transport_dagster`는 매일 16:50(01:50 KST, keep 7), `transport`는 3일마다 17:15(`*/3`, 02:15 KST,
+`transport_dagster`는 매일 16:50(01:50 KST, keep 7), `transport`는 3일마다 17:30(`*/3`, 02:30 KST,
 keep 3 — dump 약 1 GB라 세 벌 약 3 GB). **transport 자신의 Dagster job을 피한 자리다**
 (`kor-travel-transport` `backend/app/dagster/definitions.py`, Asia/Seoul): 매시 :00(KRIC 시간표),
-00·08·16시 :00(유가), 03:00(rail·maritime reference), 03:30(bus reference), 4시간마다 :45(ferry),
+00:00·06:40·16:00(유가), 03:00(rail·maritime reference), 03:30(bus reference), 02:15부터 4시간마다(ferry),
 5분마다(airport·highway — 가볍다). 첫 판이 권했던 18:30 UTC는 03:30 KST라 bus reference와 정확히
 겹쳤다. transport 저장소의 자체 cron 줄(18:00 UTC)은 두 role이 검증된 dump를 하나씩 남긴 **뒤에**
 걷어낸다. 그 사이 둘이 같은 DB에서 겹치면 Manager 쪽이 `pg_stat_activity`에서 pg_dump를 보고

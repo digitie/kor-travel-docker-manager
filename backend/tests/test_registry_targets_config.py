@@ -933,10 +933,25 @@ def test_public_browser_path_requires_a_path(path):
     ("http://{host}:1", "health"), ("http://{host}:1", "//example.org"), ("http://{host}:1", "/health?key=x"),
     ("http://{host}:1", 1), ("http://{host}:1", "/a b"), ("postgresql://db", "/health"), ("gRPC service", "/health"),
 ])
-def test_a_health_path_is_a_plain_path_next_to_an_http_connection(connection: str, path: Any) -> None:
+@pytest.mark.parametrize("field", ["health_path", "ready_path"])
+def test_a_health_path_is_a_plain_path_next_to_an_http_connection(connection: str, path: Any, field: str) -> None:
     config = _minimal_valid_config()
-    config["containers"]["geo_db"].update(connection=connection, health_path=path)
-    with pytest.raises(registry_module.TargetsConfigError, match="health_path"):
+    config["containers"]["geo_db"].update({"connection": connection, field: path})
+    with pytest.raises(registry_module.TargetsConfigError, match=field):
+        _validate_targets_config(config, label="fixture")
+
+
+@pytest.mark.parametrize(("connection", "accepted"), [
+    ("http://{host}:1", True), ("http://{host}:1/v1", True), ("http://{host}", False), ("http://{host}/a:1", False),
+    ("http://{host}:65535", True), ("http://{host}:0", False), ("http://{host}:99999", False),
+])
+def test_a_ready_path_needs_a_port_in_the_connection(connection: str, accepted: bool) -> None:
+    config = _minimal_valid_config()
+    config["containers"]["geo_db"].update(connection=connection, ready_path="/readyz")
+    if accepted:
+        _validate_targets_config(config, label="fixture")
+        return
+    with pytest.raises(registry_module.TargetsConfigError, match="ready_path: connection must name a port"):
         _validate_targets_config(config, label="fixture")
 
 

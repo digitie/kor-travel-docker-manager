@@ -2208,6 +2208,9 @@ services:
       KOR_TRAVEL_MAP_STANDARD_CITY_PARKS_ENABLED: ${KOR_TRAVEL_MAP_STANDARD_CITY_PARKS_ENABLED:-true}
       KOR_TRAVEL_MAP_STANDARD_RURAL_EXPERIENCE_VILLAGES_ENABLED: ${KOR_TRAVEL_MAP_STANDARD_RURAL_EXPERIENCE_VILLAGES_ENABLED:-true}
       KOR_TRAVEL_MAP_STANDARD_RETIRE_MAX_ABSENT_RATIO: ${KOR_TRAVEL_MAP_STANDARD_RETIRE_MAX_ABSENT_RATIO:-}
+      # 문체부 테마 목록의 붙임 모드(Map ADR-121). `off`(Map 기본값) | `dry_run` | `apply`. run worker(이 컨테이너의 자식)만
+      # 읽는다. 모르는 값이면 Manager가 이 컨테이너를 만들기 전에 멈춘다(`services/map_theme_attach.py`).
+      KOR_TRAVEL_MAP_MCST_THEME_ATTACH_MODE: ${KOR_TRAVEL_MAP_MCST_THEME_ATTACH_MODE:-off}
       KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_BASE_URL: ${KOR_TRAVEL_MAP_DOCKER_GEO_BASE_URL:-http://192.168.1.13:12501}
       KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_BASE_URL:-http://127.0.0.1:12601}
       KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY: ${KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY:-}
@@ -3073,14 +3076,14 @@ services:
       target: kor-travel-geo-metrics-token
     - source: kor-travel-map-metrics-token
       target: kor-travel-map-metrics-token
+    - source: kor-travel-transport-metrics-token
+      target: kor-travel-transport-metrics-token
     - source: kor-travel-forest-metrics-token
       target: kor-travel-forest-metrics-token
     - source: pinvi-metrics-token
       target: pinvi-metrics-token
     # 아직 켜지 않은 대상의 마운트. 켤 때 최상위 선언과 함께 옮긴다.
-    x-pending-metrics-secrets:
-    - source: kor-travel-transport-metrics-token
-      target: kor-travel-transport-metrics-token
+    x-pending-metrics-secrets: []
     volumes:
     - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     # 경보 규칙 디렉터리(ADR-70). 파일이 아니라 디렉터리를 붙인다(weather Prometheus 주석과 같은 inode 이유).
@@ -4145,6 +4148,8 @@ secrets:
     environment: KOR_TRAVEL_GEO_METRICS_TOKEN
   kor-travel-map-metrics-token:
     environment: KOR_TRAVEL_MAP_API_METRICS_TOKEN
+  kor-travel-transport-metrics-token:
+    environment: TRANSPORT_METRICS_TOKEN
   kor-travel-forest-metrics-token:
     environment: FOREST_METRICS_TOKEN
   pinvi-metrics-token:
@@ -4154,6 +4159,4 @@ secrets:
 
 # prometheus_targets 모듈의 출력과 맞춰 활성 대상의 선언과 마운트를 함께 secrets로 옮긴다.
 # test_bearer_jobs_read_a_prometheus_compose_secret에서 미사용 선언과 마운트의 일치를 검사한다.
-x-pending-secrets:
-  kor-travel-transport-metrics-token:
-    environment: TRANSPORT_METRICS_TOKEN
+x-pending-secrets: {}

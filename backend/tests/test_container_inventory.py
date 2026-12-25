@@ -211,3 +211,30 @@ def test_partial_docker_inventory_retries_before_reusing_the_recovered_snapshot(
     assert all(row["inventory_complete"] is True for row in second)
     assert third == second
     assert listing.call_count == 2
+
+
+def test_a_container_stopped_after_the_last_collection_is_not_called_unready(monkeypatch):
+    from docker.errors import NotFound
+
+    from kor_travel_docker_manager.services import docker_service as module
+    from kor_travel_docker_manager.services import registry
+
+    monkeypatch.setenv('KTDM_HOST', registry.default_host(registry.load_targets_config()))
+    monkeypatch.setattr(module, 'get_compose_config', lambda: {})
+    monkeypatch.setattr(module, 'probe_remote_connections', lambda _: {})
+    monkeypatch.setattr(module.metrics_collector, 'get_ready', lambda *_a: False)
+    container = SimpleNamespace(name='app', status='running', attrs={'Id': 'app-id', 'State': {}, 'Config': {}})
+
+    def get(name):
+        if name == container.name:
+            return container
+        raise NotFound('missing')
+
+    client = SimpleNamespace(containers=SimpleNamespace(list=lambda **_k: [container], get=get))
+    monkeypatch.setattr(module.DockerService, '_backup_default_config', lambda self: None)
+    seen = {}
+    for container.status in ('running', 'exited'):
+        service = module.DockerService()
+        monkeypatch.setattr(service, '_get_client', lambda: client)
+        seen[container.status] = next(row for row in service.get_containers_status() if row['name'] == 'app')['ready']
+    assert seen == {'running': False, 'exited': None}

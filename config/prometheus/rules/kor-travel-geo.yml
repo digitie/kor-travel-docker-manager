@@ -1,4 +1,4 @@
-# source: kor-travel-geo@52bf2ed2f407d9c7e06d9933eba57eacf3fb49bd deploy/prometheus/alerts.yml
+# source: kor-travel-geo@883950f0b25a5d490a58177fb95481c6a2c87a51 deploy/prometheus/alerts.yml
 # kor-travel-geo 경보 규칙 — 정본.
 #
 # 평가는 n150 중앙 Prometheus(Manager ADR-70)다. odroid에는 Prometheus가 없다. Manager 저장소가 이 파일을

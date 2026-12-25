@@ -335,9 +335,16 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 - 관리 웹 스크립트는 `verify forest --ui-password-gated`와 `ui-password gate forest`를 부른다. 둘 중 하나라도 통과하지 못하면 컨테이너를 바꾸지 않는다
   ([ui-password.md](ui-password.md) §1).
 
-**숲·산 이전 배포 뒤의 `restore`.** `scripts/dagster-forest-quiesce.py restore`는 되돌리기를 마치고도 종료 코드 2로 끝난다. 새로 생긴 24개가 저장한 목록에 없기 때문이다.
-오류가 "instigator 집합이 snapshot과 다르다"뿐이면 예상한 결과다. 다른 오류가 함께 있으면 되돌리지 못한 것이 있다. 어느 쪽이든 `status`로 전에 있던 일정 3개와
-센서 5개가 멈추기 전 상태인지 직접 확인한다.
+**일정을 멈추고 되살리는 도구.** forest의 `scripts/_common/dagster_quiesce.py`(Common 도구의 사본)를 쓴다. `pause`, `check`, `restore`에는 같은 상태 파일을 준다. `status`는 `--state` 없이 부른다.
+도구 두 파일(`dagster_quiesce.py`, `dagster_deploy_runs.py`)과 상태 파일은 앱 폴더 밖에 복사해 두고 거기서 부른다. 앱 폴더를 앞 커밋으로 되돌리면 도구가 없어져 `restore`를 할 수 없다.
+
+```bash
+python3 <앱 폴더 밖의 폴더>/dagster_quiesce.py --location kor-travel-forest \
+  --code-server kor-travel-forest-dagster-code-server-1 pause --state <상태 파일의 절대 경로>
+```
+
+`restore`가 종료 코드 6으로 끝나면 켤 것은 켰지만 이름이나 상태가 예상과 다른 것이다. 새 일정이 켜진 채 생겼거나 `--expect-added`에 적지 않은 이름이 있을 때다. 새 재시도 센서가 켜진 채 생긴 것은 문제가 아니며, 늘어난 이름을 `--expect-added`에 모두 적으면 0으로 끝난다. 4는 꺼진 것이 남았거나 켜졌는지
+확인하지 못한 것이다. 어느 쪽이든 `status`로 확인한다. `reset`을 쓰지 않으므로 되살린 것은 "직접 켬"으로 남는다.
 
 **숲·산 이전 배포가 거절됐을 때 이전 이미지로 되돌리기.** Map 번호를 이어받은 뒤에는 쓰지 않는다. 이어받은 번호가 지워진다. 컨테이너가 바뀌기 전에 거절됐으면
 원인을 고쳐 다시 하고, 다시 할 수 없을 때만 되돌린다. 3번의 준비를 **새** 커밋으로 한 셸에서 두 컨테이너를 멈추고 스키마를 내린다.
@@ -360,7 +367,7 @@ unset KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY
 ```
 
 코드 서버를 멈춘 때부터 6분 안에 끝낸다. 넘기면 공용 Dagster가 `unhealthy`로 보인다. 공용 Dagster에 forest의 일정 3개와 센서 5개가 보이면
-`scripts/dagster-forest-quiesce.py restore`로 멈추기 전 상태로 되돌린다.
+위 도구의 `restore`로 멈추기 전 상태로 되돌린다.
 
 **실행 상태 기록(`--receipt`) 예시.** forest는 처음부터 볼륨을 쓰므로 `version`은 2이고 `state.seed`를 넣지 않는다. 넣으면 거절된다. 이미지만 되돌릴
 때도 같은 모양이다. 파일은 root 소유, 권한 600으로 둔다.
@@ -395,8 +402,8 @@ unset KOR_TRAVEL_FOREST_CREDENTIAL_ENCRYPTION_KEY
 - `schema_revisions`는 배포할 커밋의 최신 revision이다. DB도 같아야 한다.
 - `instigators`에는 forest만이 아니라 공용 Dagster의 **모든 위치**의 일정과 센서를 지금 상태로 적는다. forest의 것은 8개(일정 3, 센서 5. 숲·산 이전을 배포한 뒤에는 32개)이고
   배포할 때 모두 `STOPPED`여야 한다. 켜져 있는 센서 4개도 멈춘다. 멈추고, 실행이 끝나기를 기다리고, 배포 뒤 되돌리는 도구는 forest의
-  `scripts/dagster-forest-quiesce.py`다. 멈추기 전에 저장하는
-  `snapshot`의 `instigators`를 그대로 옮겨도 된다. Manager는 forest의 것을 적힌 상태와 상관없이 `STOPPED`로 기대한다.
+  `scripts/_common/dagster_quiesce.py`다. `pause`가 저장한 상태 파일의
+  `instigators`를 그대로 옮겨도 된다. Manager는 forest의 것을 적힌 상태와 상관없이 `STOPPED`로 기대한다.
 - 볼륨 값은 `docker volume inspect kor-travel-forest-dagster-state`와 표식 파일에서, 컨테이너 ID는
   `docker inspect -f '{{.Id}}' kor-travel-forest-dagster-code-server-1`에서 읽는다.
 

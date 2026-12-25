@@ -134,7 +134,7 @@
 - [x] compose `kor-travel-map-ui` env에 `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`를 기본 `0`으로 전달한다([docker-management.md](docker-management.md)).
 - [x] 모든 관리 화면이 함께 쓸 새 이름(`<앱 접두>UI_TRUSTED_PROXY_HOPS`)을 옛 이름과 같이 넘긴다.
 - [ ] 여섯 앱의 배포 이미지가 새 이름을 읽으면 옛 이름을 지운다.
-- [ ] transport와 forest의 상태 확인 주소(`health_path`)를 `/readyz`로 옮긴다. 두 앱이 Common 1.16으로 배포된 뒤에 한다.
+- [ ] `/readyz`를 여는 앱의 준비 상태를 화면과 경보에 보인다(`ready_path`). 앱들이 Common 1.16으로 배포된 뒤에 설치한다.
 - [ ] Manager 로그인도 공용 로그인 제한 기준에 맞춘다. Manager 화면의 접속 규칙과 프록시 설정을 정하는 2단계에서 함께 한다.
 - 값을 정하는 일은 common [T-517](https://github.com/digitie/kor-travel-common/pull/304)에서 한다.
 
