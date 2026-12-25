@@ -5321,6 +5321,25 @@ class ComposeService:
                 "running; stop them before the pinned rebuild: " + ", ".join(running)
             )
 
+    def _admin_web_running(self) -> bool:
+        web = pinvi_admin_login.PINVI_ADMIN_WEB
+        return self._inspect_container_running(installed_container_name(web), label=web)
+
+    def _require_no_stray_admin_web(self, resolved: Mapping[str, Any]) -> None:
+        """나누지 않은 설정인데 관리 웹이 돌고 있으면 무엇도 바꾸기 전에 거부한다. 두 웹이 관리자 저장소를 함께 열게 된다."""
+
+        if pinvi_admin_login.PINVI_ADMIN_WEB not in resolved["services"] and self._admin_web_running():
+            raise DeploymentContractError(
+                "the PinVi admin web is still running but the root .env no longer splits it; "
+                "remove its container first (docs/ui-password.md 3.9)"
+            )
+
+    def _stop_web_before_split(self, transaction: ComposeTransactionSnapshot) -> None:
+        """관리 웹을 처음 띄우는 `up`보다 먼저 옛 공개 웹을 멈춘다. 한 `up`은 두 웹의 순서를 정하지 않는다."""
+
+        if pinvi_admin_login.PINVI_ADMIN_WEB in transaction.resolved["services"] and not self._admin_web_running():
+            self._run_pinned_runtime_rebuild_compose(["stop", pinvi_admin_login.PINVI_WEB], transaction=transaction)
+
     def _assert_pinned_runtime_container_images(
         self,
         records: Sequence[Mapping[str, Any]],
@@ -5769,6 +5788,7 @@ class ComposeService:
             # 수렴이든 전체 경로든 무엇을 멈추거나 migration하기 전에 — 전환된 target의 옛 daemon은
             # `stop`에 들지 않으므로 떠 있으면 migration 중 run을 띄운다.
             self._require_retired_dagster_containers_stopped(topology)
+            self._require_no_stray_admin_web(runtime_transaction.resolved)
             self._require_shared_plane_releases_own_targets(topology, runtime_transaction)
             # plane을 다시 만들 것이면 그 이미지가 이 호스트에 받아져 있어야 한다(ADR-67 — 운영 박스는 빌드하지 않는다).
             # 아래 두 경로 모두 slot을 멈추거나 올린 **뒤에** plane을 수렴하므로, 거부는 여기서 무엇도 바꾸기 전에 한다.
@@ -6235,6 +6255,7 @@ class ComposeService:
 
             require_known_schema()
             self._require_retired_dagster_containers_stopped(topology)
+            self._require_no_stray_admin_web(transaction.resolved)
             self._require_shared_plane_releases_own_targets(topology, transaction)
             self._require_shared_plane_images_ready(topology, transaction, expected)
             self._require_pinvi_settings(transaction.resolved)
@@ -6257,6 +6278,7 @@ class ComposeService:
             # 죽은 재구축이 남긴 one-shot이 DB를 바꾸는 중일 수 있다.
             self._retire_pinned_runtime_oneshot_writers(transaction=transaction)
             require_known_schema()
+            self._stop_web_before_split(transaction)
             for services in filter(None, (tuple(stopped), pinvi)):
                 self._run_pinned_runtime_rebuild_compose(
                     ["up", "-d", "--no-deps", "--wait", "--wait-timeout", str(wait_timeout), *services],
@@ -6346,6 +6368,7 @@ class ComposeService:
 
         wait_timeout = _compose_wait_timeout_seconds(runtime_transaction.resolved.get("services"))
         ensure_map_databases_isolated(runtimes[0], login=map_login)
+        self._stop_web_before_split(runtime_transaction)
         self._run_pinned_runtime_rebuild_compose(
             [
                 "up",

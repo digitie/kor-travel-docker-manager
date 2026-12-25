@@ -330,6 +330,7 @@ sudo grep -rlsE --include='*env*' "^(export )?$KEY=." /opt /home/digitie/apps /h
 2. 새 주소와 앞단 프록시가 `12806`을 가리키게 한다.
 3. 위 표대로 root `.env`를 바꾼다. 하나라도 빠지면 Manager가 PinVi 컨테이너를 만들기 전에 멈추고 빠진 이름을 알린다.
 4. **같은 PinVi 버전을 `pinvi-pair rebuild-pinned`로 다시 재구축한다.** API, 공개 웹, 관리 웹이 함께 바뀐다. 관리 웹만 따로 띄우는 명령은 없다.
+   옛 공개 웹을 멈춘 뒤에 관리 웹을 띄우므로 두 웹이 저장소를 함께 열지 않는다. 도중에 실패하면 옛 상태로 자동으로 돌아가지 않는다.
 5. 새 주소에서 로그인하고, 공개 주소의 `/admin/login`이 관리 화면을 열지 않는지 본다. `k ui-password status`가 "켜짐"이다.
 6. 관리 포트의 접속 제한과 단 수는 그다음에 따로 한다([admin-access.md](admin-access.md)).
 
@@ -337,7 +338,7 @@ sudo grep -rlsE --include='*env*' "^(export )?$KEY=." /opt /home/digitie/apps /h
 비밀번호를 복원하거나 새로 정할 때 멈추는 것은 `pinvi-admin-web-latest`뿐이고, 끝나면 `docker start pinvi-admin-web-latest`로 다시 띄운다.
 Manager의 컨테이너 목록에는 관리 웹이 나오지 않는다. 나눈 것을 확인하면 다음 Manager PR에서 `pinvi` target에 등록한다.
 
-**되돌리기.** 관리 화면이 두 곳에 열리지 않게 관리 웹을 먼저 지운다. 저장소 볼륨은 지우지 않는다.
+**되돌리기.** 관리 화면이 두 곳에 열리지 않게 관리 웹을 먼저 지운다. 관리 웹이 돌고 있으면 재구축과 `rollback-pinvi`가 멈춘다. 저장소 볼륨은 지우지 않는다.
 
 ```bash
 sudo docker rm -f pinvi-admin-web-latest
