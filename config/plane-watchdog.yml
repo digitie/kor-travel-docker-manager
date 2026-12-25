@@ -177,11 +177,11 @@ rules:
 #   window_days: 몇 달에 한 번 도는 schedule의 창(일). cron이 그보다 자주 돌게 바뀌면 쓰지 않는다.
 #   consecutive_failures: 그 schedule의 job에 consecutive_failures.count 대신 쓴다.
 schedule_overrides:
-  # 유가 정기 수집은 00·08·16시다. 재시도 시각이 더해져도(transport #471) 창은 24시간 30분이다. 지역 목록이 모자란 회차는
+  # 유가 정기 수집은 00:00, 06:40, 16:00이고 가장 긴 간격은 9시간 20분이다. 재시도 시각이 더해져도 창은 29시간이다. 지역 목록이 모자란 회차는
   # 실패 4건을 남기므로, 두 회차가 통째로 실패하고 다음 회차도 실패했을 때(9건) 알린다.
   - location: kor-travel-transport
     schedule: fuel_collection_job_schedule
-    max_gap_hours: 8
+    max_gap_hours: 9.5
     consecutive_failures: 9
   # 역 편의시설은 1월과 7월에 돈다. 200일은 소유자에게 알린 기준이다.
   - location: kor-travel-transport

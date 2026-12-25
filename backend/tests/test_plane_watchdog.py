@@ -258,7 +258,8 @@ def test_consecutive_failures_fire_on_fifth_failure(config):
 _FUEL = ("kor-travel-transport", "fuel_collection_job_schedule")
 _FUEL_BEFORE = "0 */8 * * *"
 _FUEL_AFTER = "0,15 0,1,3,8,9,11,16,17,19 * * *"
-_FUEL_WINDOW = 24 * 3600 + 30 * 60
+_FUEL_MOVED = "0,15,40,55 0,1,3,6,7,9,16,17,19 * * *"
+_FUEL_WINDOW = 29 * 3600
 _NOW = _epoch("2026-12-23T00:00:00Z")
 
 
@@ -266,23 +267,23 @@ def _schedule(name: str, cron: str, *, location: str = _FUEL[0], last_tick: floa
     return pr.Instigator(name, "SCHEDULE", "RUNNING", name, location, cron, None, last_tick=last_tick)
 
 
-@pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER])
+@pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER, _FUEL_MOVED])
 def test_fuel_schedule_keeps_its_window_when_retry_times_join_the_cron(config, cron):
     rule = config.rule("schedule_no_success")
     assert wd._schedule_window(_schedule(_FUEL[1], cron), rule, _NOW, config.schedule_overrides) == _FUEL_WINDOW
-    # 지정이 없으면 새 cron의 창은 14시간 45분이다 — 이 지정이 필요한 이유.
-    assert wd._schedule_window(_schedule(_FUEL[1], cron), rule, _NOW) == (
-        _FUEL_WINDOW if cron == _FUEL_BEFORE else 14 * 3600 + 45 * 60)
+    # 지정이 없으면 재시도 시각 때문에 창이 줄어든다. 이 지정이 필요한 이유다.
+    assert wd._schedule_window(_schedule(_FUEL[1], cron), rule, _NOW) == {
+        _FUEL_BEFORE: 24.5, _FUEL_AFTER: 14.75, _FUEL_MOVED: 18.75}[cron] * 3600
 
 
 def test_a_slower_cron_wins_over_the_override(config):
-    # 정기 주기가 하루 한 번으로 느려지면 지정한 8시간이 아니라 cron을 따른다. 읽지 못한 cron은 지정으로 본다.
+    # 정기 주기가 하루 한 번으로 느려지면 지정한 간격이 아니라 cron을 따른다. 읽지 못한 cron은 지정으로 본다.
     rule, overrides = config.rule("schedule_no_success"), config.schedule_overrides
     assert wd._schedule_window(_schedule(_FUEL[1], "0 3 * * *"), rule, _NOW, overrides) == 3 * 86400 + 1800
     assert wd._schedule_window(_schedule(_FUEL[1], "읽을 수 없음"), rule, _NOW, overrides) == _FUEL_WINDOW
 
 
-@pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER, "25 */4 * * *", "*/5 * * * *", "0 3 * * *", "0 4 1 * *", "읽을 수 없음"])
+@pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER, _FUEL_MOVED, "25 */4 * * *", "*/5 * * * *", "0 3 * * *", "0 4 1 * *", "읽을 수 없음"])
 @pytest.mark.parametrize(("location", "name"), [
     (_FUEL[0], "rest_area_fuel_price_collection_job_schedule"),
     ("kortravelweather_dagster.definitions", _FUEL[1]),
@@ -294,7 +295,7 @@ def test_other_schedules_keep_the_window_their_cron_gives(config, location, name
     assert wd._schedule_window(_schedule(name, cron, location=location), rule, _NOW, config.schedule_overrides) == expected
 
 
-@pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER])
+@pytest.mark.parametrize("cron", [_FUEL_BEFORE, _FUEL_AFTER, _FUEL_MOVED])
 def test_fuel_alert_and_backfill_use_the_same_window(config, cron):
     rule, now = config.rule("schedule_no_success"), _epoch("2026-12-23T00:00:00Z")
     fuel = _schedule(_FUEL[1], cron, last_tick=now - 60)
@@ -309,10 +310,10 @@ def test_fuel_alert_and_backfill_use_the_same_window(config, cron):
         findings = wd.evaluate_schedule_no_success(
             [fuel], [failure, run("s", "SUCCESS", age)], {}, now, now - 48 * 3600, rule, 24, config.schedule_overrides)
         assert bool(findings) is fires, age
-        assert not fires or "24시간 30분" in findings[0].title
+        assert not fires or "29시간" in findings[0].title
     # 창을 다 읽지 못했으면 따로 읽게 하고, 읽기 전에는 판정하지 않는다.
     assert wd.schedules_needing_backfill([fuel], now, now - 20 * 3600, rule, 24, config.schedule_overrides) == [_FUEL]
-    assert wd.schedules_needing_backfill([fuel], now, now - 25 * 3600, rule, 24, config.schedule_overrides) == []
+    assert wd.schedules_needing_backfill([fuel], now, now - 30 * 3600, rule, 24, config.schedule_overrides) == []
     assert wd.evaluate_schedule_no_success(
         [fuel], [failure], {}, now, now - 20 * 3600, rule, 24, config.schedule_overrides) == []
 
