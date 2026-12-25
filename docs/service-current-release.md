@@ -640,6 +640,20 @@ ktdctl service-release apply-core-candidate geo \
   --receipt <fresh runtime+native receipt> --sha256 <SHA256> --dry-run
 ```
 
+**새 환경 변수를 넣을 때.** 이 명령은 도는 컨테이너의 환경을 그대로 옮긴다. 호스트 compose(`/opt/kor-travel-odroid/compose.yml`)에 줄을 더해도 새 버전에
+들어가지 않는다. 새 버전을 배포하기 전에 값을 먼저 받게 한다. 지표 토큰이 그 예다.
+
+1. `/opt/kor-travel-odroid/.env`에 `KOR_TRAVEL_GEO_METRICS_TOKEN`을 둔다. Prometheus가 있는 서버의 Manager root `.env`에 있는 같은 이름의 값과 같아야 한다.
+2. 호스트 compose의 `kor-travel-geo-api` 환경에 `KTG_METRICS_TOKEN: ${KOR_TRAVEL_GEO_METRICS_TOKEN:-}`을 더한다.
+3. 지금 이미지로 API만 다시 만든다. `resolve`로 먼저 본다.
+
+   ```bash
+   ktdctl service-release resolve geo --group main --only kor-travel-geo-api --json
+   ktdctl service-release recreate geo --group main --only kor-travel-geo-api --confirm --wait-timeout 180 --json
+   ```
+
+4. 컨테이너에 이름이 있는지 확인하고(값은 출력하지 않는다) `apply-core-candidate geo`로 새 버전을 배포한다.
+
 같은 입력의 `--confirm`만 실제 교체다. 외부 controller는 SDK CLI 호출 전에 자신의 G/lease를
 놓아야 한다. 기존 SDK621 진행 스코프는 그대로 두며 새 merged SDK 설치와 실제 normal/native
 이미지 검증 전에는 이 소스의 로컬 대역 테스트를 운영 배포 성공으로 해석하지 않는다.

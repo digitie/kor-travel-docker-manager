@@ -1,4 +1,4 @@
-# source: kor-travel-transport@87627e930900b75707c23c7622c94c2d59c37dd5 deploy/prometheus/alerts.yml
+# source: kor-travel-transport@25498cdc685516df4d1b2d2db6caaa43fee1dd86 deploy/prometheus/alerts.yml
 groups:
   - name: kor-travel-transport
     rules:
@@ -16,13 +16,13 @@ groups:
       - alert: KorTravelTransportApi5xxRatio
         expr: |
           (
-            sum(rate(transport_http_requests_total{job="kor-travel-transport-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics",status=~"5.."}[5m]))
-            / sum(rate(transport_http_requests_total{job="kor-travel-transport-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics"}[5m]))
+            sum(rate(transport_http_requests_total{job="kor-travel-transport-backend",route!~"/v1/ops/live|/health|/readyz|/v1/ops/metrics",status=~"5.."}[5m]))
+            / sum(rate(transport_http_requests_total{job="kor-travel-transport-backend",route!~"/v1/ops/live|/health|/readyz|/v1/ops/metrics"}[5m]))
           ) > 0.05
           and on()
-          sum(rate(transport_http_requests_total{job="kor-travel-transport-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics"}[5m])) > 0.05
+          sum(rate(transport_http_requests_total{job="kor-travel-transport-backend",route!~"/v1/ops/live|/health|/readyz|/v1/ops/metrics"}[5m])) > 0.05
           and on()
-          sum(increase(transport_http_requests_total{job="kor-travel-transport-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics",status=~"5.."}[10m])) >= 5
+          sum(increase(transport_http_requests_total{job="kor-travel-transport-backend",route!~"/v1/ops/live|/health|/readyz|/v1/ops/metrics",status=~"5.."}[10m])) >= 5
         for: 10m
         labels:
           severity: critical
@@ -32,7 +32,7 @@ groups:
 
       - alert: KorTravelTransportApi5xxPresent
         expr: |
-          sum(rate(transport_http_requests_total{job="kor-travel-transport-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics",status=~"5.."}[5m])) > 0
+          sum(rate(transport_http_requests_total{job="kor-travel-transport-backend",route!~"/v1/ops/live|/health|/readyz|/v1/ops/metrics",status=~"5.."}[5m])) > 0
         for: 10m
         labels:
           severity: warning

@@ -467,6 +467,59 @@ def test_missing_metrics_tokens_are_named_before_the_flip(
         assert (result.returncode, result.stdout) == (0, "PASSED\n"), result.stderr
 
 
+#: 수집 토큰 검사가 생기기 직전의 release. 되돌릴 때 새 installer가 이 코드를 설치한다.
+_BEFORE_TOKEN_CHECK = "5a8a94e7e697733a51bd30b7fb2fabad7aec914a"
+
+
+def _run_token_check(tmp_path: Path, source: Path) -> subprocess.CompletedProcess[str]:
+    """새 installer의 토큰 구간을 `source`의 backend 코드로 돌린다. `.env`에는 토큰이 하나도 없다."""
+    release = _identity_release(tmp_path, "KTDM_HOST=n150\n")
+    (release / "backend/.venv/bin/python").write_text(
+        f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(source)!r})\n"
+        "assert sys.argv[1:3] == ['-I', '-c']\nexec(sys.argv[3])\n", encoding="utf-8")
+    text = _INSTALLER.read_text(encoding="utf-8")
+    block = text[text.index("# >>> scrape-tokens"):text.index("# <<< scrape-tokens")]
+    return subprocess.run(
+        ["bash", "-c", "set -euo pipefail\ndie() { echo \"$1\" >&2; exit 126; }\n"
+         f'REL="{release}"\nAPP=/install-root\n' + block + "echo PASSED\n"],
+        capture_output=True, text=True, check=False,
+    )
+
+
+def test_rolling_back_to_the_release_before_the_token_check_is_allowed(tmp_path: Path) -> None:
+    archive = subprocess.run(["git", "archive", _BEFORE_TOKEN_CHECK, "backend/src"], cwd=_ROOT, capture_output=True, check=False)
+    if archive.returncode:
+        pytest.skip("직전 release의 커밋이 이 checkout에 없다(얕은 clone)")
+    subprocess.run(["tar", "-x", "-C", str(tmp_path)], input=archive.stdout, check=True)
+    source = tmp_path / "backend/src"
+    assert "missing_scrape_tokens" not in (source / "kor_travel_docker_manager/services/compose_service.py").read_text(encoding="utf-8")
+    result = _run_token_check(tmp_path, source)
+    assert (result.returncode, result.stdout) == (0, "PASSED\n"), result.stderr
+
+
+@pytest.mark.parametrize(("module", "passes"), [
+    ("def other(): ...\n", True),
+    ("import a_module_that_does_not_exist\n", False),
+    ("from kor_travel_docker_manager.services import missing_name\n", False),
+    ("def missing_scrape_tokens(root): raise ImportError('nested')\n", False),
+    ("def missing_scrape_tokens(root): open('/does/not/exist')\n", False),
+    (None, False),
+])
+def test_only_a_missing_token_check_is_skipped(tmp_path: Path, module: str | None, passes: bool) -> None:
+    """함수가 없는 옛 release만 건너뛴다. 모듈을 읽지 못하거나 검사가 실패하면 멈춘다."""
+    package = tmp_path / "source/kor_travel_docker_manager/services"
+    package.mkdir(parents=True)
+    for directory in (package, package.parent):
+        (directory / "__init__.py").write_text("", encoding="utf-8")
+    if module is not None:
+        (package / "compose_service.py").write_text(module, encoding="utf-8")
+    result = _run_token_check(tmp_path, tmp_path / "source")
+    if passes:
+        assert (result.returncode, result.stdout) == (0, "PASSED\n"), result.stderr
+    else:
+        assert result.returncode == 126 and "could not check the metrics tokens" in result.stderr
+
+
 @pytest.mark.skipif(not _compose_available(), reason="docker compose가 없다")
 def test_normal_preflight_keeps_odroid_local_required_fields(tmp_path: Path) -> None:
     release = _release_with(tmp_path, "", host="odroid")

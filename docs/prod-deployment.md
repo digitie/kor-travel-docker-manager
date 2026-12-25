@@ -388,9 +388,16 @@ docker ps --format '{{.Names}}' | grep -i prometheus    # 나오면 Prometheus�
 ```
 
 - "예시 값"이 하나라도 `true`면 설치를 멈추고 알린다. 이 값은 Map과 PinVi가 함께 쓰므로 바꾸는 순서를 먼저 정한다.
-- `KTDM_METRICS_TOKEN`은 모든 서버에 같은 값으로 있어야 한다(공백 없는 ASCII 32자 이상). 없거나 짧으면 어느 서버에서든 installer가 멈춘다. 설치 순서는 Prometheus가 있는 서버가 먼저다. 설치 직후 그 서버의 `prometheus`만 다시 만들어 토큰을 보내게 하고, 두 서버의 `up{job="kor-travel-docker-manager"}`가 1인지 본 뒤 다른 서버에 설치한다.
+- `KTDM_METRICS_TOKEN`은 모든 서버에 같은 값으로 있어야 한다(공백 없는 ASCII 32자 이상). 없거나 짧으면 어느 서버에서든 installer가 멈춘다. 설치 순서는 Prometheus가 있는 서버가 먼저다. 그 서버에서는 아래 두 명령을 **한 묶음으로** 이어서 돌린다. 새 Manager는 토큰이 없는 수집을 받지 않으므로, 사이가 벌어지면 자기 수집이 실패로 잡히고 경보가 울린다. 두 서버의 `up{job="kor-travel-docker-manager"}`가 1인지 본 뒤 다른 서버에 설치한다.
+
+  ```bash
+  sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$SHA" --wheelhouse "$WHEELHOUSE" "$CLONE" &&
+    sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl prom --recreate
+  ```
+
 - Prometheus가 있는 서버에서 "값 있음"이 `false`이거나 아래 여섯 토큰 가운데 나오지 않은 이름이 있으면 installer가 그 이름을 알리고 바꾸기 전에 멈춘다. 설치하기 전에 앱과 같은 값을 넣는다: `KOR_TRAVEL_MAP_API_METRICS_TOKEN`, `KOR_TRAVEL_WEATHER_METRICS_TOKEN`, `KOR_TRAVEL_GEO_METRICS_TOKEN`, `TRANSPORT_METRICS_TOKEN`, `FOREST_METRICS_TOKEN`, `PINVI_METRICS_TOKEN`. geo API가 읽는 이름은 `KTG_METRICS_TOKEN`이고 나머지는 앱에서도 같은 이름이다. Prometheus가 없는 서버에서는 이 여섯이 비어 있어도 된다.
 - PinVi는 `prometheus`가 토큰을 보내기 시작한 뒤 `pinvi-api`를 compose로 한 번 다시 만들어 `PINVI_METRICS_TOKEN`을 받게 하고, 그다음 토큰을 요구하는 버전을 배포한다. `apply-core-candidate pinvi`는 도는 컨테이너의 환경을 옮기므로 이 순서를 바꾸면 새 버전이 토큰을 받지 못한다.
+- geo도 같다. geo API는 Manager compose가 아니라 odroid의 호스트 compose로 떠서 Manager root `.env`를 읽지 않는다. 순서는 [service-current-release.md](service-current-release.md)의 "새 환경 변수를 넣을 때"를 따른다.
 - 같은 이름이 두 번 나오면 마지막 줄의 값이 쓰인다.
 - 줄 끝에 주석이 있으면 답이 틀릴 수 있고, `export`를 붙였거나 들여 쓴 줄은 나오지 않는다. 그런 줄이 있으면 서버에서 파일을 직접 열어 확인한다. 값은 옮겨 적지 않는다.
 
@@ -449,6 +456,10 @@ sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl pin rebind-executio
 sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl pin verify; echo $?   # 0
 ```
 
+- **지표 토큰을 요구하는 앱을 먼저 되돌린다.** `KTDM_METRICS_TOKEN`이 생기기 전의 sha로 내려갈 때는 PinVi와 geo를 먼저 앞 버전으로 되돌리고 Manager를 되돌린다.
+  옛 Manager의 compose에는 PinVi와 geo의 토큰이 없어, 앱을 그대로 두면 지표가 닫힌다. Manager를 되돌린 직후 그 서버의 `prometheus`를 다시 만든다. root `.env`의 토큰은 지우지 않는다.
+- **패키지 업데이트 점검은 되돌리기도 막는다.** 업데이트가 돌고 있거나 30분 안에 시작하면 installer가 멈춘다. 되돌리는 도중에 containerd나 docker가 다시 시작하면
+  더 나빠지기 때문이다. 업데이트가 끝난 뒤 다시 돌린다. 되돌릴 수 있는 시간이 필요하면 업데이트 예정 시각과 떨어진 때에 배포를 시작한다.
 - **손으로 symlink를 넘기지 않는다.** 옛 release의 `.env` 사본에는 그 설치 때의 비밀·관리자 해시가
   들어 있다.
 - **`manager_drift`는 rebind 한 번으로 끝난다.** `pin verify`가 `execution_binding manager_drift`(source pinset·두

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ctypes
+import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,6 +16,7 @@ import yaml
 
 from kor_travel_docker_manager.services import (
     compose_service,
+    h1_preflight,
     ops_console,
     pinvi_admin_login,
     pinvi_web_candidate,
@@ -199,3 +203,90 @@ def test_two_webs_never_open_the_password_store_together(
         service._require_no_stray_admin_web(resolved)
     service._stop_web_before_split(SimpleNamespace(resolved=resolved))  # type: ignore[arg-type]
     assert ran == commands
+
+
+def _split_environment(split: bool) -> dict[str, str]:
+    """실제 compose가 요구하는 이름을 시험 값으로 채운 root `.env`."""
+
+    source = (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    required = {name: "x" * 32 for name in re.findall(r"\$\{([A-Z0-9_]+):?\?", source)}
+    return {**required, **_SECRETS, **(_SPLIT if split else {})}
+
+
+def _pinned_transaction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, split: bool) -> dict[str, Any]:
+    """재구축이 쓰는 문서를 실제 `docker-compose.yml`에서 같은 순서(범위, 투영, profile, render)로 만든다."""
+
+    if shutil.which("docker") is None or subprocess.run(["docker", "compose", "version"], capture_output=True, check=False).returncode:
+        pytest.skip("docker compose가 없다")
+    monkeypatch.setenv("KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT", str(_ROOT))
+    monkeypatch.setattr(compose_service, "current_host", lambda _config: "n150")
+    # 자격증명의 규칙은 각자의 시험이 본다.
+    for name in ("validate_compose_candidate_protected_values", "validate_resolved_compose_candidate_protected_values"):
+        monkeypatch.setattr(compose_service, name, lambda *_a, **_k: ())
+    if not hasattr(os, "memfd_create"):  # 이 이름이 빠진 CPython에서는 같은 Linux 호출을 직접 부른다.
+        libc = ctypes.CDLL(None, use_errno=True)
+        monkeypatch.setattr(os, "memfd_create", lambda name, flags=0: libc.memfd_create(name.encode(), flags), raising=False)
+    env = tmp_path / ".env"
+    env.write_text("".join(f"{key}={value}\n" for key, value in _split_environment(split).items()), encoding="utf-8")
+    snapshot = compose_service._capture_compose_environment_snapshot(
+        environment_override=None, env_path=env, compose_path=_ROOT / "docker-compose.yml",
+        override_path=tmp_path / "docker-compose.override.yml", include_process_environment=False, interpolate_env_file=False)
+    transaction, _ = compose_service.ComposeService().capture_transaction_unlocked(
+        environment_snapshot=snapshot, pinned_runtime_scope=True)
+    return dict(transaction.resolved)
+
+
+def test_the_real_rebuild_document_carries_the_admin_web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """재구축은 먼저 문서를 target의 서비스로 줄인다. 나눴으면 관리 웹이 남고, 나누지 않았으면 범위가 전과 같아야 한다."""
+
+    before = _pinned_transaction(tmp_path, monkeypatch, split=False)["services"]
+    after = _pinned_transaction(tmp_path, monkeypatch, split=True)["services"]
+    assert _ADMIN not in before
+    assert set(after) == {*before, _ADMIN}
+    assert after[_ADMIN]["image"] == after[_WEB]["image"]
+    assert after[_ADMIN]["environment"]["PINVI_WEB_SURFACE"] == "admin"
+    assert pinvi_admin_login.problems({"services": after}, [_WEB, _ADMIN, "pinvi-api"]) == []
+
+
+def test_the_deploy_check_reads_the_admin_web_of_the_real_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(compose_service.pinvi_deploy_check, "has_command", lambda _image: True)
+    for split, container in ((False, "pinvi-web-latest"), (True, "pinvi-admin-web-latest")):
+        check = compose_service.ComposeService._pinvi_deploy_check(_pinned_transaction(tmp_path, monkeypatch, split))
+        assert check is not None and check._web == container
+
+
+@pytest.mark.parametrize(("surface", "created", "running", "message"), [
+    ("", [_WEB], False, None),
+    ("", [_WEB], True, "still running"),
+    ("public", [_WEB], True, None),
+    ("public", [_WEB], False, "is not running"),
+    ("public", [_WEB, _ADMIN], False, None),
+    ("", ["pinvi-api"], True, None),
+])
+def test_creating_only_the_public_web_never_loses_or_doubles_the_admin_screens(
+    surface: str, created: list[str], running: bool, message: str | None
+) -> None:
+    found = pinvi_admin_login.pairing_problems(_document({"PINVI_WEB_SURFACE": surface}), created, lambda: running)
+    assert found == [] if message is None else len(found) == 1 and message in found[0]
+
+
+@pytest.mark.real_h1_preflight
+def test_every_compose_command_that_creates_the_web_checks_the_admin_container() -> None:
+    assert h1_preflight._PINVI_ADMIN_CONTAINER == installed_container_name(_ADMIN)
+    document = _document({}, "kor-travel-pinvi-ui-auth")
+    asked: list[list[str]] = []
+
+    def runner(argv: list[str], *, env: object = None) -> subprocess.CompletedProcess[str]:
+        asked.append(argv)
+        # 이름의 일부가 같은 컨테이너는 관리 웹이 아니다.
+        return subprocess.CompletedProcess(argv, 0, "pinvi-admin-web-latest-old\npinvi-admin-web-latest\n", "")
+
+    command = ["docker", "compose", "-f", "-", "up", "-d", "--no-deps", _WEB]
+    with pytest.raises(h1_preflight.H1PreflightError, match="remove its container first"):
+        h1_preflight.assert_render_capabilities(command, document, runner=runner)
+    assert asked == [["docker", "container", "ls", "--filter", "name=pinvi-admin-web-latest", "--format", "{{.Names}}"]]
+    with pytest.raises(h1_preflight.H1PreflightError, match="docker container ls"):
+        h1_preflight.assert_render_capabilities(
+            command, document, runner=lambda argv, **_k: subprocess.CompletedProcess(argv, 1, "", "no daemon"))
