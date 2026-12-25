@@ -30,6 +30,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# 멈춘 run(SUSPENDED)은 code-server에서 도는 프로세스가 없어 재시작해도 끊기지 않으므로 세지 않는다.
 RUNNING_STATUSES = ("STARTING", "STARTED", "CANCELING")
 
 

@@ -1399,6 +1399,8 @@ services:
       # geo #704: production이면 KTG_ADMIN_PROXY_SECRET이 없을 때 관리 프록시 헤더를 믿지 않는다(fail-closed,
       # common AC-15). 운영은 비밀이 이미 있다. 비밀 없이 도는 로컬 개발만 `development`로 바꾼다.
       KTG_ENVIRONMENT: ${KOR_TRAVEL_GEO_ENVIRONMENT:-production}
+      # 중앙 Prometheus가 `/metrics`를 읽을 때 보내는 Bearer token. Prometheus의 compose secret `kor-travel-geo-metrics-token`과 같은 값이다.
+      KTG_METRICS_TOKEN: ${KOR_TRAVEL_GEO_METRICS_TOKEN:-}
       # Browser-facing Dagster URL the admin API returns for the /admin/dagster links (T-290).
       # 공용 plane 전환(ADR-54) 뒤에는 공용 gateway의 공개 host(`KTDM_PROD_URL_DAGSTER`, Basic Auth)다.
       # 옛 `KOR_TRAVEL_GEO_DAGSTER_PUBLIC_URL`(geo-dagster 공개 host)은 읽지 않는다.
@@ -2999,14 +3001,16 @@ services:
     secrets:
     - source: kor-travel-weather-metrics-token
       target: kor-travel-weather-metrics-token
+    - source: kor-travel-geo-metrics-token
+      target: kor-travel-geo-metrics-token
     - source: kor-travel-map-metrics-token
       target: kor-travel-map-metrics-token
-    - source: kor-travel-forest-metrics-token
-      target: kor-travel-forest-metrics-token
-    # Transport는 전송 경로와 전용 인증을 검증한 뒤 마운트와 최상위 선언을 함께 활성화한다.
-    x-pending-metrics-secrets:
     - source: kor-travel-transport-metrics-token
       target: kor-travel-transport-metrics-token
+    - source: kor-travel-forest-metrics-token
+      target: kor-travel-forest-metrics-token
+    # 아직 켜지 않은 대상의 마운트. 켤 때 최상위 선언과 함께 옮긴다.
+    x-pending-metrics-secrets: []
     volumes:
     - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     # 경보 규칙 디렉터리(ADR-70). 파일이 아니라 디렉터리를 붙인다(weather Prometheus 주석과 같은 inode 이유).
@@ -4065,13 +4069,15 @@ secrets:
     environment: KOR_TRAVEL_DAGSTER_UI_PASSWORD
   kor-travel-weather-metrics-token:
     environment: KOR_TRAVEL_WEATHER_METRICS_TOKEN
+  kor-travel-geo-metrics-token:
+    environment: KOR_TRAVEL_GEO_METRICS_TOKEN
   kor-travel-map-metrics-token:
     environment: KOR_TRAVEL_MAP_API_METRICS_TOKEN
+  kor-travel-transport-metrics-token:
+    environment: TRANSPORT_METRICS_TOKEN
   kor-travel-forest-metrics-token:
     environment: FOREST_METRICS_TOKEN
 
 # prometheus_targets 모듈의 출력과 맞춰 활성 대상의 선언과 마운트를 함께 secrets로 옮긴다.
 # test_bearer_jobs_read_a_prometheus_compose_secret에서 미사용 선언과 마운트의 일치를 검사한다.
-x-pending-secrets:
-  kor-travel-transport-metrics-token:
-    environment: TRANSPORT_METRICS_TOKEN
+x-pending-secrets: {}

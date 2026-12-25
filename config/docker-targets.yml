@@ -111,6 +111,7 @@ containers:
     # 중앙 Prometheus 수집(T-MGR-04): `metrics_path`가 있는 컨테이너마다 job 하나를 registry에서 파생한다
     # (`services/prometheus_targets.py`, `config/prometheus/prometheus.yml`은 커밋된 파생물).
     metrics_path: /metrics
+    metrics_bearer_secret: kor-travel-geo-metrics-token
     prod_url_env: KTDM_PROD_URL_GEO_API
     prod_url_path: /v1/healthz
     expected_ports:
@@ -450,9 +451,9 @@ containers:
     display_name: Kor Travel Transport 백엔드
     connection: "http://{host}:12302"
     health_path: /health
-    metrics_enabled: false  # T-509: 앱 배포 후 수집 전환
+    metrics_enabled: true
     metrics_path: /v1/ops/metrics
-    # 유가와 저장 키 상태를 매번 DB에서 조회한다. 전환 뒤에도 전역 주기의 두 배 간격으로 수집한다.
+    # 유가와 저장 키 상태를 매번 DB에서 조회한다. 전역 주기의 두 배 간격으로 수집한다.
     metrics_interval: 30s
     metrics_bearer_secret: kor-travel-transport-metrics-token
     # host network다 — 운영 overlay(`docker-compose.shared.yml`)가 `network_mode: host`와

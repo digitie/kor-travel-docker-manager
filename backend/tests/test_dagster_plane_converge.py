@@ -40,6 +40,8 @@ _REBUILD_ENVIRONMENT = {
     "KOR_TRAVEL_MAP_API_OPS_PRINCIPAL_REQUIRED": "true",
 }
 _IMAGE_ID = "sha256:" + "e" * 64
+# 중앙 Prometheus가 있는 서버의 root `.env`에만 있는 수집 토큰. weather 값은 두 서버에 다 있다.
+_N150_SCRAPE_TOKENS = tuple(f"kor-travel-{app}-metrics-token" for app in ("geo", "map", "transport", "forest"))
 _ONESHOTS = ("kor-travel-dagster-storage-migrate",)
 
 
@@ -259,7 +261,7 @@ def test_odroid_converge_captures_the_whole_document_not_the_n150_pinned_scope(
     (validation,) = validations
     assert validation["service_scope"] is None
     expected = yaml.safe_load(compose.read_text())
-    for alias in ("kor-travel-map-metrics-token", "kor-travel-forest-metrics-token"):
+    for alias in _N150_SCRAPE_TOKENS:
         del expected["secrets"][alias]
         expected["services"]["prometheus"]["secrets"].remove({"source": alias, "target": alias})
     assert validation["candidate"] == expected
@@ -1085,13 +1087,12 @@ def test_odroid_plane_excludes_only_the_central_map_reference(monkeypatch: pytes
     monkeypatch.setenv("KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT", str(root))
     monkeypatch.setattr(compose_service_module, "current_host", lambda config: "odroid")
     document = yaml.safe_load((root / "docker-compose.yml").read_text())
-    aliases = ("kor-travel-map-metrics-token", "kor-travel-forest-metrics-token")
+    aliases = _N150_SCRAPE_TOKENS
     environment = {
         spec["environment"]: "synthetic"
         for name, spec in document["secrets"].items()
         if "environment" in spec and name not in aliases
     }
-    assert "TRANSPORT_METRICS_TOKEN" not in environment
 
     def validate(candidate: dict[str, Any]) -> None:
         _validate_candidate_external_resource_references(
@@ -1100,7 +1101,7 @@ def test_odroid_plane_excludes_only_the_central_map_reference(monkeypatch: pytes
 
     projected = compose_service_module._odroid_plane_document(document)
     validate(projected)
-    with pytest.raises(ComposeCandidateContractError, match="map-metrics-token environment is unresolved"):
+    with pytest.raises(ComposeCandidateContractError, match="geo-metrics-token environment is unresolved"):
         validate(document)
     del environment[document["secrets"]["kor-travel-weather-metrics-token"]["environment"]]
     with pytest.raises(ComposeCandidateContractError, match="weather-metrics-token environment is unresolved"):
@@ -1134,7 +1135,7 @@ def test_plane_scrape_exception_follows_registry_ownership(monkeypatch: pytest.M
     monkeypatch.setattr(compose_service_module, "load_targets_config", lambda: config)
     monkeypatch.setattr(compose_service_module, "current_host", lambda _: "edge")
     projected = compose_service_module._odroid_plane_document(document)
-    assert not projected["secrets"].keys() & set(("kor-travel-map-metrics-token", "kor-travel-forest-metrics-token"))
+    assert not projected["secrets"].keys() & set(_N150_SCRAPE_TOKENS)
     for name in ("weather", "map", "pinvi", "forest"):
         with monkeypatch.context() as patcher:
             patcher.setitem(config["targets"][name], "host", "all")

@@ -137,6 +137,7 @@ def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
         if spec.get("metrics_bearer_secret")
     }
     assert with_secret == {
+        "kor-travel-geo-api": "kor-travel-geo-metrics-token",
         "kor-travel-weather-api": "kor-travel-weather-metrics-token",
         "kor-travel-map-api": "kor-travel-map-metrics-token",
         "kor-travel-transport-backend": "kor-travel-transport-metrics-token",
@@ -279,6 +280,7 @@ def test_registry_rejects_a_bad_metrics_interval(value: Any) -> None:
 @pytest.mark.parametrize(
     ("name", "host", "port", "path", "source"),
     [
+        ("kor-travel-geo-api", "odroid", 12501, "/metrics", "KOR_TRAVEL_GEO_METRICS_TOKEN"),
         ("kor-travel-map-api", "n150", 12701, "/metrics", "KOR_TRAVEL_MAP_API_METRICS_TOKEN"),
         ("kor-travel-concierge-api", "n150", 12601, "/metrics", None),
         ("kor-travel-transport-backend", "odroid", 12302, "/v1/ops/metrics", "TRANSPORT_METRICS_TOKEN"),
@@ -501,9 +503,9 @@ def test_central_rule_bundle_matches_active_scrapes() -> None:
     files = {p: (_ROOT / p).read_text() for p in (stage.COMPOSE, stage.CONFIG, stage.REGISTRY)}
     jobs = stage.check_sources(files)
     names = {job["job_name"] for job in jobs}
-    assert {"kor-travel-map-api", "kor-travel-concierge-api"} <= names
-    assert not any("transport" in name for name in names)
-    counts = {"manager": 6, "geo": 5, "weather": 16, "pinvi": 3, "map": 7, "concierge": 6, "forest": 8}
+    assert {"kor-travel-map-api", "kor-travel-concierge-api", "kor-travel-transport-backend"} <= names
+    counts = {"manager": 6, "geo": 5, "weather": 16, "pinvi": 3, "map": 7, "concierge": 6, "forest": 8,
+              "transport": 9}
     assert set(_rule_files()) == {_ROOT / stage.rule_paths(app)[0] for app in counts}
     for app, count in counts.items():
         path = _ROOT / stage.rule_paths(app)[0]
