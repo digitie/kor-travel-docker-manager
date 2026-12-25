@@ -127,31 +127,26 @@ export const getStatusConfig = (status: string) => {
     return {
       dotClass: 'bg-ok animate-pulse',
       textClass: 'text-ok font-semibold',
-      rowClass: 'bg-card hover:bg-subtle',
     };
   } else if (s === 'exited' || s === 'offline' || s === 'down' || s === 'refused') {
     return {
       dotClass: 'bg-danger',
       textClass: 'text-danger font-semibold',
-      rowClass: 'bg-danger/5 hover:bg-subtle',
     };
   } else if (s === 'denied') {
     return {
       dotClass: 'bg-warn',
       textClass: 'text-warn font-semibold',
-      rowClass: 'bg-card hover:bg-subtle',
     };
   } else if (s.includes('starting') || s.includes('restarting') || s.includes('paused')) {
     return {
       dotClass: 'bg-warn animate-ping',
       textClass: 'text-warn font-semibold',
-      rowClass: 'bg-card hover:bg-subtle',
     };
   } else {
     return {
       dotClass: 'bg-disabled',
       textClass: 'text-secondary font-semibold',
-      rowClass: 'bg-card hover:bg-subtle',
     };
   }
 };

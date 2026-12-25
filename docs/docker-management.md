@@ -131,6 +131,7 @@ Pinvi 사용자별 요청 상한 환경 전달은 [설정 계약](pinvi-user-rat
 | `pinvi-api` | `pinvi-api-latest` | PinVi API | `12801` |
 | `pinvi-dagster` | `pinvi-dagster-latest` | PinVi Dagster Webserver (`apps/etl/Dockerfile`, code location `pinvi.etl.definitions`, `DAGSTER_HOME=/opt/pinvi/.dagster`) | `12802` |
 | `pinvi-web` | `pinvi-web-latest` | PinVi Web UI | `12805` |
+| `pinvi-admin-web` | `pinvi-admin-web-latest` | PinVi 관리 화면. [나눴을 때만](ui-password.md) 있다(3.9) | `12806` |
 
 ---
 

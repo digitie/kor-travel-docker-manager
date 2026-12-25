@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from kor_travel_docker_manager._time import utc_iso
 from kor_travel_docker_manager.services.container_inventory import observed_container_specs
 
 SOURCE = Path(__file__).parents[1] / "src/kor_travel_docker_manager/services/metrics_collector.py"
@@ -34,6 +35,7 @@ def load_collector(source=None):
     ns = {
         "docker": SimpleNamespace(DockerClient=object, errors=SimpleNamespace(DockerException=type("DockerException", (Exception,), {}))),
         "observed_container_specs": observed_container_specs,
+        "utc_iso": utc_iso,
         "NotFound": type("NotFound", (Exception,), {}),
         "MANAGED_CONTAINERS": {},
         "TARGETS_CONFIG_ERRORS": (ValueError,),

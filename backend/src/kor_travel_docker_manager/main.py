@@ -7,7 +7,7 @@ from logging.handlers import BaseRotatingHandler
 from typing import Annotated
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Depends, FastAPI, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -16,21 +16,22 @@ from kor_travel_docker_manager.api.admin import router as admin_router
 from kor_travel_docker_manager.api.auth import router as auth_router
 from kor_travel_docker_manager.api.backup_restore import router as backup_restore_router
 from kor_travel_docker_manager.api.routes import router as container_router
-from kor_travel_docker_manager.api.security import require_public_api_key
+from kor_travel_docker_manager.api.security import PUBLIC_API_KEY_SCHEME, require_public_api_key
+from kor_travel_docker_manager.api.system import VERSION
+from kor_travel_docker_manager.api.system import router as system_router
 from kor_travel_docker_manager.api.websocket import router as ws_router
 from kor_travel_docker_manager.api.websocket import (
     shutdown_log_stream_executor,
     status_broadcast_loop,
 )
-from kor_travel_docker_manager.services._common.health import liveness
 from kor_travel_docker_manager.services._common.request_id import (
     REQUEST_ID_HEADER,
     RequestIdLogFilter,
     RequestIdMiddleware,
     current_request_id,
 )
-from kor_travel_docker_manager.services._common.secure_state_file import env_flag
 from kor_travel_docker_manager.services._common.validation import safe_validation_errors
+from kor_travel_docker_manager.services._common.web.metrics_auth import bearer_metrics_dependency
 from kor_travel_docker_manager.services.auth_service import allowed_frontend_origins
 from kor_travel_docker_manager.services.compose_service import get_env_path
 from kor_travel_docker_manager.services.errors import (
@@ -45,9 +46,7 @@ from kor_travel_docker_manager.services.metrics_collector import (
 )
 from kor_travel_docker_manager.services.metrics_service import metrics_service
 from kor_travel_docker_manager.services.plane_watchdog import plane_watchdog
-from kor_travel_docker_manager.services.public_api_key_service import (
-    PUBLIC_API_KEY_QUERY_PARAM,
-)
+from kor_travel_docker_manager.services.prometheus_targets import MANAGER_METRICS_TOKEN_ENV
 from kor_travel_docker_manager.services.secret_scrub import (
     scrub_failure_structure,
     scrub_failure_text,
@@ -247,11 +246,18 @@ def _resolve_cors_allow_origins() -> list[str]:
 
 CORS_ALLOW_ORIGINS = _resolve_cors_allow_origins()
 
+def _docs_urls(value: str | None) -> dict[str, str | None]:
+    """문서 화면은 기본으로 끈다(Common openapi S12). 명세 `/openapi.json`은 그대로 준다."""
+    enabled = (value or "").strip().lower() in {"1", "true"}
+    return {"docs_url": "/docs" if enabled else None, "redoc_url": "/redoc" if enabled else None}
+
+
 app = FastAPI(
     title="Docker Manager UI API",
     description="Docker Manager UI의 인프라 컨테이너 모니터링·관리 API와 WebSocket입니다.",
-    version="0.1.0",
+    version=VERSION,
     lifespan=lifespan,
+    **_docs_urls(os.environ.get("KTDM_API_DOCS_ENABLED")),
 )
 
 
@@ -272,8 +278,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
     # GM-16: 커스텀 응답 헤더는 기본적으로 브라우저 JS에 노출되지 않는다 —
-    # X-Request-ID를 프론트가 읽어 오류 신고에 실으려면 명시적으로 열어야 한다.
-    expose_headers=[REQUEST_ID_HEADER],
+    # X-Request-ID를 프론트가 읽어 오류 신고에 실으려면 명시적으로 열어야 한다. 세 이름은 Common openapi S5다.
+    expose_headers=["ETag", "Retry-After", REQUEST_ID_HEADER],
 )
 
 
@@ -290,6 +296,7 @@ app.include_router(admin_router, prefix="/api/v1")
 app.include_router(container_router, prefix="/api/v1", tags=["containers"])
 app.include_router(backup_restore_router, prefix="/api/v1")
 app.include_router(ws_router, prefix="/api/v1", tags=["websocket"])
+app.include_router(system_router)
 
 
 def _scrubbed(text: object) -> str:
@@ -402,23 +409,19 @@ async def _handle_deployment_contract_error(
     )
 
 
-@app.get("/health")
-def health_check():
-    return liveness(service="kor-travel-docker-manager-backend")
+# 중앙 Prometheus는 지표 전용 토큰 하나만 Bearer로 보낸다(Common PA-5). 토큰 설정이 없으면 닫힌다.
+# env는 요청마다 읽는다.
+_metrics_bearer = bearer_metrics_dependency(lambda: os.environ.get(MANAGER_METRICS_TOKEN_ENV))
 
 
-# GM-19: require_public_api_key는 이전에 부착된 라우트가 0개인 미사용 게이트였다.
-# 기본값(미설정)은 기존 무인증 scrape(config/prometheus/prometheus.yml, 127.0.0.1
-# 전용)를 그대로 유지하고, KTDM_METRICS_REQUIRE_KEY=1로 명시 opt-in한 배포만
-# 인프라 토폴로지 노출(main.py 자체 host binding은 0.0.0.0일 수 있음)을 막는다.
-# env를 매 요청마다 읽는다 — import 시점에 한 번만 고정하면 테스트가 이 라우트를
-# 검증하려고 매번 모듈을 재로드해야 한다.
 def _metrics_auth_gate(
     request: Request,
-    key: Annotated[str | None, Query(alias=PUBLIC_API_KEY_QUERY_PARAM)] = None,
+    header_key: Annotated[str | None, Security(PUBLIC_API_KEY_SCHEME)] = None,
 ) -> None:
-    if env_flag("KTDM_METRICS_REQUIRE_KEY"):
-        require_public_api_key(request, key)
+    if "authorization" in request.headers:
+        _metrics_bearer(request)
+    else:
+        require_public_api_key(request, header_key)
 
 
 @app.get(

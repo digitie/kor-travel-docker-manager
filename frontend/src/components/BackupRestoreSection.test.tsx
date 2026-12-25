@@ -1,6 +1,6 @@
 import { parseAdminIdentity } from '@kor-travel/ui/admin-identity';
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { BackupRecord, RestorePlan, RestoreRun } from '@kor-travel/ui/backup-restore-model';
 import { renderWithQueryClient } from '@/test-utils';
@@ -66,10 +66,13 @@ it('운영자는 복원 검증만, 패널 확인 뒤 drill을 시작한다', asy
   const table = await screen.findByRole('table', { name: '엔진 백업' });
   await waitFor(() => expect(within(table).getByRole('button', { name: `${BACKUP_ID} 복원 검증` })).toBeInTheDocument());
   expect(within(table).queryByRole('button', { name: `${BACKUP_ID}로 복원 교체` })).toBeNull();
-  await user.click(within(table).getByRole('button', { name: `${BACKUP_ID} 복원 검증` }));
+  const drill = within(table).getByRole('button', { name: `${BACKUP_ID} 복원 검증` });
+  fireEvent.click(drill);
+  fireEvent.click(drill);
   expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ confirmLabel: '복원 검증' }));
   await waitFor(() => expect(postJson).toHaveBeenCalledWith(
     `/api/v1/backup-engine/map_application/backups/${BACKUP_ID}/drill`, {}));
+  expect(postJson).toHaveBeenCalledTimes(1);
   expect(await screen.findByText(`map_application · ${BACKUP_ID}`)).toBeInTheDocument();
   await waitFor(() => expect(apiJson).toHaveBeenCalledWith('/api/v1/backup-engine/map_application/drills/drill-1'));
   expect(await screen.findByRole('alert')).toBeInTheDocument();
@@ -95,10 +98,14 @@ it('관리자 복원: 위험 표시 버튼 → 패널 확인 → 계획·사유�
   await user.type(within(dialog).getByLabelText(/사유/), '장애 복구 시험');
   await user.type(within(dialog).getByLabelText(/확인 문구|문구/), PLAN.confirm_phrase);
   await waitFor(() => expect(run).toBeEnabled());
-  await user.click(run);
+  // 다시 그리기 전의 두 번째 누름과 Enter에도 복원은 한 번만 보낸다.
+  fireEvent.click(run);
+  fireEvent.click(run);
+  await user.keyboard('{Enter}');
   await waitFor(() => expect(postJson).toHaveBeenCalledWith('/api/v1/backup-engine/map_application/restore', {
     backup_id: BACKUP_ID, run_id: PLAN.run_id, plan_digest: PLAN.plan_digest, confirm: PLAN.confirm_phrase, reason: '장애 복구 시험',
   }));
+  expect(postJson).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(apiJson).toHaveBeenCalledWith(`/api/v1/backup-engine/map_application/runs/${PLAN.run_id}`));
   await waitFor(() => expect(dialog.querySelector('[data-slot="restore-result"]')).toHaveAttribute('data-state', 'done'));
 });

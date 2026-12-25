@@ -22,6 +22,7 @@ import OpsDialog from './OpsDialog';
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { withRequestId } from '@kor-travel/ui/request-id';
 import { RefreshButton } from '@kor-travel/ui/refresh-button';
 import {
   LoginAuditEvent,
@@ -55,19 +56,14 @@ type AdminSettingsPanelProps = {
   canEdit: boolean;
 };
 
-// Manager의 DateTime 열은 naive UTC다. isoformat()에 오프셋이 이미 있으면 보존한다.
-function managerTime(value: string): string {
-  return /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?$/.test(value) ? value + 'Z' : value;
-}
-
 function toKeyRow(item: PublicApiKeySummary): PublicApiKeyRow {
   return {
     id: item.public_api_key_id,
     label: item.label,
     keyHint: item.key_hint,
     state: item.state,
-    createdAt: managerTime(item.created_at),
-    revokedAt: item.revoked_at ? managerTime(item.revoked_at) : null,
+    createdAt: item.created_at,
+    revokedAt: item.revoked_at ?? null,
   };
 }
 
@@ -117,9 +113,12 @@ function useAdminSettingsPanelModel({ onClose, canEdit, sessionKey }: AdminSetti
   const passwordValues = useWatch({ control: passwordForm.control });
   const passwordReady = passwordSchema.safeParse(passwordValues).success;
 
+  // 다시 그리기 전에 온 두 번째 제출도 막는다.
+  const changing = useRef(false);
   const changePassword = useCallback(
     async () => {
-      if (!active.current || !canEdit || !passwordReady || passwordState.busy) return;
+      if (!active.current || !canEdit || !passwordReady || changing.current) return;
+      changing.current = true;
       patchPasswordState({ busy: true, message: null, error: null });
       try {
         await postJson<{ ok: true }>('/api/v1/admin/password', {
@@ -140,10 +139,12 @@ function useAdminSettingsPanelModel({ onClose, canEdit, sessionKey }: AdminSetti
         loadAuditEvents();
       } catch (error) {
         const humanized = humanizeError(error, '비밀번호 변경');
-        patchPasswordState({ busy: false, error: `${humanized.title} ${humanized.hint}` });
+        patchPasswordState({ busy: false, error: withRequestId(`${humanized.title} ${humanized.hint}`, humanized.requestId) });
+      } finally {
+        changing.current = false;
       }
     },
-    [canEdit, loadAuditEvents, passwordReady, passwordState.busy, passwordValues, passwordForm, patchPasswordState]
+    [canEdit, loadAuditEvents, passwordReady, passwordValues, passwordForm, patchPasswordState]
   );
 
   // PublicApiKeyPanel이 진행·성공·실패 안내와 확인창을 그린다. 여기서는 전송과 목록 갱신만 한다.
@@ -258,12 +259,13 @@ function SessionSettingsPanel(props: AdminSettingsPanelProps) {
 
 function PublicKeySettings({ model }: { model: AdminSettingsPanelModel }) {
   const { canEdit, keys, keyQuery, createKey, revokeKey } = model;
+  const keyFailure = humanizeError(keyQuery.error, '공개 API 키 목록 조회');
   return (
     <PublicApiKeyPanel
       canEdit={canEdit}
       createLabel="랜덤 키 생성"
       description="키 원문은 발급 직후 한 번만 표시됩니다. 이후에는 키 힌트로 구분하세요."
-      error={keyQuery.failed ? humanizeError(keyQuery.error, '공개 API 키 목록 조회').title : undefined}
+      error={keyQuery.failed ? withRequestId(keyFailure.title, keyFailure.requestId) : undefined}
       headingLevel={3}
       keys={keys}
       labelPlaceholder="운영 콘솔, 테스트 클라이언트"
@@ -281,7 +283,7 @@ const PASSWORD_FORM_ID = 'admin-password-form';
 function authRow(event: LoginAuditEvent): AuthEventRow | null {
   if (event.event_type !== 'login' && event.event_type !== 'logout') return null;
   if (event.outcome !== 'succeeded' && event.outcome !== 'failed') return null;
-  const at = managerTime(event.occurred_at);
+  const at = event.occurred_at;
   if (!formatKst(at)) return null;
   return {
     id: event.audit_event_id,
@@ -394,7 +396,7 @@ function PasswordSettings({ model }: { model: AdminSettingsPanelModel }) {
             </FieldLabel>
             <Input
               autoComplete="current-password"
-              className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
+              className="ops-input min-h-9 rounded-card bg-card px-3 text-sm text-strong"
               id="current-password"
               type="password"
               {...passwordForm.register('current')}
@@ -406,7 +408,7 @@ function PasswordSettings({ model }: { model: AdminSettingsPanelModel }) {
             </FieldLabel>
             <Input
               autoComplete="new-password"
-              className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
+              className="ops-input min-h-9 rounded-card bg-card px-3 text-sm text-strong"
               id="new-password"
               type="password"
               {...passwordForm.register('next')}
@@ -418,7 +420,7 @@ function PasswordSettings({ model }: { model: AdminSettingsPanelModel }) {
             </FieldLabel>
             <Input
               autoComplete="new-password"
-              className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
+              className="ops-input min-h-9 rounded-card bg-card px-3 text-sm text-strong"
               id="confirm-password"
               type="password"
               {...passwordForm.register('confirm')}
@@ -455,7 +457,7 @@ function clientHint(event: LoginAuditEvent): string {
 }
 
 function eventDetail(event: LoginAuditEvent): string {
-  const at = formatKst(managerTime(event.occurred_at)) ?? event.occurred_at;
+  const at = formatKst(event.occurred_at) ?? event.occurred_at;
   return `${at} · ${event.reason ?? '-'} · ${clientHint(event)}`;
 }
 

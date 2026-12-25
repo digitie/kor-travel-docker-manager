@@ -25,7 +25,10 @@ def test_the_api_and_the_web_receive_the_same_secret_and_compose_does_not_requir
     services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
     for name in (_PROXY, _SESSION, _HOPS, _ORIGINS):
         holders = {service: spec["environment"][name] for service, spec in services.items() if name in str(spec)}
-        assert holders == dict.fromkeys(_BOTH if name == _PROXY else ("pinvi-web",), f"${{{name}:-}}")
+        expected = dict.fromkeys((*(_BOTH if name == _PROXY else ("pinvi-web",)), "pinvi-admin-web"), f"${{{name}:-}}")
+        if name in (_PROXY, _SESSION):  # 관리 화면을 나누면 공개 웹에서 비운다(`test_pinvi_admin_web_split.py`)
+            expected["pinvi-web"] = f"${{PINVI_WEB_ADMIN_VALUES-{expected['pinvi-web']}}}"
+        assert holders == expected
 
 
 @pytest.mark.parametrize(("web", "message"), [

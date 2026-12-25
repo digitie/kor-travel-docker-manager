@@ -1,24 +1,34 @@
 # 관리 화면 접속 제한
 
-앱의 관리 화면 포트에 정해진 곳에서만 접속하게 한다. 사람은 도메인으로 들어온다. 규칙은 서버의 nftables에 넣고
+앱과 관리 도구의 화면 포트에 정해진 곳에서만 접속하게 한다. 사람은 도메인으로 들어온다. 규칙은 서버의 nftables에 넣고
 `ktdctl admin-access`로만 바꾼다. 코드는 `services/admin_access.py`다.
 
 ## 1. 무엇을 막는가
 
-대상은 `config/docker-targets.yml`에서 `admin_access`가 있는 앱의 관리 화면 포트뿐이다. 그 포트에 접속할 수 있는 곳은 셋이다.
+대상은 `config/docker-targets.yml`에서 `admin_access`가 있는 화면 포트와 Manager 자신의 두 포트(`manager-ui`, `manager-api`)뿐이다. 그 포트에 접속할 수 있는 곳은 셋이다.
 
 | 접속하는 곳 | 어디서 정하는가 |
 |---|---|
 | 서버 자신 | 항상 허용. host 네트워크로 도는 컨테이너도 여기에 든다. bridge 네트워크의 컨테이너가 서버 주소로 부르는 것은 아니다 |
 | 도메인 접속을 넘겨 주는 앞단 프록시 | root `.env`의 `KTDM_ADMIN_ACCESS_PROXY_ADDRS` |
-| 다른 Manager 서버 | 화면이 registry의 컨테이너로 등록된 앱만. 그 서버의 Manager가 상태를 보고 Prometheus가 수집한다. 주소는 `hosts` |
+| 다른 Manager 서버 | 화면이 registry의 컨테이너로 등록된 앱과 `manager-api`만. 그 서버의 Manager가 상태를 보고 Prometheus가 수집한다. 주소는 `hosts` |
 
 - 나머지는 IPv4와 IPv6 모두 바로 끊는다. 이미 맺은 접속도 끊는다.
-- SSH, 공개 웹, API, 모니터링 포트는 검사하지 않는다. 등록된 다른 포트를 관리 화면으로 적으면 설정 검증이 거부한다.
+- SSH, 공개 웹, 앱 API, 모니터링 포트는 검사하지 않는다. 등록된 다른 포트를 관리 화면으로 적으면 설정 검증이 거부한다.
 - 전용 표 `inet ktdm_admin_access` 하나만 쓴다. Docker와 다른 방화벽의 표는 읽지도 바꾸지도 않는다.
 - 앱이 host 네트워크일 때만 맞다. bridge 네트워크로 포트를 publish하는 앱은 이 규칙을 지나지 않는다.
 - 관리 화면을 서버 주소로 부르는 컨테이너는 host 네트워크여야 한다. bridge 컨테이너는 자기 주소로 들어와 막힌다.
 - PC에서 직접 봐야 하면 `ssh -L <PC 포트>:127.0.0.1:<화면 포트> <서버>`를 쓴다.
+
+관리 도구는 다음 이름으로 쓴다.
+
+| 이름 | 화면 | 메모 |
+|---|---|---|
+| `gra` | Grafana | |
+| `storage` | RustFS 콘솔 | S3 API는 제한하지 않는다 |
+| `dagster` | 공용 Dagster | 앱의 링크도 도메인으로 연다 |
+| `manager-ui` | Manager 화면 | |
+| `manager-api` | Manager API와 WebSocket | 다른 서버의 Prometheus가 지표를 받는다 |
 
 등록만 해서는 아무것도 막히지 않는다. 아래 `apply`와 `confirm`을 해야 걸린다.
 
@@ -50,6 +60,15 @@
 6. 도메인으로 가짜 `X-Forwarded-For`를 붙여 요청하고, 앱이 실제 접속 주소를 기록하는지 본다.
 
 되돌릴 때는 5번의 값을 먼저 켜기 전 값으로 하고 `off <앱>`을 한다.
+
+관리 도구는 앱을 모두 켠 뒤 `gra`, `storage`, `dagster`, `manager-ui`, `manager-api` 순서로 한다. 다른 앱에 주는 영향이 작은 것부터다.
+3번에서는 앱 대신 다음을 본다.
+
+- `storage`: 콘솔 로그인과 앱의 사진 올리기가 모두 된다.
+- `dagster`: 도메인에서 로그인하고 실행 목록이 실시간으로 바뀐다.
+- `manager-api`: 도메인의 대시보드가 실시간 동기화 상태이고, 두 서버의 Manager 지표 수집이 정상이다.
+
+`manager-*`를 잘못 걸어도 SSH는 막히지 않는다. `ktdctl admin-access off manager-api`는 API가 아니라 서버에서 바로 실행된다.
 
 ## 4. 문제가 생겼을 때
 

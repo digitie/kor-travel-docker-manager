@@ -64,6 +64,8 @@ if [[ -n "${BACKEND_WHEEL}" || -n "${BACKEND_WHEEL_SHA256}" ]]; then
     || die "--backend-wheel and its full --expected-backend-wheel-sha256 are required together"
 fi
 [[ "$(id -u)" == "0" ]] || die "trusted release install must run as root"
+# 자동 패키지 업데이트가 containerd를 다시 시작하면 설치가 도중에 끊긴다. 겹치면 아무것도 바꾸기 전에 멈춘다.
+"${BASH_SOURCE[0]%/*}/check-host-package-window" || die "package update window is not clear; nothing was changed (docs/prod-deployment.md §1)"
 SRC="$(cd -- "${SRC:-${PWD}}" 2>/dev/null && pwd -P)" || die "source clone is missing"
 # 아래는 cwd에 의존하지 않는다 — root python이 운영자 디렉터리의 모듈을 import하지 않게 한다.
 cd /
@@ -295,6 +297,23 @@ if ! env -u KTDM_HOST -u KOR_TRAVEL_DOCKER_MANAGER_ENV_FILE \
 raise SystemExit(main(["dagster-instance-config", "prepare", "--json"]))' >/dev/null 2>&1; then
   die "host-local shared Dagster instance configuration could not be prepared; not flipping"
 fi
+
+# Manager 자신의 수집 토큰은 모든 서버에서, 나머지는 Prometheus가 있는 서버에서 본다. 없으면 바꾸기 전에 이름을 알린다.
+# >>> scrape-tokens
+if ! missing_tokens="$(env -u KTDM_HOST -u KOR_TRAVEL_DOCKER_MANAGER_ENV_FILE \
+  -u KOR_TRAVEL_DOCKER_MANAGER_TARGETS_FILE KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT="${REL}" \
+  "${REL}/backend/.venv/bin/python" -I -c 'import importlib
+import os
+from pathlib import Path
+# 이 검사가 생기기 전 release로 되돌릴 때는 함수가 없다. 그때만 건너뛰고, 모듈을 읽지 못하는 것은 실패로 둔다.
+compose = importlib.import_module("kor_travel_docker_manager.services.compose_service")
+if hasattr(compose, "missing_scrape_tokens"):
+  print(" ".join(compose.missing_scrape_tokens(Path(os.environ["KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT"]))))' 2>/dev/null 9>&-)"; then
+  die "could not check the metrics tokens in ${REL}/.env; not flipping"
+fi
+[[ -z "${missing_tokens}" ]] \
+  || die "metrics tokens are missing, empty or too short in ${APP}/.env: ${missing_tokens}; not flipping, the current release keeps running (docs/prod-deployment.md §3)"
+# <<< scrape-tokens
 
 # 새 release의 정본 host-local 서비스 폐포를 후보 .env로 flip 전에 검증한다.
 # 일반 설치와 CLI 전용 설치는 같은 검증을 사용하며, 선택 서비스의 필수 값은 생략하지 않는다.

@@ -235,6 +235,8 @@ def _default_runner(argv: Sequence[str], *, env: Mapping[str, str] | None = None
 
 
 _CACHE: dict[tuple[str, str, str], tuple[bool, str]] = {}
+#: 나눈 PinVi 관리 웹의 `container_name`. compose와 같은지는 `test_pinvi_admin_web_split.py`가 본다.
+_PINVI_ADMIN_CONTAINER = "pinvi-admin-web-latest"
 
 
 class _Transient(Exception):
@@ -278,6 +280,17 @@ class Preflight:
                 raise _Transient(f"docker image inspect 실패(종료 코드 {completed.returncode})")
             self._images[image] = parsed
         return self._images[image]
+
+    def container_running(self, name: str) -> bool:
+        """이름이 정확히 같은 컨테이너가 돌고 있는가. 읽지 못하면 없다고 보지 않고 멈춘다."""
+
+        try:
+            completed = self._run(["container", "ls", "--filter", f"name={name}", "--format", "{{.Names}}"])
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise H1PreflightError(f"docker container ls 실패({type(exc).__name__})") from exc
+        if completed.returncode:
+            raise H1PreflightError(f"docker container ls 실패(종료 코드 {completed.returncode})")
+        return name in str(completed.stdout or "").split()
 
     def _probe(self, image_id: str, argv: Sequence[str]) -> bool:
         try:
@@ -471,13 +484,16 @@ def assert_render_capabilities(
         raise H1PreflightError(
             "PinVi 토큰 키 점검 실패 — compose를 바꾸기 전에 멈춘다(root `.env`): " + "; ".join(problems)
         )
-    problems = pinvi_admin_login.problems(document, services)
+    preflight = Preflight(docker=docker, runner=runner, env=env)
+    problems = pinvi_admin_login.problems(document, services) or pinvi_admin_login.pairing_problems(
+        document, services, lambda: preflight.container_running(_PINVI_ADMIN_CONTAINER)
+    )
     if problems:
         raise H1PreflightError(
             "PinVi 관리자 로그인 설정 점검 실패 — compose를 바꾸기 전에 멈춘다(root `.env`): " + "; ".join(problems)
         )
     may_build, rebuilding = "--no-build" not in args, _has_flag(args, "--build")
-    problems = Preflight(docker=docker, runner=runner, env=env).missing(
+    problems = preflight.missing(
         document, services, may_build=may_build, rebuilding=rebuilding
     )
     if problems:

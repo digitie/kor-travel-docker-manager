@@ -9,6 +9,8 @@
   --color-elevated: oklch(92.8% 0.018 41);
   --color-row: oklch(99% 0.004 41);
   --color-line: oklch(87.4% 0.018 41);
+  /* 목록 안 구분선. 카드 위에 line을 50% 얹은 색이다. */
+  --color-line-soft: color-mix(in srgb, var(--color-line) 50%, var(--color-card));
 
   --color-strong: oklch(24.5% 0.021 41);
   --color-ink: oklch(35% 0.025 41);

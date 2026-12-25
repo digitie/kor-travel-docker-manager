@@ -52,6 +52,7 @@ CONFIG = {
 }
 r = admin_access_cli.registry
 r.load_targets_config = lambda: CONFIG
+admin_access_cli.admin_access._manager_ports = lambda: {"manager-ui": 20905, "manager-api": 20901}
 r.current_host = lambda config: "alpha"
 r.resolve_target_name = lambda name: name
 r.root_env_value = lambda name: "192.0.2.2"

@@ -3,7 +3,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from kor_travel_docker_manager import database
-from kor_travel_docker_manager._time import utcnow
+from kor_travel_docker_manager._time import utc_iso, utcnow
 from kor_travel_docker_manager.models import Base, PublicApiKey
 
 from ._common.public_api_keys import (
@@ -11,7 +11,8 @@ from ._common.public_api_keys import (
     hash_public_api_key,
 )
 
-PUBLIC_API_KEY_QUERY_PARAM = "key"
+#: 키를 전하는 헤더(Common openapi N2·M8.1). 주소에 실은 키는 접근 기록에 남으므로 받지 않는다.
+PUBLIC_API_KEY_HEADER = "X-KTDM-Api-Key"
 
 _db_initialized = False
 _db_engine_id: int | None = None
@@ -104,9 +105,9 @@ def _public_api_key_summary(row: PublicApiKey) -> dict[str, object]:
         "label": row.label,
         "key_hint": row.key_hint,
         "state": row.state,
-        "created_at": row.created_at.isoformat(),
+        "created_at": utc_iso(row.created_at),
         "created_by": row.created_by,
-        "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None,
+        "revoked_at": utc_iso(row.revoked_at) if row.revoked_at else None,
         "revoked_by": row.revoked_by,
     }
 

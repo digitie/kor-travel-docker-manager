@@ -202,6 +202,63 @@
         "title": "PublicApiKeyCreateRequest",
         "type": "object"
       },
+      "Readiness": {
+        "properties": {
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/ReadinessComponent"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "ready",
+          "components"
+        ],
+        "title": "Readiness",
+        "type": "object"
+      },
+      "ReadinessComponent": {
+        "properties": {
+          "name": {
+            "enum": [
+              "db",
+              "docker"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "failed",
+              "timeout"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "status"
+        ],
+        "title": "ReadinessComponent",
+        "type": "object"
+      },
       "RestoreExecuteBody": {
         "description": "`@kor-travel/ui/backup-restore-model`의 `RestoreExecuteRequest`.",
         "properties": {
@@ -276,6 +333,36 @@
         "title": "RuntimePinRotationRequestBody",
         "type": "object"
       },
+      "ServiceVersion": {
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "version",
+          "commit"
+        ],
+        "title": "ServiceVersion",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -308,6 +395,13 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "AdminSession": {
+        "in": "cookie",
+        "name": "ktdm_admin_session",
+        "type": "apiKey"
       }
     }
   },
@@ -354,6 +448,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Run Admin Check",
         "tags": [
           "admin"
@@ -431,6 +530,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Login Audit Events",
         "tags": [
           "admin"
@@ -471,6 +575,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Post Admin Password",
         "tags": [
           "admin"
@@ -514,6 +623,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Public Api Keys",
         "tags": [
           "admin"
@@ -551,6 +665,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Post Public Api Key",
         "tags": [
           "admin"
@@ -591,6 +710,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Delete Public Api Key",
         "tags": [
           "admin"
@@ -668,6 +792,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Me",
         "tags": [
           "auth"
@@ -720,6 +849,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Engine Backups",
         "tags": [
           "backup-engine"
@@ -774,6 +908,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Post Drill",
         "tags": [
           "backup-engine"
@@ -845,6 +984,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Restore Plan",
         "tags": [
           "backup-engine"
@@ -898,6 +1042,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Drill",
         "tags": [
           "backup-engine"
@@ -943,6 +1092,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Legacy Candidates",
         "tags": [
           "backup-engine"
@@ -998,6 +1152,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Post Restore",
         "tags": [
           "backup-engine"
@@ -1042,6 +1201,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Runs",
         "tags": [
           "backup-engine"
@@ -1095,6 +1259,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Run",
         "tags": [
           "backup-engine"
@@ -1143,6 +1312,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Backups",
         "tags": [
           "containers"
@@ -1167,6 +1341,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Offbox Sync Status",
         "tags": [
           "containers"
@@ -1222,6 +1401,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Post Backup",
         "tags": [
           "containers"
@@ -1267,6 +1451,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Latest Backup Job",
         "tags": [
           "containers"
@@ -1320,6 +1509,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Backup Job",
         "tags": [
           "containers"
@@ -1340,6 +1534,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "List Containers",
         "tags": [
           "containers"
@@ -1391,6 +1590,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Control Container",
         "tags": [
           "containers"
@@ -1442,6 +1646,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Update Container Config",
         "tags": [
           "containers"
@@ -1483,6 +1692,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Inspect Container",
         "tags": [
           "containers"
@@ -1534,6 +1748,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Container Logs",
         "tags": [
           "containers"
@@ -1585,6 +1804,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Container Metrics History",
         "tags": [
           "containers"
@@ -1626,6 +1850,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Reset Container Config",
         "tags": [
           "containers"
@@ -1668,6 +1897,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Deployment Readiness",
         "tags": [
           "containers"
@@ -1710,6 +1944,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Pinned Rebuild Preflight",
         "tags": [
           "containers"
@@ -1730,6 +1969,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Plane Alerts",
         "tags": [
           "containers"
@@ -1750,6 +1994,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Runtime Pins",
         "tags": [
           "containers"
@@ -1794,6 +2043,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Post Runtime Pin Request",
         "tags": [
           "containers"
@@ -1839,6 +2093,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Delete Runtime Pin Request",
         "tags": [
           "containers"
@@ -1881,6 +2140,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Source Status",
         "tags": [
           "containers"
@@ -1923,6 +2187,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Disk Usage",
         "tags": [
           "containers"
@@ -1943,6 +2212,11 @@
             "description": "Successful Response"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Get Targets",
         "tags": [
           "containers"
@@ -1994,6 +2268,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "AdminSession": []
+          }
+        ],
         "summary": "Ensure Target",
         "tags": [
           "containers"
@@ -2013,7 +2292,62 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Health Check"
+        "summary": "Health Check",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "readiness_readyz_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Readiness"
+                }
+              }
+            },
+            "description": "필요한 것 하나 이상을 쓸 수 없음"
+          }
+        },
+        "summary": "Readiness",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/version": {
+      "get": {
+        "operationId": "version_version_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceVersion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Version",
+        "tags": [
+          "system"
+        ]
       }
     }
   }

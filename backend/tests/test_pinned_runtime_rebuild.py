@@ -728,6 +728,8 @@ def test_real_compose_generation_companions_are_every_dagster_process_sharing_an
 
     compose_path = Path(__file__).resolve().parents[2] / "docker-compose.yml"
     document = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    # 나눈 관리 화면은 켜기 전에는 render에 없다(test_pinvi_admin_web_split.py).
+    del document["services"]["pinvi-admin-web"]
     image_ids = _candidate_generation().image_ids
     image_by_variable = {
         variable: image_ids[slot]
@@ -1836,6 +1838,8 @@ def _forward_harness(
 
     def container_running(container_name: str, *, label: str) -> bool | None:
         del label
+        if container_name == "pinvi-admin-web-latest":
+            return None  # 나눈 관리 화면의 순서는 test_pinvi_admin_web_split.py가 본다.
         container_checks.append(container_name)
         # 검사도 같은 기록에 남겨 "무엇을 멈추기 전에"를 순서로 단언할 수 있게 한다.
         operations.append(("container-inspect", container_name))
@@ -4168,6 +4172,8 @@ def _own_fingerprint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[st
     document = yaml.safe_load(
         (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text(encoding="utf-8")
     )
+    # 나눈 관리 화면은 켜기 전에는 render에 없다(test_pinvi_admin_web_split.py).
+    del document["services"]["pinvi-admin-web"]
     by_variable = {
         variable: generation.image_ids[slot]
         for slot, variable in pinned_runtime_rebuild_module._IMAGE_ENVIRONMENT.items()
@@ -5014,3 +5020,51 @@ def test_an_api_image_that_cannot_be_inspected_stops_the_rebuild_before_anything
 
     assert not [op for op in harness.operations if op[:1] in {("stop",), ("up",)}]
     harness.mocks.smoke.assert_not_called()
+
+
+@pytest.mark.parametrize("same_pair", [True, False])
+def test_a_rebuild_with_the_real_document_starts_both_webs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, same_pair: bool
+) -> None:
+    """실제 문서의 두 웹을 같은 버전 재구축과 새 버전 배포에 통과시킨다. 관리 웹 없이 성공으로 끝나면 안 된다."""
+
+    from test_pinvi_admin_web_split import (
+        _ADMIN,
+        _WEB,
+        _pinned_transaction,
+        _run_up_to_docker,
+        ui_password_store,
+    )
+
+    with pytest.MonkeyPatch.context() as patched:  # 문서를 만드는 대역이 재구축까지 남지 않게 한다.
+        transaction = _pinned_transaction(tmp_path, patched, split=True)
+    services = transaction.resolved["services"]
+    candidate = _candidate_generation()
+    # 두 앱의 Dagster가 공용인 지금 모양이다. 아래에서 같은 명령을 실제 문서로 다시 돌린다.
+    companions: dict[str, RuntimeSlot] = {_ADMIN: "pinvi_web"}
+    previous = _committed_status(candidate, **({} if same_pair else {"map_revision": "0" * 40}))
+    harness = _forward_harness(monkeypatch, tmp_path, previous=previous, flipped=("map", "pinvi"), companions=companions)
+    if same_pair:
+        write_deploy_status(harness.status_path, replace(previous, images=harness.expected_images))
+    resolved, values = harness.transaction.resolved["services"], harness.transaction.environment.effective
+    for name in (_WEB, _ADMIN):
+        resolved[name] = {**services[name], **resolved[name]}
+    resolved["pinvi-api"]["container_name"] = services["pinvi-api"]["container_name"]
+    values["PINVI_WEB_SURFACE"] = "public"
+    monkeypatch.setattr(ui_password_store, "problems", lambda *_a, **_k: [])
+    # 처음 나누는 경우다. 관리 웹은 `up`이 끝나야 생긴다.
+    result = harness.service.rebuild_pinned_runtime()
+    assert result["outcome"] == ("converged" if same_pair else "deployed")
+    started = [operation for operation in harness.operations if operation[0] == "up" and _WEB in operation]
+    assert started and all(_ADMIN in operation for operation in started)
+    stopped = next(index for index, operation in enumerate(harness.operations) if operation[0] == "stop" and _WEB in operation)
+    assert stopped < harness.operations.index(started[0])
+    assert any(_ADMIN in request for request in harness.readiness_requests)
+    assert _ADMIN in harness.image_labels
+    # 같은 명령을 순서대로 실제 문서의 실행 경로에 넣는다. 하나라도 `docker compose` 앞에서 거절되면 멈춘 뒤에 실패한 것이다.
+    ran = [list(operation) for operation in harness.operations if operation[0] in {"stop", "up", "--profile"}]
+    assert {"stop", "up"} <= {args[0] for args in ran}
+    assert same_pair or any(args[0] == "--profile" and "run" in args for args in ran)
+    monkeypatch.setattr(compose_service_module, "current_host", lambda _config: "n150")
+    for args in ran:
+        _run_up_to_docker(monkeypatch, transaction, args)

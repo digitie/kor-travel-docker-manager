@@ -71,7 +71,7 @@ _APP_NAME: Final = re.compile(r"[a-z][a-z0-9-]{0,31}")
 SQL_IDENTIFIER: Final = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 _ENV_NAME: Final = re.compile(r"[A-Z_][A-Z0-9_]*")
 _OPS_FIELDS: Final = frozenset(
-    {"app", "api_service", "admin_origin_env", "database", "runtime_roles", "ticket_issuers", "ticket_verifiers"}
+    {"app", "api_service", "admin_origin_env", "admin_origin_override_env", "database", "runtime_roles", "ticket_issuers", "ticket_verifiers"}
 )
 #: ticket 비밀과 같은 값이면 안 되는 이웃 비밀 — 발급자·검증자 compose env가 참조하는 root `.env` 변수 중 이름이 이것과 맞는 것.
 _SECRET_NAME: Final = re.compile(r"SECRET|TOKEN|PASSWORD|PASSWD|_KEYS?$|_KEYS?_|APIKEY|DSN|HASH")
@@ -87,6 +87,8 @@ class OpsConsoleApp:
     runtime_roles: tuple[str, ...]
     ticket_issuers: tuple[str, ...] = ()
     ticket_verifiers: tuple[str, ...] = ()
+    #: 있고 값이 차 있으면 `admin_origin_env`보다 앞선다(관리 화면을 다른 주소로 나눈 앱).
+    admin_origin_override_env: str | None = None
 
     @property
     def ticket_services(self) -> tuple[str, ...]:
@@ -126,6 +128,9 @@ def validate_ops_console_field(config: Mapping[str, Any], target_id: str, *, lab
         raise registry.TargetsConfigError(
             f"{where}.admin_origin_env: must be a prod_url_env of the target's containers or an observed public URL env"
         )
+    override = block.get("admin_origin_override_env")
+    if override is not None and (not isinstance(override, str) or _ENV_NAME.fullmatch(override) is None):
+        raise registry.TargetsConfigError(f"{where}.admin_origin_override_env: must be an environment variable name")
     database = block.get("database")
     if not isinstance(database, str) or SQL_IDENTIFIER.fullmatch(database) is None:
         raise registry.TargetsConfigError(f"{where}.database: must be a lowercase SQL identifier")
@@ -173,6 +178,7 @@ def apps(config: Mapping[str, Any] | None = None) -> list[OpsConsoleApp]:
                 runtime_roles=tuple(block["runtime_roles"]),
                 ticket_issuers=tuple(block.get("ticket_issuers") or ()),
                 ticket_verifiers=tuple(block.get("ticket_verifiers") or ()),
+                admin_origin_override_env=block.get("admin_origin_override_env"),
             )
         )
     names = [item.app for item in found]
@@ -201,9 +207,12 @@ def derived_environment(item: OpsConsoleApp, config: Mapping[str, Any]) -> dict[
         raise registry.TargetsConfigError(
             f"targets.{PROMETHEUS_TARGET}.consumer_origin must resolve to one address for ops console apps"
         )
+    origin = f"${{{item.admin_origin_env}:-}}"
+    if item.admin_origin_override_env:
+        origin = f"${{{item.admin_origin_override_env}:-{origin}}}"
     return {
         ENV_APP: item.app,
-        ENV_ALLOWED_ORIGINS: f"${{{item.admin_origin_env}:-}}",
+        ENV_ALLOWED_ORIGINS: origin,
         # R2 소비자 env 꼴(`${VAR:-<R1 기본값>}`) — root `.env`로 재정의할 수 있고 `targets validate`가 그 값을 대조한다.
         ENV_PROMETHEUS_URL: f"${{{ENV_PROMETHEUS_URL}:-{prometheus}}}",
         ENV_TELEGRAM_BOT_TOKEN: f"${{{ENV_TELEGRAM_BOT_TOKEN}:-}}",
@@ -320,9 +329,10 @@ def source_variables(item: OpsConsoleApp, config: Mapping[str, Any]) -> list[str
 
     names: list[str] = []
     for value in (*derived_environment(item, config).values(), *ticket_environment(item).values()):
-        match = _REFERENCE.fullmatch(value)
-        if match and match.group(1) not in names:
-            names.append(match.group(1))
+        while match := _REFERENCE.fullmatch(value):
+            if match.group(1) not in names:
+                names.append(match.group(1))
+            value = match.group(2)
     return names
 
 
@@ -337,13 +347,14 @@ def render_dotenv(item: OpsConsoleApp, config: Mapping[str, Any], root_env: Mapp
     lines: list[str] = []
     for key, value in (*derived_environment(item, config).items(), *ticket_environment(item).items()):
         match = _REFERENCE.fullmatch(value)
-        source, fallback = (match.group(1), match.group(2)) if match else (None, value)
+        source = match.group(1) if match else None
         if key in SECRET_KEYS:
             state = "set" if source and root_env.get(source, "").strip() else "EMPTY"
             lines.append(f"# {key}=<root .env {source}: {state} — 값은 출력하지 않는다>")
             continue
-        resolved = (root_env.get(source, "") if source else "") or fallback
-        lines.append(f"{key}={resolved}")
+        while match := _REFERENCE.fullmatch(value):
+            value = root_env.get(match.group(1), "") or match.group(2)
+        lines.append(f"{key}={value}")
     return lines
 
 

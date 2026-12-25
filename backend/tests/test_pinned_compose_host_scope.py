@@ -296,7 +296,8 @@ def test_canonical_pair_roots_include_support_bootstrap_and_shared_plane(monkeyp
     assert all("weather" not in name for name in scope)
     projected = module._project_compose_service_scope(candidate, scope, {})
     assert "prometheus" not in scope
-    assert not projected.get("secrets", {}).keys() & set(("kor-travel-map-metrics-token", "kor-travel-forest-metrics-token"))
+    tokens = {f"kor-travel-{app}-metrics-token" for app in ("geo", "map", "transport", "forest")}
+    assert not projected.get("secrets", {}).keys() & tokens
 
 
 @pytest.mark.parametrize("host,hosted", [("n150", True), ("odroid", False)])
@@ -352,6 +353,8 @@ def test_public_capture_projects_before_external_read_and_frozen_rechecks_scope(
     monkeypatch.setattr(module, "validate_compose_candidate_protected_values", lambda *a, **k: ())
     monkeypatch.setattr(module, "validate_resolved_compose_candidate_protected_values",
                         lambda *a, **k: ())
+    monkeypatch.setattr(module, "current_host", lambda _config: "local")
+    monkeypatch.setattr(module, "compose_service_owners", lambda *a, **k: authority)
     service = module.ComposeService()
     transaction, validation = service.capture_transaction_unlocked(
         environment_snapshot=snapshot, pinned_runtime_scope=True)
@@ -475,7 +478,9 @@ def test_central_scrape_keys_follow_install_host(monkeypatch, tmp_path, host):
         for spec in projected.get("secrets", {}).values() if "environment" in spec
     }
     assert "TRANSPORT_METRICS_TOKEN" not in env
-    keys = {"KOR_TRAVEL_MAP_API_METRICS_TOKEN": "map", "FOREST_METRICS_TOKEN": "forest"}
+    keys = {"KOR_TRAVEL_MAP_API_METRICS_TOKEN": "map", "FOREST_METRICS_TOKEN": "forest",
+            "KOR_TRAVEL_GEO_METRICS_TOKEN": "geo",
+            "PINVI_METRICS_TOKEN": "pinvi", "KTDM_METRICS_TOKEN": "docker-manager"}
     assert keys.keys() & env.keys() == (keys.keys() if host == "n150" else set())
     blanks = dict.fromkeys(env, "")
     _validate_candidate_external_resource_references(projected, services=projected["services"], environment=blanks)

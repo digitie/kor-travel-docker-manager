@@ -14,8 +14,9 @@ import { Activity, Boxes, HardDrive, Network, HeartPulse, KeyRound, X, Hammer } 
 import { apiJson, postJson, type ContainerInspect, type ContainerMetricSnapshot } from '@/lib/api';
 import { statusLabel } from '@/lib/containerPresentation';
 import { formatBytes } from '@/lib/format';
-import { humanizeError } from '@/lib/errors';
+import { errorText, humanizeError } from '@/lib/errors';
 import { InlineError } from '@kor-travel/ui/inline-error';
+import { ErrorText } from '@kor-travel/ui/request-id-note';
 
 type TabId = 'overview' | 'resources' | 'mounts' | 'networks' | 'health' | 'env';
 
@@ -41,7 +42,7 @@ const IS_DEV = process.env.NODE_ENV !== 'production';
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-3 py-1.5 border-b border-line/50 last:border-b-0">
+    <div className="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-3 py-1.5 border-b border-line-soft last:border-b-0">
       <dt className="text-secondary text-xs font-medium pt-0.5">{label}</dt>
       <dd className="text-ink break-all">{value ?? <span className="text-secondary">—</span>}</dd>
     </div>
@@ -49,7 +50,7 @@ function Row({ label, value }: { label: string; value: React.ReactNode }) {
 }
 
 function EmptyState({ children }: { children: React.ReactNode }) {
-  return <p className="text-secondary py-6 text-center">{children}</p>;
+  return <p className="text-secondary py-6">{children}</p>;
 }
 
 const HEALTH_LABELS: Record<string, string> = {
@@ -65,10 +66,7 @@ function healthLabel(status: string | null | undefined): string {
 
 function detailTimestamp(value: string | null | undefined): string | undefined {
   if (!value || value.startsWith('0001-01-01')) return undefined;
-  const normalized = value.includes(' ') && !value.includes('T')
-    ? `${value.replace(' ', 'T')}Z`
-    : value;
-  const parsed = new Date(normalized);
+  const parsed = new Date(value);
   return Number.isNaN(parsed.getTime())
     ? value
     : parsed.toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'medium' });
@@ -157,6 +155,7 @@ function useContainerDetailModel({
   const [ensureState, setEnsureState] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [ensureMessage, setEnsureMessage] = useState<string>('');
   const closeRef = useRef<HTMLButtonElement>(null);
+  const ensureRunningRef = useRef(false);
 
   const { data, isLoading, error } = useQuery<ContainerInspect>({
     queryKey: ['container-inspect', containerId],
@@ -173,7 +172,7 @@ function useContainerDetailModel({
   const health = data?.state?.health ?? null;
 
   const runEnsure = async () => {
-    if (!targetId) return;
+    if (!targetId || ensureRunningRef.current) return;
     // ensure는 target 하나가 아니라 depends_on 폐포 전체를 재생성한다(`pinvi`면 현재 21개 서비스).
     // db가 포함되면 스키마·권한 복구 스크립트까지 실행된다. 버튼 라벨만 보면 이 범위가
     // 드러나지 않으므로, 실제 대상을 세어 보여 주고 확인을 받는다.
@@ -197,6 +196,8 @@ function useContainerDetailModel({
     ) {
       return;
     }
+    if (ensureRunningRef.current) return;
+    ensureRunningRef.current = true;
     setEnsureState('running');
     setEnsureMessage('');
     try {
@@ -205,7 +206,9 @@ function useContainerDetailModel({
       setEnsureMessage(`${targetId} target(${services.length || '?'}개 서비스)을 재생성했습니다.`);
     } catch (e) {
       setEnsureState('error');
-      setEnsureMessage(e instanceof Error ? e.message : String(e));
+      setEnsureMessage(errorText(e));
+    } finally {
+      ensureRunningRef.current = false;
     }
   };
 
@@ -318,7 +321,7 @@ return (
             <Button variant="ghost"
               type="button"
               onClick={runEnsure}
-              disabled={ensureState === 'running'}
+              loading={ensureState === 'running'}
               className="bg-card hover:bg-subtle text-ink border border-line rounded-card min-h-[36px] px-3 text-xs inline-flex items-center gap-1.5 transition-[color,background-color,border-color] disabled:text-secondary"
               title={`${targetId} target의 depends_on 폐포 전체를 docker compose up -d --build로 재생성한다`}
             >
@@ -329,10 +332,10 @@ return (
                     targetServices?.length ? ` (${targetServices.length}개 서비스)` : ''
                   }`}
             </Button>
-            <span className="text-[11px] text-secondary">개발 빌드 전용</span>
+            <span className="text-kt-2xs text-secondary">개발 빌드 전용</span>
             {ensureMessage ? (
-              <span className={`text-[11px] ${ensureState === 'error' ? 'text-danger' : 'text-secondary'}`}>
-                {ensureMessage}
+              <span className={`text-kt-2xs ${ensureState === 'error' ? 'text-danger' : 'text-secondary'}`}>
+                <ErrorText>{ensureMessage}</ErrorText>
               </span>
             ) : null}
           </div>
@@ -365,7 +368,7 @@ function ContainerEnvTab({ model }: { model: ContainerDetailModel }) {
                     const key = idx === -1 ? pair : pair.slice(0, idx);
                     const value = idx === -1 ? '' : pair.slice(idx + 1);
                     return (
-                      <li key={key} className="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-3 border-b border-line/50 py-1">
+                      <li key={key} className="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-3 border-b border-line-soft py-1">
                         <span className="text-secondary break-all">{key}</span>
                         <span className="text-ink break-all">{value || '—'}</span>
                       </li>

@@ -4197,7 +4197,8 @@ def _validate_metrics_credential_distinctness(
     values: Mapping[str, str],
     error_type: type[DeploymentContractError],
 ) -> None:
-    names = (_MAP_METRICS_TOKEN_ENV, "TRANSPORT_METRICS_TOKEN", "KOR_TRAVEL_WEATHER_METRICS_TOKEN", "FOREST_METRICS_TOKEN")
+    names = (_MAP_METRICS_TOKEN_ENV, "TRANSPORT_METRICS_TOKEN", "KOR_TRAVEL_WEATHER_METRICS_TOKEN", "FOREST_METRICS_TOKEN",
+             "KOR_TRAVEL_GEO_METRICS_TOKEN", "PINVI_METRICS_TOKEN", "KTDM_METRICS_TOKEN")
     for first, second in combinations(names, 2):
         left, right = values.get(first), values.get(second)
         if left and right and hmac.compare_digest(left.encode(), right.encode()):
@@ -7126,7 +7127,7 @@ def _is_seeded_pinvi_admin_hash(container_name: str, env_name: str, value: str, 
     """PinVi의 첫 관리자는 Map의 해시를 옮겨 만든다(docs/ui-password.md 3.7). 그 변수의 값 전체가 같을 때만이다."""
 
     return (
-        container_name == config.pinvi_web_container
+        container_name in {config.pinvi_web_container, "pinvi-admin-web-latest"}
         and env_name == _PINVI_WEB_PASSWORD_HASH_ENV
         and hmac.compare_digest(value.encode("utf-8"), config.map_ui_password_hash.encode("utf-8"))
     )
@@ -7896,6 +7897,8 @@ _UI_AUTH_VOLUME_TARGETS = {
     "kor-travel-transport-ui-auth": "/var/lib/kor-travel/transport-ui",
     "kor-travel-concierge-ui-auth": "/var/lib/kor-travel/concierge-ui",
     "kor-travel-pinvi-ui-auth": "/var/lib/kor-travel/pinvi-ui",
+    # 관리 화면을 나눈 공개 웹에 붙이는 빈 볼륨(docs/ui-password.md 3.9)
+    "kor-travel-pinvi-web-empty": "/var/lib/kor-travel/pinvi-ui",
 }
 
 
@@ -7992,6 +7995,8 @@ def _candidate_volume_mounts(
             raise ComposeCandidateContractError(
                 "compose candidate bind read_only must be a boolean"
             )
+        source = _expand_env_path(raw_source, environment)
+        target = _expand_env_path(raw_target, environment)
         common_keys = {"type", "source", "src", "target", "dst", "read_only"}
         extra_keys = set(entry) - common_keys
         option_name = "bind" if volume_type == "bind" else "volume"
@@ -8010,7 +8015,7 @@ def _candidate_volume_mounts(
             )
             if (
                 volume_type == "volume"
-                and _UI_AUTH_VOLUME_TARGETS.get(raw_source) == raw_target
+                and _UI_AUTH_VOLUME_TARGETS.get(source) == target
                 and options.get("nocopy") is True
                 and not read_only
             ):
@@ -8023,8 +8028,6 @@ def _candidate_volume_mounts(
                 raise ComposeCandidateContractError(
                     "compose candidate bind create_host_path is invalid"
                 )
-        source = _expand_env_path(raw_source, environment)
-        target = _expand_env_path(raw_target, environment)
         if volume_type == "volume" and not _is_named_volume_source(source):
             raise ComposeCandidateContractError(
                 "compose candidate named volume source is invalid"

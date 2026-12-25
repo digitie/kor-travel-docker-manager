@@ -18,6 +18,7 @@ import {
 import { Button } from '@kor-travel/ui/button';
 import type { ConfirmFn } from '@kor-travel/ui/confirm-dialog';
 import { InlineError } from '@kor-travel/ui/inline-error';
+import { ErrorText } from '@kor-travel/ui/request-id-note';
 import { formatKst } from '@kor-travel/ui/ops';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -30,8 +31,9 @@ import {
   type EngineDrillJob,
   type LegacyCandidatesResponse,
 } from '@/lib/api';
-import { humanizeError, type HumanError } from '@/lib/errors';
+import { errorText, humanizeError, type HumanError } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
+import { startOnce } from '@/lib/startOnce';
 
 const ENGINE_COLUMNS = ['created_at', 'role', 'backup_id', 'dump_format', 'size', 'revision', 'sha256', 'state'] as const;
 const ENGINE_HEADER_LABELS = { revision: 'alembic' };
@@ -52,7 +54,7 @@ async function executeRestore(role: string, request: RestoreExecuteRequest): Pro
     return await postJson<{ run_id: string }>(enginePath(role, '/restore'), request);
   } catch (error) {
     if (error instanceof ApiError && REJECT_STATUS.has(error.status)) {
-      throw new RestoreRejectedError(error.code ?? `HTTP_${error.status}`, error.serverMessage ?? undefined);
+      throw new RestoreRejectedError(error.code ?? `HTTP_${error.status}`, errorText(error));
     }
     throw error;
   }
@@ -92,6 +94,7 @@ function useDrill(confirm: ConfirmFn) {
   const [job, setJob] = useState<{ role: string; jobId: string; backupId: string } | null>(null);
   const [error, setError] = useState<HumanError | null>(null);
   const start = useMutation({
+    mutationKey: ['backup-drill'],
     mutationFn: ({ role, backupId }: RestoreTarget) =>
       postJson<EngineDrillJob>(enginePath(role, `/backups/${encodeURIComponent(backupId)}/drill`), {}),
     onSuccess: (started, target) => {
@@ -115,10 +118,10 @@ function useDrill(confirm: ConfirmFn) {
         + 'DB 크기만큼 디스크와 시간을 씁니다.',
       confirmLabel: '복원 검증',
     });
-    if (ok) start.mutate(target);
+    if (ok) startOnce(queryClient, 'backup-drill', () => start.mutate(target));
   };
   return {
-    request, job, drill, pending: start.isPending,
+    request, job, drill, pending: start.isPending ? start.variables : null,
     error: error ?? (pollError ? humanizeError(pollError, '복원 검증 결과 조회') : null),
   };
 }
@@ -151,7 +154,7 @@ function DrillStatus({ drill, error }: { drill: EngineDrillJob | undefined; erro
 }
 
 function RowActions({ item, canDrill, canRestore, onDrill, onRestore, drillPending }: {
-  item: BackupRecord; canDrill: boolean; canRestore: boolean; drillPending: boolean;
+  item: BackupRecord; canDrill: boolean; canRestore: boolean; drillPending: RestoreTarget | null;
   onDrill: (target: RestoreTarget) => void; onRestore: (target: RestoreTarget) => void;
 }) {
   if (BACKUP_UNUSABLE_STATES.has(item.state)) return null;
@@ -159,7 +162,8 @@ function RowActions({ item, canDrill, canRestore, onDrill, onRestore, drillPendi
   return (
     <span className="inline-flex flex-wrap justify-end gap-1">
       {canDrill ? (
-        <Button size="sm" variant="outline" type="button" disabled={drillPending}
+        <Button size="sm" variant="outline" type="button" loading={drillPending?.backupId === item.backup_id}
+          disabled={drillPending !== null}
           aria-label={`${item.backup_id} 복원 검증`} onClick={() => onDrill(target)}>
           복원 검증
         </Button>
@@ -221,7 +225,7 @@ function RoleRestoreSection({ role, roles, confirm }: BackupRestoreSectionProps)
         caption="엔진 백업"
         columns={ENGINE_COLUMNS}
         emptyText="엔진 백업이 없습니다."
-        error={error ? (error instanceof Error ? error.message : String(error)) : undefined}
+        error={error ? <ErrorText>{errorText(error)}</ErrorText> : undefined}
         formatSize={formatBytes}
         formatTime={formatEngineTime}
         headerLabels={ENGINE_HEADER_LABELS}

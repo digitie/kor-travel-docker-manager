@@ -33,6 +33,9 @@ SECRETS_DIR: Final = "/run/secrets"
 #: Manager backend job(NH-6). 경로는 backend의 `/metrics` route, 포트는 backend unit의 `--port`(아래 `manager_backend_port`).
 MANAGER_JOB: Final = "kor-travel-docker-manager"
 MANAGER_METRICS_PATH: Final = "/metrics"
+#: Manager 자신의 지표 토큰. 선언된 모든 서버의 root `.env`에 같은 값이 있어야 한다(수집 job이 하나다).
+MANAGER_METRICS_TOKEN_ENV: Final = "KTDM_METRICS_TOKEN"
+MANAGER_BEARER_SECRET: Final = "kor-travel-docker-manager-metrics-token"
 MANAGER_BACKEND_UNIT: Final = "deploy/systemd/ktdm-backend.service"
 _EXEC_START = re.compile(r"^ExecStart=(.*)$", re.MULTILINE)
 #: 한 ExecStart 줄 안의 `--port` **전부**(줄당 마지막 하나만 세면 `--port A --port B`가 조용히 B를 고른다).
@@ -107,6 +110,14 @@ def _address(host: str, home: str, hosts: Mapping[str, Any]) -> str:
     return "127.0.0.1" if host == home else str(hosts[host]["addr"])
 
 
+def _bearer(secret: str) -> dict[str, Any]:
+    """토큰은 compose secret 파일로만 들어온다. 같은 호스트의 다른 포트나 경로로도 인증 요청을 넘기지 않는다."""
+    return {
+        "follow_redirects": False,
+        "authorization": {"type": "Bearer", "credentials_file": f"{SECRETS_DIR}/{secret}"},
+    }
+
+
 def derived_scrape_configs(config: Mapping[str, Any], *, manager_port: int | None = None) -> list[dict[str, Any]]:
     """파생한 scrape_configs — Manager backend job 먼저, 그다음 registry 컨테이너 순서. 호스트는 `hosts:` 선언 순서."""
     home = prometheus_host(config)
@@ -116,6 +127,7 @@ def derived_scrape_configs(config: Mapping[str, Any], *, manager_port: int | Non
         {
             "job_name": MANAGER_JOB,
             "metrics_path": MANAGER_METRICS_PATH,
+            **_bearer(MANAGER_BEARER_SECRET),
             "static_configs": [
                 {"targets": [f"{_address(host, home, hosts)}:{port_of_manager}"], "labels": {"host": host}}
                 for host in hosts
@@ -143,10 +155,7 @@ def derived_scrape_configs(config: Mapping[str, Any], *, manager_port: int | Non
                 job["scrape_interval"] = spec["metrics_interval"]
             secret = spec.get("metrics_bearer_secret")
             if secret:
-                # 토큰은 compose secret 파일로만 들어온다(`prometheus` 서비스의 `secrets:` — 시험이 대조한다).
-                # 같은 호스트의 다른 포트나 경로로도 인증 요청을 넘기지 않는다.
-                job["follow_redirects"] = False
-                job["authorization"] = {"type": "Bearer", "credentials_file": f"{SECRETS_DIR}/{secret}"}
+                job |= _bearer(secret)
             job["static_configs"] = static_configs
             jobs.append(job)
     names = [job["job_name"] for job in jobs]
@@ -163,11 +172,11 @@ def scrape_fragments(config: Mapping[str, Any]) -> dict[str, Any]:
         job["authorization"]["credentials_file"].removeprefix(SECRETS_DIR + "/")
         for job in jobs if "authorization" in job
     }
-    mounts: dict[str, list[dict[str, str]]] = {"secrets": [], "x-pending-metrics-secrets": []}
+    manager = {"source": MANAGER_BEARER_SECRET, "target": MANAGER_BEARER_SECRET}
+    mounts: dict[str, list[dict[str, str]]] = {"secrets": [manager], "x-pending-metrics-secrets": []}
     names = [
-        spec["metrics_bearer_secret"]
-        for spec in config["containers"].values()
-        if spec.get("metrics_bearer_secret")
+        MANAGER_BEARER_SECRET,
+        *(spec["metrics_bearer_secret"] for spec in config["containers"].values() if spec.get("metrics_bearer_secret")),
     ]
     if len(set(names)) != len(names):
         raise registry.TargetsConfigError("scrape identities must be distinct")

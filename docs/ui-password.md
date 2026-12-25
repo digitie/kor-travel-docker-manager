@@ -309,6 +309,44 @@ sudo grep -rlsE --include='*env*' "^(export )?$KEY=." /opt /home/digitie/apps /h
 **저장소 백업.** 변경 전에 뜬 `<앱>-*.sqlite`와 `.json`은 옛 비밀번호를 되살린다. 새 백업을 확인한 뒤 지운다. 원격 보관본은 로컬에서 지워도 남으므로
 (`offbox-sync`는 지우지 않는다) 원격의 `ui_password/`에서도 같은 파일을 지운다. 버전은 `.json`에 있다.
 
+### 3.9 PinVi 관리 화면을 다른 주소로 나누기 (n150, 선택)
+
+기본은 나누지 않은 상태다. `pinvi-web` 하나가 사용자 화면과 관리 화면을 함께 연다. 나누면 같은 이미지로 컨테이너를 하나 더 띄운다. 공개 웹에는
+관리 비밀도 저장소도 남지 않는다. 새 주소와 앞단 프록시를 준비하고 소유자가 시작을 정한 뒤에만 한다.
+
+| root `.env` | 나누기 전 | 나눈 뒤 |
+|---|---|---|
+| `PINVI_WEB_SURFACE` | 빈 값 | `public` |
+| `PINVI_WEB_ADMIN_VALUES` | 줄이 없음 | 줄은 있고 값은 빈 `PINVI_WEB_ADMIN_VALUES=` |
+| `PINVI_WEB_AUTH_VOLUME` | 줄이 없음 | `kor-travel-pinvi-web-empty` |
+| `PINVI_ADMIN_UI_PASSWORD_DB` | 저장소 경로 | 줄을 지운다. 관리 웹의 경로는 compose에 있다 |
+| `PINVI_ADMIN_WEB_ORIGIN` | 빈 값 | 관리 화면의 새 주소 하나. 끝에 `/`를 붙이지 않는다 |
+| `PINVI_ADMIN_UI_PUBLIC_ORIGINS` | 지금 주소 | 관리 화면의 새 주소 |
+
+나머지 관리 값(아이디, 해시, 두 비밀, 단 수)은 그대로 둔다. 관리 웹과 API가 같은 이름으로 받는다. 운영 콘솔의 실시간 연결이 받는 주소도
+`PINVI_ADMIN_WEB_ORIGIN`을 따른다.
+
+1. 지금 PinVi 이미지가 `PINVI_WEB_SURFACE`를 읽는지 확인하고 `k ui-password backup --keep 7`을 한다.
+2. 새 주소와 앞단 프록시가 `12806`을 가리키게 한다.
+3. 위 표대로 root `.env`를 바꾼다. 하나라도 빠지면 Manager가 PinVi 컨테이너를 만들기 전에 멈추고 빠진 이름을 알린다.
+4. **같은 PinVi 버전을 `pinvi-pair rebuild-pinned`로 다시 재구축한다.** API, 공개 웹, 관리 웹이 함께 바뀐다. 관리 웹만 따로 띄우는 명령은 없다.
+   옛 공개 웹을 멈춘 뒤에 관리 웹을 띄우므로 두 웹이 저장소를 함께 열지 않는다. 도중에 실패하면 옛 상태로 자동으로 돌아가지 않는다.
+5. 새 주소에서 로그인하고, 공개 주소의 `/admin/login`이 관리 화면을 열지 않는지 본다. `k ui-password status`가 "켜짐"이다.
+6. 관리 포트의 접속 제한과 단 수는 그다음에 따로 한다([admin-access.md](admin-access.md)).
+
+`.env`만 바꾸고 다른 명령(`ensure` 등)으로 공개 웹을 만들면 Manager가 멈춘다. 관리 웹 없이 공개 웹만 바뀌면 관리 화면이 어디에도 열리지 않기 때문이다.
+
+나눈 뒤에는 `apply-component-ui pinvi`가 거절된다. 두 웹의 이미지가 갈리지 않게 재구축만 쓴다. 재구축과 `rollback-pinvi`는 두 웹을 함께 바꾼다.
+비밀번호를 복원하거나 새로 정할 때 멈추는 것은 `pinvi-admin-web-latest`뿐이고, 끝나면 `docker start pinvi-admin-web-latest`로 다시 띄운다.
+Manager의 컨테이너 목록에는 관리 웹이 나오지 않는다. 나눈 것을 확인하면 다음 Manager PR에서 `pinvi` target에 등록한다.
+
+**되돌리기.** 관리 화면이 두 곳에 열리지 않게 관리 웹을 먼저 지운다. 관리 웹이 돌고 있으면 재구축, `rollback-pinvi`, 공개 웹을 만드는 다른 명령이 모두 멈춘다. 저장소 볼륨은 지우지 않는다.
+
+```bash
+sudo docker rm -f pinvi-admin-web-latest
+# root .env를 표의 "나누기 전"으로 되돌리고 같은 버전을 재구축한다
+```
+
 ## 4. 되돌리기
 
 | 상황 | 버전 0(바꾼 적 없음) | 버전 1 이상 |

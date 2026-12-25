@@ -38,6 +38,7 @@ from kor_travel_docker_manager.services import (
     pinvi_token_secrets,
     ui_password_store,
 )
+from kor_travel_docker_manager.services._common.web.metrics_auth import is_usable_metrics_token
 from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
 )
@@ -170,6 +171,10 @@ from kor_travel_docker_manager.services.pinned_runtime_sources import (
 from kor_travel_docker_manager.services.pinvi_bootstrap_credential import (
     pinvi_bootstrap_credential_file,
     reconcile_orphaned_pinvi_bootstrap_credentials,
+)
+from kor_travel_docker_manager.services.prometheus_targets import (
+    MANAGER_BEARER_SECRET,
+    MANAGER_METRICS_TOKEN_ENV,
 )
 from kor_travel_docker_manager.services.registry import (
     MANAGED_CONTAINERS,
@@ -365,6 +370,23 @@ def _candidate_release_scope_owners(root: Path) -> tuple[str, Mapping[str, froze
     return selected, compose_service_owners(config, families=families)
 
 
+def missing_scrape_tokens(root: Path) -> list[str]:
+    """root `.env`에 없거나 비어 있거나 쓸 수 없는 수집 토큰의 이름. 값은 돌려주지 않는다.
+
+    Manager 자신의 토큰은 모든 서버에서, 나머지는 Prometheus가 있는 서버에서만 본다.
+    """
+    selected, owners = _candidate_release_scope_owners(root)
+    values = dotenv_values(root / ".env", interpolate=False)
+    own = [] if is_usable_metrics_token(values.get(MANAGER_METRICS_TOKEN_ENV)) else [MANAGER_METRICS_TOKEN_ENV]
+    if selected not in owners.get("prometheus", frozenset()):
+        return own
+    document = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
+    names = [document["secrets"][item["source"]]["environment"] for item in document["services"]["prometheus"]["secrets"]]
+    return own + [
+        name for name in names if name != MANAGER_METRICS_TOKEN_ENV and not (values.get(name) or "").strip()
+    ]
+
+
 def _scope_service_references(
     service: Mapping[str, Any], environment: Mapping[str, str],
 ) -> set[str]:
@@ -434,6 +456,8 @@ def _pinned_runtime_compose_scope(
         *_PINNED_RUNTIME_EXTERNAL_PREREQUISITES, *installed_shared_dagster_plane().services,
         *(name for target in ("map", "pinvi") for name in config["targets"][target]["services"]),
         *(name for family in topology.families.values() for name in family.names),
+        # 나눈 뒤에만 관리 웹도 함께 다시 만든다. 빠지면 공개 웹만 바뀌어 관리 화면이 어디에도 열리지 않는다.
+        *((pinvi_admin_login.PINVI_ADMIN_WEB,) if pinvi_admin_login.is_split(environment) else ()),
     }
     return _compose_service_scope(document, tuple(roots), environment)
 
@@ -453,8 +477,11 @@ def _odroid_plane_document(document: Mapping[str, Any]) -> dict[str, Any]:
     ):
         raise ComposeCandidateContractError("unexpected plane or Prometheus host")
     aliases = {
+        "kor-travel-geo-metrics-token": "KOR_TRAVEL_GEO_METRICS_TOKEN",
         "kor-travel-map-metrics-token": "KOR_TRAVEL_MAP_API_METRICS_TOKEN",
         "kor-travel-forest-metrics-token": "FOREST_METRICS_TOKEN",
+        "pinvi-metrics-token": "PINVI_METRICS_TOKEN",
+        MANAGER_BEARER_SECRET: MANAGER_METRICS_TOKEN_ENV,
     }
     candidate = deepcopy(dict(document))
     if not isinstance(candidate.get("services"), dict) or not isinstance(candidate.get("secrets"), dict):
@@ -552,6 +579,16 @@ def _validate_resolved_service_scope(
 # frozen transaction은 실행 전에 one-shot service까지 exact resolved document에 결박한다.
 # profile을 해석 단계에서 빼면 `run --profile bootstrap`가 같은 문서에서 service를 찾지 못한다.
 _FROZEN_COMPOSE_PROFILES = ("bootstrap",)
+
+
+def _frozen_compose_profiles(environment: Mapping[str, str]) -> tuple[str, ...]:
+    """frozen 문서에 넣을 profile. PinVi 관리 화면을 나눈 호스트에서만 관리 웹을 더한다(docs/ui-password.md 3.9).
+
+    문서에 들어간 관리 웹은 공개 웹과 같은 이미지라 `generation_companion_services`가 짝 재구축과 되돌리기에 함께 싣는다.
+    """
+
+    split = (pinvi_admin_login.PINVI_ADMIN_WEB,) if pinvi_admin_login.is_split(environment) else ()
+    return (*_FROZEN_COMPOSE_PROFILES, *split)
 
 
 _REBUILD_STAGE_ATTRIBUTE = "_ktdm_rebuild_stage"
@@ -3106,6 +3143,10 @@ class ComposeService:
             raise ComposeCandidateContractError(
                 "compose transaction resolved document is invalid"
             )
+        if service_scope is not None:
+            # 명령을 실행할 때의 소유자 검사(`_assert_host_mutation_scope`)를 문서를 잡을 때 먼저 지난다.
+            # `stop`은 그 검사를 받지 않아, 여기서 보지 않으면 컨테이너를 멈춘 뒤의 `up`에서야 거절된다.
+            self._assert_host_service_scope([name for name in service_scope if name in resolved["services"]], resolved=resolved)
         transaction = ComposeTransactionSnapshot(
             environment=environment_snapshot,
             external_inputs=external_inputs,
@@ -3804,7 +3845,7 @@ class ComposeService:
             )
             command = ["docker", "compose"]
             command.extend(["--env-file", "/dev/null"])
-            for profile in _FROZEN_COMPOSE_PROFILES:
+            for profile in _frozen_compose_profiles(environment):
                 command.extend(["--profile", profile])
             command.extend(["--project-directory", str(compose_path.parent)])
             command.extend(["-f", "-"])
@@ -5285,6 +5326,25 @@ class ComposeService:
                 "running; stop them before the pinned rebuild: " + ", ".join(running)
             )
 
+    def _admin_web_running(self) -> bool:
+        web = pinvi_admin_login.PINVI_ADMIN_WEB
+        return self._inspect_container_running(installed_container_name(web), label=web)
+
+    def _require_no_stray_admin_web(self, resolved: Mapping[str, Any]) -> None:
+        """나누지 않은 설정인데 관리 웹이 돌고 있으면 무엇도 바꾸기 전에 거부한다. 두 웹이 관리자 저장소를 함께 열게 된다."""
+
+        if pinvi_admin_login.PINVI_ADMIN_WEB not in resolved["services"] and self._admin_web_running():
+            raise DeploymentContractError(
+                "the PinVi admin web is still running but the root .env no longer splits it; "
+                "remove its container first (docs/ui-password.md 3.9)"
+            )
+
+    def _stop_web_before_split(self, transaction: ComposeTransactionSnapshot) -> None:
+        """관리 웹을 처음 띄우는 `up`보다 먼저 옛 공개 웹을 멈춘다. 한 `up`은 두 웹의 순서를 정하지 않는다."""
+
+        if pinvi_admin_login.PINVI_ADMIN_WEB in transaction.resolved["services"] and not self._admin_web_running():
+            self._run_pinned_runtime_rebuild_compose(["stop", pinvi_admin_login.PINVI_WEB], transaction=transaction)
+
     def _assert_pinned_runtime_container_images(
         self,
         records: Sequence[Mapping[str, Any]],
@@ -5733,6 +5793,7 @@ class ComposeService:
             # 수렴이든 전체 경로든 무엇을 멈추거나 migration하기 전에 — 전환된 target의 옛 daemon은
             # `stop`에 들지 않으므로 떠 있으면 migration 중 run을 띄운다.
             self._require_retired_dagster_containers_stopped(topology)
+            self._require_no_stray_admin_web(runtime_transaction.resolved)
             self._require_shared_plane_releases_own_targets(topology, runtime_transaction)
             # plane을 다시 만들 것이면 그 이미지가 이 호스트에 받아져 있어야 한다(ADR-67 — 운영 박스는 빌드하지 않는다).
             # 아래 두 경로 모두 slot을 멈추거나 올린 **뒤에** plane을 수렴하므로, 거부는 여기서 무엇도 바꾸기 전에 한다.
@@ -5944,7 +6005,10 @@ class ComposeService:
             if deploy_check is not None:
                 # 서비스는 이미 떠 있고 기록도 끝났다. 로그인 확인은 알리기만 하고 아무것도 멈추지 않는다.
                 smoke = load_c6c_deployment_config_from_environment(values).smoke
-                logins = deploy_check.logins(api_url=smoke.pinvi_api_base_url, web_url=smoke.pinvi_web_base_url)
+                admin_url = (f"http://127.0.0.1:{values.get('PINVI_ADMIN_WEB_PORT') or '12806'}"
+                             if pinvi_admin_login.is_split(values) else smoke.pinvi_web_base_url)
+                logins = deploy_check.logins(
+                    api_url=smoke.pinvi_api_base_url, web_url=smoke.pinvi_web_base_url, admin_url=admin_url)
                 warnings[:0] = logins.warnings()
                 returncode = pinvi_deploy_check.OPEN_LOGIN_EXIT if logins.open else 0
             return self._pinned_runtime_result(
@@ -5959,11 +6023,12 @@ class ComposeService:
     def _require_pinvi_settings(resolved: Mapping[str, Any]) -> None:
         """root `.env`의 PinVi 설정을 무엇도 바꾸기 전에 본다."""
 
-        api, web = pinvi_admin_login.PINVI_API, pinvi_admin_login.PINVI_WEB
+        pinvi = (pinvi_admin_login.PINVI_API, pinvi_admin_login.PINVI_WEB, pinvi_admin_login.PINVI_ADMIN_WEB)
+        api, created = pinvi[0], [name for name in pinvi if name in (resolved.get("services") or {})]
         for message, problems in (
             ("PinVi token secrets are not ready", pinvi_token_secrets.problems(resolved, (api,))),
             ("PinVi front addresses are not valid", pinvi_front_address.problems(resolved, (api,))),
-            ("PinVi admin login settings are not valid", pinvi_admin_login.problems(resolved, (api, web))),
+            ("PinVi admin login settings are not valid", pinvi_admin_login.problems(resolved, created)),
         ):
             if problems:
                 raise DeploymentContractError(f"{message} in the root .env: " + "; ".join(problems))
@@ -6195,6 +6260,7 @@ class ComposeService:
 
             require_known_schema()
             self._require_retired_dagster_containers_stopped(topology)
+            self._require_no_stray_admin_web(transaction.resolved)
             self._require_shared_plane_releases_own_targets(topology, transaction)
             self._require_shared_plane_images_ready(topology, transaction, expected)
             self._require_pinvi_settings(transaction.resolved)
@@ -6217,6 +6283,7 @@ class ComposeService:
             # 죽은 재구축이 남긴 one-shot이 DB를 바꾸는 중일 수 있다.
             self._retire_pinned_runtime_oneshot_writers(transaction=transaction)
             require_known_schema()
+            self._stop_web_before_split(transaction)
             for services in filter(None, (tuple(stopped), pinvi)):
                 self._run_pinned_runtime_rebuild_compose(
                     ["up", "-d", "--no-deps", "--wait", "--wait-timeout", str(wait_timeout), *services],
@@ -6235,7 +6302,7 @@ class ComposeService:
     def _pinvi_deploy_check(resolved: Mapping[str, Any]) -> pinvi_deploy_check.PinviDeployCheck | None:
         """새 PinVi를 읽기 명령으로 확인할지. 명령이 없는 이미지면 None이고 관리자 로그인 smoke로 확인한다."""
 
-        api, web = (resolved["services"][name] for name in (pinvi_admin_login.PINVI_API, pinvi_admin_login.PINVI_WEB))
+        api, web = (resolved["services"][name] for name in (pinvi_admin_login.PINVI_API, pinvi_admin_login.admin_web(resolved)))
         if not pinvi_deploy_check.has_command(str(api.get("image") or "")):
             return None
         return pinvi_deploy_check.PinviDeployCheck(
@@ -6306,6 +6373,7 @@ class ComposeService:
 
         wait_timeout = _compose_wait_timeout_seconds(runtime_transaction.resolved.get("services"))
         ensure_map_databases_isolated(runtimes[0], login=map_login)
+        self._stop_web_before_split(runtime_transaction)
         self._run_pinned_runtime_rebuild_compose(
             [
                 "up",
@@ -7771,7 +7839,7 @@ def compose_service_owners(
 
     변경 경계(`_assert_host_service_scope`), 교차 호스트 간선 검사(`host_edges`), 소비자 origin의 소비자 호스트
     (`consumer_origins`)가 모두 이것을 쓴다. 소유자 = Manager target(외부 project·`include` 집계 제외)의 `services`
-    ∪ 그 target의 `init_steps`가 compose로 건드리는 서비스(기존 명령 파서로 읽는다) ∪ pinned 재구축의 profile one-shot
+    ∪ 그 target의 `init_steps`가 compose로 건드리는 서비스(기존 명령 파서로 읽는다) ∪ pinned 재구축의 profile one-shot과 나눈 관리 웹
     ∪ (`families`를 주면) Dagster family의 모든 서비스(전환 뒤 profile로 남은 옛 webserver·daemon·gateway 포함).
     """
 
@@ -7796,6 +7864,8 @@ def compose_service_owners(
         (_PINNED_RUNTIME_ONESHOT_WRITERS[0], "map"),
         (_MAP_APPLICATION_SCHEMA_SERVICE, "map"),
         (_PINVI_ADMIN_BOOTSTRAP_SERVICE, "pinvi"),
+        # 나눈 관리 웹. target의 `services`에 넣으면 이름으로 불려 나누기 전에도 뜬다(docs/ui-password.md 3.9).
+        (pinvi_admin_login.PINVI_ADMIN_WEB, "pinvi"),
     ):
         own(service, target)
     for target, family in (families or {}).items():

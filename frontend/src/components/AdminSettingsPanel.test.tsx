@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithQueryClient } from '@/test-utils';
@@ -37,7 +37,7 @@ const KEY_ITEM: PublicApiKeySummary = {
 const LOGIN: LoginAuditEvent = {
   audit_event_id: 'a1',
   event_type: 'login',
-  occurred_at: '2026-08-01T00:00:00.123456',
+  occurred_at: '2026-08-01T00:00:00.123456Z',
   outcome: 'succeeded',
   attempted_username: 'fixture-user',
   client_ip_hash: '0123456789hidden',
@@ -122,7 +122,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
 
   it('비밀번호 변경이 실패하면 (HumanError 객체가 아니라) title+hint 문자열이 렌더된다', async () => {
     routeApiJson({});
-    mockedPostJson.mockRejectedValue(new Error('일시적인 오류입니다.'));
+    mockedPostJson.mockRejectedValueOnce(new Error('일시적인 오류입니다.'));
     const user = userEvent.setup();
 
     renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
@@ -145,6 +145,14 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     expect(message).toHaveAttribute('role', 'alert');
     expect(message).toHaveAttribute('data-slot', 'settings-notice');
     expect(message).not.toHaveTextContent('[object Object]');
+
+    // 다시 그리기 전에 두 번 제출해도 한 번만 보내고, 실패 안내에는 요청 번호가 붙는다.
+    mockedPostJson.mockRejectedValue(new ApiError(503, JSON.stringify({ detail: '저장 실패' }), 'req-password-1'));
+    await waitFor(() => expect(submit).toBeEnabled());
+    const form = screen.getByLabelText('현재 비밀번호').closest('form')!;
+    act(() => { fireEvent.submit(form); fireEvent.submit(form); });
+    expect(await screen.findByText(/req-password-1/)).toBeInTheDocument();
+    expect(mockedPostJson).toHaveBeenCalledTimes(2);
   });
 
   it('비밀번호 변경은 재구축 가드 조회·승인 입력 없이 두 필드만 보낸다 (ADR-51 B3)', async () => {
@@ -244,7 +252,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     const pending = new Promise<PublicApiKeySummary[]>((resolve) => { finish = resolve; });
     routeApiJson({ publicKeys: vi.fn().mockReturnValueOnce(pending).mockResolvedValue([]) });
     mockedPostJson.mockResolvedValue({ key: 'synthetic-only', item: {
-      ...KEY_ITEM, created_at: '2026-08-01T23:00:00.123456',
+      ...KEY_ITEM, created_at: '2026-08-01T23:00:00.123456Z',
     } });
     const panel = (key: string) => <AdminSettingsPanel sessionKey={key} canEdit onClose={() => {}} />;
     const { rerender } = renderWithQueryClient(panel('first'));
@@ -268,7 +276,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     const item = { ...KEY_ITEM, public_api_key_id: 'id/1' };
     const read = vi.fn().mockResolvedValue([]);
     routeApiJson({ publicKeys: async () => [item], auditEvents: read });
-    vi.mocked(deleteJson).mockResolvedValue({ ...item, state: 'revoked', revoked_at: '2026-08-02T00:00:00' });
+    vi.mocked(deleteJson).mockResolvedValue({ ...item, state: 'revoked', revoked_at: '2026-08-02T00:00:00Z' });
     renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
     await screen.findByText('저장된 기록이 없습니다.');
     await userEvent.click(await screen.findByRole('button', { name: '테스트 키 키 폐기' }));

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# 배포 직전 점검: 서버의 자동 패키지 업데이트가 배포와 겹치지 않는지 읽기만 한다.
+# 업데이트가 containerd나 docker를 다시 시작하면 이미지 load와 컨테이너 교체가 도중에 끊긴다.
+# 종료 코드 0 = 지금 배포해도 된다, 1 = 기다린다, 2 = 판정하지 못했다(배포하지 않는다).
+# 타이머와 업데이트 설정은 바꾸지 않는다.
+set -euo pipefail
+
+WINDOW_MINUTES=30
+
+unknown() { echo "cannot judge the package update window: $1" >&2; exit 2; }
+
+busy=""
+for name in apt-daily apt-daily-upgrade; do
+  observed="$(systemctl show "${name}.service" --property=LoadState,ActiveState)" || unknown "${name}.service"
+  case "${observed}" in
+    *ActiveState=active*|*ActiveState=activating*|*ActiveState=deactivating*|*ActiveState=reloading*) busy="${name}.service" ;;
+    *ActiveState=inactive*|*ActiveState=failed*) ;;
+    *) unknown "${name}.service" ;;
+  esac
+done
+# 사람이 띄운 설치도 본다. unattended-upgrades의 종료 대기 프로세스는 늘 떠 있으므로 위 service로만 본다.
+status=0
+found="$(pgrep -x 'apt|apt-get|aptitude|dpkg|needrestart')" || status=$?
+(( status <= 1 )) || unknown "pgrep"
+[[ -z "${found}" ]] || busy="${busy:+${busy}, }apt/dpkg"
+if [[ -n "${busy}" ]]; then
+  echo "package update is running: ${busy}; wait until it finishes" >&2
+  exit 1
+fi
+
+now="$(date +%s)"
+for name in apt-daily apt-daily-upgrade; do
+  observed="$(systemctl show "${name}.timer" --timestamp=unix --property=LoadState,ActiveState,NextElapseUSecRealtime)" \
+    || unknown "${name}.timer"
+  # 타이머가 없거나 꺼진 서버에서는 저절로 돌지 않는다.
+  if grep -qx 'LoadState=not-found' <<< "${observed}" || grep -qx 'ActiveState=inactive' <<< "${observed}"; then
+    continue
+  fi
+  next="$(sed -n 's/^NextElapseUSecRealtime=@\([0-9]\{1,\}\)$/\1/p' <<< "${observed}")"
+  [[ -n "${next}" ]] || unknown "${name}.timer"
+  if (( next < now + WINDOW_MINUTES * 60 )); then
+    echo "${name}.timer runs at $(date -u -d "@${next}" +%FT%TZ), within ${WINDOW_MINUTES} minutes; deploy after it finishes" >&2
+    exit 1
+  fi
+done
+echo "no package update is running or due within ${WINDOW_MINUTES} minutes"

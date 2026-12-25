@@ -14,6 +14,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -38,6 +39,9 @@ _LOCK_WAIT_SECONDS: Final = 30
 _STATE_PREFIX: Final = "# ktdm-admin-access "
 _NFT: Final = "/usr/sbin/nft"
 _SYSTEMCTL: Final = "/usr/bin/systemctl"
+#: Manager 자신의 화면과 API. 모든 서버에 있고 컨테이너가 아니라 registry의 target이 없다.
+MANAGER_UI: Final = "manager-ui"
+MANAGER_API: Final = "manager-api"
 
 Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 
@@ -66,6 +70,20 @@ class Ruleset:
 # --- registry -----------------------------------------------------------------
 
 
+def _manager_ports() -> dict[str, int]:
+    """Manager의 두 포트. 화면은 `npm run start`가, API는 systemd unit이 정한 값을 읽는다."""
+
+    from kor_travel_docker_manager.services.prometheus_targets import manager_backend_port
+
+    # 설치본의 코드는 site-packages에 있으므로 소스 트리가 아니라 설치 root에서 읽는다.
+    root = registry.get_project_root()
+    start = json.loads((Path(root) / "frontend/package.json").read_text(encoding="utf-8"))["scripts"]["start"]
+    found = re.findall(r"(?:^|\s)(?:-p|--port)[ =](\d+)(?=\s|$)", start)
+    if len(found) != 1:
+        raise AdminAccessError("frontend/package.json의 start에서 포트를 하나로 정할 수 없습니다")
+    return {MANAGER_UI: int(found[0]), MANAGER_API: manager_backend_port(root)}
+
+
 def _admin_port(spec: Mapping[str, Any], config: Mapping[str, Any]) -> int:
     block = spec["admin_access"]
     if "port" in block:
@@ -75,13 +93,16 @@ def _admin_port(spec: Mapping[str, Any], config: Mapping[str, Any]) -> int:
     return int(match.group(1))
 
 
-def _other_ports(config: Mapping[str, Any], *, own_container: str | None) -> set[int]:
+def _other_ports(config: Mapping[str, Any], *, own_container: str | None, own_port: int | None = None) -> set[int]:
     """관리 화면이 아닌 등록 포트. 여기에 규칙이 걸리면 API·모니터링이 끊긴다."""
 
     ports = {22}
     for name, spec in config["containers"].items():
         if name == own_container:
-            continue
+            if own_port is None:
+                continue
+            # 화면과 API를 함께 가진 컨테이너는 적은 화면 포트만 뺀다. 지표나 상태를 묻는 포트면 그대로 걸린다.
+            spec = {**spec, "expected_ports": [p for p in spec["expected_ports"] if str(p).split(":", 1)[0] != str(own_port)]}
         heads = (str(item).split(":", 1)[0] for item in spec.get("expected_ports") or ())
         ports |= {int(head) for head in heads if head.isdigit()}
         if type(spec.get("metrics_port")) is int:
@@ -95,45 +116,53 @@ def _other_ports(config: Mapping[str, Any], *, own_container: str | None) -> set
 
 
 def validate_admin_access_field(config: Mapping[str, Any], target: str, *, label: str) -> None:
-    """`admin_access`는 `container`(등록된 관리 화면 컨테이너) 또는 `port`(외부 compose) 하나만 가진다."""
+    """`admin_access`는 `container`(등록된 관리 화면 컨테이너), `port`(외부 compose), 또는 둘 다(API와 화면의 포트가 다르거나
+    `connection`이 URL 하나가 아닌 컨테이너의 화면 포트)를 가진다."""
 
     spec = config["targets"][target]
     if "admin_access" not in spec:
         return
     block, where = spec["admin_access"], f"{label} targets.{target}.admin_access"
-    if not isinstance(block, dict) or set(block) not in ({"container"}, {"port"}):
-        raise TargetsConfigError(f"{where}: must have exactly one of container or port")
-    container = block.get("container")
-    if container is not None:
+    if not isinstance(block, dict) or set(block) not in ({"container"}, {"port"}, {"container", "port"}):
+        raise TargetsConfigError(f"{where}: must have only container, port, or both")
+    container, port = block.get("container"), block.get("port")
+    if "port" in block and (type(port) is not int or not 1023 < port < 65536):
+        raise TargetsConfigError(f"{where}.port: must be a port number above 1023")
+    if set(block) == {"container", "port"}:
+        known = (config["containers"].get(container) or {}).get("expected_ports") or ()
+        if container not in (spec.get("containers") or ()) or str(port) not in {str(item).split(":", 1)[0] for item in known}:
+            raise TargetsConfigError(f"{where}: must be this target's container and one of its expected_ports")
+    elif "container" in block:
         if container not in (spec.get("containers") or ()) or registry.HOST_URL.fullmatch(
             str((config["containers"].get(container) or {}).get("connection"))
         ) is None:
             raise TargetsConfigError(f"{where}.container: must be this target's container with a http://{{host}}:<port> connection")
-    elif type(block["port"]) is not int or not 1023 < block["port"] < 65536:
-        raise TargetsConfigError(f"{where}.port: must be a port number above 1023")
-    if (port := _admin_port(spec, config)) in _other_ports(config, own_container=container):
+    port = _admin_port(spec, config)
+    if port in _other_ports(config, own_container=container, own_port=block.get("port") if container else None):
         raise TargetsConfigError(f"{where}: port {port} is also used by something other than the admin screen")
 
 
 def targets_on_host(host: str, config: Mapping[str, Any]) -> tuple[str, ...]:
-    return tuple(
+    return (*(
         name for name, spec in config["targets"].items()
         if "admin_access" in spec and host in registry.target_hosts(name, config)
-    )
+    ), MANAGER_UI, MANAGER_API)
 
 
 def guard_for(target: str, host: str, config: Mapping[str, Any]) -> Guard:
+    others = sorted(str(item["addr"]) for name, item in config["hosts"].items() if name != host)
+    if target in (MANAGER_UI, MANAGER_API):
+        # 다른 서버의 Prometheus가 API 포트에서 지표를 받는다. 화면 포트는 다른 서버가 부르지 않는다.
+        return Guard(target, _manager_ports()[target], tuple(others) if target == MANAGER_API else ())
     spec = config["targets"].get(target) or {}
     if "admin_access" not in spec:
-        known = ", ".join(name for name, item in config["targets"].items() if "admin_access" in item)
+        known = ", ".join([*(name for name, item in config["targets"].items() if "admin_access" in item), MANAGER_UI, MANAGER_API])
         raise AdminAccessError(f"{target}에는 관리 화면 등록이 없습니다. 쓸 수 있는 이름: {known}")
     if host not in (hosts := registry.target_hosts(target, config)):
         raise AdminAccessError(f"{target}은 이 서버({host})가 아니라 {', '.join(sorted(hosts))}에 있습니다")
     # 등록된 컨테이너는 다른 서버의 Manager가 상태를 묻고(remote_status) 중앙 Prometheus가 수집할 수 있다.
-    peers = (
-        sorted(str(item["addr"]) for name, item in config["hosts"].items() if name != host)
-        if "container" in spec["admin_access"] else []
-    )
+    # 포트를 따로 적은 화면은 상태를 묻는 주소가 아니다.
+    peers = others if set(spec["admin_access"]) == {"container"} else []
     return Guard(target, _admin_port(spec, config), tuple(peers))
 
 

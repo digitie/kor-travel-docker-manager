@@ -57,7 +57,7 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: () => void
               {showRaw ? (
                 // Radix Toast는 선택을 막고 끌기를 스와이프 닫기로 본다 — 원문은 고르고 복사할 수 있어야 한다.
                 <pre
-                  className="select-text text-[11px] bg-subtle rounded-card p-2 mt-2 overflow-x-auto whitespace-pre-wrap break-all"
+                  className="select-text text-kt-2xs bg-subtle rounded-card p-2 mt-2 overflow-x-auto whitespace-pre-wrap break-all"
                   data-radix-toast-announce-exclude=""
                   onPointerDown={(event) => event.stopPropagation()}
                 >
@@ -91,7 +91,7 @@ export default function ToastStack({
       {items.map((item) => (
         <ToastCard item={item} key={item.id} onDismiss={() => onDismiss(item.id)} />
       ))}
-      <Toast.Viewport label="알림 ({hotkey})" className="fixed bottom-4 right-4 z-50 flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-2 items-end outline-none" />
+      <Toast.Viewport label="알림 ({hotkey})" className="fixed bottom-4 right-4 z-50 flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-2 items-end rounded-panel focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-kt-focus" />
     </Toast.Provider>
   );
 }

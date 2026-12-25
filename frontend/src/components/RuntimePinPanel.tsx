@@ -22,9 +22,11 @@ import {
   deleteJson,
   postJson,
 } from '@/lib/api';
-import { HumanError, humanizeError } from '@/lib/errors';
+import { HumanError, errorText, humanizeError } from '@/lib/errors';
+import { startOnce } from '@/lib/startOnce';
 import CopyableCommand from './CopyableCommand';
 import { InlineError } from '@kor-travel/ui/inline-error';
+import { ErrorText } from '@kor-travel/ui/request-id-note';
 
 const ROLE_LABELS: Record<string, string> = {
   map: '지도 (kor-travel-map)',
@@ -113,7 +115,7 @@ function PendingRequestCard({
         <dt>요청한 커밋</dt>
         <dd className="break-all">
           {commitUrl ? (
-            <a className="underline" href={commitUrl} rel="noreferrer noopener" target="_blank">
+            <a className="underline pointer-coarse:py-3.5" href={commitUrl} rel="noreferrer noopener" target="_blank">
               {short(request.revision ?? '')}
             </a>
           ) : (
@@ -138,7 +140,7 @@ function PendingRequestCard({
       />
       <Button variant="outline"
         className="ops-button mt-3"
-        disabled={cancelPending}
+        loading={cancelPending}
         onClick={onCancel}
         type="button"
       >
@@ -163,6 +165,7 @@ function useRuntimePinPanelModel({ onClose }: { onClose: () => void }) {
   });
 
   const createRequest = useMutation({
+    mutationKey: ['runtime-pin-request'],
     mutationFn: () =>
       postJson<unknown>('/api/v1/runtime-pins/requests', { role, revision, reason }),
     onSuccess: () => {
@@ -175,6 +178,7 @@ function useRuntimePinPanelModel({ onClose }: { onClose: () => void }) {
   });
 
   const cancelRequest = useMutation({
+    mutationKey: ['runtime-pin-request'],
     mutationFn: (requestId: string) =>
       deleteJson<unknown>(`/api/v1/runtime-pins/requests/${requestId}`),
     onSuccess: () => setFormError(null),
@@ -290,7 +294,7 @@ export default function RuntimePinPanel(props: Parameters<typeof useRuntimePinPa
         ) : error ? (
           <p className="text-sm text-danger">
             고정 정보를 불러오지 못했습니다.{' '}
-            {error instanceof Error ? error.message : String(error)}
+            <ErrorText>{errorText(error)}</ErrorText>
           </p>
         ) : (
           <PinPanelContents model={model} />
@@ -351,7 +355,7 @@ function CurrentPinVersions({ model }: { model: RuntimePinPanelModel }) {
                   columns={[
                     { id: 'role', header: '대상', cell: ({ row }) => ROLE_LABELS[row.original.role] ?? row.original.role },
                     { id: 'revision', header: '고정된 커밋', cell: ({ row: { original: source } }) =>
-                      <a className="underline break-all" href={`${source.url.replace(/\.git$/, '')}/commit/${source.revision}`}
+                      <a className="underline break-all pointer-coarse:py-3.5" href={`${source.url.replace(/\.git$/, '')}/commit/${source.revision}`}
                         rel="noreferrer noopener" target="_blank">{short(source.revision)}</a> },
                   ]} />
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground mt-3">
@@ -380,6 +384,7 @@ function UnavailablePinRequest({ model }: { model: RuntimePinPanelModel }) {
 }
 
 function PinChangeForm({ model }: { model: RuntimePinPanelModel }) {
+  const queryClient = useQueryClient();
   const {
     role,
     setRole,
@@ -406,13 +411,13 @@ function PinChangeForm({ model }: { model: RuntimePinPanelModel }) {
                   className="mt-3 space-y-3"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    createRequest.mutate();
+                    startOnce(queryClient, 'runtime-pin-request', () => createRequest.mutate());
                   }}
                 >
                   <Field className="gap-0">
                     <FieldLabel className="text-xs text-muted-foreground" htmlFor="runtime-pin-role">대상</FieldLabel>
                     <NativeSelect
-                      className="mt-1 w-full [&>select]:min-h-9 [&>select]:rounded-card [&>select]:border-line [&>select]:bg-card [&>select]:text-strong"
+                      className="mt-1 w-full [&>select]:min-h-9 pointer-coarse:[&>select]:min-h-11 [&>select]:rounded-card [&>select]:bg-card [&>select]:text-strong"
                       id="runtime-pin-role"
                       onChange={(event) => setRole(event.target.value as 'map' | 'pinvi')}
                       value={role}
@@ -429,7 +434,7 @@ function PinChangeForm({ model }: { model: RuntimePinPanelModel }) {
                     <FieldLabel className="text-xs text-muted-foreground" htmlFor="runtime-pin-revision">고정할 커밋 SHA</FieldLabel>
                     <Input
                       id="runtime-pin-revision"
-                      className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong mt-1 w-full font-mono"
+                      className="ops-input min-h-9 rounded-card bg-card px-3 text-sm text-strong mt-1 w-full font-mono"
                       onChange={(event) => setRevision(event.target.value.trim())}
                       placeholder="40자리 소문자 16진수"
                       value={revision}
@@ -445,7 +450,7 @@ function PinChangeForm({ model }: { model: RuntimePinPanelModel }) {
                     <FieldLabel className="text-xs text-muted-foreground" htmlFor="runtime-pin-reason">변경 사유</FieldLabel>
                     <Textarea
                       id="runtime-pin-reason"
-                      className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong mt-1 w-full field-sizing-fixed"
+                      className="ops-input min-h-9 rounded-card bg-card px-3 text-sm text-strong mt-1 w-full field-sizing-fixed"
                       maxLength={MAX_REASON_LENGTH}
                       onChange={(event) => setReason(event.target.value)}
                       rows={2}
@@ -459,7 +464,8 @@ function PinChangeForm({ model }: { model: RuntimePinPanelModel }) {
 
                   <Button variant="outline"
                     className="ops-button"
-                    disabled={!revisionValid || !reasonValid || createRequest.isPending}
+                    loading={createRequest.isPending}
+                    disabled={!revisionValid || !reasonValid}
                     type="submit"
                   >
                     변경 요청 기록
@@ -517,6 +523,7 @@ function PinHistory({ model }: { model: RuntimePinPanelModel }) {
 
 
 function PinPanelContents({ model }: { model: RuntimePinPanelModel }) {
+  const queryClient = useQueryClient();
   const {
     formError,
     cancelRequest,
@@ -535,7 +542,7 @@ function PinPanelContents({ model }: { model: RuntimePinPanelModel }) {
               <PendingRequestCard
                 cancelPending={cancelRequest.isPending}
                 commitUrl={pendingCommitUrl}
-                onCancel={() => cancelRequest.mutate(pending.request_id ?? '')}
+                onCancel={() => startOnce(queryClient, 'runtime-pin-request', () => cancelRequest.mutate(pending.request_id ?? ''))}
                 request={pending}
               />
             ) : null}

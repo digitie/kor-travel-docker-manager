@@ -44,6 +44,25 @@ def _exprs(path: Path) -> list[str]:
     return [str(rule["expr"]) for group in document["groups"] for rule in group["rules"]]
 
 
+#: 경로 label을 가진 앱의 5xx 규칙. weather는 앱이 점검 경로를 세지 않고 map은 `surface`로 고른다.
+#: pinvi는 앱의 정본이 `/readyz`를 빼면 여기에 더한다.
+_ROUTE_RULES = {"kor-travel-concierge": "path", "kor-travel-forest": "route", "kor-travel-geo": "route"}
+
+
+@pytest.mark.parametrize(("app", "label"), _ROUTE_RULES.items())
+def test_a_failing_readiness_check_is_not_counted_as_a_server_error(app: str, label: str) -> None:
+    """`/readyz`는 의존 서비스가 끊기면 503을 준다. 그것은 준비 상태 경보가 알리므로 5xx 경보에 다시 세지 않는다."""
+
+    excluded = [value for expr in _exprs(_RULES_DIR / f"{app}.yml") if "5.." in expr
+                for value in re.findall(rf'\b{label}!~"([^"]*)"', expr)]
+    assert excluded, "5xx 규칙이 경로를 거르지 않는다"
+    for pattern in excluded:
+        for route in ("/health", "/readyz"):
+            assert re.fullmatch(pattern, route), (app, route)
+        for route in ("/v1/service/places", "/v1/admin/readyz-report", "/readyz/extra", ""):
+            assert not re.fullmatch(pattern, route), (app, route)
+
+
 def _compose_prometheus() -> dict[str, Any]:
     compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     return compose
@@ -137,17 +156,21 @@ def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
         if spec.get("metrics_bearer_secret")
     }
     assert with_secret == {
+        "kor-travel-geo-api": "kor-travel-geo-metrics-token",
         "kor-travel-weather-api": "kor-travel-weather-metrics-token",
         "kor-travel-map-api": "kor-travel-map-metrics-token",
         "kor-travel-transport-backend": "kor-travel-transport-metrics-token",
         "kor-travel-forest-backend": "kor-travel-forest-metrics-token",
+        "pinvi-api": "pinvi-metrics-token",
     }
     pending = {
         item["target"]: item["source"]
         for item in compose["services"]["prometheus"].get("x-pending-metrics-secrets", [])
     }
     assert not pending.keys() & service_secrets.keys()
-    assert pending.keys() | service_secrets.keys() == set(with_secret.values())
+    own = prometheus_targets.MANAGER_BEARER_SECRET
+    assert compose["secrets"][own] == {"environment": prometheus_targets.MANAGER_METRICS_TOKEN_ENV}
+    assert pending.keys() | service_secrets.keys() == {*with_secret.values(), own}
     for name, secret in with_secret.items():
         mounts = service_secrets if config["containers"][name].get("metrics_enabled", True) else pending
         assert mounts.get(secret) == secret
@@ -279,7 +302,9 @@ def test_registry_rejects_a_bad_metrics_interval(value: Any) -> None:
 @pytest.mark.parametrize(
     ("name", "host", "port", "path", "source"),
     [
+        ("kor-travel-geo-api", "odroid", 12501, "/metrics", "KOR_TRAVEL_GEO_METRICS_TOKEN"),
         ("kor-travel-map-api", "n150", 12701, "/metrics", "KOR_TRAVEL_MAP_API_METRICS_TOKEN"),
+        ("pinvi-api", "n150", 12801, "/metrics", "PINVI_METRICS_TOKEN"),
         ("kor-travel-concierge-api", "n150", 12601, "/metrics", None),
         ("kor-travel-transport-backend", "odroid", 12302, "/v1/ops/metrics", "TRANSPORT_METRICS_TOKEN"),
         ("kor-travel-forest-backend", "n150", 12402, "/v1/ops/metrics", "FOREST_METRICS_TOKEN"),
@@ -367,7 +392,7 @@ def test_ci_provides_only_dummy_scrape_credentials() -> None:
     step = workflow["jobs"]["prometheus"]["steps"][-1]["run"]
     aliases = {spec["metrics_bearer_secret"] for spec in _registry()["containers"].values()
                if spec.get("metrics_bearer_secret")}
-    assert set(re.findall(r"kor-travel-[a-z]+-metrics-token", step)) == aliases
+    assert set(re.findall(r"[a-z][a-z-]+-metrics-token", step)) == {*aliases, prometheus_targets.MANAGER_BEARER_SECRET}
     assert "ci-placeholder" in step and "secrets." not in step
 
 

@@ -234,7 +234,7 @@ def test_cli_show_fixed_four_keys_and_failure_has_no_raw_exception(host, monkeyp
 def test_installer_prepares_before_preflight_without_new_mount_or_service_condition():
     source = (ROOT / "scripts/install-ktdm-trusted-release").read_text()
     assert source.index('main(["dagster-instance-config", "prepare", "--json"])') < source.index("compose_service.validate_host_compose_preflight()")
-    block = source[source.index("# 비기본 host instance"):source.index("# 새 release의 정본 host-local 서비스")]
+    block = source[source.index("# 비기본 host instance"):source.index("# >>> scrape-tokens")]
     assert "KTDM_PINNED_REBUILD_GLOBAL_LOCK_FD=9" in block
     assert not any(word in block for word in ["mountpoint", "findmnt", "systemctl", "9>&-"])
 

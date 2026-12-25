@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from kor_travel_docker_manager._time import utc_iso
 from kor_travel_docker_manager.api.roles import session_roles
 from kor_travel_docker_manager.services.auth_service import (
     SESSION_COOKIE_NAME,
@@ -143,6 +144,6 @@ def me(session: Annotated[AdminSessionContext, Depends(require_admin_session)]):
     return {
         "authenticated": True,
         "username": session.username,
-        "expires_at": session.expires_at.isoformat(),
+        "expires_at": utc_iso(session.expires_at),
         "roles": list(session_roles()),
     }

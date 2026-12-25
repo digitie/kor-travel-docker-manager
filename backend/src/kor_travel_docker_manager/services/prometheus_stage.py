@@ -23,10 +23,13 @@ TARGETS = {
     "forest": "kor-travel-forest-backend",
 }
 CREDENTIALS = {
+    prometheus_targets.MANAGER_BEARER_SECRET: prometheus_targets.MANAGER_METRICS_TOKEN_ENV,
+    "kor-travel-geo-metrics-token": "KOR_TRAVEL_GEO_METRICS_TOKEN",
     "kor-travel-map-metrics-token": "KOR_TRAVEL_MAP_API_METRICS_TOKEN",
     "kor-travel-weather-metrics-token": "KOR_TRAVEL_WEATHER_METRICS_TOKEN",
     "kor-travel-transport-metrics-token": "TRANSPORT_METRICS_TOKEN",
     "kor-travel-forest-metrics-token": "FOREST_METRICS_TOKEN",
+    "pinvi-metrics-token": "PINVI_METRICS_TOKEN",
 }
 _NODE = "kor-travel-node-exporter"
 _MANAGER = "kor-travel-docker-manager"
@@ -52,8 +55,8 @@ def _replace(text: str, old: str, new: str) -> str:
 def check_sources(files: dict[str, str]) -> list[dict]:
     config = load_strict(files[REGISTRY])
     registry._validate_targets_config(config, label=REGISTRY)
-    for app in ("map", "transport", "forest", "weather"):
-        job = TARGETS.get(app, "kor-travel-weather-api")
+    for app in ("geo", "map", "transport", "forest", "weather"):
+        job = TARGETS.get(app, f"kor-travel-{app}-api")
         expected = f"kor-travel-{app}-metrics-token"
         _require(
             config["containers"][job].get("metrics_bearer_secret") == expected,

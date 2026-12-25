@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -417,6 +418,108 @@ def test_the_preflight_runs_after_the_env_copy_and_before_anything_is_flipped() 
     assert env_copy < preflight < first_host_write < flip
     assert "compose_service.validate_host_compose_preflight()" in _preflight_block()
     assert "docker compose" not in _preflight_block()
+
+
+_TOKENS = ("KOR_TRAVEL_WEATHER_METRICS_TOKEN", "KOR_TRAVEL_GEO_METRICS_TOKEN", "KOR_TRAVEL_MAP_API_METRICS_TOKEN",
+           "TRANSPORT_METRICS_TOKEN", "FOREST_METRICS_TOKEN", "PINVI_METRICS_TOKEN", "KTDM_METRICS_TOKEN")
+
+
+@pytest.mark.parametrize("host,change,missing", [
+    ("n150", {}, ()),
+    ("n150", {"KOR_TRAVEL_GEO_METRICS_TOKEN": None}, ("KOR_TRAVEL_GEO_METRICS_TOKEN",)),
+    ("n150", {"KOR_TRAVEL_GEO_METRICS_TOKEN": "", "FOREST_METRICS_TOKEN": "  "},
+     ("KOR_TRAVEL_GEO_METRICS_TOKEN", "FOREST_METRICS_TOKEN")),
+    # 아직 수집하지 않는 대상의 토큰은 없어도 된다.
+    ("n150", {"TRANSPORT_METRICS_TOKEN": None}, ()),
+    ("n150", dict.fromkeys(("KTDM_METRICS_TOKEN", "PINVI_METRICS_TOKEN")), ("KTDM_METRICS_TOKEN", "PINVI_METRICS_TOKEN")),
+    ("n150", {"KTDM_METRICS_TOKEN": "s3cr3t-short"}, ("KTDM_METRICS_TOKEN",)),
+    ("odroid", {**dict.fromkeys(_TOKENS), "KTDM_METRICS_TOKEN": "s3cr3t-value" * 3}, ()),
+    ("odroid", dict.fromkeys(_TOKENS), ("KTDM_METRICS_TOKEN",)),
+])
+def test_missing_metrics_tokens_are_named_before_the_flip(
+    tmp_path: Path, host: str, change: dict[str, str | None], missing: tuple[str, ...],
+) -> None:
+    """토큰 없이 설치하면 이후 n150의 compose 명령이 모두 멈춘다. 실제 registry·compose로 보고 값은 출력하지 않는다."""
+    values = {**dict.fromkeys(_TOKENS, "s3cr3t-value" * 3), **change}
+    release = _identity_release(tmp_path, f"KTDM_HOST={host}\n" + "".join(
+        f'{name}="{value}"\n' for name, value in values.items() if value is not None))
+    for name in ("docker-compose.yml", ".ktdm-release-compose.yml"):
+        shutil.copyfile(_ROOT / "docker-compose.yml", release / name)
+    # 설치된 패키지가 아니라 이 checkout의 코드를 읽힌다.
+    (release / "backend/.venv/bin/python").write_text(
+        f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(_ROOT / 'backend/src')!r})\n"
+        "assert sys.argv[1:3] == ['-I', '-c']\nexec(sys.argv[3])\n", encoding="utf-8")
+    targets = release / "config/docker-targets.yml"
+    if host == "odroid":  # 이 장비를 odroid로 보이게 주소를 바꾼다.
+        targets.write_text(targets.read_text().replace("addr: 127.0.0.1", "addr: 192.0.2.9").replace("addr: 192.0.2.2", "addr: 127.0.0.1"))
+    text = _INSTALLER.read_text(encoding="utf-8")
+    start, end = text.index("# >>> scrape-tokens"), text.index("# <<< scrape-tokens")
+    assert text.index('cp -p -- "${APP}/.env" "${REL}/.env"') < start < text.index("# >>> preflight")
+    assert start < text.index('ln -sfn "${NAME}" "${APP}.new"')
+    result = subprocess.run(
+        ["bash", "-c", "set -euo pipefail\ndie() { echo \"$1\" >&2; exit 126; }\n"
+         f'REL="{release}"\nAPP=/install-root\n' + text[start:end] + "echo PASSED\n"],
+        capture_output=True, text=True, check=False,
+    )
+    assert "s3cr3t" not in result.stdout + result.stderr
+    if missing:
+        assert result.returncode == 126
+        assert "/install-root/.env: " + " ".join(missing) + "; not flipping" in result.stderr
+    else:
+        assert (result.returncode, result.stdout) == (0, "PASSED\n"), result.stderr
+
+
+#: 수집 토큰 검사가 생기기 직전의 release. 되돌릴 때 새 installer가 이 코드를 설치한다.
+_BEFORE_TOKEN_CHECK = "5a8a94e7e697733a51bd30b7fb2fabad7aec914a"
+
+
+def _run_token_check(tmp_path: Path, source: Path) -> subprocess.CompletedProcess[str]:
+    """새 installer의 토큰 구간을 `source`의 backend 코드로 돌린다. `.env`에는 토큰이 하나도 없다."""
+    release = _identity_release(tmp_path, "KTDM_HOST=n150\n")
+    (release / "backend/.venv/bin/python").write_text(
+        f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(source)!r})\n"
+        "assert sys.argv[1:3] == ['-I', '-c']\nexec(sys.argv[3])\n", encoding="utf-8")
+    text = _INSTALLER.read_text(encoding="utf-8")
+    block = text[text.index("# >>> scrape-tokens"):text.index("# <<< scrape-tokens")]
+    return subprocess.run(
+        ["bash", "-c", "set -euo pipefail\ndie() { echo \"$1\" >&2; exit 126; }\n"
+         f'REL="{release}"\nAPP=/install-root\n' + block + "echo PASSED\n"],
+        capture_output=True, text=True, check=False,
+    )
+
+
+def test_rolling_back_to_the_release_before_the_token_check_is_allowed(tmp_path: Path) -> None:
+    archive = subprocess.run(["git", "archive", _BEFORE_TOKEN_CHECK, "backend/src"], cwd=_ROOT, capture_output=True, check=False)
+    if archive.returncode:
+        pytest.skip("직전 release의 커밋이 이 checkout에 없다(얕은 clone)")
+    subprocess.run(["tar", "-x", "-C", str(tmp_path)], input=archive.stdout, check=True)
+    source = tmp_path / "backend/src"
+    assert "missing_scrape_tokens" not in (source / "kor_travel_docker_manager/services/compose_service.py").read_text(encoding="utf-8")
+    result = _run_token_check(tmp_path, source)
+    assert (result.returncode, result.stdout) == (0, "PASSED\n"), result.stderr
+
+
+@pytest.mark.parametrize(("module", "passes"), [
+    ("def other(): ...\n", True),
+    ("import a_module_that_does_not_exist\n", False),
+    ("from kor_travel_docker_manager.services import missing_name\n", False),
+    ("def missing_scrape_tokens(root): raise ImportError('nested')\n", False),
+    ("def missing_scrape_tokens(root): open('/does/not/exist')\n", False),
+    (None, False),
+])
+def test_only_a_missing_token_check_is_skipped(tmp_path: Path, module: str | None, passes: bool) -> None:
+    """함수가 없는 옛 release만 건너뛴다. 모듈을 읽지 못하거나 검사가 실패하면 멈춘다."""
+    package = tmp_path / "source/kor_travel_docker_manager/services"
+    package.mkdir(parents=True)
+    for directory in (package, package.parent):
+        (directory / "__init__.py").write_text("", encoding="utf-8")
+    if module is not None:
+        (package / "compose_service.py").write_text(module, encoding="utf-8")
+    result = _run_token_check(tmp_path, tmp_path / "source")
+    if passes:
+        assert (result.returncode, result.stdout) == (0, "PASSED\n"), result.stderr
+    else:
+        assert result.returncode == 126 and "could not check the metrics tokens" in result.stderr
 
 
 @pytest.mark.skipif(not _compose_available(), reason="docker compose가 없다")

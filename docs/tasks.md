@@ -21,6 +21,11 @@
   - [ ] 바꾼 M05 격리 시험을 새 PinVi 이미지로 한 번 돌려 본다.
   - [ ] 이전 이미지로 바꿀 때 migration이 돌지 않는지 PinVi 후보 적용과 되돌리기를 격리 환경에서 확인한다.
 
+## 2026-12-26 — [향후] `--enable-transport-metrics` 정리
+
+- [ ] `T-TRANSPORT-METRICS-APPROVAL-20261226` [향후] — `apply-core-candidate transport`의 이 옵션은 승인 파일(FD)을 요구하지만 누가 어떻게 만드는지 문서도 도구도 없다.
+  옵션을 없애거나, 검토자와 만드는 절차를 정한다(다음 업데이트).
+
 ## 2026-12-23 — [향후] 한 철에만 도는 일정의 tick 경보
 
 - [ ] `T-WATCHDOG-OFF-SEASON-20261223` [향후] — 한 철에만 도는 일정(예: `0 * * 5-10 *`)만 있는 location은 쉬는 철에 "tick 없음" 거짓 경보가 난다.
@@ -67,8 +72,8 @@
 
 ## 2026-12-23 — Manager의 Common을 UI 1.9.0과 Python 1.11.0으로 맞추기
 
-- [/] `T-COMMON-190-20261223` — backend 사본을 Common Python 1.15.0, 화면을 1.13.0으로 올리고 Node, TypeScript, 고정 버전을 공용 기준에 맞췄다.
-  공용 Dagster host 이미지는 Python 3.14와 함께 1.12.0으로 올렸다. 이미지가 쓰는 모듈은 1.15.0에서도 같아 다시 만들지 않는다.
+- [/] `T-COMMON-190-20261223` — backend 사본을 Common Python 1.16.0, 화면을 1.14.0으로 올리고 Node, TypeScript, 고정 버전을 공용 기준에 맞췄다.
+  공용 Dagster host 이미지는 Python 3.14와 함께 1.12.0으로 올렸다. 이미지가 쓰는 모듈은 1.16.0에서도 같아 다시 만들지 않는다.
   - [x] 화면 동작의 차이를 확인한다. 뒤로 가기로 닫는 창은 쓰지 않으므로 `BackDismissRoot`를 두지 않았다.
   - [ ] 설치하기 전에 두 서버의 오프라인 wheelhouse와 Node 26.15.1 런타임을 준비한다.
   - [x] host 이미지를 다음에 만들 때 wheel을 사본과 같은 Common 커밋으로 올리고 `_COPIES_AHEAD_OF_WHEEL`을 비운다. 그 뒤 사본만 1.15.0으로 올렸고, 이미지가 쓰는 모듈이 같아 이미지는 1.12.0으로 둔다.
@@ -129,6 +134,7 @@
 - [x] compose `kor-travel-map-ui` env에 `KOR_TRAVEL_MAP_UI_TRUST_PROXY_HEADERS`를 기본 `0`으로 전달한다([docker-management.md](docker-management.md)).
 - [x] 모든 관리 화면이 함께 쓸 새 이름(`<앱 접두>UI_TRUSTED_PROXY_HOPS`)을 옛 이름과 같이 넘긴다.
 - [ ] 여섯 앱의 배포 이미지가 새 이름을 읽으면 옛 이름을 지운다.
+- [ ] transport와 forest의 상태 확인 주소(`health_path`)를 `/readyz`로 옮긴다. 두 앱이 Common 1.16으로 배포된 뒤에 한다.
 - [ ] Manager 로그인도 공용 로그인 제한 기준에 맞춘다. Manager 화면의 접속 규칙과 프록시 설정을 정하는 2단계에서 함께 한다.
 - 값을 정하는 일은 common [T-517](https://github.com/digitie/kor-travel-common/pull/304)에서 한다.
 

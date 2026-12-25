@@ -237,3 +237,30 @@ def test_the_mcp_secret_is_scrubbed() -> None:
 def test_env_example_has_only_the_name() -> None:
     lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
     assert [line for line in lines if line.startswith(f"{_MCP}=")] == [f"{_MCP}="]
+
+
+@pytest.mark.parametrize(("token", "message"), [
+    (None, None),
+    ("", None),
+    ("x" * 32, None),
+    ("x" * 31, "PINVI_METRICS_TOKEN must be at least 32"),
+    ("x" * 20 + " " + "x" * 20, "PINVI_METRICS_TOKEN must be at least 32"),
+    (_ACCESS_VALUE, f"PINVI_METRICS_TOKEN must differ from {_ACCESS}"),
+    (_MCP_VALUE, f"PINVI_METRICS_TOKEN must differ from {_MCP}"),
+])
+def test_a_metrics_token_may_be_absent_but_not_unusable(token: str | None, message: str | None) -> None:
+    """이름 없이 뜬 앞 컨테이너로 되돌리는 길은 막지 않는다. 문제에는 값을 싣지 않는다."""
+    document = _document(_MCP_VALUE)
+    if token is not None:
+        document["services"][_PINVI_API]["environment"]["PINVI_METRICS_TOKEN"] = token
+    found = pinvi_token_secrets.problems(document, [_PINVI_API])
+    if message is None:
+        assert found == []
+    else:
+        assert len(found) == 1 and found[0].startswith(message) and str(token) not in found[0]
+
+
+def test_only_the_api_receives_the_metrics_token() -> None:
+    services = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    readers = {name for name, spec in services.items() if "PINVI_METRICS_TOKEN" in str(spec.get("environment"))}
+    assert readers == {_PINVI_API}

@@ -17,9 +17,8 @@ export function maxPointsForWindow(chartHours: number): number {
  * 헤더는 "최근 24시간"이라 쓰면서 실제로는 1시간만 그리는 오판 유도 상태였다.
  * 초과분은 오래된 쪽부터 버려 선택 기간의 최신 창을 보존한다.
  *
- * timestamp 문자열 비교로 중복만 제거하고 시간 파싱은 하지 않는다 — 백엔드
- * timestamp는 zone 표기 없는 UTC 문자열이라 naive Date 파싱은 로컬 zone에서
- * 어긋난다.
+ * timestamp 문자열 비교로 중복만 제거하고 시간 파싱은 하지 않는다 — 백엔드는 이력과
+ * 실시간 값에 같은 모양(`…Z`, 초 단위)을 쓴다.
  */
 export function mergeChartData(
   history: MetricHistoryPoint[],

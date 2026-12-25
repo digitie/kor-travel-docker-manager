@@ -5,7 +5,7 @@ from typing import Any
 from sqlalchemy import delete, select
 
 from kor_travel_docker_manager import database
-from kor_travel_docker_manager._time import utcnow
+from kor_travel_docker_manager._time import utc_iso, utcnow
 from kor_travel_docker_manager.database import get_db_session
 from kor_travel_docker_manager.models import Base, Metric
 
@@ -69,7 +69,7 @@ class MetricsService:
                 for row in results:
                     metrics_list.append({
                         # ISO 8601 포맷으로 반환하여 프론트엔드 파싱 편의 제공
-                        "timestamp": row.timestamp.strftime("%Y-%m-%d %H:%M:%S"),
+                        "timestamp": utc_iso(row.timestamp.replace(microsecond=0)),
                         "cpu_pct": round(row.cpu_pct, 2),
                         "mem_usage": row.mem_usage,
                         "mem_limit": row.mem_limit,

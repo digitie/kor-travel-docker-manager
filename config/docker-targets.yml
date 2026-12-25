@@ -111,6 +111,7 @@ containers:
     # 중앙 Prometheus 수집(T-MGR-04): `metrics_path`가 있는 컨테이너마다 job 하나를 registry에서 파생한다
     # (`services/prometheus_targets.py`, `config/prometheus/prometheus.yml`은 커밋된 파생물).
     metrics_path: /metrics
+    metrics_bearer_secret: kor-travel-geo-metrics-token
     prod_url_env: KTDM_PROD_URL_GEO_API
     prod_url_path: /v1/healthz
     expected_ports:
@@ -159,7 +160,7 @@ containers:
     metrics_enabled: true
     metrics_path: /metrics
     prod_url_env: KTDM_PROD_URL_CONCIERGE_API
-    prod_url_path: /docs
+    prod_url_path: /health
     expected_ports:
       - "12601:12601"
   kor-travel-concierge-mcp:
@@ -243,10 +244,11 @@ containers:
     display_name: PinVi API
     connection: http://{host}:12801
     health_path: /health
-    # PinVi `/metrics`(prometheus_client, 인증 없음) — route별 요청 시간(T-READ-MGR-02).
+    # PinVi `/metrics`(prometheus_client) — route별 요청 시간(T-READ-MGR-02).
     metrics_path: /metrics
+    metrics_bearer_secret: pinvi-metrics-token
     prod_url_env: KTDM_PROD_URL_PINVI_API
-    prod_url_path: /docs
+    prod_url_path: /health
     expected_ports:
       - "12801:12801"
   pinvi-web:
@@ -258,6 +260,16 @@ containers:
     prod_url_env: KTDM_PROD_URL_PINVI
     expected_ports:
       - "12805:12805"
+  # 관리 화면을 나눴을 때만 있다(docs/ui-password.md 3.9). 나누기 전에는 만들지 않으므로 어느 target에도 넣지 않는다.
+  pinvi-admin-web:
+    name: pinvi-admin-web-latest
+    compose_service: pinvi-admin-web
+    role: pinvi-admin-web
+    display_name: PinVi 관리 화면
+    connection: http://{host}:12806
+    health_path: /api/health
+    expected_ports:
+      - "12806:12806"
   pinvi-dagster-code-server:
     name: pinvi-dagster-code-server-latest
     compose_service: pinvi-dagster-code-server
@@ -366,7 +378,7 @@ containers:
     expected_ports:
       - "12201:12201"
     prod_url_env: KTDM_PROD_URL_WEATHER_API
-    prod_url_path: /docs
+    prod_url_path: /health
   # dagster는 code-server/webserver/daemon 3-분리로 나뉜다 — registry가 실제
   # compose.yaml 토폴로지(weather PR #61, code-server 분리) 뒤로 밀려 있었다.
   kor-travel-weather-dagster-code-server:
@@ -450,7 +462,7 @@ containers:
     display_name: Kor Travel Transport 백엔드
     connection: "http://{host}:12302"
     health_path: /health
-    metrics_enabled: false  # T-509: 앱 배포 후 수집 전환
+    metrics_enabled: false  # 새 버전 배포 뒤 다음 Manager 버전에서 켠다
     metrics_path: /v1/ops/metrics
     # 유가와 저장 키 상태를 매번 DB에서 조회한다. 전환 뒤에도 전역 주기의 두 배 간격으로 수집한다.
     metrics_interval: 30s
@@ -529,6 +541,10 @@ targets:
     depends_on: []
     display_name: 통합 RustFS
     description: Kor Travel/PinVi 미디어와 원천 데이터를 저장하는 S3 호환 오브젝트 스토리지입니다.
+    # S3 API(12101)는 제한하지 않는다.
+    admin_access:
+      container: rustfs
+      port: 12105
     aliases:
       - rustfs
       - s3
@@ -553,6 +569,8 @@ targets:
     depends_on: [storage]
     display_name: 공용 Grafana
     description: 다른 Kor Travel 앱에서도 공통 연계하는 Grafana Web UI입니다.
+    admin_access:
+      container: grafana
     aliases:
       - grafana
       - dashboard
@@ -898,6 +916,8 @@ targets:
       app: pinvi
       api_service: pinvi-api
       admin_origin_env: KTDM_PROD_URL_PINVI
+      # 관리 화면을 나누면 이 값이 앞선다(docs/ui-password.md 3.9).
+      admin_origin_override_env: PINVI_ADMIN_WEB_ORIGIN
       database: pinvi
       runtime_roles: [pinvi_application_runtime]
       # ticket 필드 설명은 geo target에 있다. PinVi는 세션(JWT 쿠키)이 API에 있어 API가 발급·검증한다(`POST {ops}/live/ticket`,
@@ -1182,6 +1202,9 @@ targets:
     depends_on: []
     display_name: 공용 Dagster 제어 평면
     description: 공용 PostgreSQL instance(:11000)의 dagster_shared DB·schema와 공용 Dagster daemon·webserver(127.0.0.1:11002)·Basic Auth gateway(:11001)입니다. 합류한 프로젝트의 code-server를 파생 workspace로 봅니다.
+    admin_access:
+      container: kor-travel-dagster-gateway
+      port: 11001
     aliases:
       - dagster-shared
       - dagster-control-plane

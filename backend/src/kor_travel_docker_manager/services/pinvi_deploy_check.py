@@ -135,14 +135,14 @@ class PinviDeployCheck:
             f"PinVi deploy check failed: {_MAP_FAULTS.get(reason, 'Map을 읽지 못했다')}"
         )
 
-    def logins(self, *, api_url: str, web_url: str) -> LoginReport:
-        """관리자와 일반 사용자 로그인. 이미 뜬 서비스를 멈추지 않도록 어떤 실패도 예외로 내지 않는다."""
+    def logins(self, *, api_url: str, web_url: str, admin_url: str) -> LoginReport:
+        """관리자와 일반 사용자 로그인. 관리 화면을 나누지 않았으면 두 웹 주소가 같다. 이미 뜬 서비스를 멈추지 않도록 어떤 실패도 예외로 내지 않는다."""
 
         checks: tuple[tuple[str, str, Callable[[], str | None]], ...] = (
             ("admin", "API의 관리자 설정", lambda: self._settings(api_url)),
             ("admin", "API와 웹의 비밀", self._shared_secret),
-            ("admin", "로그인 화면", lambda: self._page(f"{web_url}/admin/login")),
-            ("admin", "관리자 로그인", lambda: self._login(web_url)),
+            ("admin", "로그인 화면", lambda: self._page(f"{admin_url}/admin/login")),
+            ("admin", "관리자 로그인", lambda: self._login(admin_url)),
             ("user", "로그인 화면", lambda: self._page(f"{web_url}/login")),
             ("user", "일반 사용자 로그인", lambda: self._user_login(api_url)),
         )
