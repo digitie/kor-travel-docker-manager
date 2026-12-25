@@ -3,7 +3,7 @@
 - 화면 묶음을 1.14.0으로, backend 사본의 원본 커밋을 Python 1.16.0으로 올렸다. 사본 20개의 내용은 1.15.0과 같다. 탭 제목은 이제 공용 `AdminShell`이 정하므로 앱에서 맞추던 코드를 지웠다.
 - API 계약을 규약과 대조해 맞춘다.
 - 화면은 시간대 표시가 있는 시각만 KST로 바꾼다. 표시가 없으면 짐작하지 않고 원문을 보인다.
-- 중앙 Prometheus가 geo에 전용 토큰을 보내고 transport 백엔드를 수집한다. transport 경보 규칙 9개의 사본을 더했다. 두 토큰은 n150의 root `.env`에 있어야 하고, 없으면 compose 후보 검사가 멈춘다([설치 전 확인](prod-deployment.md)).
+- 중앙 Prometheus가 geo에 전용 토큰을 보낸다. 토큰은 n150의 root `.env`에 있어야 하고, 없으면 compose 후보 검사가 멈춘다([설치 전 확인](prod-deployment.md)).
 - installer는 수집 토큰이 없거나 비어 있으면 그 이름을 알리고 새 버전으로 바꾸기 전에 멈춘다. 전에는 compose 검사 실패라고만 나왔다.
 - Manager와 PinVi의 지표도 전용 토큰으로 수집한다(`KTDM_METRICS_TOKEN`, `PINVI_METRICS_TOKEN`). Manager의 것은 모든 서버에 같은 값으로 두고 installer가 확인한다. 설정 `KTDM_METRICS_REQUIRE_KEY`는 없앴다.
 - 배포 직전 점검 `scripts/check-host-package-window`를 더했다. 운영체제의 자동 패키지 업데이트가 돌고 있거나 30분 안에 시작하면 기다리게 한다. installer도 먼저 돌린다([작업 원칙](prod-deployment.md)).
@@ -14,5 +14,5 @@
 - 유가 수집 경보의 창을 새 정기 시각(00:00, 06:40, 16:00)의 가장 긴 간격에 맞췄다.
 - 관리 화면을 나눈 상태의 재구축과 새 버전 배포가 관리 웹도 함께 만든다. 공개 웹만 만들어 관리 화면이 사라지거나 두 곳에 열리는 명령은 시작하기 전에 멈춘다.
 - 수집 토큰 검사가 생기기 전의 release로 되돌릴 때는 installer가 그 검사만 건너뛴다. 되돌리는 순서와 odroid geo가 토큰을 받는 순서를 문서에 적었다.
-- 오류 응답(5xx) 경보에서 상태 확인 경로 `/readyz`를 뺐다(forest, transport, geo).
+- 오류 응답(5xx) 경보에서 상태 확인 경로 `/readyz`를 뺐다(forest, geo).
 - 백업 이력, 엔진 백업, 버전 고정 화면의 조회 오류에도 요청 번호를 보인다.

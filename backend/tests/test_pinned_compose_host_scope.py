@@ -475,8 +475,9 @@ def test_central_scrape_keys_follow_install_host(monkeypatch, tmp_path, host):
         spec["environment"]: "synthetic"
         for spec in projected.get("secrets", {}).values() if "environment" in spec
     }
+    assert "TRANSPORT_METRICS_TOKEN" not in env
     keys = {"KOR_TRAVEL_MAP_API_METRICS_TOKEN": "map", "FOREST_METRICS_TOKEN": "forest",
-            "KOR_TRAVEL_GEO_METRICS_TOKEN": "geo", "TRANSPORT_METRICS_TOKEN": "transport",
+            "KOR_TRAVEL_GEO_METRICS_TOKEN": "geo",
             "PINVI_METRICS_TOKEN": "pinvi", "KTDM_METRICS_TOKEN": "docker-manager"}
     assert keys.keys() & env.keys() == (keys.keys() if host == "n150" else set())
     blanks = dict.fromkeys(env, "")

@@ -43,7 +43,7 @@
 **odroid에 배포된 weather release와 같은 commit이어야 한다.** 규칙이 아직 배포되지 않은 metric을 `absent()`로 고르면 거짓으로
 울리고, 배포됐는데 사본이 옛것이면 새 경보가 평가되지 않는다.
 
-중앙 후보는 아래 여덟 사본을 평가한다. 각 파일 첫 줄이 승인한 원문 좌표다. 실제 배포와 일치하는지는 전환 전에 별도로 확인한다.
+중앙 후보는 아래 일곱 사본을 평가한다. 각 파일 첫 줄이 승인한 원문 좌표다. 실제 배포와 일치하는지는 전환 전에 별도로 확인한다.
 
 | 앱 | 사본 파일 | 규칙 수 |
 |---|---|---:|
@@ -54,7 +54,6 @@
 | Map | `kor-travel-map.yml` | 7 |
 | Concierge | `kor-travel-concierge.yml` | 6 |
 | Forest | `kor-travel-forest.yml` | 8 |
-| Transport | `kor-travel-transport.yml` | 9 |
 
 ## 4. 사본 갱신 절차
 
@@ -68,7 +67,7 @@
 ### 전환 전
 
 - 한 앱이라도 준비되지 않으면 묶음 전체를 보류한다. 기존 12대상과 양쪽 Manager·Dagster daemon·watchdog·node-exporter, 실행 중인 Map·Pinvi 세대, Geo UI, Weather API·code-server와 중지 상태를 대조한다. Weather API에서 `ktw_sync_state_pairs`가 한 건 이상인지 확인한다. 없으면 `KorTravelWeatherSyncStateUnknown`이 잘못 발화할 수 있다.
-- 중앙과 같은 출발지에서 두 신규 API의 직접 경로, 지표 본문, 응답 시간과 15초 간격 부하를 확인한다. Map(`127.0.0.1:12701/metrics`)은 지표 활성화, 전용 키 누락·오류 401과 정상 200을 모두 확인한다. Concierge(`127.0.0.1:12601/metrics`)는 인증 헤더 없이 200이어야 한다. 403이면 중단하고 키나 접근 허용 범위를 바꾸지 않는다. Transport와 Geo는 앱과 n150의 root `.env`에 같은 전용 값을 넣은 뒤 이 구성이 든 Manager를 설치한다. Transport는 앱이 지표를 켠 뒤에 `prometheus`를 다시 만든다.
+- 중앙과 같은 출발지에서 두 신규 API의 직접 경로, 지표 본문, 응답 시간과 15초 간격 부하를 확인한다. Map(`127.0.0.1:12701/metrics`)은 지표 활성화, 전용 키 누락·오류 401과 정상 200을 모두 확인한다. Concierge(`127.0.0.1:12601/metrics`)는 인증 헤더 없이 200이어야 한다. 403이면 중단하고 키나 접근 허용 범위를 바꾸지 않는다. Geo는 앱과 n150의 root `.env`에 같은 전용 값을 넣은 뒤 이 구성이 든 Manager를 설치한다. Transport는 수집·규칙·자격 모두 보류한다.
 - Map과 Weather는 서로 다른 전용 자격을 쓴다. 파일 권한, 실제 공급 경로와 200을 확인하고 값은 인자·출력·기록에 남기지 않는다. 두 job의 `follow_redirects: false`는 첫 요청을 암호화하지 않는다. Weather 원격 HTTP 구간의 전송 경계 승인을 따로 확인한다.
 - 독점 작업 창에서 직전 설치·실행 바인딩, 실제 마운트 경로와 내용, 이미지 ID, 프로젝트, 실행 사용자, 자격 메타데이터와 TSDB를 확인한다. 구 릴리스가 정리 대상에 들어가지 않도록 하고 복구본과 복구 승인을 확보한다. 기준과 실물이 다르면 중단한다.
 
