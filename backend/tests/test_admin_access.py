@@ -23,6 +23,7 @@ from kor_travel_docker_manager.services.registry import TargetsConfigError
 
 ROOT = Path(__file__).resolve().parents[2]
 PROXIES = ("192.0.2.1",)
+MANAGER = (aa.MANAGER_UI, aa.MANAGER_API)
 CONFIG: dict[str, Any] = {
     "version": 2,
     "hosts": {"alpha": {"addr": "192.0.2.10", "default": True}, "beta": {"addr": "192.0.2.20"}},
@@ -136,13 +137,19 @@ def test_committed_targets_resolve_to_admin_ports_only() -> None:
         target: aa.guard_for(target, host, config)
         for host in hosts for target in aa.targets_on_host(host, config)
     }
-    assert sorted(seen) == ["conc", "forest", "geo", "map", "transport", "weather"]
-    assert all(guard.port % 100 == 5 for guard in seen.values())
+    assert {target: guard.port for target, guard in seen.items() if target in {"storage", "gra", "dagster", *MANAGER}} == {
+        "storage": 12105, "gra": 12104, "dagster": 11001, "manager-ui": 12905, "manager-api": 12901,
+    }
+    apps = {target: guard for target, guard in seen.items() if target not in {"storage", "gra", "dagster", *MANAGER}}
+    assert sorted(apps) == ["conc", "forest", "geo", "map", "transport", "weather"]
+    assert all(guard.port % 100 == 5 for guard in apps.values())
     for target, guard in seen.items():
+        if target in MANAGER:
+            continue
         own = registry.target_hosts(target, config)
         others = {str(spec["addr"]) for name, spec in hosts.items() if name not in own}
         # Manager에 등록된 화면만 다른 서버의 Manager가 들여다본다.
-        assert set(guard.peers) == (others if "container" in config["targets"][target]["admin_access"] else set())
+        assert set(guard.peers) == (others if set(config["targets"][target]["admin_access"]) == {"container"} else set())
 
 
 @pytest.mark.parametrize("block", [
@@ -155,6 +162,36 @@ def test_registration_rejects_anything_but_one_admin_port(block: Any) -> None:
     config["targets"]["one"]["admin_access"] = block
     with pytest.raises(TargetsConfigError):
         aa.validate_admin_access_field(config, "one", label="t")
+
+
+def test_a_screen_port_beside_an_api_port_is_limited_alone() -> None:
+    config = deepcopy(CONFIG)
+    config["containers"]["one-api"]["expected_ports"].append("20007:20007")
+    config["targets"]["one"]["admin_access"] = {"container": "one-api", "port": 20007}
+    aa.validate_admin_access_field(config, "one", label="t")
+    assert aa.guard_for("one", "alpha", config) == aa.Guard("one", 20007)
+    for wrong in (20001, 20003, 20009):
+        config["targets"]["one"]["admin_access"]["port"] = wrong
+        with pytest.raises(TargetsConfigError):
+            aa.validate_admin_access_field(config, "one", label="t")
+
+
+def test_manager_api_stays_open_to_the_other_servers_only() -> None:
+    ui, api = (aa.guard_for(name, "alpha", CONFIG) for name in MANAGER)
+    assert ui.peers == () and api.peers == ("192.0.2.20",)
+    assert ui.port != api.port
+
+
+def test_manager_ports_come_from_the_installed_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "deploy/systemd").mkdir(parents=True)
+    (tmp_path / "frontend/package.json").write_text('{"scripts": {"start": "next start -p 20905"}}')
+    (tmp_path / "deploy/systemd/ktdm-backend.service").write_text("ExecStart=/x uvicorn app --port 20901\n")
+    monkeypatch.setattr(registry, "get_project_root", lambda: str(tmp_path))
+    assert [aa.guard_for(name, "alpha", CONFIG).port for name in MANAGER] == [20905, 20901]
+    (tmp_path / "frontend/package.json").write_text('{"scripts": {"start": "next start"}}')
+    with pytest.raises(aa.AdminAccessError):
+        aa.guard_for(aa.MANAGER_UI, "alpha", CONFIG)
 
 
 def test_registration_accepts_the_two_shapes() -> None:

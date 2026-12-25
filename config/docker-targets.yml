@@ -531,6 +531,10 @@ targets:
     depends_on: []
     display_name: 통합 RustFS
     description: Kor Travel/PinVi 미디어와 원천 데이터를 저장하는 S3 호환 오브젝트 스토리지입니다.
+    # S3 API(12101)는 제한하지 않는다.
+    admin_access:
+      container: rustfs
+      port: 12105
     aliases:
       - rustfs
       - s3
@@ -555,6 +559,8 @@ targets:
     depends_on: [storage]
     display_name: 공용 Grafana
     description: 다른 Kor Travel 앱에서도 공통 연계하는 Grafana Web UI입니다.
+    admin_access:
+      container: grafana
     aliases:
       - grafana
       - dashboard
@@ -1184,6 +1190,9 @@ targets:
     depends_on: []
     display_name: 공용 Dagster 제어 평면
     description: 공용 PostgreSQL instance(:11000)의 dagster_shared DB·schema와 공용 Dagster daemon·webserver(127.0.0.1:11002)·Basic Auth gateway(:11001)입니다. 합류한 프로젝트의 code-server를 파생 workspace로 봅니다.
+    admin_access:
+      container: kor-travel-dagster-gateway
+      port: 11001
     aliases:
       - dagster-shared
       - dagster-control-plane

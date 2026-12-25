@@ -8,3 +8,4 @@
 - 배포 직전 점검 `scripts/check-host-package-window`를 더했다. 운영체제의 자동 패키지 업데이트가 돌고 있거나 30분 안에 시작하면 기다리게 한다. installer도 먼저 돌린다([작업 원칙](prod-deployment.md)).
 - 화면 규칙(Common ui-ux)과 대조해 맞췄다. 진행 중 단추는 초점을 지키고, 쓰기 요청은 연달아 누르거나 Enter를 쳐도 한 번만 보낸다. 손가락 화면에서 누르는 자리는 44px, 글자는 12px부터다. 움직임 줄이기에서도 도는 표시는 천천히 돈다.
 - API 문서 화면(`/docs`, `/redoc`)을 기본으로 끈다. 개발할 때만 `KTDM_API_DOCS_ENABLED=true`로 켠다. 대시보드의 API 링크 세 개는 `/health`로 바꿨다.
+- 관리 화면 접속 제한에 관리 도구(Grafana, RustFS 콘솔, 공용 Dagster, Manager)를 등록했다. 등록만으로는 걸리지 않는다([절차](admin-access.md)).
