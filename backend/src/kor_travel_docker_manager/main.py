@@ -409,8 +409,8 @@ async def _handle_deployment_contract_error(
     )
 
 
-# 중앙 Prometheus는 지표 전용 토큰 하나만 Bearer로 보낸다(Common PA-5). 토큰 설정이 없으면 닫힌다. 사람은 관리자 세션이나 발급한
-# 키로 본다. Authorization 헤더가 있으면 그것만 보고 다른 수단으로 넘어가지 않는다. env는 요청마다 읽는다.
+# 중앙 Prometheus는 지표 전용 토큰 하나만 Bearer로 보낸다(Common PA-5). 토큰 설정이 없으면 닫힌다.
+# env는 요청마다 읽는다.
 _metrics_bearer = bearer_metrics_dependency(lambda: os.environ.get(MANAGER_METRICS_TOKEN_ENV))
 
 
