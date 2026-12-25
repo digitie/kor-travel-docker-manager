@@ -6439,6 +6439,18 @@ def test_nocopy_exception_is_limited_to_private_ui_volumes(change: dict) -> None
         list(_candidate_volume_mounts([mount], environment={}))
 
 
+def test_the_split_public_web_may_mount_only_its_empty_volume() -> None:
+    """관리 화면을 나누면 공개 웹에 빈 볼륨이 붙는다. 그 밖의 이름은 받지 않는다."""
+
+    volumes = _source_compose()["services"]["pinvi-web"]["volumes"]
+    name = "PINVI_WEB_AUTH_VOLUME"
+    for source in ("kor-travel-pinvi-web-empty", "kor-travel-pinvi-ui-auth"):
+        mount, = _candidate_volume_mounts(volumes, environment={name: source})
+        assert (mount.kind, mount.source) == ("volume", source)
+    with pytest.raises(ComposeCandidateContractError):
+        list(_candidate_volume_mounts(volumes, environment={name: "kor-travel-map-ui-auth"}))
+
+
 def test_env_example_secret_values_are_in_published_examples() -> None:
     lines = (_ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
     for name, examples in c6c_deployment_module._MAP_PUBLISHED_EXAMPLE_SECRET_VALUES.items():
