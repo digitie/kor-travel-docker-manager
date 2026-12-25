@@ -39,7 +39,7 @@
   - [x] `scripts/n150_cache_retention.py`: 캐시를 지우기 전에 실행 중 작업을 셀 때 host가 1.13.35 이상이면 함께 묻는다.
   - [ ] 이 스크립트는 Manager 설치로 바뀌지 않는다. [설치 문서](n150-cache-retention.md)대로 서버의 사본을 바꾼다.
   - [x] `scripts/dagster-shared-cutover.sh`: 앱을 옮길 때 남은 작업을 세는 SQL과 취소할 작업에 넣었다.
-  - [ ] 공용 상태 목록(`services/_common/dagster_diagnostics.py`)은 common의 [T-513](https://github.com/digitie/kor-travel-common/blob/main/docs/tasks/T-513-consumer-followups.md)에서 고친 뒤 받는다.
+  - [x] 공용 상태 목록(`services/_common/dagster_diagnostics.py`)을 common의 [T-513](https://github.com/digitie/kor-travel-common/blob/main/docs/tasks/T-513-consumer-followups.md)에서 고친 Python 1.15.0으로 받았다. Manager는 이 목록을 아직 쓰지 않는다.
   - [ ] `plane_watchdog_restart.py`와 `plane_watchdog_probe.py`의 실행 중 목록은 자체 목록이라 Common을 받아도 바뀌지 않는다. 재시작하면 끊길 작업을 세는 곳이라, 멈춘 작업을 넣을지는 따로 정한다.
 
 ## 2026-12-23 — [향후] 재구축 전 DB 버전 확인 다듬기
@@ -54,9 +54,9 @@
   - [x] 지우기 전 확인: 컨테이너가 쓰는 release는 남기고 이름을 알린다. 설치 root를 거쳐 폴더를 붙인 도는 컨테이너도 본다. Docker에서 확인하지 못하면 지우지 않는다([설치 절차](prod-deployment.md) §3).
   - [x] Prometheus 재생성 명령에 설치 root 경로를 적는다([경보 규칙](weather-alerting.md) §5).
   - [ ] [향후] 공용 볼륨에 bind 옵션으로 붙인 경로도 본다. 지금은 마운트 원본과 도는 컨테이너의 폴더만 본다.
-  - [ ] [향후] 옛 release를 지우다 실패하면 설치가 종료 코드 1로 끝나고 남은 할 일(`NEXT:`) 안내가 빠진다. 설치는 성공으로 끝내고 알리기만 한다.
-  - [ ] [향후] 40자리 SHA가 아닌 `ktdm-release-*` 폴더는 정리 대상에서 뺀다. symlink도 뺀다. 링크가 활성 release를 가리키면 지우기 전에 표식을 없애는 줄이 링크를 따라가 활성 release의 표식을 지운다.
-  - [ ] [향후] 컨테이너가 조회 중에 사라져 확인에 실패하면 한 번 더 조회한다.
+  - [x] 옛 release를 지우다 실패하면 설치가 종료 코드 1로 끝나고 남은 할 일(`NEXT:`) 안내가 빠진다. 설치는 성공으로 끝내고 알리기만 한다.
+  - [x] 40자리 SHA가 아닌 `ktdm-release-*` 폴더는 정리 대상에서 뺀다. symlink도 뺀다. 링크가 활성 release를 가리키면 지우기 전에 표식을 없애는 줄이 링크를 따라가 활성 release의 표식을 지운다.
+  - [x] 컨테이너가 조회 중에 사라져 확인에 실패하면 한 번 더 조회한다.
   - [ ] [향후] 이 확인이 없는 옛 설치기로 되돌리면 옛 release를 바로 지운다. 되돌릴 때 새 설치기를 쓰도록 강제할지 정한다.
   - [ ] [향후] 상시 확인: 원본이 없어진 bind를 가진 컨테이너를 운영 화면 "사전 점검"에 표시한다.
 
@@ -67,11 +67,11 @@
 
 ## 2026-12-23 — Manager의 Common을 UI 1.9.0과 Python 1.11.0으로 맞추기
 
-- [/] `T-COMMON-190-20261223` — backend 사본을 Common Python 1.14.1, 화면을 1.12.1로 올리고 Node, TypeScript, 고정 버전을 공용 기준에 맞췄다.
-  공용 Dagster host 이미지는 Python 3.14와 함께 1.12.0으로 올렸다. 이미지가 쓰는 모듈은 1.14.1에서도 같아 다시 만들지 않는다.
+- [/] `T-COMMON-190-20261223` — backend 사본을 Common Python 1.15.0, 화면을 1.13.0으로 올리고 Node, TypeScript, 고정 버전을 공용 기준에 맞췄다.
+  공용 Dagster host 이미지는 Python 3.14와 함께 1.12.0으로 올렸다. 이미지가 쓰는 모듈은 1.15.0에서도 같아 다시 만들지 않는다.
   - [x] 화면 동작의 차이를 확인한다. 뒤로 가기로 닫는 창은 쓰지 않으므로 `BackDismissRoot`를 두지 않았다.
   - [ ] 설치하기 전에 두 서버의 오프라인 wheelhouse와 Node 26.15.1 런타임을 준비한다.
-  - [x] host 이미지를 다음에 만들 때 wheel을 사본과 같은 Common 커밋으로 올리고 `_COPIES_AHEAD_OF_WHEEL`을 비운다. 그 뒤 사본만 1.14.1로 올렸고, 이미지가 쓰는 모듈이 같아 이미지는 1.12.0으로 둔다.
+  - [x] host 이미지를 다음에 만들 때 wheel을 사본과 같은 Common 커밋으로 올리고 `_COPIES_AHEAD_OF_WHEEL`을 비운다. 그 뒤 사본만 1.15.0으로 올렸고, 이미지가 쓰는 모듈이 같아 이미지는 1.12.0으로 둔다.
   - [x] 백업 폴더를 읽을 수 없을 때 빈 목록이 되던 문제의 예상 실패 표시를 지운다.
   - [x] 디스크 화면이 `docker system prune`을 권하지 않게 한다.
 

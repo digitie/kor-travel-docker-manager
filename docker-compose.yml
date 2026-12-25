@@ -1630,9 +1630,7 @@ services:
     extra_hosts:
     - host.docker.internal:host-gateway
     healthcheck:
-      # 서버가 답하는지만 본다. `/health`가 없는 옛 이미지는 404로 답하므로 `--fail`을 쓰지 않는다. 그래야 새 이미지와 옛 이미지를
-      # 어느 쪽으로 바꿔도 비정상이 되지 않는다. 옛 이미지로 되돌릴 일이 없어지면 API와 같은 점검으로 바꾼다.
-      test: ["CMD", "curl", "-q", "--silent", "--max-time", "2", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_MCP_PORT:-12602}/health"]
+      test: ["CMD", "curl", "-q", "--silent", "--fail", "--location", "--max-redirs", "0", "--max-time", "2", "--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/null", "http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_MCP_PORT:-12602}/health"]
       interval: 30s
       timeout: 3s
       retries: 4

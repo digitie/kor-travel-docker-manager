@@ -849,7 +849,7 @@ def test_the_flip_keeps_relative_links_for_opt_and_absolute_links_elsewhere() ->
     assert "/opt/ktdm-release-*" not in text
     assert [line for line in text.splitlines() if "rm -rf --" in line] == [
         '  rm -rf -- "${REL}"',
-        '    rm -rf -- "${old}"',
+        '    if ! rm -f -- "${old}/.ktdm-source-revision" || ! rm -rf -- "${old}"; then',
     ]
 
 
@@ -1054,9 +1054,36 @@ def test_a_single_file_a_running_container_holds_does_not_keep_its_release(host:
 def test_an_interrupted_removal_leaves_no_revision_marker(host: _Host) -> None:
     # 표식이 남은 반쪽 트리는 다음 설치가 완성된 release로 알고 다시 쓴다.
     host.keep_directories = True
-    host.finish()
+    result = host.finish()
     assert (host.root / _OLD).is_dir()
     assert _OLD not in host.left()
+    # 설치는 끝났으므로 성공으로 끝나고, 못 지운 것과 남은 할 일을 알린다.
+    assert result.returncode == 0, result.stderr
+    assert f"could not remove old release {_OLD}" in result.stderr and f"could not remove old release {_UNUSED}" in result.stderr
+    assert result.stdout.splitlines()[-1].startswith("NEXT: ")
+
+
+def test_only_directories_the_installer_made_are_removed(host: _Host) -> None:
+    kept = [host.root / f"ktdm-release-{name}" for name in ("notes", "a" * 39, _OLD.removeprefix("ktdm-release-") + ".bak")]
+    for path in kept:
+        path.mkdir()
+    link = host.root / f"ktdm-release-{'e' * 40}"
+    link.symlink_to(host.root / _NEW)
+    result = host.finish()
+    assert result.returncode == 0 and result.stderr == "", result.stderr
+    assert all(path.is_dir() for path in kept) and link.is_symlink()
+    assert host.left() == {_NEW, _PREVIOUS, link.name}  # 링크 너머 활성 release의 표식이 그대로다.
+
+
+def test_a_container_that_vanishes_during_the_first_look_does_not_stop_the_cleanup(host: _Host) -> None:
+    first = host.tmp / "first"
+    result = host.finish(docker=(
+        f'if [[ "$1" == ps ]]; then echo 1; [[ -e "{first}" ]] || echo 2; exit 0; fi\n'
+        """echo '{"name":"/a","pid":0,"mounts":[],"labels":null}'\n"""
+        f'[[ -e "{first}" ]] || {{ touch "{first}"; exit 1; }}\n'
+    ))
+    assert result.returncode == 0 and result.stderr == "", result.stderr
+    assert host.left() == {_NEW, _PREVIOUS}
 
 
 def test_nothing_is_removed_when_a_running_container_cannot_be_read(host: _Host) -> None:

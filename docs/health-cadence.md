@@ -166,7 +166,7 @@ Manager 밖 렌더(odroid 호스트 compose 등)를 손으로 바꿀 때는 같�
 | kor-travel-weather-web | curl exec | 90초(Weather API와 같음) | 300초 |
 | kor-travel-concierge-ui | curl이 있으면 curl, 없으면 Node | 30초 | 600초(`build` 모드가 먼저 빌드한다) |
 
-Concierge MCP에도 2026-12-24에 점검을 넣었다. 30초마다 curl로 `/health`를 부르고, 답이 오면 코드와 상관없이 정상으로 본다. `/health`가 없는
-옛 이미지는 404로 답하기 때문이다. Manager 화면의 원격 상태는 이와 달리 200~399일 때만 정상이라, 옛 이미지에서는 `down`으로 보인다.
+Concierge MCP에도 2026-12-24에 점검을 넣었다. 30초마다 curl로 `/health`를 부르고 API와 같이 200번대만 정상으로 본다. 처음에는 `/health`가 없는
+옛 이미지로 되돌릴 수 있게 404도 정상으로 봤다. 되돌릴 이미지에도 `/health`가 있게 된 2026-12-25에 바꿨다.
 
 운영 Weather 웹은 따로 둔 Compose로 뜬다. `deploy/web-start`의 patch를 적용해야 점검이 붙는다(`docs/prod-deployment.md` §7.1).

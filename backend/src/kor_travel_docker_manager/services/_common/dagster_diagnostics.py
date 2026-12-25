@@ -12,6 +12,10 @@ from typing import Final, Literal
 ACTIVE_RUN_STATUSES: Final = frozenset(
     {"QUEUED", "NOT_STARTED", "STARTING", "STARTED", "CANCELING"}
 )
+"""GraphQL 조회 조건에 그대로 넣어도 되는 상태. 어느 버전의 host나 안다."""
+UNFINISHED_RUN_STATUSES: Final = ACTIVE_RUN_STATUSES | {"SUSPENDED"}
+"""받아 온 상태를 가를 때 쓴다. `SUSPENDED`는 외부 작업을 기다리며 멈춘 실행이고 옛 Dagster에는
+없다. 조회 조건에 넣으면 옛 host가 조회 전체를 거절한다."""
 TERMINAL_RUN_STATUSES: Final = frozenset({"SUCCESS", "FAILURE", "CANCELED"})
 TICK_STATUSES: Final = ("STARTED", "SKIPPED", "SUCCESS", "FAILURE")
 
@@ -94,7 +98,7 @@ def has_tick_failure_streak(statuses: Iterable[str], *, count: int) -> bool | No
 def run_phase(status: object) -> Literal["active", "terminal", "unknown"]:
     """운영 화면의 실행 상태를 구분한다. 소유자 생존·취소 가능 여부를 판정하지 않는다."""
     if isinstance(status, str):
-        if status in ACTIVE_RUN_STATUSES:
+        if status in UNFINISHED_RUN_STATUSES:
             return "active"
         if status in TERMINAL_RUN_STATUSES:
             return "terminal"

@@ -286,12 +286,12 @@ print(json.dumps(seen))
         assert expected[1] - expected[0] == 240
 
 
-#: backend 사본은 Common 1.14.1이고 host wheel은 1.12.0이다. host 이미지가 쓰는 모듈은 두 판이 같아 이미지를 바꾸지 않았다.
+#: backend 사본은 Common 1.15.0이고 host wheel은 1.12.0이다. host 이미지가 쓰는 모듈은 두 판이 같아 이미지를 바꾸지 않았다.
 #: 쓰는 모듈은 `__init__`, `daemon_pool`, `dagster_webserver`, `_daemon_pool_plugin`, `_webserver_pool_plugin` 다섯 개다.
 #: 이 시험은 그 다섯 개를 보지 않으므로, 사본만 올릴 때마다 두 커밋에서 같은지 직접 견준다.
-_COPIES_COMMON = "2580ed42f08d5945f4e1ebc45ff9ff69bedc0b29"
+_COPIES_COMMON = "7f6f163744504348d6eaf96652534814764de77f"
 #: 두 판에서 내용이 다른 사본은 아래가 전부여야 한다. host wheel을 같은 판으로 올리면 빈 집합으로 바꾼다.
-_COPIES_AHEAD_OF_WHEEL = {"cron_period.py"}
+_COPIES_AHEAD_OF_WHEEL = {"cron_period.py", "dagster_diagnostics.py"}
 
 
 def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:

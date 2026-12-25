@@ -72,6 +72,7 @@ _CURL_TAIL = ["--max-filesize", "1048576", "--noproxy", "*", "--output", "/dev/n
         ("kor-travel-geo-api", "4", "http://127.0.0.1:${KOR_TRAVEL_GEO_API_CONTAINER_PORT:-12501}/v1/healthz"),
         ("kor-travel-geo-ui", "4", "http://127.0.0.1:${KOR_TRAVEL_GEO_UI_CONTAINER_PORT:-12505}/login"),
         ("kor-travel-concierge-api", "2", "http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_API_PORT:-12601}/health"),
+        ("kor-travel-concierge-mcp", "2", "http://127.0.0.1:${KOR_TRAVEL_CONCIERGE_MCP_PORT:-12602}/health"),
         ("kor-travel-map-api", "4", "http://127.0.0.1:${KOR_TRAVEL_MAP_API_CONTAINER_PORT:-12701}/health"),
         ("kor-travel-map-ui", "4", "http://127.0.0.1:${KOR_TRAVEL_MAP_UI_CONTAINER_PORT:-12705}/login"),
         ("pinvi-api", "4", "http://127.0.0.1:${PINVI_API_PORT:-12801}/health"),
@@ -90,9 +91,9 @@ def test_http_probes_are_exec_form_curl_and_apps_run_under_init(service_name: st
     assert service["init"] is True
 
 
-@pytest.mark.parametrize(("answer", "code"), [(200, 0), (404, 0), ("refused", 7), ("silent", 28)])
-def test_mcp_probe_accepts_any_answer_until_every_image_has_a_health_route(answer: int | str, code: int) -> None:
-    """`/health`가 없는 옛 이미지(404)도 정상이다. 연결을 거부하거나, 연결만 받고 답하지 않으면 비정상이다. 실제 curl로 확인한다."""
+@pytest.mark.parametrize(("answer", "code"), [(200, 0), (404, 22), (503, 22), ("refused", 7), ("silent", 28)])
+def test_mcp_probe_accepts_only_a_healthy_answer(answer: int | str, code: int) -> None:
+    """200번대만 정상이다. 오류로 답하거나, 연결을 거부하거나, 연결만 받고 답하지 않으면 비정상이다. 실제 curl로 확인한다."""
     service = load_yaml_rejecting_duplicate_keys((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["kor-travel-concierge-mcp"]
     kind, *command, url = service["healthcheck"]["test"]
     assert kind == "CMD" and command[0] == "curl" and service["init"] is True

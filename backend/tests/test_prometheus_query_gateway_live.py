@@ -15,10 +15,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+from _compose_test_residue import stamp_run, sweep_dead_runs
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SERVICE = "kor-travel-prometheus-query-gateway"
 _STUB_PORT = "19090"
+_PREFIX = "ktdm-promgw-test-"
 
 
 def _docker_available() -> bool:
@@ -40,7 +42,10 @@ def _service() -> dict:
 def _start(allowed: str) -> str:
     service = _service()
     entrypoint = [part.replace("$$", "$") for part in service["entrypoint"]]
-    name = f"ktdm-promgw-test-{uuid.uuid4().hex[:10]}"
+    sweep_dead_runs(_PREFIX)  # 중간에 멈춘 이전 실행이 남긴 컨테이너
+    name = f"{_PREFIX}{uuid.uuid4().hex[:10]}"
+    labels = stamp_run({"services": {"gateway": {}}})["services"]["gateway"]["labels"]
+    labels["com.docker.compose.project"] = name
     template = service["volumes"][0].split(":")[1]
     environment = dict(service["environment"])
     environment.update(PROMETHEUS_PORT=_STUB_PORT, KT_PROM_QUERY_ALLOWED_SOURCES=allowed)
@@ -57,6 +62,8 @@ def _start(allowed: str) -> str:
         command += ["--security-opt", option]
     for key, value in environment.items():
         command += ["-e", f"{key}={value}"]
+    for key, value in labels.items():
+        command += ["--label", f"{key}={value}"]
     command += ["--entrypoint", entrypoint[0], service["image"], *entrypoint[1:]]
     subprocess.run(command, check=True, capture_output=True, timeout=300)
     # upstream 자리: 같은 이미지의 nginx 두 번째 프로세스가 어떤 경로든 `stub-ok <받은 URI>`로 답한다(이미지에 httpd가 없다).
