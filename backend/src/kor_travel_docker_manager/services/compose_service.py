@@ -38,6 +38,7 @@ from kor_travel_docker_manager.services import (
     pinvi_token_secrets,
     ui_password_store,
 )
+from kor_travel_docker_manager.services._common.web.metrics_auth import is_usable_metrics_token
 from kor_travel_docker_manager.services._common.yaml_strict import (
     load_yaml_rejecting_duplicate_keys,
 )
@@ -170,6 +171,10 @@ from kor_travel_docker_manager.services.pinned_runtime_sources import (
 from kor_travel_docker_manager.services.pinvi_bootstrap_credential import (
     pinvi_bootstrap_credential_file,
     reconcile_orphaned_pinvi_bootstrap_credentials,
+)
+from kor_travel_docker_manager.services.prometheus_targets import (
+    MANAGER_BEARER_SECRET,
+    MANAGER_METRICS_TOKEN_ENV,
 )
 from kor_travel_docker_manager.services.registry import (
     MANAGED_CONTAINERS,
@@ -366,14 +371,20 @@ def _candidate_release_scope_owners(root: Path) -> tuple[str, Mapping[str, froze
 
 
 def missing_scrape_tokens(root: Path) -> list[str]:
-    """이 서버의 Prometheus가 받아야 하는데 root `.env`에 없거나 빈 수집 토큰의 이름. 값은 돌려주지 않는다."""
+    """root `.env`에 없거나 비어 있거나 쓸 수 없는 수집 토큰의 이름. 값은 돌려주지 않는다.
+
+    Manager 자신의 토큰은 모든 서버에서, 나머지는 Prometheus가 있는 서버에서만 본다.
+    """
     selected, owners = _candidate_release_scope_owners(root)
-    if selected not in owners.get("prometheus", frozenset()):
-        return []
-    document = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
     values = dotenv_values(root / ".env", interpolate=False)
+    own = [] if is_usable_metrics_token(values.get(MANAGER_METRICS_TOKEN_ENV)) else [MANAGER_METRICS_TOKEN_ENV]
+    if selected not in owners.get("prometheus", frozenset()):
+        return own
+    document = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
     names = [document["secrets"][item["source"]]["environment"] for item in document["services"]["prometheus"]["secrets"]]
-    return [name for name in names if not (values.get(name) or "").strip()]
+    return own + [
+        name for name in names if name != MANAGER_METRICS_TOKEN_ENV and not (values.get(name) or "").strip()
+    ]
 
 
 def _scope_service_references(
@@ -468,6 +479,8 @@ def _odroid_plane_document(document: Mapping[str, Any]) -> dict[str, Any]:
         "kor-travel-map-metrics-token": "KOR_TRAVEL_MAP_API_METRICS_TOKEN",
         "kor-travel-transport-metrics-token": "TRANSPORT_METRICS_TOKEN",
         "kor-travel-forest-metrics-token": "FOREST_METRICS_TOKEN",
+        "pinvi-metrics-token": "PINVI_METRICS_TOKEN",
+        MANAGER_BEARER_SECRET: MANAGER_METRICS_TOKEN_ENV,
     }
     candidate = deepcopy(dict(document))
     if not isinstance(candidate.get("services"), dict) or not isinstance(candidate.get("secrets"), dict):

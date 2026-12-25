@@ -229,8 +229,8 @@ def test_the_frontend_mirror_lists_the_same_key_parts() -> None:
     assert tuple(re.findall(r"'([A-Z_]+)'", block.group(1))) == SENSITIVE_KEY_PARTS
 
 
-#: `*KEY`로 끝나지만 비밀이 아닌 이름 — 값이 플래그라 가리면 실패 출력의 `true`·`false`가 전부 치환된다.
-_PUBLIC_KEY_NAMES = frozenset({"KTDM_METRICS_REQUIRE_KEY"})
+#: `*KEY`로 끝나지만 비밀이 아닌 이름 — 값이 플래그라 가리면 실패 출력의 `true`·`false`가 전부 치환된다. 지금은 없다.
+_PUBLIC_KEY_NAMES: frozenset[str] = frozenset()
 
 
 def test_every_compose_key_name_is_sensitive_unless_declared_public() -> None:

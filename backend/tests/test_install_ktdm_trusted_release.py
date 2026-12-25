@@ -421,7 +421,7 @@ def test_the_preflight_runs_after_the_env_copy_and_before_anything_is_flipped() 
 
 
 _TOKENS = ("KOR_TRAVEL_WEATHER_METRICS_TOKEN", "KOR_TRAVEL_GEO_METRICS_TOKEN", "KOR_TRAVEL_MAP_API_METRICS_TOKEN",
-           "TRANSPORT_METRICS_TOKEN", "FOREST_METRICS_TOKEN")
+           "TRANSPORT_METRICS_TOKEN", "FOREST_METRICS_TOKEN", "PINVI_METRICS_TOKEN", "KTDM_METRICS_TOKEN")
 
 
 @pytest.mark.parametrize("host,change,missing", [
@@ -429,13 +429,16 @@ _TOKENS = ("KOR_TRAVEL_WEATHER_METRICS_TOKEN", "KOR_TRAVEL_GEO_METRICS_TOKEN", "
     ("n150", {"KOR_TRAVEL_GEO_METRICS_TOKEN": None}, ("KOR_TRAVEL_GEO_METRICS_TOKEN",)),
     ("n150", {"KOR_TRAVEL_GEO_METRICS_TOKEN": "", "TRANSPORT_METRICS_TOKEN": "  "},
      ("KOR_TRAVEL_GEO_METRICS_TOKEN", "TRANSPORT_METRICS_TOKEN")),
-    ("odroid", dict.fromkeys(_TOKENS), ()),
+    ("n150", dict.fromkeys(("KTDM_METRICS_TOKEN", "PINVI_METRICS_TOKEN")), ("KTDM_METRICS_TOKEN", "PINVI_METRICS_TOKEN")),
+    ("n150", {"KTDM_METRICS_TOKEN": "s3cr3t-short"}, ("KTDM_METRICS_TOKEN",)),
+    ("odroid", {**dict.fromkeys(_TOKENS), "KTDM_METRICS_TOKEN": "s3cr3t-value" * 3}, ()),
+    ("odroid", dict.fromkeys(_TOKENS), ("KTDM_METRICS_TOKEN",)),
 ])
 def test_missing_metrics_tokens_are_named_before_the_flip(
     tmp_path: Path, host: str, change: dict[str, str | None], missing: tuple[str, ...],
 ) -> None:
     """토큰 없이 설치하면 이후 n150의 compose 명령이 모두 멈춘다. 실제 registry·compose로 보고 값은 출력하지 않는다."""
-    values = {**dict.fromkeys(_TOKENS, "s3cr3t-value"), **change}
+    values = {**dict.fromkeys(_TOKENS, "s3cr3t-value" * 3), **change}
     release = _identity_release(tmp_path, f"KTDM_HOST={host}\n" + "".join(
         f'{name}="{value}"\n' for name, value in values.items() if value is not None))
     for name in ("docker-compose.yml", ".ktdm-release-compose.yml"):

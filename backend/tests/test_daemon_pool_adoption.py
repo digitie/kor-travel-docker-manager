@@ -307,7 +307,9 @@ def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
     for suffix, module in (("", _common), (".backup", _common_backup)):
         manifest = json.loads((_ROOT / f"kor-travel-common{suffix}.vendored.json").read_text())
         assert manifest["common_commit"] == _COPIES_COMMON
-        assert module._SHA256 == {Path(c["path"]).name: c["sha256"] for c in manifest["copies"]}
+        assert module._SHA256 == {
+            c["path"].partition(f"/{module.__name__.rpartition('.')[2]}/")[2]: c["sha256"] for c in manifest["copies"]
+        }
         for copy in manifest["copies"]:
             source = copy["source"].split("/src/")[1]
             if proof["package_files"][source] != copy["sha256"]:

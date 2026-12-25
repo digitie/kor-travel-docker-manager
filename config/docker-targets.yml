@@ -244,8 +244,9 @@ containers:
     display_name: PinVi API
     connection: http://{host}:12801
     health_path: /health
-    # PinVi `/metrics`(prometheus_client, 인증 없음) — route별 요청 시간(T-READ-MGR-02).
+    # PinVi `/metrics`(prometheus_client) — route별 요청 시간(T-READ-MGR-02).
     metrics_path: /metrics
+    metrics_bearer_secret: pinvi-metrics-token
     prod_url_env: KTDM_PROD_URL_PINVI_API
     prod_url_path: /docs
     expected_ports:

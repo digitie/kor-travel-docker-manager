@@ -476,7 +476,8 @@ def test_central_scrape_keys_follow_install_host(monkeypatch, tmp_path, host):
         for spec in projected.get("secrets", {}).values() if "environment" in spec
     }
     keys = {"KOR_TRAVEL_MAP_API_METRICS_TOKEN": "map", "FOREST_METRICS_TOKEN": "forest",
-            "KOR_TRAVEL_GEO_METRICS_TOKEN": "geo", "TRANSPORT_METRICS_TOKEN": "transport"}
+            "KOR_TRAVEL_GEO_METRICS_TOKEN": "geo", "TRANSPORT_METRICS_TOKEN": "transport",
+            "PINVI_METRICS_TOKEN": "pinvi", "KTDM_METRICS_TOKEN": "docker-manager"}
     assert keys.keys() & env.keys() == (keys.keys() if host == "n150" else set())
     blanks = dict.fromkeys(env, "")
     _validate_candidate_external_resource_references(projected, services=projected["services"], environment=blanks)

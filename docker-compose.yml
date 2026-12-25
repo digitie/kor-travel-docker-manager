@@ -2459,6 +2459,8 @@ services:
       PINVI_MCP_JWT_SECRET: ${PINVI_MCP_JWT_SECRET:-}
       # 관리 화면의 웹 서버가 보낸 요청인지 확인하는 비밀. pinvi-web과 같은 값이다. 비면 관리 API가 닫힌다.
       PINVI_ADMIN_PROXY_SECRET: ${PINVI_ADMIN_PROXY_SECRET:-}
+      # `/metrics`가 받는 전용 토큰. Prometheus의 compose secret `pinvi-metrics-token`과 같은 값이다.
+      PINVI_METRICS_TOKEN: ${PINVI_METRICS_TOKEN:-}
       PINVI_RESEND_API_KEY: ${PINVI_RESEND_API_KEY:-}
       # 메일 발신 주소(PinVi #720). 비우면 PinVi가 개발용 기본값 `Pinvi <noreply@send.pinvi.local>`을 쓰고 Resend가 403으로
       # 거절한다(빈 값 = 기본값은 PinVi `config.py` validator). root `.env`에 Resend에서 verified인 도메인 주소를 둔다. 비밀 아님.
@@ -2999,6 +3001,8 @@ services:
     # 활성 대상의 전용 Bearer(ADR-70). 파생 job의 `authorization.credentials_file`이
     # `/run/secrets/<이 target>`를 읽는다(`metrics_bearer_secret`, 시험이 대조). 값은 root `.env`에만 있다.
     secrets:
+    - source: kor-travel-docker-manager-metrics-token
+      target: kor-travel-docker-manager-metrics-token
     - source: kor-travel-weather-metrics-token
       target: kor-travel-weather-metrics-token
     - source: kor-travel-geo-metrics-token
@@ -3009,6 +3013,8 @@ services:
       target: kor-travel-transport-metrics-token
     - source: kor-travel-forest-metrics-token
       target: kor-travel-forest-metrics-token
+    - source: pinvi-metrics-token
+      target: pinvi-metrics-token
     # 아직 켜지 않은 대상의 마운트. 켤 때 최상위 선언과 함께 옮긴다.
     x-pending-metrics-secrets: []
     volumes:
@@ -4077,6 +4083,10 @@ secrets:
     environment: TRANSPORT_METRICS_TOKEN
   kor-travel-forest-metrics-token:
     environment: FOREST_METRICS_TOKEN
+  pinvi-metrics-token:
+    environment: PINVI_METRICS_TOKEN
+  kor-travel-docker-manager-metrics-token:
+    environment: KTDM_METRICS_TOKEN
 
 # prometheus_targets 모듈의 출력과 맞춰 활성 대상의 선언과 마운트를 함께 secrets로 옮긴다.
 # test_bearer_jobs_read_a_prometheus_compose_secret에서 미사용 선언과 마운트의 일치를 검사한다.

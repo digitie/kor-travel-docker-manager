@@ -9,8 +9,9 @@ from kor_travel_docker_manager.services.metrics_collector import MetricsCollecto
 from kor_travel_docker_manager.services.metrics_service import metrics_service
 
 
-def test_prometheus_endpoint_exposes_managed_container_series_without_authentication():
-    response = TestClient(app).get("/metrics")
+def test_prometheus_endpoint_exposes_managed_container_series(monkeypatch):
+    monkeypatch.setenv("KTDM_METRICS_TOKEN", "t" * 40)
+    response = TestClient(app).get("/metrics", headers={"Authorization": "Bearer " + "t" * 40})
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/plain; version=0.0.4")

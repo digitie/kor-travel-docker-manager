@@ -6503,6 +6503,7 @@ _METRICS_ENABLED = "KOR_TRAVEL_MAP_API_PROMETHEUS_METRICS_ENABLED"
     (_WEATHER_METRICS, _FOREST_METRICS),
     (_GEO_METRICS, _MAP_METRICS),
     (_GEO_METRICS, _WEATHER_METRICS),
+    ("PINVI_METRICS_TOKEN", "KTDM_METRICS_TOKEN"),
 ])
 def test_metrics_credentials_are_distinct_before_projection(tmp_path: Path, pair: tuple[str, str]) -> None:
     shared = "Z" * 40

@@ -142,13 +142,16 @@ def test_bearer_jobs_read_a_prometheus_compose_secret() -> None:
         "kor-travel-map-api": "kor-travel-map-metrics-token",
         "kor-travel-transport-backend": "kor-travel-transport-metrics-token",
         "kor-travel-forest-backend": "kor-travel-forest-metrics-token",
+        "pinvi-api": "pinvi-metrics-token",
     }
     pending = {
         item["target"]: item["source"]
         for item in compose["services"]["prometheus"].get("x-pending-metrics-secrets", [])
     }
     assert not pending.keys() & service_secrets.keys()
-    assert pending.keys() | service_secrets.keys() == set(with_secret.values())
+    own = prometheus_targets.MANAGER_BEARER_SECRET
+    assert compose["secrets"][own] == {"environment": prometheus_targets.MANAGER_METRICS_TOKEN_ENV}
+    assert pending.keys() | service_secrets.keys() == {*with_secret.values(), own}
     for name, secret in with_secret.items():
         mounts = service_secrets if config["containers"][name].get("metrics_enabled", True) else pending
         assert mounts.get(secret) == secret
@@ -282,6 +285,7 @@ def test_registry_rejects_a_bad_metrics_interval(value: Any) -> None:
     [
         ("kor-travel-geo-api", "odroid", 12501, "/metrics", "KOR_TRAVEL_GEO_METRICS_TOKEN"),
         ("kor-travel-map-api", "n150", 12701, "/metrics", "KOR_TRAVEL_MAP_API_METRICS_TOKEN"),
+        ("pinvi-api", "n150", 12801, "/metrics", "PINVI_METRICS_TOKEN"),
         ("kor-travel-concierge-api", "n150", 12601, "/metrics", None),
         ("kor-travel-transport-backend", "odroid", 12302, "/v1/ops/metrics", "TRANSPORT_METRICS_TOKEN"),
         ("kor-travel-forest-backend", "n150", 12402, "/v1/ops/metrics", "FOREST_METRICS_TOKEN"),
@@ -369,7 +373,7 @@ def test_ci_provides_only_dummy_scrape_credentials() -> None:
     step = workflow["jobs"]["prometheus"]["steps"][-1]["run"]
     aliases = {spec["metrics_bearer_secret"] for spec in _registry()["containers"].values()
                if spec.get("metrics_bearer_secret")}
-    assert set(re.findall(r"kor-travel-[a-z]+-metrics-token", step)) == aliases
+    assert set(re.findall(r"[a-z][a-z-]+-metrics-token", step)) == {*aliases, prometheus_targets.MANAGER_BEARER_SECRET}
     assert "ci-placeholder" in step and "secrets." not in step
 
 

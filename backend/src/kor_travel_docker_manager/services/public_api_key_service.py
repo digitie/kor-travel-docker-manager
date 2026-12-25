@@ -11,9 +11,8 @@ from ._common.public_api_keys import (
     hash_public_api_key,
 )
 
-#: 키를 전하는 정본 헤더(Common openapi N2·M8.1). `?key=`는 옮기는 동안만 함께 받는다.
+#: 키를 전하는 헤더(Common openapi N2·M8.1). 주소에 실은 키는 접근 기록에 남으므로 받지 않는다.
 PUBLIC_API_KEY_HEADER = "X-KTDM-Api-Key"
-PUBLIC_API_KEY_QUERY_PARAM = "key"
 
 _db_initialized = False
 _db_engine_id: int | None = None

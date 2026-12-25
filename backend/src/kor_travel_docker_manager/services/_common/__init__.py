@@ -10,7 +10,8 @@ backend는 kor-travel-common 패키지에 의존하지 않는다(test_applicatio
 kor-travel-common@7f6f163744504348d6eaf96652534814764de77f(py 1.15.0)의
 packages/py/kor-travel-common/src/kortravelcommon/ 아래 파일이다. `context.py`·`request_id.py`는
 원본의 `ops/` 아래에 있다 — `request_id.py`의 `from .context import`가 그대로 풀리도록 같은
-디렉터리에 둔다. `client_ip.py`는 원본의 `web/` 아래에 있다. 나머지는 같은 이름의 최상위 파일이다. `yaml_strict.py`는 PyYAML을,
+디렉터리에 둔다. `client_ip.py`는 원본의 `web/` 아래에 있다. `web/metrics_auth.py`는 원본의 `from ..auth import`가
+그대로 풀리도록 여기서도 `web/` 아래에 둔다. 나머지는 같은 이름의 최상위 파일이다. `yaml_strict.py`는 PyYAML을,
 `validation.py`는 pydantic-core를, `client_ip.py`는 Starlette을 쓴다(모두 기존 의존성).
 나머지는 표준 라이브러리만 쓴다. `secret_scrub.py`는 Manager `services/secret_scrub.py`가
 Common으로 승격된 것이고, Manager 쪽 파일은 `.env` 읽기·앱 key 조각·파생 토큰만 남긴 얇은 층이다.
@@ -40,11 +41,12 @@ _SHA256 = {
     "secret_scrub.py": "2be5e9a50034ed53fc61e20c0c6d5949f6c81f3edc3061d9d36d1b8037899327",
     "secure_state_file.py": "a9715a228ba45ee38aee15d17a39395f3d4500e740b6838a513c644b4e17b3d8",
     "validation.py": "bbba481c4c43de85189deaa0c3f19ba64389fb8dc90713f16040212e88f73cc3",
+    "web/metrics_auth.py": "65b82014ddd1dd4363061df4fdd3e26ed7e8cff0a60382a508d0d37a0375e0be",
     "yaml_strict.py": "0b41f9ba54a066ca7a5947776340e038dcb3a5f47777cbb4f778e6705b694d70",
 }
 
 for _name, _expected in _SHA256.items():
-    _source = Path(__file__).with_name(_name)
+    _source = Path(__file__).parent / _name
     if (
         _source.parent.is_symlink()
         or _source.is_symlink()

@@ -84,7 +84,7 @@ jobs:
         run: |
           secrets="$RUNNER_TEMP/prom-secrets"
           mkdir -p "$secrets"
-          for alias in kor-travel-geo-metrics-token kor-travel-weather-metrics-token kor-travel-map-metrics-token kor-travel-transport-metrics-token kor-travel-forest-metrics-token; do
+          for alias in kor-travel-docker-manager-metrics-token pinvi-metrics-token kor-travel-geo-metrics-token kor-travel-weather-metrics-token kor-travel-map-metrics-token kor-travel-transport-metrics-token kor-travel-forest-metrics-token; do
             printf 'ci-placeholder-%s' "$alias" > "$secrets/$alias"
             chmod 0444 "$secrets/$alias"
           done

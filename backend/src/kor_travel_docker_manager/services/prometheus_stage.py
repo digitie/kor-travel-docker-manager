@@ -23,11 +23,13 @@ TARGETS = {
     "forest": "kor-travel-forest-backend",
 }
 CREDENTIALS = {
+    prometheus_targets.MANAGER_BEARER_SECRET: prometheus_targets.MANAGER_METRICS_TOKEN_ENV,
     "kor-travel-geo-metrics-token": "KOR_TRAVEL_GEO_METRICS_TOKEN",
     "kor-travel-map-metrics-token": "KOR_TRAVEL_MAP_API_METRICS_TOKEN",
     "kor-travel-weather-metrics-token": "KOR_TRAVEL_WEATHER_METRICS_TOKEN",
     "kor-travel-transport-metrics-token": "TRANSPORT_METRICS_TOKEN",
     "kor-travel-forest-metrics-token": "FOREST_METRICS_TOKEN",
+    "pinvi-metrics-token": "PINVI_METRICS_TOKEN",
 }
 _NODE = "kor-travel-node-exporter"
 _MANAGER = "kor-travel-docker-manager"

@@ -296,7 +296,7 @@ raise SystemExit(main(["dagster-instance-config", "prepare", "--json"]))' >/dev/
   die "host-local shared Dagster instance configuration could not be prepared; not flipping"
 fi
 
-# Prometheus가 있는 서버의 `.env`에 수집 토큰이 없으면 아래 compose 검사도 멈추지만 이유를 말하지 않는다. 이름을 먼저 알려 준다.
+# Manager 자신의 수집 토큰은 모든 서버에서, 나머지는 Prometheus가 있는 서버에서 본다. 없으면 바꾸기 전에 이름을 알린다.
 # >>> scrape-tokens
 if ! missing_tokens="$(env -u KTDM_HOST -u KOR_TRAVEL_DOCKER_MANAGER_ENV_FILE \
   -u KOR_TRAVEL_DOCKER_MANAGER_TARGETS_FILE KOR_TRAVEL_DOCKER_MANAGER_PROJECT_ROOT="${REL}" \
@@ -307,7 +307,7 @@ print(" ".join(missing_scrape_tokens(Path(os.environ["KOR_TRAVEL_DOCKER_MANAGER_
   die "could not check the metrics tokens in ${REL}/.env; not flipping"
 fi
 [[ -z "${missing_tokens}" ]] \
-  || die "metrics tokens are missing or empty in ${APP}/.env: ${missing_tokens}; not flipping, the current release keeps running (docs/prod-deployment.md §3)"
+  || die "metrics tokens are missing, empty or too short in ${APP}/.env: ${missing_tokens}; not flipping, the current release keeps running (docs/prod-deployment.md §3)"
 # <<< scrape-tokens
 
 # 새 release의 정본 host-local 서비스 폐포를 후보 .env로 flip 전에 검증한다.

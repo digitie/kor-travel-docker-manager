@@ -3725,6 +3725,7 @@ def main(expected_revision: str, output: Path, *, rehearse: bool = False) -> int
                     f"PINVI_ADMIN_UI_PASSWORD_DB={_PINVI_ADMIN_STORE}",
                     f"PINVI_ADMIN_UI_SESSION_SECRET={_random_secret()}",
                     f"PINVI_ADMIN_PROXY_SECRET={_random_secret()}",
+                    f"PINVI_METRICS_TOKEN={_random_secret()}",
                     f"PINVI_API_PORT={ports['pinvi_api']}",
                     f"PINVI_WEB_PORT={ports['pinvi_web']}",
                     f"PINVI_RUSTFS_PORT={ports['pinvi_rustfs']}",

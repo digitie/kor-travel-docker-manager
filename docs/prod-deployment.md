@@ -372,19 +372,21 @@ root 소유 디렉터리이고, constraints가 고정한 pip wheel이 있는지�
 installer도 같은 이유로 멈춘다, §3.1).
 
 **설치하기 전에 두 서버에서 공개된 예시 비밀값이 남아 있는지 본다.** 새 release는 예시 값을 거부하므로, 남아 있으면 설치 뒤의 배포가 멈춘다.
-Prometheus가 있는 서버는 수집 토큰이 비어 있지 않은지도 본다. 아래 명령은 읽기만 하고 값은 출력하지 않는다.
+Manager 자신의 수집 토큰은 두 서버 모두에서, 나머지 수집 토큰은 Prometheus가 있는 서버에서 비어 있지 않은지도 본다. 아래 명령은 읽기만 하고 값은 출력하지 않는다.
 
 ```bash
 sudo awk -F= '{ v = $0; sub(/^[^=]*=/, "", v); gsub(/["\047 \t\r]/, "", v) }
   /^KOR_TRAVEL_MAP_(ADMIN_PROXY_SECRET|API_SERVICE_TOKEN|API_CURSOR_SIGNING_SECRET)=/ {
     print $1, "예시 값:", (v ~ /change-me/ ? "true" : "false") }
-  /^(KOR_TRAVEL_MAP_API|KOR_TRAVEL_WEATHER|KOR_TRAVEL_GEO|TRANSPORT|FOREST)_METRICS_TOKEN=/ {
+  /^(KOR_TRAVEL_MAP_API|KOR_TRAVEL_WEATHER|KOR_TRAVEL_GEO|TRANSPORT|FOREST|PINVI|KTDM)_METRICS_TOKEN=/ {
     print $1, "값 있음:", (v != "" ? "true" : "false") }' /opt/kor-travel-docker-manager/.env
 docker ps --format '{{.Names}}' | grep -i prometheus    # 나오면 Prometheus가 있는 서버다
 ```
 
 - "예시 값"이 하나라도 `true`면 설치를 멈추고 알린다. 이 값은 Map과 PinVi가 함께 쓰므로 바꾸는 순서를 먼저 정한다.
-- Prometheus가 있는 서버에서 "값 있음"이 `false`이거나 아래 다섯 토큰 가운데 나오지 않은 이름이 있으면 installer가 그 이름을 알리고 바꾸기 전에 멈춘다. 설치하기 전에 앱과 같은 값을 넣는다: `KOR_TRAVEL_MAP_API_METRICS_TOKEN`, `KOR_TRAVEL_WEATHER_METRICS_TOKEN`, `KOR_TRAVEL_GEO_METRICS_TOKEN`, `TRANSPORT_METRICS_TOKEN`, `FOREST_METRICS_TOKEN`. geo API가 읽는 이름은 `KTG_METRICS_TOKEN`이고 나머지는 앱에서도 같은 이름이다. Prometheus가 없는 서버에서는 비어 있어도 된다.
+- `KTDM_METRICS_TOKEN`은 모든 서버에 같은 값으로 있어야 한다(공백 없는 ASCII 32자 이상). 없거나 짧으면 어느 서버에서든 installer가 멈춘다. 설치 순서는 Prometheus가 있는 서버가 먼저다. 설치 직후 그 서버의 `prometheus`만 다시 만들어 토큰을 보내게 하고, 두 서버의 `up{job="kor-travel-docker-manager"}`가 1인지 본 뒤 다른 서버에 설치한다.
+- Prometheus가 있는 서버에서 "값 있음"이 `false`이거나 아래 여섯 토큰 가운데 나오지 않은 이름이 있으면 installer가 그 이름을 알리고 바꾸기 전에 멈춘다. 설치하기 전에 앱과 같은 값을 넣는다: `KOR_TRAVEL_MAP_API_METRICS_TOKEN`, `KOR_TRAVEL_WEATHER_METRICS_TOKEN`, `KOR_TRAVEL_GEO_METRICS_TOKEN`, `TRANSPORT_METRICS_TOKEN`, `FOREST_METRICS_TOKEN`, `PINVI_METRICS_TOKEN`. geo API가 읽는 이름은 `KTG_METRICS_TOKEN`이고 나머지는 앱에서도 같은 이름이다. Prometheus가 없는 서버에서는 이 여섯이 비어 있어도 된다.
+- PinVi는 `prometheus`가 토큰을 보내기 시작한 뒤 `pinvi-api`를 compose로 한 번 다시 만들어 `PINVI_METRICS_TOKEN`을 받게 하고, 그다음 토큰을 요구하는 버전을 배포한다. `apply-core-candidate pinvi`는 도는 컨테이너의 환경을 옮기므로 이 순서를 바꾸면 새 버전이 토큰을 받지 못한다.
 - 같은 이름이 두 번 나오면 마지막 줄의 값이 쓰인다.
 - 줄 끝에 주석이 있으면 답이 틀릴 수 있고, `export`를 붙였거나 들여 쓴 줄은 나오지 않는다. 그런 줄이 있으면 서버에서 파일을 직접 열어 확인한다. 값은 옮겨 적지 않는다.
 

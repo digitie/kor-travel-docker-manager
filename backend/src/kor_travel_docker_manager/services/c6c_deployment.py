@@ -4198,7 +4198,7 @@ def _validate_metrics_credential_distinctness(
     error_type: type[DeploymentContractError],
 ) -> None:
     names = (_MAP_METRICS_TOKEN_ENV, "TRANSPORT_METRICS_TOKEN", "KOR_TRAVEL_WEATHER_METRICS_TOKEN", "FOREST_METRICS_TOKEN",
-             "KOR_TRAVEL_GEO_METRICS_TOKEN")
+             "KOR_TRAVEL_GEO_METRICS_TOKEN", "PINVI_METRICS_TOKEN", "KTDM_METRICS_TOKEN")
     for first, second in combinations(names, 2):
         left, right = values.get(first), values.get(second)
         if left and right and hmac.compare_digest(left.encode(), right.encode()):
