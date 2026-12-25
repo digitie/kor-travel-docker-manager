@@ -1487,8 +1487,6 @@ compose_binds:
 #   kor-travel-shared-db-init-{geo,concierge}-runtime: 앱 runtime LOGIN 역할 one-shot(ADR-74, profile `runtime-role`) — 운영자가
 #     앱 DB가 있는 호스트의 설치 루트에서 run한다(`docs/runtime-db-roles.md`). target에 넣으면 `ensure`가 비밀번호 없는 호스트에서 멈춘다
 unowned_services:
-  # 나눈 관리 화면(profile `pinvi-admin-web`). target에 넣으면 이름으로 불려 나누기 전에도 뜬다(docs/ui-password.md 3.9).
-  - pinvi-admin-web
   - kor-travel-shared-db-init-transport
   - kor-travel-shared-db-init-geo-runtime
   - kor-travel-shared-db-init-concierge-runtime

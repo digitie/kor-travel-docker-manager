@@ -353,6 +353,8 @@ def test_public_capture_projects_before_external_read_and_frozen_rechecks_scope(
     monkeypatch.setattr(module, "validate_compose_candidate_protected_values", lambda *a, **k: ())
     monkeypatch.setattr(module, "validate_resolved_compose_candidate_protected_values",
                         lambda *a, **k: ())
+    monkeypatch.setattr(module, "current_host", lambda _config: "local")
+    monkeypatch.setattr(module, "compose_service_owners", lambda *a, **k: authority)
     service = module.ComposeService()
     transaction, validation = service.capture_transaction_unlocked(
         environment_snapshot=snapshot, pinned_runtime_scope=True)
