@@ -114,10 +114,10 @@ def test_a_core_candidate_above_the_host_is_refused_before_any_change(
 
 
 def _render(**images: str) -> dict[str, Any]:
-    """실제 compose의 code-server·plane 모양에 이미지만 바꾼 렌더."""
+    """실제 compose의 code-server·plane 모양에 이미지만 바꾼 렌더. 환경은 원문이 `${…}`라 렌더가 아니므로 비운다."""
 
     compose = topology._installed_documents()[0]["services"]
-    return {"services": {name: {**compose[name], "image": image, "build": None} for name, image in images.items()}}
+    return {"services": {name: {**compose[name], "image": image, "build": None, "environment": {}} for name, image in images.items()}}
 
 
 def _up(*names: str, flags: tuple[str, ...] = ("--no-build",)) -> list[str]:
