@@ -37,7 +37,7 @@ def apply_current(plan: dict[str, Any], manifests: dict[str, Any], image_id: str
     runtime = topology.service("pinvi_web")
     if plan["runtime_services"] != [runtime]:
         raise release.ServiceReleaseError("Pinvi web 하나만 적용할 수 있습니다")
-    if client.containers.list(all=True, filters={"label": f"com.docker.compose.service={PINVI_ADMIN_WEB}"}):
+    if client.containers.list(all=True, filters={"label": [f"com.docker.compose.service={PINVI_ADMIN_WEB}"]}):
         raise release.ServiceReleaseError(
             "PinVi 관리 화면을 나눈 서버에서는 웹만 바꿀 수 없습니다. 두 웹의 이미지가 갈리지 않게 pinvi-pair rebuild-pinned로 배포합니다")
     legacy_conditions = []

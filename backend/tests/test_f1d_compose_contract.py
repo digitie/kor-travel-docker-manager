@@ -747,7 +747,8 @@ def _carry_referenced_named_volumes(fragment: dict[str, object]) -> None:
     assert isinstance(source_volumes, dict)
     referenced = sorted(
         {
-            str(mount["source"] if isinstance(mount, dict) else mount).split(":", 1)[0]
+            re.sub(r"^\$\{[A-Z_]+:-([^}]+)\}$", r"\1", str(mount["source"]))
+            if isinstance(mount, dict) else mount.split(":", 1)[0]
             for service in services.values()
             if isinstance(service, dict)
             for mount in service.get("volumes") or []
