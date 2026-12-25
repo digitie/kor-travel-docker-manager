@@ -5020,3 +5020,36 @@ def test_an_api_image_that_cannot_be_inspected_stops_the_rebuild_before_anything
 
     assert not [op for op in harness.operations if op[:1] in {("stop",), ("up",)}]
     harness.mocks.smoke.assert_not_called()
+
+
+@pytest.mark.parametrize("same_pair", [True, False])
+def test_a_rebuild_with_the_real_document_starts_both_webs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, same_pair: bool
+) -> None:
+    """실제 문서의 두 웹을 같은 버전 재구축과 새 버전 배포에 통과시킨다. 관리 웹 없이 성공으로 끝나면 안 된다."""
+
+    from test_pinvi_admin_web_split import _ADMIN, _WEB, _pinned_transaction, ui_password_store
+
+    with pytest.MonkeyPatch.context() as patched:  # 문서를 만드는 대역이 재구축까지 남지 않게 한다.
+        services = _pinned_transaction(tmp_path, patched, split=True)["services"]
+    candidate = _candidate_generation()
+    companions = {**_FORWARD_COMPANIONS, _ADMIN: "pinvi_web"}
+    previous = _committed_status(candidate, **({} if same_pair else {"map_revision": "0" * 40}))
+    harness = _forward_harness(monkeypatch, tmp_path, previous=previous, companions=companions)
+    if same_pair:
+        write_deploy_status(harness.status_path, replace(previous, images=harness.expected_images))
+    resolved, values = harness.transaction.resolved["services"], harness.transaction.environment.effective
+    for name in (_WEB, _ADMIN):
+        resolved[name] = {**services[name], **resolved[name]}
+    resolved["pinvi-api"]["container_name"] = services["pinvi-api"]["container_name"]
+    values["PINVI_WEB_SURFACE"] = "public"
+    monkeypatch.setattr(ui_password_store, "problems", lambda *_a, **_k: [])
+    # 처음 나누는 경우다. 관리 웹은 `up`이 끝나야 생긴다.
+    result = harness.service.rebuild_pinned_runtime()
+    assert result["outcome"] == ("converged" if same_pair else "deployed")
+    started = [operation for operation in harness.operations if operation[0] == "up" and _WEB in operation]
+    assert started and all(_ADMIN in operation for operation in started)
+    stopped = next(index for index, operation in enumerate(harness.operations) if operation[0] == "stop" and _WEB in operation)
+    assert stopped < harness.operations.index(started[0])
+    assert any(_ADMIN in request for request in harness.readiness_requests)
+    assert _ADMIN in harness.image_labels

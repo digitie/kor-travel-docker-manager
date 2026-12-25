@@ -22,10 +22,11 @@ import {
   deleteJson,
   postJson,
 } from '@/lib/api';
-import { HumanError, humanizeError } from '@/lib/errors';
+import { HumanError, errorText, humanizeError } from '@/lib/errors';
 import { startOnce } from '@/lib/startOnce';
 import CopyableCommand from './CopyableCommand';
 import { InlineError } from '@kor-travel/ui/inline-error';
+import { ErrorText } from '@kor-travel/ui/request-id-note';
 
 const ROLE_LABELS: Record<string, string> = {
   map: '지도 (kor-travel-map)',
@@ -293,7 +294,7 @@ export default function RuntimePinPanel(props: Parameters<typeof useRuntimePinPa
         ) : error ? (
           <p className="text-sm text-danger">
             고정 정보를 불러오지 못했습니다.{' '}
-            {error instanceof Error ? error.message : String(error)}
+            <ErrorText>{errorText(error)}</ErrorText>
           </p>
         ) : (
           <PinPanelContents model={model} />

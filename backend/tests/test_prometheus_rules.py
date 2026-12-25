@@ -44,6 +44,25 @@ def _exprs(path: Path) -> list[str]:
     return [str(rule["expr"]) for group in document["groups"] for rule in group["rules"]]
 
 
+#: 경로 label을 가진 앱의 5xx 규칙. weather는 앱이 점검 경로를 세지 않고 map은 `surface`로 고른다.
+#: pinvi는 앱의 정본이 `/readyz`를 빼면 여기에 더한다.
+_ROUTE_RULES = {"kor-travel-concierge": "path", "kor-travel-forest": "route", "kor-travel-geo": "route", "kor-travel-transport": "route"}
+
+
+@pytest.mark.parametrize(("app", "label"), _ROUTE_RULES.items())
+def test_a_failing_readiness_check_is_not_counted_as_a_server_error(app: str, label: str) -> None:
+    """`/readyz`는 의존 서비스가 끊기면 503을 준다. 그것은 준비 상태 경보가 알리므로 5xx 경보에 다시 세지 않는다."""
+
+    excluded = [value for expr in _exprs(_RULES_DIR / f"{app}.yml") if "5.." in expr
+                for value in re.findall(rf'\b{label}!~"([^"]*)"', expr)]
+    assert excluded, "5xx 규칙이 경로를 거르지 않는다"
+    for pattern in excluded:
+        for route in ("/health", "/readyz"):
+            assert re.fullmatch(pattern, route), (app, route)
+        for route in ("/v1/service/places", "/v1/admin/readyz-report", "/readyz/extra", ""):
+            assert not re.fullmatch(pattern, route), (app, route)
+
+
 def _compose_prometheus() -> dict[str, Any]:
     compose = yaml.safe_load((_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     return compose

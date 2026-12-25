@@ -59,7 +59,7 @@ describe('ContainerDetailModal — 오류 표시 분기', () => {
   it('ensure 실행(postJson, react-query 밖의 imperative 상태)이 실패하면 로컬 에러 메시지가 렌더된다', async () => {
     const user = userEvent.setup();
     mockedApiJson.mockResolvedValue(INSPECT_OK);
-    mockedPostJson.mockRejectedValue(new Error('target 서비스가 응답하지 않습니다.'));
+    mockedPostJson.mockRejectedValue(new ApiError(503, JSON.stringify({ detail: 'target 서비스가 응답하지 않습니다.' }), 'req-ensure-1'));
 
     renderWithQueryClient(
       <ContainerDetailModal
@@ -86,9 +86,9 @@ describe('ContainerDetailModal — 오류 표시 분기', () => {
     });
 
     // 이 오류는 useQuery의 InlineError 경로가 아니라 컴포넌트 로컬 state
-    // (`ensureState`/`ensureMessage`)로 표시된다 — HumanError 객체가 아니라
-    // `e.message` 원문 문자열이 그대로 보인다.
+    // (`ensureState`/`ensureMessage`)로 표시된다. 원문 문자열과 요청 번호가 보인다.
     const message = await screen.findByText('target 서비스가 응답하지 않습니다.');
     expect(message).toBeInTheDocument();
+    expect(screen.getByText('req-ensure-1')).toBeInTheDocument();
   });
 });

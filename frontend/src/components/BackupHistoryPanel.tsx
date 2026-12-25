@@ -32,9 +32,10 @@ function isUnreadableBackupEntry(
 ): entry is UnreadableBackupEntry {
   return 'state' in entry && entry.state === 'unreadable';
 }
-import { HumanError, humanizeError } from '@/lib/errors';
+import { HumanError, errorText, humanizeError } from '@/lib/errors';
 import { startOnce } from '@/lib/startOnce';
 import { InlineError } from '@kor-travel/ui/inline-error';
+import { ErrorText } from '@kor-travel/ui/request-id-note';
 
 // GM-18: role 목록의 정본은 backend standalone_backup.py의 BACKUP_ROLES고,
 // `GET /api/v1/backups`의 `roles` 필드로 온다 — 여기서 하드코딩하면 새 role 추가 시
@@ -324,7 +325,7 @@ function BackupManifestTable({ model }: { model: BackupHistoryPanelModel }) {
         caption="백업 이력"
         columns={BACKUP_COLUMNS}
         emptyText="저장된 백업이 없습니다."
-        error={error ? (error instanceof Error ? error.message : String(error)) : undefined}
+        error={error ? <ErrorText>{errorText(error)}</ErrorText> : undefined}
         expectedIntervalHours={expectedIntervalHours}
         formatSize={formatBytes}
         formatTime={formatBackupTime}

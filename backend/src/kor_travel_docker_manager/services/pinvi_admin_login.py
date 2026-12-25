@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hmac
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Final
 from urllib.parse import urlsplit
 
@@ -81,6 +81,20 @@ def _surface_problems(document: Mapping[str, Any], services: set[str]) -> list[s
                for item in mounts):
             found.append(f"{SURFACE_ENV}=public must not mount the password store: set PINVI_WEB_AUTH_VOLUME=kor-travel-pinvi-web-empty")
     return found
+
+
+def pairing_problems(document: Mapping[str, Any], services: Iterable[str], admin_running: Callable[[], bool]) -> list[str]:
+    """공개 웹만 만들면 관리 화면이 두 곳에 열리거나 어디에도 열리지 않는 경우. 재구축은 둘을 함께 만들어 걸리지 않는다."""
+
+    created = set(services)
+    if PINVI_WEB not in created or PINVI_ADMIN_WEB in created:
+        return []
+    split = is_split(_values(document, PINVI_WEB))
+    if split == admin_running():
+        return []
+    if split:
+        return [f"{SURFACE_ENV}=public but {PINVI_ADMIN_WEB} is not running: use pinvi-pair rebuild-pinned (docs/ui-password.md 3.9)"]
+    return [f"{PINVI_ADMIN_WEB} is still running: remove its container first (docs/ui-password.md 3.9)"]
 
 
 def problems(document: Mapping[str, Any], services: Iterable[str]) -> list[str]:

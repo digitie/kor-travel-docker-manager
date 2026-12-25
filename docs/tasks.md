@@ -21,6 +21,11 @@
   - [ ] 바꾼 M05 격리 시험을 새 PinVi 이미지로 한 번 돌려 본다.
   - [ ] 이전 이미지로 바꿀 때 migration이 돌지 않는지 PinVi 후보 적용과 되돌리기를 격리 환경에서 확인한다.
 
+## 2026-12-26 — [향후] `--enable-transport-metrics` 정리
+
+- [ ] `T-TRANSPORT-METRICS-APPROVAL-20261226` [향후] — `apply-core-candidate transport`의 이 옵션은 승인 파일(FD)을 요구하지만 누가 어떻게 만드는지 문서도 도구도 없다.
+  옵션을 없애거나, 검토자와 만드는 절차를 정한다(다음 업데이트).
+
 ## 2026-12-23 — [향후] 한 철에만 도는 일정의 tick 경보
 
 - [ ] `T-WATCHDOG-OFF-SEASON-20261223` [향후] — 한 철에만 도는 일정(예: `0 * * 5-10 *`)만 있는 location은 쉬는 철에 "tick 없음" 거짓 경보가 난다.

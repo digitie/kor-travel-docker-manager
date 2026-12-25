@@ -18,6 +18,7 @@ import {
 import { Button } from '@kor-travel/ui/button';
 import type { ConfirmFn } from '@kor-travel/ui/confirm-dialog';
 import { InlineError } from '@kor-travel/ui/inline-error';
+import { ErrorText } from '@kor-travel/ui/request-id-note';
 import { formatKst } from '@kor-travel/ui/ops';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -30,7 +31,7 @@ import {
   type EngineDrillJob,
   type LegacyCandidatesResponse,
 } from '@/lib/api';
-import { humanizeError, type HumanError } from '@/lib/errors';
+import { errorText, humanizeError, type HumanError } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
 import { startOnce } from '@/lib/startOnce';
 
@@ -53,7 +54,7 @@ async function executeRestore(role: string, request: RestoreExecuteRequest): Pro
     return await postJson<{ run_id: string }>(enginePath(role, '/restore'), request);
   } catch (error) {
     if (error instanceof ApiError && REJECT_STATUS.has(error.status)) {
-      throw new RestoreRejectedError(error.code ?? `HTTP_${error.status}`, error.serverMessage ?? undefined);
+      throw new RestoreRejectedError(error.code ?? `HTTP_${error.status}`, errorText(error));
     }
     throw error;
   }
@@ -224,7 +225,7 @@ function RoleRestoreSection({ role, roles, confirm }: BackupRestoreSectionProps)
         caption="엔진 백업"
         columns={ENGINE_COLUMNS}
         emptyText="엔진 백업이 없습니다."
-        error={error ? (error instanceof Error ? error.message : String(error)) : undefined}
+        error={error ? <ErrorText>{errorText(error)}</ErrorText> : undefined}
         formatSize={formatBytes}
         formatTime={formatEngineTime}
         headerLabels={ENGINE_HEADER_LABELS}

@@ -334,11 +334,13 @@ sudo grep -rlsE --include='*env*' "^(export )?$KEY=." /opt /home/digitie/apps /h
 5. 새 주소에서 로그인하고, 공개 주소의 `/admin/login`이 관리 화면을 열지 않는지 본다. `k ui-password status`가 "켜짐"이다.
 6. 관리 포트의 접속 제한과 단 수는 그다음에 따로 한다([admin-access.md](admin-access.md)).
 
+`.env`만 바꾸고 다른 명령(`ensure` 등)으로 공개 웹을 만들면 Manager가 멈춘다. 관리 웹 없이 공개 웹만 바뀌면 관리 화면이 어디에도 열리지 않기 때문이다.
+
 나눈 뒤에는 `apply-component-ui pinvi`가 거절된다. 두 웹의 이미지가 갈리지 않게 재구축만 쓴다. 재구축과 `rollback-pinvi`는 두 웹을 함께 바꾼다.
 비밀번호를 복원하거나 새로 정할 때 멈추는 것은 `pinvi-admin-web-latest`뿐이고, 끝나면 `docker start pinvi-admin-web-latest`로 다시 띄운다.
 Manager의 컨테이너 목록에는 관리 웹이 나오지 않는다. 나눈 것을 확인하면 다음 Manager PR에서 `pinvi` target에 등록한다.
 
-**되돌리기.** 관리 화면이 두 곳에 열리지 않게 관리 웹을 먼저 지운다. 관리 웹이 돌고 있으면 재구축과 `rollback-pinvi`가 멈춘다. 저장소 볼륨은 지우지 않는다.
+**되돌리기.** 관리 화면이 두 곳에 열리지 않게 관리 웹을 먼저 지운다. 관리 웹이 돌고 있으면 재구축, `rollback-pinvi`, 공개 웹을 만드는 다른 명령이 모두 멈춘다. 저장소 볼륨은 지우지 않는다.
 
 ```bash
 sudo docker rm -f pinvi-admin-web-latest

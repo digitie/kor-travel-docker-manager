@@ -429,6 +429,8 @@ def _compose_service_scope(
     if not isinstance(services, Mapping) or not roots:
         raise ComposeCandidateContractError("scoped compose services are invalid")
     selected, owners = authority if authority is not None else _scope_service_owners()
+    # 나눈 관리 웹은 어느 target에도 없다(이름으로 불려 뜨지 않게). 같은 이미지를 쓰는 공개 웹과 같은 호스트의 것으로 본다.
+    owners = {**owners, pinvi_admin_login.PINVI_ADMIN_WEB: owners.get(pinvi_admin_login.PINVI_WEB, frozenset())}
     reached: set[str] = set()
     pending = list(roots)
     while pending:
@@ -456,6 +458,8 @@ def _pinned_runtime_compose_scope(
         *_PINNED_RUNTIME_EXTERNAL_PREREQUISITES, *installed_shared_dagster_plane().services,
         *(name for target in ("map", "pinvi") for name in config["targets"][target]["services"]),
         *(name for family in topology.families.values() for name in family.names),
+        # 나눈 뒤에만 관리 웹도 함께 다시 만든다. 빠지면 공개 웹만 바뀌어 관리 화면이 어디에도 열리지 않는다.
+        *((pinvi_admin_login.PINVI_ADMIN_WEB,) if pinvi_admin_login.is_split(environment) else ()),
     }
     return _compose_service_scope(document, tuple(roots), environment)
 
