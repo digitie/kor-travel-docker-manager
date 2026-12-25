@@ -8,3 +8,4 @@
 - 컨테이너 상세 창의 탭이 좁은 화면에서 아래 내용과 겹치지 않는다. 영어로 남아 있던 항목 이름을 한국어로 바꿨다.
 - 중앙 Prometheus가 transport 백엔드를 전용 토큰으로 수집하고 경보 규칙 9개를 평가한다. `TRANSPORT_METRICS_TOKEN`이 n150의 root `.env`에 있어야 한다. transport의 새 버전이 지표를 켠 뒤에 설치한다.
 - transport의 오류 응답(5xx) 경보에서 상태 확인 경로 `/readyz`를 뺐다.
+- 문체부 테마 목록의 붙임 모드 `KOR_TRAVEL_MAP_MCST_THEME_ATTACH_MODE`를 Map code-server에 넘긴다. 기본은 `off`라 지금 동작과 같다. 모르는 값이면 컨테이너를 만들기 전에 멈춘다.

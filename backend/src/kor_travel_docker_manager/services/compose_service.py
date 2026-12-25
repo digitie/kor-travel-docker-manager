@@ -31,6 +31,7 @@ from dotenv import dotenv_values
 from kor_travel_docker_manager.services import dagster_app_versions as app_versions
 from kor_travel_docker_manager.services import (
     h1_preflight,
+    map_theme_attach,
     pinvi_admin_login,
     pinvi_deploy_check,
     pinvi_front_address,
@@ -5633,8 +5634,8 @@ class ComposeService:
                     environment_snapshot=environment_snapshot,
                     pinned_runtime_scope=True,
                 )
-                # 재구축은 늘 `pinvi-api`를 올린다. `up`에서도 막히지만 그때는 빌드와 slot 멈춤이 끝난 뒤다.
-                self._require_pinvi_settings(prebuild_transaction.resolved)
+                # 재구축은 늘 Map code-server와 `pinvi-api`를 올린다. `up`에서도 막히지만 그때는 빌드와 slot 멈춤이 끝난 뒤다.
+                self._require_app_settings(prebuild_transaction.resolved, map_services=(map_theme_attach.CODE_SERVER,))
             with _rebuild_stage("external_prerequisites"):
                 self._require_services_ready(
                     _PINNED_RUNTIME_EXTERNAL_PREREQUISITES,
@@ -6021,12 +6022,13 @@ class ComposeService:
             )
 
     @staticmethod
-    def _require_pinvi_settings(resolved: Mapping[str, Any]) -> None:
-        """root `.env`의 PinVi 설정을 무엇도 바꾸기 전에 본다."""
+    def _require_app_settings(resolved: Mapping[str, Any], *, map_services: Iterable[str]) -> None:
+        """root `.env`의 PinVi 설정과, `map_services`에 있는 Map 컨테이너의 수집 설정을 무엇도 바꾸기 전에 본다."""
 
         pinvi = (pinvi_admin_login.PINVI_API, pinvi_admin_login.PINVI_WEB, pinvi_admin_login.PINVI_ADMIN_WEB)
         api, created = pinvi[0], [name for name in pinvi if name in (resolved.get("services") or {})]
         for message, problems in (
+            ("Map collection settings are not valid", map_theme_attach.problems(resolved, map_services)),
             ("PinVi token secrets are not ready", pinvi_token_secrets.problems(resolved, (api,))),
             ("PinVi front addresses are not valid", pinvi_front_address.problems(resolved, (api,))),
             ("PinVi admin login settings are not valid", pinvi_admin_login.problems(resolved, created)),
@@ -6264,7 +6266,8 @@ class ComposeService:
             self._require_no_stray_admin_web(transaction.resolved)
             self._require_shared_plane_releases_own_targets(topology, transaction)
             self._require_shared_plane_images_ready(topology, transaction, expected)
-            self._require_pinvi_settings(transaction.resolved)
+            # 멈춰 있는 Map을 함께 띄울 때만 Map 설정을 본다. 도는 Map은 건드리지 않는다.
+            self._require_app_settings(transaction.resolved, map_services=stopped)
             store_problems = ui_password_store.problems(transaction.resolved, (*stopped, *pinvi))
             if store_problems:
                 raise DeploymentContractError(

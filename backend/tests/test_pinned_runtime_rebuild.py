@@ -5068,3 +5068,18 @@ def test_a_rebuild_with_the_real_document_starts_both_webs(
     monkeypatch.setattr(compose_service_module, "current_host", lambda _config: "n150")
     for args in ran:
         _run_up_to_docker(monkeypatch, transaction, args)
+
+
+def test_an_unknown_map_theme_attach_mode_is_refused_before_sources_are_materialized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _forward_harness(monkeypatch, tmp_path)
+    service = harness.transaction.resolved["services"].setdefault("kor-travel-map-dagster-code-server", {})
+    service["environment"] = {**(service.get("environment") or {}), "KOR_TRAVEL_MAP_MCST_THEME_ATTACH_MODE": "aply"}
+
+    with pytest.raises(DeploymentContractError, match="KOR_TRAVEL_MAP_MCST_THEME_ATTACH_MODE") as captured:
+        harness.service.rebuild_pinned_runtime()
+
+    assert compose_service_module.rebuild_failure_stage(captured.value) == "prebuild_snapshot"
+    harness.mocks.materialize.assert_not_called()
+    assert harness.operations == []

@@ -436,6 +436,23 @@ def test_every_doubt_stops_the_rollback_before_anything_changes(site: _Site, cha
     assert not site.changed()
 
 
+@pytest.mark.parametrize("map_stopped", [True, False])
+def test_an_unknown_map_mode_stops_the_rollback_only_when_it_starts_map(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, map_stopped: bool
+) -> None:
+    site = _Site(monkeypatch, tmp_path, shared=False)
+    site.deploy()
+    server = compose_module.map_theme_attach.CODE_SERVER
+    site.harness.transaction.resolved["services"][server]["environment"] = {compose_module.map_theme_attach.MODE_ENV: "aply"}
+    if not map_stopped:
+        assert site.back()["outcome"] == "rolled_back"
+        return
+    site.stopped.add(server)
+    with pytest.raises(DeploymentContractError, match="must be one of off, dry_run, apply"):
+        site.back()
+    assert not site.changed() and site.stopped == {server}
+
+
 def test_a_schema_changed_by_a_dying_job_stops_the_rollback(site: _Site) -> None:
     site.deploy()
     retire = site.harness.service._retire_pinned_runtime_oneshot_writers

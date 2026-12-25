@@ -899,6 +899,7 @@ Map·PinVi 서비스는 env_file 없이 compose `environment` 키만 받는다. 
 | `KOR_TRAVEL_MAP_STANDARD_CITY_PARKS_ENABLED` | code-server | `true` | `feature_place_standard_city_parks`가 원천을 받기 전에 재시도 없이 실패로 멈춘다(기존 Feature는 은퇴하지 않고 남는다) | Map ADR-132 결정 10 |
 | `KOR_TRAVEL_MAP_STANDARD_RURAL_EXPERIENCE_VILLAGES_ENABLED` | code-server | `true` | `feature_place_standard_rural_experience_villages` — 위와 같다 | Map ADR-132 결정 10 |
 | `KOR_TRAVEL_MAP_STANDARD_RETIRE_MAX_ABSENT_RATIO` | code-server | 빈 값 = Map 기본 0.10 | 두 표준데이터 적재의 은퇴 가드 상한(0~1, 1.0이면 가드를 끈다). 원천이 정말 줄었음을 확인한 run 한 번만 올리고 되돌린다 | Map ADR-132 |
+| `KOR_TRAVEL_MAP_MCST_THEME_ATTACH_MODE` | code-server | `off` | 문체부 테마 목록을 기존 장소에 붙인다(`dry_run`은 개수만 센다). 장소를 합친 뒤 수집을 멈춘 채 `apply`로 바꾸고 code-server를 다시 만든다. 합친 뒤 `off`로 적재하면 옛 목록이 내린 장소를 다시 잡으므로 되돌리기가 아니다. 모르는 값이면 Manager가 code-server를 만들기 전에 멈춘다 | Map ADR-121, Map runbook `mcst-theme-transition-r4.md` |
 
 표준데이터 세 이름과 기본값은 Map #1588(`feat/standard-data-files`, head `ffa7cf3c`)에서 확정됐다. 셋 다 Dagster 적재
 asset(`kortravelmap.dagster.assets`)만 읽고 Map API는 읽지 않으므로 code-server에만 간다.
