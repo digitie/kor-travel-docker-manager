@@ -1,4 +1,4 @@
-# source: kor-travel-forest@190f4c6cb858bb416406bee97c64931d49de84f9 deploy/prometheus/alerts.yml
+# source: kor-travel-forest@3cf99a756a70733ac4c069d1cd2c575b85d30d41 deploy/prometheus/alerts.yml
 groups:
   - name: kor-travel-forest
     rules:
@@ -16,13 +16,13 @@ groups:
       - alert: KorTravelForestApi5xxRatio
         expr: |
           (
-            sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics",status=~"5.."}[5m]))
-            / sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics"}[5m]))
+            sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/readyz|/v1/ops/metrics",status=~"5.."}[5m]))
+            / sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/readyz|/v1/ops/metrics"}[5m]))
           ) > 0.05
           and on()
-          sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics"}[5m])) > 0.05
+          sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/readyz|/v1/ops/metrics"}[5m])) > 0.05
           and on()
-          sum(increase(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics",status=~"5.."}[10m])) >= 5
+          sum(increase(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/readyz|/v1/ops/metrics",status=~"5.."}[10m])) >= 5
         for: 10m
         labels:
           severity: critical
@@ -32,7 +32,7 @@ groups:
 
       - alert: KorTravelForestApi5xxPresent
         expr: |
-          sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/v1/ops/metrics",status=~"5.."}[5m])) > 0
+          sum(rate(forest_http_requests_total{job="kor-travel-forest-backend",route!~"/v1/ops/live|/health|/readyz|/v1/ops/metrics",status=~"5.."}[5m])) > 0
         for: 10m
         labels:
           severity: warning

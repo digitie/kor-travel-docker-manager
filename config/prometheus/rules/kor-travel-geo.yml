@@ -1,4 +1,4 @@
-# source: kor-travel-geo@e345b857bb635c68004bf82585a33d487ff663e3 deploy/prometheus/alerts.yml
+# source: kor-travel-geo@52bf2ed2f407d9c7e06d9933eba57eacf3fb49bd deploy/prometheus/alerts.yml
 # kor-travel-geo 경보 규칙 — 정본.
 #
 # 평가는 n150 중앙 Prometheus(Manager ADR-70)다. odroid에는 Prometheus가 없다. Manager 저장소가 이 파일을
@@ -60,9 +60,9 @@ groups:
 
       - alert: GeoApi5xxRatio
         expr: |
-          (sum(rate(ktg_api_requests_total{job="kor-travel-geo-api",route!~"/metrics|/v1/healthz|/v1/readyz",status_code=~"5.."}[5m])) / sum(rate(ktg_api_requests_total{job="kor-travel-geo-api",route!~"/metrics|/v1/healthz|/v1/readyz"}[5m]))) > 0.05
-          and on() sum(rate(ktg_api_requests_total{job="kor-travel-geo-api",route!~"/metrics|/v1/healthz|/v1/readyz"}[5m])) > 0.05
-          and on() sum(increase(ktg_api_requests_total{job="kor-travel-geo-api",route!~"/metrics|/v1/healthz|/v1/readyz",status_code=~"5.."}[10m])) >= 5
+          (sum(rate(ktg_api_requests_total{job="kor-travel-geo-api",route!~"/metrics|/health|/readyz|/version|/v1/healthz|/v1/readyz",status_code=~"5.."}[5m])) / sum(rate(ktg_api_requests_total{job="kor-travel-geo-api",route!~"/metrics|/health|/readyz|/version|/v1/healthz|/v1/readyz"}[5m]))) > 0.05
+          and on() sum(rate(ktg_api_requests_total{job="kor-travel-geo-api",route!~"/metrics|/health|/readyz|/version|/v1/healthz|/v1/readyz"}[5m])) > 0.05
+          and on() sum(increase(ktg_api_requests_total{job="kor-travel-geo-api",route!~"/metrics|/health|/readyz|/version|/v1/healthz|/v1/readyz",status_code=~"5.."}[10m])) >= 5
         for: 10m
         labels:
           severity: critical
