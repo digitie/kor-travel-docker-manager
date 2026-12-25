@@ -247,3 +247,29 @@ tests:
             exp_annotations:
               summary: "운영 감시 평가 정지"
               description: "마지막 평가 시각이 없거나 10분 넘게 지났다. 중앙 발송기도 같은 루프를 사용하므로 별도 감시가 필요하다."
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="kor-travel-docker-manager",host="n150"}'
+        values: '1x20'
+      - series: 'ktdm_container_ready{job="kor-travel-docker-manager",host="n150",container_name="pinvi-api-latest"}'
+        values: '1x3 0x1 1x3 0x5 1x5'
+      - series: 'ktdm_container_ready{job="kor-travel-docker-manager",host="n150",container_name="kor-travel-map-api-latest"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: KorTravelManagerAppNotReady
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: KorTravelManagerAppNotReady
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: KorTravelManagerAppNotReady
+        exp_alerts:
+          - exp_labels: {severity: "critical", job: "kor-travel-docker-manager", host: "n150", container_name: "pinvi-api-latest"}
+            exp_annotations:
+              summary: "앱이 요청을 받을 준비가 안 됨"
+              description: "pinvi-api-latest: 떠 있지만 준비 상태 확인에 3분 넘게 실패했다. 이 앱의 DB와 의존 서비스를 먼저 확인한다."
+      - eval_time: 17m
+        alertname: KorTravelManagerAppNotReady
+        exp_alerts: []
