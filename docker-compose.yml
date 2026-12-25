@@ -3073,14 +3073,14 @@ services:
       target: kor-travel-geo-metrics-token
     - source: kor-travel-map-metrics-token
       target: kor-travel-map-metrics-token
+    - source: kor-travel-transport-metrics-token
+      target: kor-travel-transport-metrics-token
     - source: kor-travel-forest-metrics-token
       target: kor-travel-forest-metrics-token
     - source: pinvi-metrics-token
       target: pinvi-metrics-token
     # 아직 켜지 않은 대상의 마운트. 켤 때 최상위 선언과 함께 옮긴다.
-    x-pending-metrics-secrets:
-    - source: kor-travel-transport-metrics-token
-      target: kor-travel-transport-metrics-token
+    x-pending-metrics-secrets: []
     volumes:
     - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     # 경보 규칙 디렉터리(ADR-70). 파일이 아니라 디렉터리를 붙인다(weather Prometheus 주석과 같은 inode 이유).
@@ -4145,6 +4145,8 @@ secrets:
     environment: KOR_TRAVEL_GEO_METRICS_TOKEN
   kor-travel-map-metrics-token:
     environment: KOR_TRAVEL_MAP_API_METRICS_TOKEN
+  kor-travel-transport-metrics-token:
+    environment: TRANSPORT_METRICS_TOKEN
   kor-travel-forest-metrics-token:
     environment: FOREST_METRICS_TOKEN
   pinvi-metrics-token:
@@ -4154,6 +4156,4 @@ secrets:
 
 # prometheus_targets 모듈의 출력과 맞춰 활성 대상의 선언과 마운트를 함께 secrets로 옮긴다.
 # test_bearer_jobs_read_a_prometheus_compose_secret에서 미사용 선언과 마운트의 일치를 검사한다.
-x-pending-secrets:
-  kor-travel-transport-metrics-token:
-    environment: TRANSPORT_METRICS_TOKEN
+x-pending-secrets: {}

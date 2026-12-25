@@ -46,7 +46,7 @@ def _exprs(path: Path) -> list[str]:
 
 #: 경로 label을 가진 앱의 5xx 규칙. weather는 앱이 점검 경로를 세지 않고 map은 `surface`로 고른다.
 #: pinvi는 앱의 정본이 `/readyz`를 빼면 여기에 더한다.
-_ROUTE_RULES = {"kor-travel-concierge": "path", "kor-travel-forest": "route", "kor-travel-geo": "route"}
+_ROUTE_RULES = {"kor-travel-concierge": "path", "kor-travel-forest": "route", "kor-travel-geo": "route", "kor-travel-transport": "route"}
 
 
 @pytest.mark.parametrize(("app", "label"), _ROUTE_RULES.items())
@@ -526,9 +526,9 @@ def test_central_rule_bundle_matches_active_scrapes() -> None:
     files = {p: (_ROOT / p).read_text() for p in (stage.COMPOSE, stage.CONFIG, stage.REGISTRY)}
     jobs = stage.check_sources(files)
     names = {job["job_name"] for job in jobs}
-    assert {"kor-travel-map-api", "kor-travel-concierge-api"} <= names
-    assert not any("transport" in name for name in names)
-    counts = {"manager": 6, "geo": 5, "weather": 16, "pinvi": 3, "map": 7, "concierge": 6, "forest": 8}
+    assert {"kor-travel-map-api", "kor-travel-concierge-api", "kor-travel-transport-backend"} <= names
+    counts = {"manager": 6, "geo": 5, "weather": 16, "pinvi": 3, "map": 7, "concierge": 6, "forest": 8,
+              "transport": 9}
     assert set(_rule_files()) == {_ROOT / stage.rule_paths(app)[0] for app in counts}
     for app, count in counts.items():
         path = _ROOT / stage.rule_paths(app)[0]

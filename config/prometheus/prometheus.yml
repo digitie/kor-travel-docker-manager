@@ -139,6 +139,19 @@ scrape_configs:
         labels:
           host: odroid
 
+  - job_name: kor-travel-transport-backend
+    metrics_path: /v1/ops/metrics
+    scrape_interval: 30s
+    follow_redirects: false
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/kor-travel-transport-metrics-token
+    static_configs:
+    - targets:
+      - 192.168.1.13:12302
+      labels:
+        host: odroid
+
   - job_name: kor-travel-forest-backend
     metrics_path: /v1/ops/metrics
     scrape_interval: 30s

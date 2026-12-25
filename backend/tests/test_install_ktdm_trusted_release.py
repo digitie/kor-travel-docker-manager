@@ -427,10 +427,8 @@ _TOKENS = ("KOR_TRAVEL_WEATHER_METRICS_TOKEN", "KOR_TRAVEL_GEO_METRICS_TOKEN", "
 @pytest.mark.parametrize("host,change,missing", [
     ("n150", {}, ()),
     ("n150", {"KOR_TRAVEL_GEO_METRICS_TOKEN": None}, ("KOR_TRAVEL_GEO_METRICS_TOKEN",)),
-    ("n150", {"KOR_TRAVEL_GEO_METRICS_TOKEN": "", "FOREST_METRICS_TOKEN": "  "},
-     ("KOR_TRAVEL_GEO_METRICS_TOKEN", "FOREST_METRICS_TOKEN")),
-    # 아직 수집하지 않는 대상의 토큰은 없어도 된다.
-    ("n150", {"TRANSPORT_METRICS_TOKEN": None}, ()),
+    ("n150", {"KOR_TRAVEL_GEO_METRICS_TOKEN": "", "TRANSPORT_METRICS_TOKEN": "  "},
+     ("KOR_TRAVEL_GEO_METRICS_TOKEN", "TRANSPORT_METRICS_TOKEN")),
     ("n150", dict.fromkeys(("KTDM_METRICS_TOKEN", "PINVI_METRICS_TOKEN")), ("KTDM_METRICS_TOKEN", "PINVI_METRICS_TOKEN")),
     ("n150", {"KTDM_METRICS_TOKEN": "s3cr3t-short"}, ("KTDM_METRICS_TOKEN",)),
     ("odroid", {**dict.fromkeys(_TOKENS), "KTDM_METRICS_TOKEN": "s3cr3t-value" * 3}, ()),

@@ -463,9 +463,9 @@ containers:
     connection: "http://{host}:12302"
     # 요청을 받을 준비까지 본다. `/health`는 프로세스가 살아 있는지만 답한다.
     health_path: /readyz
-    metrics_enabled: false  # 새 버전 배포 뒤 다음 Manager 버전에서 켠다
+    metrics_enabled: true
     metrics_path: /v1/ops/metrics
-    # 유가와 저장 키 상태를 매번 DB에서 조회한다. 전환 뒤에도 전역 주기의 두 배 간격으로 수집한다.
+    # 유가와 저장 키 상태를 매번 DB에서 조회한다. 전역 주기의 두 배 간격으로 수집한다.
     metrics_interval: 30s
     metrics_bearer_secret: kor-travel-transport-metrics-token
     # host network다 — 운영 overlay(`docker-compose.shared.yml`)가 `network_mode: host`와
