@@ -67,8 +67,8 @@
 
 ## 2026-12-23 — Manager의 Common을 UI 1.9.0과 Python 1.11.0으로 맞추기
 
-- [/] `T-COMMON-190-20261223` — backend 사본을 Common Python 1.15.0, 화면을 1.13.0으로 올리고 Node, TypeScript, 고정 버전을 공용 기준에 맞췄다.
-  공용 Dagster host 이미지는 Python 3.14와 함께 1.12.0으로 올렸다. 이미지가 쓰는 모듈은 1.15.0에서도 같아 다시 만들지 않는다.
+- [/] `T-COMMON-190-20261223` — backend 사본을 Common Python 1.16.0, 화면을 1.14.0으로 올리고 Node, TypeScript, 고정 버전을 공용 기준에 맞췄다.
+  공용 Dagster host 이미지는 Python 3.14와 함께 1.12.0으로 올렸다. 이미지가 쓰는 모듈은 1.16.0에서도 같아 다시 만들지 않는다.
   - [x] 화면 동작의 차이를 확인한다. 뒤로 가기로 닫는 창은 쓰지 않으므로 `BackDismissRoot`를 두지 않았다.
   - [ ] 설치하기 전에 두 서버의 오프라인 wheelhouse와 Node 26.15.1 런타임을 준비한다.
   - [x] host 이미지를 다음에 만들 때 wheel을 사본과 같은 Common 커밋으로 올리고 `_COPIES_AHEAD_OF_WHEEL`을 비운다. 그 뒤 사본만 1.15.0으로 올렸고, 이미지가 쓰는 모듈이 같아 이미지는 1.12.0으로 둔다.
