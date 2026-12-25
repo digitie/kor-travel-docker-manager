@@ -14,8 +14,9 @@ import { Activity, Boxes, HardDrive, Network, HeartPulse, KeyRound, X, Hammer } 
 import { apiJson, postJson, type ContainerInspect, type ContainerMetricSnapshot } from '@/lib/api';
 import { statusLabel } from '@/lib/containerPresentation';
 import { formatBytes } from '@/lib/format';
-import { humanizeError } from '@/lib/errors';
+import { errorText, humanizeError } from '@/lib/errors';
 import { InlineError } from '@kor-travel/ui/inline-error';
+import { ErrorText } from '@kor-travel/ui/request-id-note';
 
 type TabId = 'overview' | 'resources' | 'mounts' | 'networks' | 'health' | 'env';
 
@@ -205,7 +206,7 @@ function useContainerDetailModel({
       setEnsureMessage(`${targetId} target(${services.length || '?'}개 서비스)을 재생성했습니다.`);
     } catch (e) {
       setEnsureState('error');
-      setEnsureMessage(e instanceof Error ? e.message : String(e));
+      setEnsureMessage(errorText(e));
     } finally {
       ensureRunningRef.current = false;
     }
@@ -334,7 +335,7 @@ return (
             <span className="text-kt-2xs text-secondary">개발 빌드 전용</span>
             {ensureMessage ? (
               <span className={`text-kt-2xs ${ensureState === 'error' ? 'text-danger' : 'text-secondary'}`}>
-                {ensureMessage}
+                <ErrorText>{ensureMessage}</ErrorText>
               </span>
             ) : null}
           </div>
