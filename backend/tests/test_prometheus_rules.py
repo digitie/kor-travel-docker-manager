@@ -44,8 +44,7 @@ def _exprs(path: Path) -> list[str]:
     return [str(rule["expr"]) for group in document["groups"] for rule in group["rules"]]
 
 
-#: 경로 label을 가진 앱의 5xx 규칙. weather는 앱이 점검 경로를 세지 않고 map은 `surface`로 고른다.
-#: pinvi는 앱의 정본이 `/readyz`를 빼면 여기에 더한다.
+#: 규칙이 경로 label로 점검 경로를 빼는 앱. weather와 pinvi는 앱이 점검 경로를 세지 않고 map은 `surface`로 고른다.
 _ROUTE_RULES = {"kor-travel-concierge": "path", "kor-travel-forest": "route", "kor-travel-geo": "route", "kor-travel-transport": "route"}
 
 

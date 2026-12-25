@@ -1,4 +1,4 @@
-# source: pinvi@f9b04a96ce3b8317947f13b5424552af2581c5b2 infra/prometheus/alerts.yml
+# source: pinvi@da35d493da0f267c3f1c473e781b935ed4cbc21d infra/prometheus/alerts.yml
 # PinVi 경보 규칙 — 정본.
 #
 # 평가는 n150 중앙 Prometheus(Manager ADR-70)다. 이 저장소의 dev Prometheus(`infra/prometheus/prometheus.yml`)는 이 파일을
