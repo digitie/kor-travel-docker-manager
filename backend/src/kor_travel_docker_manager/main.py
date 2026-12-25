@@ -7,7 +7,7 @@ from logging.handlers import BaseRotatingHandler
 from typing import Annotated
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Query, Request
+from fastapi import Depends, FastAPI, Query, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -16,13 +16,14 @@ from kor_travel_docker_manager.api.admin import router as admin_router
 from kor_travel_docker_manager.api.auth import router as auth_router
 from kor_travel_docker_manager.api.backup_restore import router as backup_restore_router
 from kor_travel_docker_manager.api.routes import router as container_router
-from kor_travel_docker_manager.api.security import require_public_api_key
+from kor_travel_docker_manager.api.security import PUBLIC_API_KEY_SCHEME, require_public_api_key
+from kor_travel_docker_manager.api.system import VERSION
+from kor_travel_docker_manager.api.system import router as system_router
 from kor_travel_docker_manager.api.websocket import router as ws_router
 from kor_travel_docker_manager.api.websocket import (
     shutdown_log_stream_executor,
     status_broadcast_loop,
 )
-from kor_travel_docker_manager.services._common.health import liveness
 from kor_travel_docker_manager.services._common.request_id import (
     REQUEST_ID_HEADER,
     RequestIdLogFilter,
@@ -250,7 +251,7 @@ CORS_ALLOW_ORIGINS = _resolve_cors_allow_origins()
 app = FastAPI(
     title="Docker Manager UI API",
     description="Docker Manager UI의 인프라 컨테이너 모니터링·관리 API와 WebSocket입니다.",
-    version="0.1.0",
+    version=VERSION,
     lifespan=lifespan,
 )
 
@@ -290,6 +291,7 @@ app.include_router(admin_router, prefix="/api/v1")
 app.include_router(container_router, prefix="/api/v1", tags=["containers"])
 app.include_router(backup_restore_router, prefix="/api/v1")
 app.include_router(ws_router, prefix="/api/v1", tags=["websocket"])
+app.include_router(system_router)
 
 
 def _scrubbed(text: object) -> str:
@@ -402,11 +404,6 @@ async def _handle_deployment_contract_error(
     )
 
 
-@app.get("/health")
-def health_check():
-    return liveness(service="kor-travel-docker-manager-backend")
-
-
 # GM-19: require_public_api_key는 이전에 부착된 라우트가 0개인 미사용 게이트였다.
 # 기본값(미설정)은 기존 무인증 scrape(config/prometheus/prometheus.yml, 127.0.0.1
 # 전용)를 그대로 유지하고, KTDM_METRICS_REQUIRE_KEY=1로 명시 opt-in한 배포만
@@ -415,10 +412,11 @@ def health_check():
 # 검증하려고 매번 모듈을 재로드해야 한다.
 def _metrics_auth_gate(
     request: Request,
+    header_key: Annotated[str | None, Security(PUBLIC_API_KEY_SCHEME)] = None,
     key: Annotated[str | None, Query(alias=PUBLIC_API_KEY_QUERY_PARAM)] = None,
 ) -> None:
     if env_flag("KTDM_METRICS_REQUIRE_KEY"):
-        require_public_api_key(request, key)
+        require_public_api_key(request, header_key, key)
 
 
 @app.get(

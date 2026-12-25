@@ -149,7 +149,7 @@ def test_metrics_api_route(mock_metrics_service):
     login_client()
     # Setup mock return data
     mock_metrics_service.get_recent_metrics.return_value = [
-        {"timestamp": "2026-06-11 12:00:00", "cpu_pct": 5.5, "mem_usage": 100, "mem_limit": 200, "mem_pct": 50.0, "io_read": 10, "io_write": 10}
+        {"timestamp": "2026-06-11T12:00:00Z", "cpu_pct": 5.5, "mem_usage": 100, "mem_limit": 200, "mem_pct": 50.0, "io_read": 10, "io_write": 10}
     ]
     
     # 버저닝 반영 경로 (/api/v1/...) 검증

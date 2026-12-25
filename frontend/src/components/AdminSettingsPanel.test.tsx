@@ -37,7 +37,7 @@ const KEY_ITEM: PublicApiKeySummary = {
 const LOGIN: LoginAuditEvent = {
   audit_event_id: 'a1',
   event_type: 'login',
-  occurred_at: '2026-08-01T00:00:00.123456',
+  occurred_at: '2026-08-01T00:00:00.123456Z',
   outcome: 'succeeded',
   attempted_username: 'fixture-user',
   client_ip_hash: '0123456789hidden',
@@ -244,7 +244,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     const pending = new Promise<PublicApiKeySummary[]>((resolve) => { finish = resolve; });
     routeApiJson({ publicKeys: vi.fn().mockReturnValueOnce(pending).mockResolvedValue([]) });
     mockedPostJson.mockResolvedValue({ key: 'synthetic-only', item: {
-      ...KEY_ITEM, created_at: '2026-08-01T23:00:00.123456',
+      ...KEY_ITEM, created_at: '2026-08-01T23:00:00.123456Z',
     } });
     const panel = (key: string) => <AdminSettingsPanel sessionKey={key} canEdit onClose={() => {}} />;
     const { rerender } = renderWithQueryClient(panel('first'));
@@ -268,7 +268,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     const item = { ...KEY_ITEM, public_api_key_id: 'id/1' };
     const read = vi.fn().mockResolvedValue([]);
     routeApiJson({ publicKeys: async () => [item], auditEvents: read });
-    vi.mocked(deleteJson).mockResolvedValue({ ...item, state: 'revoked', revoked_at: '2026-08-02T00:00:00' });
+    vi.mocked(deleteJson).mockResolvedValue({ ...item, state: 'revoked', revoked_at: '2026-08-02T00:00:00Z' });
     renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
     await screen.findByText('저장된 기록이 없습니다.');
     await userEvent.click(await screen.findByRole('button', { name: '테스트 키 키 폐기' }));

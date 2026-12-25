@@ -55,19 +55,14 @@ type AdminSettingsPanelProps = {
   canEdit: boolean;
 };
 
-// Manager의 DateTime 열은 naive UTC다. isoformat()에 오프셋이 이미 있으면 보존한다.
-function managerTime(value: string): string {
-  return /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?$/.test(value) ? value + 'Z' : value;
-}
-
 function toKeyRow(item: PublicApiKeySummary): PublicApiKeyRow {
   return {
     id: item.public_api_key_id,
     label: item.label,
     keyHint: item.key_hint,
     state: item.state,
-    createdAt: managerTime(item.created_at),
-    revokedAt: item.revoked_at ? managerTime(item.revoked_at) : null,
+    createdAt: item.created_at,
+    revokedAt: item.revoked_at ?? null,
   };
 }
 
@@ -281,7 +276,7 @@ const PASSWORD_FORM_ID = 'admin-password-form';
 function authRow(event: LoginAuditEvent): AuthEventRow | null {
   if (event.event_type !== 'login' && event.event_type !== 'logout') return null;
   if (event.outcome !== 'succeeded' && event.outcome !== 'failed') return null;
-  const at = managerTime(event.occurred_at);
+  const at = event.occurred_at;
   if (!formatKst(at)) return null;
   return {
     id: event.audit_event_id,
@@ -455,7 +450,7 @@ function clientHint(event: LoginAuditEvent): string {
 }
 
 function eventDetail(event: LoginAuditEvent): string {
-  const at = formatKst(managerTime(event.occurred_at)) ?? event.occurred_at;
+  const at = formatKst(event.occurred_at) ?? event.occurred_at;
   return `${at} · ${event.reason ?? '-'} · ${clientHint(event)}`;
 }
 

@@ -65,10 +65,7 @@ function healthLabel(status: string | null | undefined): string {
 
 function detailTimestamp(value: string | null | undefined): string | undefined {
   if (!value || value.startsWith('0001-01-01')) return undefined;
-  const normalized = value.includes(' ') && !value.includes('T')
-    ? `${value.replace(' ', 'T')}Z`
-    : value;
-  const parsed = new Date(normalized);
+  const parsed = new Date(value);
   return Number.isNaN(parsed.getTime())
     ? value
     : parsed.toLocaleString('ko-KR', { dateStyle: 'medium', timeStyle: 'medium' });

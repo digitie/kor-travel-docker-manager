@@ -11,6 +11,7 @@ from typing import Any
 import docker
 from docker.errors import NotFound
 
+from kor_travel_docker_manager._time import utc_iso
 from kor_travel_docker_manager.services.container_inventory import observed_container_specs
 from kor_travel_docker_manager.services.metrics_service import metrics_service
 from kor_travel_docker_manager.services.registry import (
@@ -20,6 +21,8 @@ from kor_travel_docker_manager.services.registry import (
 
 logger = logging.getLogger(__name__)
 
+#: 수집은 10초마다 돈다. 이만큼 새 결과가 없으면 멈춘 것으로 본다.
+_COLLECTION_STALE_SECONDS = 300
 _PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 _STATE_VALUES = (
     "created",
@@ -605,9 +608,8 @@ class MetricsCollector:
                         if pids_stats.get("limit") is not None
                         else None
                     )
-                    timestamp = datetime.datetime.now(datetime.UTC).strftime(
-                        "%Y-%m-%d %H:%M:%S"
-                    )
+                    # 이력(`metrics_service`)과 같은 모양이어야 화면이 같은 점을 한 번만 그린다.
+                    timestamp = utc_iso(datetime.datetime.now(datetime.UTC).replace(microsecond=0))
                     metric = {
                         "timestamp": timestamp,
                         "cpu_pct": round(max(0.0, cpu_pct), 1),
@@ -688,6 +690,13 @@ class MetricsCollector:
             with self._lock:
                 self._last_collection_timestamp = time.time()
                 self._last_collection_duration = max(0.0, time.monotonic() - started)
+
+    def docker_is_reachable(self) -> bool:
+        """마지막 수집에서 Docker에 닿았는지. 준비 확인이 요청마다 Docker를 부르지 않게 한다."""
+        with self._lock:
+            finished, up = self._last_collection_timestamp, self._docker_daemon_up
+        # 수집이 멈추면 마지막 값은 지금 상태가 아니다. 첫 수집이 도는 동안은 닿은 결과만 본다.
+        return bool(up) and (finished == 0 or time.time() - finished < _COLLECTION_STALE_SECONDS)
 
     def render_prometheus_metrics(self) -> str:
         """캐시된 최신 관측을 Prometheus text exposition format으로 렌더링한다."""

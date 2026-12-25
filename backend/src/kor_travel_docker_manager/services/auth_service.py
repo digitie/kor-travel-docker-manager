@@ -11,14 +11,16 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Annotated
 from uuid import uuid4
 
-from fastapi import HTTPException, Request, Response, WebSocket, status
+from fastapi import HTTPException, Request, Response, Security, WebSocket, status
+from fastapi.security import APIKeyCookie
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from kor_travel_docker_manager import database
-from kor_travel_docker_manager._time import utcnow
+from kor_travel_docker_manager._time import utc_iso, utcnow
 from kor_travel_docker_manager.models import AdminSession, Base, LoginAuditEvent
 from kor_travel_docker_manager.services._common.auth import constant_time_equal, peer_in_networks
 from kor_travel_docker_manager.services._common.client_ip import parse_ip
@@ -28,6 +30,8 @@ from kor_travel_docker_manager.services._common.request_id import current_reques
 logger = logging.getLogger(__name__)
 
 SESSION_COOKIE_NAME = "ktdm_admin_session"
+# OpenAPI에 인증 방식을 적기 위한 선언이다(Common openapi M8). 검사는 `require_admin_session`이 한다.
+_SESSION_COOKIE_SCHEME = APIKeyCookie(name=SESSION_COOKIE_NAME, scheme_name="AdminSession", auto_error=False)
 SESSION_TTL_SECONDS = 8 * 60 * 60
 SESSION_AUDIENCE = "kor-travel-docker-manager-dashboard"
 SESSION_VERSION = 1
@@ -184,9 +188,11 @@ def create_admin_session(request: Request, response: Response, username: str) ->
     return AdminSessionContext(username=username, session_id_hash=session_id_hash, expires_at=expires_at)
 
 
-def require_admin_session(request: Request) -> AdminSessionContext:
+def require_admin_session(
+    request: Request, cookie: Annotated[str | None, Security(_SESSION_COOKIE_SCHEME)] = None,
+) -> AdminSessionContext:
     require_frontend_origin(request)
-    context = validate_session_cookie(request.cookies.get(SESSION_COOKIE_NAME), request)
+    context = validate_session_cookie(cookie, request)
     if context is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="AUTH_REQUIRED")
     return context
@@ -509,7 +515,7 @@ def list_login_audit_events(
         return [
             {
                 "audit_event_id": row.audit_event_id,
-                "occurred_at": row.occurred_at.isoformat(),
+                "occurred_at": utc_iso(row.occurred_at),
                 "event_type": row.event_type,
                 "outcome": row.outcome,
                 "attempted_username": row.attempted_username,

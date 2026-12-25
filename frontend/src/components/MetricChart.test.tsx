@@ -14,7 +14,7 @@ afterEach(cleanup);
 
 it('축 라벨이 같아도 원시 시각으로 선택하고 갱신·결측·단위를 반영한다', () => {
   const points = ['01', '02'].map(day => ({
-    timestamp: '2026-11-' + day + ' 00:00:00', cpu_pct: 0, mem_pct: 0,
+    timestamp: '2026-11-' + day + 'T00:00:00Z', cpu_pct: 0, mem_pct: 0,
     io_read: 1024, io_write: Number.NaN,
   }));
   const { rerender } = render(<MetricChart points={points} kind="io" includeDate={false} />);

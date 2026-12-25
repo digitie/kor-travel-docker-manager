@@ -6,8 +6,7 @@ import { MetricHistoryPoint } from './containerPresentation';
 function point(second: number): MetricHistoryPoint {
   const stamp = new Date(Date.UTC(2026, 0, 1, 0, 0, 0) + second * 1000)
     .toISOString()
-    .replace('T', ' ')
-    .slice(0, 19);
+    .replace('.000Z', 'Z');
   return { timestamp: stamp, cpu_pct: 1, mem_pct: 2, io_read: 0, io_write: 0 };
 }
 
@@ -65,7 +64,7 @@ describe('mergeChartData', () => {
     expect(merged.filter((p) => p.timestamp === history[9].timestamp).length).toBe(1);
   });
 
-  it('시간 파싱 없이 문자열로만 다룬다 — zone 없는 UTC timestamp가 로컬에서 어긋나지 않는다', () => {
+  it('시간 파싱 없이 문자열로만 다룬다', () => {
     // 형식이 다른 timestamp라도 병합·상한 로직은 파싱하지 않으므로 동작한다.
     const odd: MetricHistoryPoint = {
       timestamp: 'not-a-date',

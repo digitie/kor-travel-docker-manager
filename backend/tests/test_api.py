@@ -522,6 +522,18 @@ def test_metrics_route_accepts_a_valid_key_when_opted_in(monkeypatch):
     assert response.status_code == 200
 
 
+def test_metrics_key_travels_in_the_header_and_the_header_wins(monkeypatch):
+    """Common openapi N2: 헤더가 정본이고, 주소의 키는 옮기는 동안만 받는다."""
+    login_client()
+    key = client.post("/api/v1/admin/public-api-keys", json={"label": "metrics header"}).json()["key"]
+    client.cookies.clear()
+    monkeypatch.setenv("KTDM_METRICS_REQUIRE_KEY", "1")
+
+    assert client.get("/metrics", headers={"X-KTDM-Api-Key": key}).status_code == 200
+    assert client.get("/metrics", headers={"X-KTDM-Api-Key": "wrong"}).status_code == 401
+    assert client.get("/metrics", headers={"X-KTDM-Api-Key": "wrong"}, params={"key": key}).status_code == 401
+
+
 def test_metrics_route_accepts_an_admin_session_when_opted_in(monkeypatch):
     login_client()
     monkeypatch.setenv("KTDM_METRICS_REQUIRE_KEY", "1")
