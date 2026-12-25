@@ -246,11 +246,18 @@ def _resolve_cors_allow_origins() -> list[str]:
 
 CORS_ALLOW_ORIGINS = _resolve_cors_allow_origins()
 
+def _docs_urls(value: str | None) -> dict[str, str | None]:
+    """문서 화면은 기본으로 끈다(Common openapi S12). 명세 `/openapi.json`은 그대로 준다."""
+    enabled = (value or "").strip().lower() in {"1", "true"}
+    return {"docs_url": "/docs" if enabled else None, "redoc_url": "/redoc" if enabled else None}
+
+
 app = FastAPI(
     title="Docker Manager UI API",
     description="Docker Manager UI의 인프라 컨테이너 모니터링·관리 API와 WebSocket입니다.",
     version=VERSION,
     lifespan=lifespan,
+    **_docs_urls(os.environ.get("KTDM_API_DOCS_ENABLED")),
 )
 
 

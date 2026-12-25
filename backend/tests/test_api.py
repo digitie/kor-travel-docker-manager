@@ -3168,3 +3168,14 @@ def test_backup_engine_pending_run_before_the_engine_record_exists(monkeypatch, 
             break
         time.sleep(0.05)
     assert failed["phases"][0]["code"] == "PLAN_CHANGED"
+
+
+def test_api_document_screens_are_off_unless_asked():
+    """문서 화면은 기본으로 끄고 명세는 남긴다(Common openapi S12)."""
+    from kor_travel_docker_manager.main import _docs_urls
+
+    client = TestClient(app)
+    assert [client.get(path).status_code for path in ("/docs", "/redoc")] == [404, 404]
+    assert client.get("/openapi.json").status_code == 200
+    assert _docs_urls("true") == {"docs_url": "/docs", "redoc_url": "/redoc"}
+    assert all(_docs_urls(value) == {"docs_url": None, "redoc_url": None} for value in (None, "", "false", "0"))

@@ -160,7 +160,7 @@ containers:
     metrics_enabled: true
     metrics_path: /metrics
     prod_url_env: KTDM_PROD_URL_CONCIERGE_API
-    prod_url_path: /docs
+    prod_url_path: /health
     expected_ports:
       - "12601:12601"
   kor-travel-concierge-mcp:
@@ -248,7 +248,7 @@ containers:
     metrics_path: /metrics
     metrics_bearer_secret: pinvi-metrics-token
     prod_url_env: KTDM_PROD_URL_PINVI_API
-    prod_url_path: /docs
+    prod_url_path: /health
     expected_ports:
       - "12801:12801"
   pinvi-web:
@@ -368,7 +368,7 @@ containers:
     expected_ports:
       - "12201:12201"
     prod_url_env: KTDM_PROD_URL_WEATHER_API
-    prod_url_path: /docs
+    prod_url_path: /health
   # dagster는 code-server/webserver/daemon 3-분리로 나뉜다 — registry가 실제
   # compose.yaml 토폴로지(weather PR #61, code-server 분리) 뒤로 밀려 있었다.
   kor-travel-weather-dagster-code-server:
