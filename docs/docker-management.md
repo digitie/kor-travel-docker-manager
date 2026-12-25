@@ -2061,10 +2061,10 @@ Map application DB는 서버의 별도 스크립트가 한 달에 한 번 뜬다
 같은 환경 변수로 그 스크립트에 `--check`를 주면 아무것도 바꾸지 않고 지금 할 수 있는지, 다음 할 날이 언제인지 알려 준다.
 
 2026-09-28부터 wrapper가 `transport`·`transport_dagster`도 받는다. 권장 주기(UTC):
-`transport_dagster`는 매일 16:50(01:50 KST, keep 7), `transport`는 3일마다 17:15(`*/3`, 02:15 KST,
+`transport_dagster`는 매일 16:50(01:50 KST, keep 7), `transport`는 3일마다 17:30(`*/3`, 02:30 KST,
 keep 3 — dump 약 1 GB라 세 벌 약 3 GB). **transport 자신의 Dagster job을 피한 자리다**
 (`kor-travel-transport` `backend/app/dagster/definitions.py`, Asia/Seoul): 매시 :00(KRIC 시간표),
-00·08·16시 :00(유가), 03:00(rail·maritime reference), 03:30(bus reference), 4시간마다 :45(ferry),
+00:00·06:40·16:00(유가), 03:00(rail·maritime reference), 03:30(bus reference), 02:15부터 4시간마다(ferry),
 5분마다(airport·highway — 가볍다). 첫 판이 권했던 18:30 UTC는 03:30 KST라 bus reference와 정확히
 겹쳤다. transport 저장소의 자체 cron 줄(18:00 UTC)은 두 role이 검증된 dump를 하나씩 남긴 **뒤에**
 걷어낸다. 그 사이 둘이 같은 DB에서 겹치면 Manager 쪽이 `pg_stat_activity`에서 pg_dump를 보고

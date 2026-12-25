@@ -9,7 +9,7 @@
 # transport 저장소의 자체 cron을 대신하는 transport, 그리고 공용 Dagster instance의 metadata DB
 # `dagster_shared`(platform-topology.md §7 — stage 4의 전제가 이 백업 7일 연속 초록이다)만 부른다. Map application은
 # 서버의 별도 스크립트가 한 달에 한 번 뜨고, geo application은 geo 앱 백업과 중복되므로 이 wrapper의 주기 대상이 아니다.
-# transport application DB(약 13 GB, dump 약 1 GB·약 9분)는 3일마다 02:15 KST(17:15 UTC)에
+# transport application DB(약 13 GB, dump 약 1 GB·약 9분)는 3일마다 02:30 KST(17:30 UTC)에
 # 뜬다 — transport 자신의 Dagster job(매시 :00, 03:00·03:30 KST reference, ferry :45)을 피한 자리다.
 # 디스크 여유는 ktdctl이 role마다 시작 전에 확인하고, 모자라면 시작하지 않고 exit 2다.
 # 아래 `>>` append 로그의 로테이션은 trusted installer가 .env의 KTDM_BACKUP_ROOT로
@@ -28,7 +28,7 @@
 # crontab에 넣을 줄이다. 시각은 서버 시간대가 UTC일 때의 값이다. Debian·Ubuntu의 cron은 `CRON_TZ`를 읽지 않고 서버 시간대를 쓴다:
 #   30 3 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /absolute/path/to/kor-travel-docker-manager/scripts/run-standalone-backup.sh concierge 7 >>/absolute/backup/root/concierge.log 2>&1
 #   55 3 * * * KTDM_BACKUP_ROOT=/absolute/backup/root /absolute/path/to/kor-travel-docker-manager/scripts/run-standalone-backup.sh pinvi 7 >>/absolute/backup/root/pinvi.log 2>&1
-#   15 17 */3 * * KTDM_BACKUP_ROOT=/absolute/backup/root /absolute/path/to/kor-travel-docker-manager/scripts/run-standalone-backup.sh transport 3 >>/absolute/backup/root/transport.log 2>&1
+#   30 17 */3 * * KTDM_BACKUP_ROOT=/absolute/backup/root /absolute/path/to/kor-travel-docker-manager/scripts/run-standalone-backup.sh transport 3 >>/absolute/backup/root/transport.log 2>&1
 # `dagster_shared`는 **설치본 경로**로 건다 — 위 줄들이 가리키는 옛 사본(n150의
 # /home/digitie/kor-travel-docker-manager, git이 아니다)의 허용 목록에는 이 role이 없어 exit 2로
 # 조용히 끝난다. 설치본은 trusted install이 매번 git에서 다시 쓰므로 따로 맞출 것이 없다(설치본의
