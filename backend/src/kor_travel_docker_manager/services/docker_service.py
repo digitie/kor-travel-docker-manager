@@ -282,9 +282,10 @@ def _public_url(spec: dict[str, Any]) -> str | None:
 def _observe_remote_containers(
     entries: list[dict[str, Any]], remote: dict[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
+    paths = {name: spec.get("ready_path") or spec.get("health_path") for name, spec in remote.items()}
     missing = {
         entry["id"]: health_url(
-            entry["connection"], remote[entry["id"]].get("health_path"), remote[entry["id"]].get("health_port")
+            entry["connection"], paths[entry["id"]], remote[entry["id"]].get("health_port")
         ) for entry in entries
         if entry["id"] in remote and entry["status"] in {"not_created", "offline"}
     }
@@ -295,7 +296,7 @@ def _observe_remote_containers(
                 key: value for key, value in entry.items()
                 if key not in {"config", "metrics", "status", "state"}
             } | {
-                "status": registered_state(observations[entry["id"]], remote[entry["id"]].get("health_path")), "remote": True,
+                "status": registered_state(observations[entry["id"]], paths[entry["id"]]), "remote": True,
                 "state": "Remote HTTP observation; Docker state not observed",
             }
     return entries
@@ -902,6 +903,8 @@ class DockerService:
                         "docker_id": str(container.attrs.get("Id") or ""),
                         "observed_only": bool(spec.get("observed_only") or key in remote),
                         "health": container.attrs.get("State", {}).get("Health", {}).get("Status"),
+                        # 준비 상태 주소가 있는 앱만 참·거짓이다. Docker의 health와 달리 아무것도 다시 시작시키지 않는다.
+                        "ready": metrics_collector.get_ready(key, str(container.attrs.get("Id") or "")),
                         "observed_host": selected,
                         "network_mode": container.attrs.get("HostConfig", {}).get("NetworkMode"),
                         "display_name": spec["display_name"],

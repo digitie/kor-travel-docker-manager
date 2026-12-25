@@ -73,6 +73,7 @@ import {
   getContainerPresentation,
   getStatusConfig,
   roleLabel,
+  containerProblem,
   statusLabel,
   visibleLocalContainers,
 } from '@/lib/containerPresentation';
@@ -394,7 +395,7 @@ function useDashboardModel(initialService?: string) {
         label: group.label,
         containers: group.containers,
         runningCount: running.length,
-        healthy: running.length === group.containers.length && !running.some((c) => c.health === 'unhealthy'),
+        healthy: running.length === group.containers.length && !running.some(containerProblem),
         mutableCount: running.filter((c) => !c.observed_only).length,
       };
     });
@@ -473,7 +474,7 @@ function useDashboardModel(initialService?: string) {
     for (const c of displayContainers) {
       const s = (c.status || '').toLowerCase();
       if (s === 'running') running += 1;
-      if (s === 'error' || s === 'dead' || c.health === 'unhealthy') errored += 1;
+      if (s === 'error' || s === 'dead' || containerProblem(c)) errored += 1;
       else if (stoppedStatuses.has(s)) stopped += 1;
     }
     return {
@@ -1698,7 +1699,7 @@ function FleetLedger({ model }: { model: DashboardModel }) {
           <div className="ops-table-wrap">
             <VirtualTable ariaLabel="서비스 원장" containerClassName="ops-fleet-table text-left" virtualized={false}
               data={displayContainers.map((container) => {
-                  const statusCfg = getStatusConfig(container.health === 'unhealthy' ? 'error' : container.status);
+                  const statusCfg = getStatusConfig(containerProblem(container) ? 'error' : container.status);
                   const { Icon, displayName } = getContainerPresentation(container);
 
                   const isActionPending = actionMutation.isPending && actionMutation.variables?.id === container.id;
@@ -1724,7 +1725,7 @@ function FleetLedger({ model }: { model: DashboardModel }) {
                             className={`${statusCfg.textClass} text-xs md:text-sm font-bold`}
                             title={container.status}
                           >
-                            {container.health === 'unhealthy' ? '상태 점검 실패' : statusLabel(container.status)}
+                            {containerProblem(container) ?? statusLabel(container.status)}
                           </span>
                         </div>
                       </div>,

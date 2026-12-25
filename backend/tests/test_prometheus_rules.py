@@ -527,7 +527,7 @@ def test_central_rule_bundle_matches_active_scrapes() -> None:
     jobs = stage.check_sources(files)
     names = {job["job_name"] for job in jobs}
     assert {"kor-travel-map-api", "kor-travel-concierge-api", "kor-travel-transport-backend"} <= names
-    counts = {"manager": 6, "geo": 5, "weather": 16, "pinvi": 3, "map": 7, "concierge": 6, "forest": 8,
+    counts = {"manager": 7, "geo": 5, "weather": 16, "pinvi": 3, "map": 7, "concierge": 6, "forest": 8,
               "transport": 9}
     assert set(_rule_files()) == {_ROOT / stage.rule_paths(app)[0] for app in counts}
     for app, count in counts.items():

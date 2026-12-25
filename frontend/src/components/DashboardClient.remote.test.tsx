@@ -68,6 +68,19 @@ it('중지·미생성은 숨기고 실제 health·관측 실패를 오류 집계
   expect(screen.queryByText('미사용 선언')).not.toBeInTheDocument();
 });
 
+it('떠 있어도 준비되지 않은 앱은 그 까닭을 보이고 오류로 센다', () => {
+  fixture.containers = [
+    { id: 'api', name: 'api', display_name: '앱 API', status: 'running', health: 'healthy', ready: false, state: 'running', ports: [] },
+    { id: 'web', name: 'web', display_name: '앱 화면', status: 'running', health: 'healthy', ready: null, state: 'running', ports: [] },
+  ];
+  vi.stubGlobal('WebSocket', class { close() {} });
+  render(<DashboardClient />);
+  expect(within(screen.getByText('앱 API').closest('tr')!).getByText('준비 안 됨')).toBeInTheDocument();
+  expect(within(screen.getByText('앱 화면').closest('tr')!).getByText('실행 중')).toBeInTheDocument();
+  const errorStat = screen.getByText('상태·관측 오류').closest('.ops-stat')!;
+  expect(within(errorStat as HTMLElement).getByText('1')).toBeInTheDocument();
+});
+
 it('공유 관측 컨테이너는 가장 좁은 첫 대상에 한 번만 표시하고 재시작을 허용하지 않는다', () => {
   fixture.containers = [
     { id: 'worker', name: 'worker', display_name: '수집기', status: 'running',

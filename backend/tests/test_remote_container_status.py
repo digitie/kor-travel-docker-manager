@@ -1,9 +1,11 @@
 """원격 HTTP 관측은 로컬 Docker 상태나 변경 권한이 아니다."""
 
+import asyncio
 import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from docker.errors import NotFound
 
@@ -44,7 +46,7 @@ def test_missing_remote_container_is_observed_not_reported_as_local_absent(remot
     assert remote["status"] == "up"
     assert remote["remote"] is True
     assert "metrics" not in remote and "config" not in remote
-    assert observed["kor-travel-geo-api"].endswith(":12501/v1/healthz")
+    assert observed["kor-travel-geo-api"].endswith(":12501/v1/readyz")
     assert observed["kor-travel-weather-web"].endswith(":12205/login")
     assert entries["kor-travel-shared-postgresql"]["status"] == ("not_created" if docker_available else "offline")
 
@@ -265,16 +267,84 @@ def test_a_health_port_replaces_the_port_of_the_connection(
 
 def test_the_forest_backend_is_seen_through_its_gateway() -> None:
     forest = registry.load_targets_config()["containers"]["kor-travel-forest-backend"]
-    assert (forest["health_port"], forest["health_path"]) == (12401, "/readyz") and forest["connection"].endswith(":12402")
+    assert (forest["health_port"], forest["ready_path"]) == (12401, "/readyz") and forest["connection"].endswith(":12402")
 
 
 def test_apps_that_answer_readiness_are_judged_by_it() -> None:
-    """프로세스만 살아 있고 요청을 받지 못하는 앱을 `up`으로 보이지 않는다."""
+    """앱의 준비 상태 주소. compose의 상태 점검은 이 주소를 부르지 않는다. DB가 끊겼다고 앱이 비정상으로 바뀌면 안 된다."""
 
-    containers = registry.load_targets_config()["containers"]
-    paths = {name: containers[name]["health_path"] for name in (
-        "kor-travel-transport-backend", "kor-travel-transport-fuel-api-gateway", "kor-travel-forest-backend")}
-    assert set(paths.values()) == {"/readyz"}, paths
+    from kor_travel_docker_manager.services.remote_status import readiness_urls
+
+    config = registry.load_targets_config()
+    assert readiness_urls(config["containers"]) == {
+        "kor-travel-geo-api": "http://127.0.0.1:12501/v1/readyz",
+        "kor-travel-concierge-api": "http://127.0.0.1:12601/readyz",
+        "kor-travel-map-api": "http://127.0.0.1:12701/readyz",
+        "pinvi-api": "http://127.0.0.1:12801/readyz",
+        "kor-travel-weather-api": "http://127.0.0.1:12201/readyz",
+        "kor-travel-transport-backend": "http://127.0.0.1:12302/readyz",
+        "kor-travel-transport-fuel-api-gateway": "http://127.0.0.1:12307/readyz",
+        "kor-travel-forest-backend": "http://127.0.0.1:12402/readyz",
+    }
+    compose = (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "readyz" not in compose
+
+
+def test_a_remote_app_is_seen_through_its_readiness_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kor_travel_docker_manager.services import docker_service as module
+
+    asked: dict[str, str] = {}
+    monkeypatch.setattr(module, "probe_remote_connections", lambda values: asked.update(values) or dict.fromkeys(values, "auth"))
+    spec = {"health_path": "/health", "ready_path": "/readyz", "health_port": 12401}
+    rows = module._observe_remote_containers(
+        [{"id": "app", "connection": "http://192.0.2.1:12402", "status": "not_created"}], {"app": spec})
+    assert asked == {"app": "http://192.0.2.1:12401/readyz"} and rows[0]["status"] == "denied"
+
+
+@pytest.mark.parametrize(("state", "code", "ready", "sample"), [
+    ("running", 200, True, 1), ("running", 503, False, 0), ("running", 404, False, 0), ("exited", 503, None, None),
+])
+def test_the_collector_reports_readiness_and_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, state: str, code: int, ready: bool | None, sample: int | None
+) -> None:
+    """준비 상태는 지표와 화면에만 쓴다. 실패해도 컨테이너에는 읽는 호출만 간다."""
+
+    from types import SimpleNamespace
+
+    from kor_travel_docker_manager.services import metrics_collector as module
+    from kor_travel_docker_manager.services import remote_status
+
+    probe = remote_status._probe_connections
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        return httpx.Response(code)
+
+    monkeypatch.setattr(remote_status, "_probe_connections",
+                        lambda values: probe(values, transport=httpx.MockTransport(answer)))
+    base = {"display_name": "앱", "role": "app", "compose_service": "app", "expected_ports": []}
+    monkeypatch.setattr(module, "MANAGED_CONTAINERS", {
+        "app": {**base, "name": "app", "connection": "http://192.0.2.1:12801", "ready_path": "/readyz"},
+        "web": {**base, "name": "web", "connection": "http://192.0.2.1:12805"},
+    })
+    monkeypatch.setattr(module, "observed_container_specs", lambda *_a: {})
+    monkeypatch.setattr(module.metrics_service, "save_metric", lambda **_k: None)
+
+    # `get`과 `stats` 말고는 없는 대역이다. 다시 띄우려 하면 AttributeError로 드러난다.
+    def get(name: str) -> SimpleNamespace:
+        return SimpleNamespace(name=name, status=state, attrs={"Id": name, "State": {"Status": state}}, stats=lambda **_k: {})
+
+    collector = module.MetricsCollector()
+    collector.set_docker_client_provider(lambda: SimpleNamespace(containers=SimpleNamespace(get=get)))  # type: ignore[arg-type,return-value]
+    asyncio.run(collector.collect_metrics())
+    assert asked == ["http://127.0.0.1:12801/readyz"]
+    assert collector.get_ready("app", "app") is ready
+    assert collector.get_ready("app", "older") is None and collector.get_ready("web", "web") is None
+    lines = [line for line in collector.render_prometheus_metrics().splitlines() if line.startswith("ktdm_container_ready{")]
+    assert [line.rpartition(" ")[2] for line in lines] == ([] if sample is None else [str(sample)])
+    observation = collector.get_container_observation("app")
+    assert observation is not None and observation["collection_errors_total"] == 0
 
 
 def test_registered_health_paths_match_what_compose_checks() -> None:

@@ -18,6 +18,7 @@ from kor_travel_docker_manager.services.registry import (
     MANAGED_CONTAINERS,
     TARGETS_CONFIG_ERRORS,
 )
+from kor_travel_docker_manager.services.remote_status import probe_readiness
 
 logger = logging.getLogger(__name__)
 
@@ -220,6 +221,8 @@ class MetricsCollector:
         self._task: asyncio.Task[None] | None = None
         self._running = False
         self._prev_io: dict[str, tuple[int, int]] = {}
+        #: 이번 수집에서 앱의 준비 상태 주소가 준 답. 주소가 없는 컨테이너는 들어 있지 않다.
+        self._ready: dict[str, bool] = {}
         self._latest_metrics: dict[str, dict[str, Any]] = {}
         try:
             self._container_observations: dict[str, dict[str, Any]] = {
@@ -295,6 +298,7 @@ class MetricsCollector:
             "role": str(spec.get("role") or "unknown"),
             "state": "unknown",
             "health": "unknown",
+            "ready": None,
             "running": False,
             "paused": False,
             "restarting": False,
@@ -345,6 +349,7 @@ class MetricsCollector:
             **default,
             "state": state_name,
             "health": _health_status(state.get("Health")),
+            "ready": self._ready.get(container_id) if state_name == "running" else None,
             "running": _as_bool(state.get("Running")) or state_name == "running",
             "paused": _as_bool(state.get("Paused")),
             "restarting": _as_bool(state.get("Restarting")),
@@ -418,6 +423,12 @@ class MetricsCollector:
         with self._lock:
             observation = self._container_observations.get(container_id)
             return deepcopy(observation) if observation is not None else None
+
+    def get_ready(self, container_id: str, docker_id: str) -> bool | None:
+        """마지막 수집 때 이 컨테이너가 요청을 받을 준비가 됐는가. 준비 상태 주소가 없거나 아직 묻지 않았으면 None이다."""
+        with self._lock:
+            observation = self._container_observations.get(container_id) or {}
+            return observation.get("ready") if observation.get("docker_id") == docker_id else None
 
     async def _collect_loop(self):
         # GM-14: cleanup_old_metrics()는 30일치 대량 DELETE+commit이라 event loop
@@ -493,6 +504,7 @@ class MetricsCollector:
                         self._container_observations.pop(key, None)
                         self._latest_metrics.pop(key, None)
                         self._prev_io.pop(key, None)
+            self._ready = await probe_readiness(specs)
             for key, spec in specs.items():
                 cname = spec["name"]
                 container = None
@@ -818,6 +830,19 @@ class MetricsCollector:
                 "One-hot Docker healthcheck status.",
                 "gauge",
                 health_samples,
+            )
+        )
+
+        lines.extend(
+            _metric_block(
+                "ktdm_container_ready",
+                "Whether the running app answered its readiness endpoint. Absent for containers without one.",
+                "gauge",
+                [
+                    (labels, observation["ready"])
+                    for labels, observation in zip(base_labels, ordered_observations, strict=False)
+                    if observation.get("ready") is not None
+                ],
             )
         )
 

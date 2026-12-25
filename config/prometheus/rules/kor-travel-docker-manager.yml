@@ -1,4 +1,4 @@
-# source: kor-travel-docker-manager@4bebf6793d67c9653842ae2c016f1a46a47e3759 deploy/prometheus/alerts.yml
+# source: kor-travel-docker-manager@1b608013bdfb6190395a4282d289967eb3350371 deploy/prometheus/alerts.yml
 groups:
   - name: kor-travel-docker-manager
     rules:
@@ -73,3 +73,15 @@ groups:
         annotations:
           summary: "운영 감시 평가 정지"
           description: "마지막 평가 시각이 없거나 10분 넘게 지났다. 중앙 발송기도 같은 루프를 사용하므로 별도 감시가 필요하다."
+
+      # 앱이 떠 있는데 DB 등에 닿지 못해 요청을 받지 못한다. 알리기만 한다. 앱을 다시 띄워도 DB는 돌아오지 않는다.
+      - alert: KorTravelManagerAppNotReady
+        expr: |
+          ktdm_container_ready{job="kor-travel-docker-manager"} == 0
+          and on(job, instance, host) up{job="kor-travel-docker-manager"} == 1
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "앱이 요청을 받을 준비가 안 됨"
+          description: "{{ $labels.container_name }}: 떠 있지만 준비 상태 확인에 3분 넘게 실패했다. 이 앱의 DB와 의존 서비스를 먼저 확인한다."

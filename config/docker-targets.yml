@@ -108,6 +108,7 @@ containers:
     display_name: Kor Travel Geo API
     connection: http://{host}:12501
     health_path: /v1/healthz
+    ready_path: /v1/readyz
     # 중앙 Prometheus 수집(T-MGR-04): `metrics_path`가 있는 컨테이너마다 job 하나를 registry에서 파생한다
     # (`services/prometheus_targets.py`, `config/prometheus/prometheus.yml`은 커밋된 파생물).
     metrics_path: /metrics
@@ -157,6 +158,7 @@ containers:
     display_name: Kor Travel Concierge API
     connection: http://{host}:12601
     health_path: /health
+    ready_path: /readyz
     metrics_enabled: true
     metrics_path: /metrics
     prod_url_env: KTDM_PROD_URL_CONCIERGE_API
@@ -197,6 +199,7 @@ containers:
     display_name: Kor Travel Map API
     connection: http://{host}:12701
     health_path: /health
+    ready_path: /readyz
     metrics_enabled: true
     metrics_path: /metrics
     metrics_bearer_secret: kor-travel-map-metrics-token
@@ -244,6 +247,7 @@ containers:
     display_name: PinVi API
     connection: http://{host}:12801
     health_path: /health
+    ready_path: /readyz
     # PinVi `/metrics`(prometheus_client) — route별 요청 시간(T-READ-MGR-02).
     metrics_path: /metrics
     metrics_bearer_secret: pinvi-metrics-token
@@ -367,6 +371,7 @@ containers:
     # Manager compose 기본값은 `14101`이다(weather가 n150에서 돌 때의 값).
     connection: "http://{host}:12201"
     health_path: /health
+    ready_path: /readyz
     # 중앙 Prometheus가 weather 경보 규칙(`config/prometheus/rules/kor-travel-weather.yml`)을 평가하려고 직접 수집한다(ADR-70 —
     # weather 자체 Prometheus 14104·federate 계획을 대신한다). `/metrics`는 bearer 토큰을 요구한다(없으면 401, 2026-12-03 n150에서
     # 실측) — 토큰은 root `.env` `KOR_TRAVEL_WEATHER_METRICS_TOKEN`(odroid weather API와 같은 값)에서 compose secret으로만 들어간다.
@@ -461,8 +466,8 @@ containers:
     role: transport-backend
     display_name: Kor Travel Transport 백엔드
     connection: "http://{host}:12302"
-    # 요청을 받을 준비까지 본다. `/health`는 프로세스가 살아 있는지만 답한다.
-    health_path: /readyz
+    health_path: /health
+    ready_path: /readyz
     metrics_enabled: true
     metrics_path: /v1/ops/metrics
     # 유가와 저장 키 상태를 매번 DB에서 조회한다. 전역 주기의 두 배 간격으로 수집한다.
@@ -492,7 +497,8 @@ containers:
     role: transport-fuel-api-gateway
     display_name: 공개 유가 API 게이트웨이
     connection: "http://{host}:12307"
-    health_path: /readyz
+    health_path: /health
+    ready_path: /readyz
     prod_url_env: KTDM_PROD_URL_FUEL_API
     prod_url_path: /health
     expected_ports: ["12307:12307"]
@@ -512,8 +518,9 @@ containers:
     role: forest-backend
     display_name: Kor Travel Forest 백엔드
     connection: "http://{host}:12402"
-    # 다른 서버에서는 API gateway로 본다. gateway의 `/readyz`는 백엔드의 `/readyz`다.
-    health_path: /readyz
+    # 다른 서버에서는 API gateway로 본다. gateway의 두 경로는 백엔드의 같은 경로다.
+    health_path: /health
+    ready_path: /readyz
     health_port: 12401
     metrics_enabled: true
     metrics_path: /v1/ops/metrics
