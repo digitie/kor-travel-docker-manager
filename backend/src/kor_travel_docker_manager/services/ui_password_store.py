@@ -392,6 +392,8 @@ def problems(document: Mapping[str, Any], services: Iterable[str], *, docker: Do
         service = rendered.get(name)
         if app is None or not isinstance(service, Mapping):
             continue
+        if rotation.in_use(app, _environment(service)) is not app:
+            continue  # 관리 화면을 뺀 공개 웹. 저장소는 관리 웹이 쓰고, 빠져야 할 값은 `pinvi_admin_login`이 본다.
         try:
             problem = _service_problem(app, service, document, docker, project)
         except UiPasswordError as exc:
@@ -420,9 +422,11 @@ class Host:
         if registry.current_host(config) not in registry.target_hosts(app.target, config):
             raise UiPasswordError(f"{app.title}은 이 호스트의 앱이 아니다")
         self.docker = docker or Docker()
-        self.container = rotation.container_name(app, config)
         self.env_file, project = _deployment(app, config)
         self.raw = app.raw_env_file is not None
+        if app is rotation.BY_APP["pinvi"]:
+            self.app = app = rotation.in_use(app, self.values())
+        self.container = rotation.container_name(app, config)
         self.volume = f"{project}_{app.volume_suffix}"
         self.project = project
         inspected = self.docker.call("container", "inspect", self.container)
@@ -770,8 +774,12 @@ def enable(name: str, *, image: str | None = None, host: Host | None = None) -> 
     if previous is not None:
         record["previous_image"] = previous
     _write_record(app, record)
-    host.write({app.store_env: app.store})
-    return [f"{host.env_file}에 {app.store_env}를 넣고 켠 것으로 기록했다(버전 {version})",
+    if app is rotation.PINVI_SPLIT:
+        written = "켠 것으로 기록했다"  # 경로는 관리 웹의 compose에 있다. env 파일에 넣으면 공개 웹이 받아 뜨지 않는다.
+    else:
+        host.write({app.store_env: app.store})
+        written = f"{host.env_file}에 {app.store_env}를 넣고 켠 것으로 기록했다"
+    return [f"{written}(버전 {version})",
             *([f"되돌릴 수 있는 이전 이미지: {previous}. 되돌릴 일이 없어지면 ktdctl ui-password forget-previous {app.app}을 한다"]
               if previous else []),
             f"이제 {app.title} 관리 화면을 다시 만든다. 명령은 docs/ui-password.md에 있다"]

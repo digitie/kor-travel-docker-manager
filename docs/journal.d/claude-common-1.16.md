@@ -9,3 +9,4 @@
 - 화면 규칙(Common ui-ux)과 대조해 맞췄다. 진행 중 단추는 초점을 지키고, 쓰기 요청은 연달아 누르거나 Enter를 쳐도 한 번만 보낸다. 손가락 화면에서 누르는 자리는 44px, 글자는 12px부터다. 움직임 줄이기에서도 도는 표시는 천천히 돈다.
 - API 문서 화면(`/docs`, `/redoc`)을 기본으로 끈다. 개발할 때만 `KTDM_API_DOCS_ENABLED=true`로 켠다. 대시보드의 API 링크 세 개는 `/health`로 바꿨다.
 - 관리 화면 접속 제한에 관리 도구(Grafana, RustFS 콘솔, 공용 Dagster, Manager)를 등록했다. 등록만으로는 걸리지 않는다([절차](admin-access.md)).
+- PinVi 관리 화면을 다른 컨테이너와 주소로 나누는 구성을 더했다. 꺼 둔 상태이고 root `.env`의 `PINVI_WEB_SURFACE=public`일 때만 관리 웹이 생긴다. 값이 덜 바뀌었으면 컨테이너를 만들기 전에 멈춘다([절차](ui-password.md) 3.9).

@@ -513,10 +513,11 @@ class ContainerConfigValidationError(ValueError):
 
 
 _ENV_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_INTERPOLATED_VALUE_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}$")
+# default 안에는 보간이 한 겹 더 올 수 있다(`${A-${B:-}}`). `:-`와 `-`를 모두 읽는다.
 _INTERPOLATED_VALUE_PARTS_RE = re.compile(
-    r"^\$\{[A-Za-z_][A-Za-z0-9_]*(?::-(?P<default>[^}]*))?\}$"
+    r"^\$\{[A-Za-z_][A-Za-z0-9_]*(?::?-(?P<default>(?:[^}$]|\$(?!\{)|\$\{[A-Za-z_][A-Za-z0-9_]*(?::?-[^{}]*)?\})*))?\}$"
 )
+_INTERPOLATED_VALUE_RE = _INTERPOLATED_VALUE_PARTS_RE
 _NETWORK_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.\-]*$")
 
 

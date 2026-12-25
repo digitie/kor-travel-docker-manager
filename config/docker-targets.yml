@@ -260,6 +260,16 @@ containers:
     prod_url_env: KTDM_PROD_URL_PINVI
     expected_ports:
       - "12805:12805"
+  # 관리 화면을 나눴을 때만 있다(docs/ui-password.md 3.9). 나누기 전에는 만들지 않으므로 어느 target에도 넣지 않는다.
+  pinvi-admin-web:
+    name: pinvi-admin-web-latest
+    compose_service: pinvi-admin-web
+    role: pinvi-admin-web
+    display_name: PinVi 관리 화면
+    connection: http://{host}:12806
+    health_path: /api/health
+    expected_ports:
+      - "12806:12806"
   pinvi-dagster-code-server:
     name: pinvi-dagster-code-server-latest
     compose_service: pinvi-dagster-code-server
@@ -906,6 +916,8 @@ targets:
       app: pinvi
       api_service: pinvi-api
       admin_origin_env: KTDM_PROD_URL_PINVI
+      # 관리 화면을 나누면 이 값이 앞선다(docs/ui-password.md 3.9).
+      admin_origin_override_env: PINVI_ADMIN_WEB_ORIGIN
       database: pinvi
       runtime_roles: [pinvi_application_runtime]
       # ticket 필드 설명은 geo target에 있다. PinVi는 세션(JWT 쿠키)이 API에 있어 API가 발급·검증한다(`POST {ops}/live/ticket`,
@@ -1475,6 +1487,8 @@ compose_binds:
 #   kor-travel-shared-db-init-{geo,concierge}-runtime: 앱 runtime LOGIN 역할 one-shot(ADR-74, profile `runtime-role`) — 운영자가
 #     앱 DB가 있는 호스트의 설치 루트에서 run한다(`docs/runtime-db-roles.md`). target에 넣으면 `ensure`가 비밀번호 없는 호스트에서 멈춘다
 unowned_services:
+  # 나눈 관리 화면(profile `pinvi-admin-web`). target에 넣으면 이름으로 불려 나누기 전에도 뜬다(docs/ui-password.md 3.9).
+  - pinvi-admin-web
   - kor-travel-shared-db-init-transport
   - kor-travel-shared-db-init-geo-runtime
   - kor-travel-shared-db-init-concierge-runtime

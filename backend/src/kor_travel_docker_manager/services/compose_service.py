@@ -580,6 +580,16 @@ def _validate_resolved_service_scope(
 _FROZEN_COMPOSE_PROFILES = ("bootstrap",)
 
 
+def _frozen_compose_profiles(environment: Mapping[str, str]) -> tuple[str, ...]:
+    """frozen 문서에 넣을 profile. PinVi 관리 화면을 나눈 호스트에서만 관리 웹을 더한다(docs/ui-password.md 3.9).
+
+    문서에 들어간 관리 웹은 공개 웹과 같은 이미지라 `generation_companion_services`가 짝 재구축과 되돌리기에 함께 싣는다.
+    """
+
+    split = (pinvi_admin_login.PINVI_ADMIN_WEB,) if pinvi_admin_login.is_split(environment) else ()
+    return (*_FROZEN_COMPOSE_PROFILES, *split)
+
+
 _REBUILD_STAGE_ATTRIBUTE = "_ktdm_rebuild_stage"
 
 
@@ -3830,7 +3840,7 @@ class ComposeService:
             )
             command = ["docker", "compose"]
             command.extend(["--env-file", "/dev/null"])
-            for profile in _FROZEN_COMPOSE_PROFILES:
+            for profile in _frozen_compose_profiles(environment):
                 command.extend(["--profile", profile])
             command.extend(["--project-directory", str(compose_path.parent)])
             command.extend(["-f", "-"])
@@ -5970,7 +5980,10 @@ class ComposeService:
             if deploy_check is not None:
                 # 서비스는 이미 떠 있고 기록도 끝났다. 로그인 확인은 알리기만 하고 아무것도 멈추지 않는다.
                 smoke = load_c6c_deployment_config_from_environment(values).smoke
-                logins = deploy_check.logins(api_url=smoke.pinvi_api_base_url, web_url=smoke.pinvi_web_base_url)
+                admin_url = (f"http://127.0.0.1:{values.get('PINVI_ADMIN_WEB_PORT') or '12806'}"
+                             if pinvi_admin_login.is_split(values) else smoke.pinvi_web_base_url)
+                logins = deploy_check.logins(
+                    api_url=smoke.pinvi_api_base_url, web_url=smoke.pinvi_web_base_url, admin_url=admin_url)
                 warnings[:0] = logins.warnings()
                 returncode = pinvi_deploy_check.OPEN_LOGIN_EXIT if logins.open else 0
             return self._pinned_runtime_result(
@@ -5985,11 +5998,12 @@ class ComposeService:
     def _require_pinvi_settings(resolved: Mapping[str, Any]) -> None:
         """root `.env`의 PinVi 설정을 무엇도 바꾸기 전에 본다."""
 
-        api, web = pinvi_admin_login.PINVI_API, pinvi_admin_login.PINVI_WEB
+        pinvi = (pinvi_admin_login.PINVI_API, pinvi_admin_login.PINVI_WEB, pinvi_admin_login.PINVI_ADMIN_WEB)
+        api, created = pinvi[0], [name for name in pinvi if name in (resolved.get("services") or {})]
         for message, problems in (
             ("PinVi token secrets are not ready", pinvi_token_secrets.problems(resolved, (api,))),
             ("PinVi front addresses are not valid", pinvi_front_address.problems(resolved, (api,))),
-            ("PinVi admin login settings are not valid", pinvi_admin_login.problems(resolved, (api, web))),
+            ("PinVi admin login settings are not valid", pinvi_admin_login.problems(resolved, created)),
         ):
             if problems:
                 raise DeploymentContractError(f"{message} in the root .env: " + "; ".join(problems))
@@ -6261,7 +6275,7 @@ class ComposeService:
     def _pinvi_deploy_check(resolved: Mapping[str, Any]) -> pinvi_deploy_check.PinviDeployCheck | None:
         """새 PinVi를 읽기 명령으로 확인할지. 명령이 없는 이미지면 None이고 관리자 로그인 smoke로 확인한다."""
 
-        api, web = (resolved["services"][name] for name in (pinvi_admin_login.PINVI_API, pinvi_admin_login.PINVI_WEB))
+        api, web = (resolved["services"][name] for name in (pinvi_admin_login.PINVI_API, pinvi_admin_login.admin_web(resolved)))
         if not pinvi_deploy_check.has_command(str(api.get("image") or "")):
             return None
         return pinvi_deploy_check.PinviDeployCheck(

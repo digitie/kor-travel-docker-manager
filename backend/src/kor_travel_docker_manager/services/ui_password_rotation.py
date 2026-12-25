@@ -17,11 +17,11 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Collection, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Literal
 
-from kor_travel_docker_manager.services import registry
+from kor_travel_docker_manager.services import pinvi_admin_login, registry
 from kor_travel_docker_manager.services.postgres_hba_posture import (
     _env_map,
     _read_only_text,
@@ -134,7 +134,10 @@ APPS: Final = (
                 note="사용자 화면도 같은 컨테이너라 PinVi 웹 전체의 배포가 멈춘다", shares="PinVi 사용자 화면"),
 )
 BY_APP: Final = {app.app: app for app in APPS}
-BY_SERVICE: Final = {app.service: app for app in APPS}
+#: 관리 화면을 나눈 PinVi(docs/ui-password.md 3.9). 저장소와 켠 기록은 그대로이고 컨테이너만 다르다.
+PINVI_SPLIT: Final = replace(
+    BY_APP["pinvi"], service=pinvi_admin_login.PINVI_ADMIN_WEB, container_id=pinvi_admin_login.PINVI_ADMIN_WEB, note="", shares="")
+BY_SERVICE: Final = {app.service: app for app in (*APPS, PINVI_SPLIT)}
 #: compose가 값 없이 선언하는 변수. 켜지 않은 앱의 `docker inspect` Env에는 `=` 없이 이름만 남고, 프로세스에는 없다.
 UNSET_NAMES: Final = frozenset(app.store_env for app in APPS)
 
@@ -170,6 +173,12 @@ class RotationStatus:
         if self.rotation != "other_host":
             head += f" · 로그인 {_LOGIN_TEXT[self.login]}"
         return f"{head}. {self.action}"
+
+
+def in_use(app: RotationApp, values: Mapping[str, Any]) -> RotationApp:
+    """`values`(배포 env 파일이나 공개 웹의 환경)대로 관리 화면을 여는 쪽."""
+
+    return PINVI_SPLIT if app is BY_APP["pinvi"] and pinvi_admin_login.is_split(values) else app
 
 
 def _login(app: RotationApp, env: Mapping[str, str]) -> LoginState:
@@ -312,6 +321,9 @@ def read_statuses(config: Mapping[str, Any] | None = None) -> tuple[RotationStat
             continue
         name = container_name(app, config)
         observed = _inspect(name) if volumes is not None else None
+        if observed is not None and (used := in_use(app, _env_map(observed))) is not app:
+            app, name = used, container_name(used, config)
+            observed = _inspect(name)
         if observed is None or volumes is None:
             rows.append(RotationStatus(app.app, app.title, "unknown", "unknown",
                                        f"컨테이너 {name}의 설정을 읽지 못했다. 실행 여부와 Docker 접근 권한을 본다."))

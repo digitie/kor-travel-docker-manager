@@ -7127,7 +7127,7 @@ def _is_seeded_pinvi_admin_hash(container_name: str, env_name: str, value: str, 
     """PinVi의 첫 관리자는 Map의 해시를 옮겨 만든다(docs/ui-password.md 3.7). 그 변수의 값 전체가 같을 때만이다."""
 
     return (
-        container_name == config.pinvi_web_container
+        container_name in {config.pinvi_web_container, "pinvi-admin-web-latest"}
         and env_name == _PINVI_WEB_PASSWORD_HASH_ENV
         and hmac.compare_digest(value.encode("utf-8"), config.map_ui_password_hash.encode("utf-8"))
     )

@@ -2472,6 +2472,8 @@ services:
       # localhost를 가리켰다(#720 읽기 전용 확인). 기본값은 그 앱 기본값과 같다(넘기기만 하고 동작은 바꾸지 않는다) — 수신자가 여는
       # 공개 origin을 root `.env`에 둔다.
       PINVI_WEB_BASE_URL: ${PINVI_WEB_BASE_URL:-http://localhost:12805}
+      # 나눈 관리 화면의 주소(docs/ui-password.md 3.9). pinvi-web과 같은 값이다.
+      PINVI_ADMIN_WEB_ORIGIN: ${PINVI_ADMIN_WEB_ORIGIN:-}
       # Google 회원가입·로그인(PinVi `app/api/v1/oauth.py`, 모바일 `mobile.py`). PinVi 자체 compose(`infra/docker-compose.app.yml`,
       # PinVi #467)는 넘겼지만 배포가 이 compose로 옮겨 올 때 빠져, client id·secret이 둘 다 비어 `/auth/oauth/providers`가
       # google `enabled: false`를 주고 web 로그인 화면이 Google 버튼을 숨겼다(2026-11-27). 비우면 그 상태 그대로다(기동은 막지
@@ -2579,7 +2581,7 @@ services:
       # `KT_OPS_LIVE_ALLOWED_ORIGINS`는 WS `{ops}/live`의 `Origin` 허용 목록(관리자 화면 공개 origin), `KT_OPS_PROMETHEUS_URL`은
       # 읽기 전용 질의 gateway, Telegram 둘은 다섯 앱 공용 운영 bot·그룹(빈 값 = 경보 꺼짐).
       KT_OPS_APP: pinvi
-      KT_OPS_LIVE_ALLOWED_ORIGINS: ${KTDM_PROD_URL_PINVI:-}
+      KT_OPS_LIVE_ALLOWED_ORIGINS: ${PINVI_ADMIN_WEB_ORIGIN:-${KTDM_PROD_URL_PINVI:-}}
       KT_OPS_PROMETHEUS_URL: ${KT_OPS_PROMETHEUS_URL:-http://127.0.0.1:12107}
       KT_OPS_TELEGRAM_BOT_TOKEN: ${KT_OPS_TELEGRAM_BOT_TOKEN:-}
       KT_OPS_TELEGRAM_CHAT_ID: ${KT_OPS_TELEGRAM_CHAT_ID:-}
@@ -2660,17 +2662,22 @@ services:
       NEXT_PUBLIC_PINVI_API_URL: ${PINVI_PUBLIC_API_URL:-http://127.0.0.1:12801}
       # 웹 서버가 첫 화면의 축제 목록을 받아 올 같은 서버의 API 주소. 실행할 때 읽으며 이미지에 굽지 않는다. 읽지 않는 옛 이미지에는 영향이 없다.
       PINVI_API_INTERNAL_URL: ${PINVI_API_INTERNAL_URL:-http://127.0.0.1:${PINVI_API_PORT:-12801}}
+      # 이 컨테이너가 여는 화면. 비면 모두(`all`), `public`이면 관리 화면을 뺀다(docs/ui-password.md 3.9). 관리 화면을 나누면
+      # `PINVI_WEB_ADMIN_VALUES=`(빈 값)로 아래 관리 비밀 셋을 비우고 `PINVI_WEB_AUTH_VOLUME`으로 빈 볼륨을 붙인다.
+      PINVI_WEB_SURFACE: ${PINVI_WEB_SURFACE:-}
+      # 나눈 관리 화면의 주소. API도 같은 값을 받는다. 비면 관리 화면으로 보내지 않는다.
+      PINVI_ADMIN_WEB_ORIGIN: ${PINVI_ADMIN_WEB_ORIGIN:-}
       # 관리자 로그인(docs/ui-password.md). 쓰지 않는 옛 이미지에는 영향이 없다. 저장소 경로는 값 없는 선언이라 root `.env`에 줄이 없으면 변수도 없다.
       PINVI_ADMIN_UI_USERNAME: ${PINVI_ADMIN_UI_USERNAME:-admin}
-      PINVI_ADMIN_UI_PASSWORD_HASH: ${PINVI_ADMIN_UI_PASSWORD_HASH:-}
+      PINVI_ADMIN_UI_PASSWORD_HASH: ${PINVI_WEB_ADMIN_VALUES-${PINVI_ADMIN_UI_PASSWORD_HASH:-}}
       PINVI_ADMIN_UI_PASSWORD_DB:
-      PINVI_ADMIN_UI_SESSION_SECRET: ${PINVI_ADMIN_UI_SESSION_SECRET:-}
+      PINVI_ADMIN_UI_SESSION_SECRET: ${PINVI_WEB_ADMIN_VALUES-${PINVI_ADMIN_UI_SESSION_SECRET:-}}
       PINVI_ADMIN_UI_PUBLIC_ORIGINS: ${PINVI_ADMIN_UI_PUBLIC_ORIGINS:-}
       PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS: ${PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS:-}
-      PINVI_ADMIN_PROXY_SECRET: ${PINVI_ADMIN_PROXY_SECRET:-}
+      PINVI_ADMIN_PROXY_SECRET: ${PINVI_WEB_ADMIN_VALUES-${PINVI_ADMIN_PROXY_SECRET:-}}
     volumes:
     - type: volume
-      source: kor-travel-pinvi-ui-auth
+      source: ${PINVI_WEB_AUTH_VOLUME:-kor-travel-pinvi-ui-auth}
       target: /var/lib/kor-travel/pinvi-ui
       volume:
         nocopy: true
@@ -2697,6 +2704,63 @@ services:
       retries: 3
       # 300초: 재구축은 이 서비스를 `up --wait`한다 — 부하 속 냉기동 창(pinvi-api와 같은 하한,
       # `backend/tests/test_rebuild_start_budget.py`). start_interval이 빨리 뜬 기동을 바로 healthy로 만든다.
+      start_period: 300s
+      start_interval: 5s
+  # PinVi 관리 화면만 여는 웹(docs/ui-password.md 3.9). 공개 웹과 같은 이미지다. root `.env`의 `PINVI_WEB_SURFACE`가 `public`일 때만
+  # Manager가 이 profile을 켠다. 그 전에는 어떤 명령도 이 컨테이너를 만들지 않는다. 이미지는 pinvi-web이 만든다.
+  pinvi-admin-web:
+    profiles:
+    - pinvi-admin-web
+    image: ${PINVI_WEB_IMAGE:-pinvi-web:latest-main}
+    container_name: pinvi-admin-web-latest
+    restart: unless-stopped
+    init: true
+    logging: *default-logging
+    network_mode: ${KTDM_DOCKER_NETWORK_MODE:-host}
+    command:
+    - sh
+    - -ec
+    - export HOSTNAME=0.0.0.0 PORT=${PINVI_ADMIN_WEB_PORT:-12806}; exec node server.js
+    depends_on:
+      pinvi-api:
+        condition: service_healthy
+    environment:
+      PINVI_WEB_SURFACE: admin
+      NEXT_PUBLIC_PINVI_API_URL: ${PINVI_PUBLIC_API_URL:-http://127.0.0.1:12801}
+      PINVI_API_INTERNAL_URL: ${PINVI_API_INTERNAL_URL:-http://127.0.0.1:${PINVI_API_PORT:-12801}}
+      PINVI_ADMIN_UI_USERNAME: ${PINVI_ADMIN_UI_USERNAME:-admin}
+      PINVI_ADMIN_UI_PASSWORD_HASH: ${PINVI_ADMIN_UI_PASSWORD_HASH:-}
+      PINVI_ADMIN_UI_PASSWORD_DB: /var/lib/kor-travel/pinvi-ui/auth/password.sqlite
+      PINVI_ADMIN_UI_SESSION_SECRET: ${PINVI_ADMIN_UI_SESSION_SECRET:-}
+      PINVI_ADMIN_UI_PUBLIC_ORIGINS: ${PINVI_ADMIN_UI_PUBLIC_ORIGINS:-}
+      PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS: ${PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS:-}
+      PINVI_ADMIN_PROXY_SECRET: ${PINVI_ADMIN_PROXY_SECRET:-}
+    volumes:
+    - type: volume
+      source: kor-travel-pinvi-ui-auth
+      target: /var/lib/kor-travel/pinvi-ui
+      volume:
+        nocopy: true
+    ports:
+    - ${PINVI_ADMIN_WEB_PORT:-12806}:${PINVI_ADMIN_WEB_PORT:-12806}
+    healthcheck:
+      test:
+      - CMD
+      - curl
+      - --silent
+      - --fail
+      - --max-time
+      - '4'
+      - --max-filesize
+      - '1048576'
+      - --noproxy
+      - '*'
+      - --output
+      - /dev/null
+      - http://127.0.0.1:${PINVI_ADMIN_WEB_PORT:-12806}/api/health
+      interval: 30s
+      timeout: 5s
+      retries: 3
       start_period: 300s
       start_interval: 5s
   # PinVi ADR-069 — `pinvi.etl.definitions`를 실제로 import·실행하는 유일한
@@ -4050,6 +4114,8 @@ volumes:
   kor-travel-concierge-ui-auth: {}
   kor-travel-weather-ui-auth: {}
   kor-travel-pinvi-ui-auth: {}
+  # 관리 화면을 나눈 공개 웹에 붙이는 빈 볼륨(docs/ui-password.md 3.9)
+  kor-travel-pinvi-web-empty: {}
   # Weather 승인 artifact: API·worker 교체 후에도 같은 파일을 읽는다. 운영 Docker data-root는 NVMe여야 한다.
   kor-travel-weather-export-artifacts: {}
   kor-travel-map-mois-source: {}

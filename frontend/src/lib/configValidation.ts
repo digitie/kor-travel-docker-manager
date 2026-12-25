@@ -23,8 +23,10 @@ function isSensitiveEnvKey(key: string): boolean {
 }
 
 const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const INTERPOLATED_VALUE_RE = /^\$\{[A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?\}$/;
-const INTERPOLATED_VALUE_PARTS_RE = /^\$\{[A-Za-z_][A-Za-z0-9_]*(?::-([^}]*))?\}$/;
+// default 안에는 보간이 한 겹 더 올 수 있다(`${A-${B:-}}`). `:-`와 `-`를 모두 읽는다(백엔드 docker_service.py와 같다).
+const INTERPOLATED_VALUE_PARTS_RE =
+  /^\$\{[A-Za-z_][A-Za-z0-9_]*(?::?-((?:[^}$]|\$(?!\{)|\$\{[A-Za-z_][A-Za-z0-9_]*(?::?-[^{}]*)?\})*))?\}$/;
+const INTERPOLATED_VALUE_RE = INTERPOLATED_VALUE_PARTS_RE;
 const URL_USERINFO_RE = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^:/?#@\s]+:([^@/?#\s]+)@/g;
 
 function interpolatedDefault(value: string): string | undefined {
