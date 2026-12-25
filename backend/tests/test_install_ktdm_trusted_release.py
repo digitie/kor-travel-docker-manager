@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -417,6 +418,50 @@ def test_the_preflight_runs_after_the_env_copy_and_before_anything_is_flipped() 
     assert env_copy < preflight < first_host_write < flip
     assert "compose_service.validate_host_compose_preflight()" in _preflight_block()
     assert "docker compose" not in _preflight_block()
+
+
+_TOKENS = ("KOR_TRAVEL_WEATHER_METRICS_TOKEN", "KOR_TRAVEL_GEO_METRICS_TOKEN", "KOR_TRAVEL_MAP_API_METRICS_TOKEN",
+           "TRANSPORT_METRICS_TOKEN", "FOREST_METRICS_TOKEN")
+
+
+@pytest.mark.parametrize("host,change,missing", [
+    ("n150", {}, ()),
+    ("n150", {"KOR_TRAVEL_GEO_METRICS_TOKEN": None}, ("KOR_TRAVEL_GEO_METRICS_TOKEN",)),
+    ("n150", {"KOR_TRAVEL_GEO_METRICS_TOKEN": "", "TRANSPORT_METRICS_TOKEN": "  "},
+     ("KOR_TRAVEL_GEO_METRICS_TOKEN", "TRANSPORT_METRICS_TOKEN")),
+    ("odroid", dict.fromkeys(_TOKENS), ()),
+])
+def test_missing_metrics_tokens_are_named_before_the_flip(
+    tmp_path: Path, host: str, change: dict[str, str | None], missing: tuple[str, ...],
+) -> None:
+    """토큰 없이 설치하면 이후 n150의 compose 명령이 모두 멈춘다. 실제 registry·compose로 보고 값은 출력하지 않는다."""
+    values = {**dict.fromkeys(_TOKENS, "s3cr3t-value"), **change}
+    release = _identity_release(tmp_path, f"KTDM_HOST={host}\n" + "".join(
+        f'{name}="{value}"\n' for name, value in values.items() if value is not None))
+    for name in ("docker-compose.yml", ".ktdm-release-compose.yml"):
+        shutil.copyfile(_ROOT / "docker-compose.yml", release / name)
+    # 설치된 패키지가 아니라 이 checkout의 코드를 읽힌다.
+    (release / "backend/.venv/bin/python").write_text(
+        f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(_ROOT / 'backend/src')!r})\n"
+        "assert sys.argv[1:3] == ['-I', '-c']\nexec(sys.argv[3])\n", encoding="utf-8")
+    targets = release / "config/docker-targets.yml"
+    if host == "odroid":  # 이 장비를 odroid로 보이게 주소를 바꾼다.
+        targets.write_text(targets.read_text().replace("addr: 127.0.0.1", "addr: 192.0.2.9").replace("addr: 192.0.2.2", "addr: 127.0.0.1"))
+    text = _INSTALLER.read_text(encoding="utf-8")
+    start, end = text.index("# >>> scrape-tokens"), text.index("# <<< scrape-tokens")
+    assert text.index('cp -p -- "${APP}/.env" "${REL}/.env"') < start < text.index("# >>> preflight")
+    assert start < text.index('ln -sfn "${NAME}" "${APP}.new"')
+    result = subprocess.run(
+        ["bash", "-c", "set -euo pipefail\ndie() { echo \"$1\" >&2; exit 126; }\n"
+         f'REL="{release}"\nAPP=/install-root\n' + text[start:end] + "echo PASSED\n"],
+        capture_output=True, text=True, check=False,
+    )
+    assert "s3cr3t" not in result.stdout + result.stderr
+    if missing:
+        assert result.returncode == 126
+        assert "/install-root/.env: " + " ".join(missing) + "; not flipping" in result.stderr
+    else:
+        assert (result.returncode, result.stdout) == (0, "PASSED\n"), result.stderr
 
 
 @pytest.mark.skipif(not _compose_available(), reason="docker compose가 없다")

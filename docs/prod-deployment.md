@@ -384,7 +384,7 @@ docker ps --format '{{.Names}}' | grep -i prometheus    # 나오면 Prometheus�
 ```
 
 - "예시 값"이 하나라도 `true`면 설치를 멈추고 알린다. 이 값은 Map과 PinVi가 함께 쓰므로 바꾸는 순서를 먼저 정한다.
-- Prometheus가 있는 서버에서 "값 있음"이 `false`이거나 아래 다섯 토큰 가운데 나오지 않은 이름이 있으면 설치하기 전에 앱과 같은 값을 넣는다: `KOR_TRAVEL_MAP_API_METRICS_TOKEN`, `KOR_TRAVEL_WEATHER_METRICS_TOKEN`, `KOR_TRAVEL_GEO_METRICS_TOKEN`, `TRANSPORT_METRICS_TOKEN`, `FOREST_METRICS_TOKEN`. geo API가 읽는 이름은 `KTG_METRICS_TOKEN`이고 나머지는 앱에서도 같은 이름이다. Prometheus가 없는 서버에서는 비어 있어도 된다.
+- Prometheus가 있는 서버에서 "값 있음"이 `false`이거나 아래 다섯 토큰 가운데 나오지 않은 이름이 있으면 installer가 그 이름을 알리고 바꾸기 전에 멈춘다. 설치하기 전에 앱과 같은 값을 넣는다: `KOR_TRAVEL_MAP_API_METRICS_TOKEN`, `KOR_TRAVEL_WEATHER_METRICS_TOKEN`, `KOR_TRAVEL_GEO_METRICS_TOKEN`, `TRANSPORT_METRICS_TOKEN`, `FOREST_METRICS_TOKEN`. geo API가 읽는 이름은 `KTG_METRICS_TOKEN`이고 나머지는 앱에서도 같은 이름이다. Prometheus가 없는 서버에서는 비어 있어도 된다.
 - 같은 이름이 두 번 나오면 마지막 줄의 값이 쓰인다.
 - 줄 끝에 주석이 있으면 답이 틀릴 수 있고, `export`를 붙였거나 들여 쓴 줄은 나오지 않는다. 그런 줄이 있으면 서버에서 파일을 직접 열어 확인한다. 값은 옮겨 적지 않는다.
 

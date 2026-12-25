@@ -365,6 +365,17 @@ def _candidate_release_scope_owners(root: Path) -> tuple[str, Mapping[str, froze
     return selected, compose_service_owners(config, families=families)
 
 
+def missing_scrape_tokens(root: Path) -> list[str]:
+    """이 서버의 Prometheus가 받아야 하는데 root `.env`에 없거나 빈 수집 토큰의 이름. 값은 돌려주지 않는다."""
+    selected, owners = _candidate_release_scope_owners(root)
+    if selected not in owners.get("prometheus", frozenset()):
+        return []
+    document = yaml.safe_load((root / "docker-compose.yml").read_text(encoding="utf-8"))
+    values = dotenv_values(root / ".env", interpolate=False)
+    names = [document["secrets"][item["source"]]["environment"] for item in document["services"]["prometheus"]["secrets"]]
+    return [name for name in names if not (values.get(name) or "").strip()]
+
+
 def _scope_service_references(
     service: Mapping[str, Any], environment: Mapping[str, str],
 ) -> set[str]:
