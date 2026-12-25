@@ -114,7 +114,7 @@ function PendingRequestCard({
         <dt>요청한 커밋</dt>
         <dd className="break-all">
           {commitUrl ? (
-            <a className="underline" href={commitUrl} rel="noreferrer noopener" target="_blank">
+            <a className="underline pointer-coarse:py-3.5" href={commitUrl} rel="noreferrer noopener" target="_blank">
               {short(request.revision ?? '')}
             </a>
           ) : (
@@ -354,7 +354,7 @@ function CurrentPinVersions({ model }: { model: RuntimePinPanelModel }) {
                   columns={[
                     { id: 'role', header: '대상', cell: ({ row }) => ROLE_LABELS[row.original.role] ?? row.original.role },
                     { id: 'revision', header: '고정된 커밋', cell: ({ row: { original: source } }) =>
-                      <a className="underline break-all" href={`${source.url.replace(/\.git$/, '')}/commit/${source.revision}`}
+                      <a className="underline break-all pointer-coarse:py-3.5" href={`${source.url.replace(/\.git$/, '')}/commit/${source.revision}`}
                         rel="noreferrer noopener" target="_blank">{short(source.revision)}</a> },
                   ]} />
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-muted-foreground mt-3">

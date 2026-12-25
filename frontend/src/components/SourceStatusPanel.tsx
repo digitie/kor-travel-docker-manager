@@ -399,7 +399,7 @@ function SourceComparison({ model }: { model: SourceStatusPanelModel }) {
                                 <>
                                   {' · '}
                                   <a
-                                    className="underline"
+                                    className="underline pointer-coarse:py-3.5"
                                     href={compare}
                                     rel="noreferrer noopener"
                                     target="_blank"
@@ -411,7 +411,7 @@ function SourceComparison({ model }: { model: SourceStatusPanelModel }) {
                                 <>
                                   {' · '}
                                   <a
-                                    className="underline"
+                                    className="underline pointer-coarse:py-3.5"
                                     href={commit}
                                     rel="noreferrer noopener"
                                     target="_blank"

@@ -1739,7 +1739,7 @@ function FleetLedger({ model }: { model: DashboardModel }) {
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 title="운영(prod) 공개 주소"
-                                className="block text-brand text-xs md:text-sm mt-0.5 font-mono underline hover:text-brand-ink break-all"
+                                className="block text-brand text-xs md:text-sm mt-0.5 pointer-coarse:py-3.5 font-mono underline hover:text-brand-ink break-all"
                               >
                                 {container.public_url.replace(/^https?:\/\//, '')}
                               </a>
