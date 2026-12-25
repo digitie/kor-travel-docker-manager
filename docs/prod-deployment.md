@@ -335,11 +335,13 @@ installer가 하는 일은 이것뿐이다(순서대로).
 6. `ktdm-backend`를 멈추고 symlink를 넘기고 다시 띄운 뒤, **그 유닛의 프로세스**가 `/health` 200을
    내는지 60초 기다린다. 멈춘 뒤 넘기는 이유는 실행 중인 backend가 새 release의 모듈을 섞어 읽지 않게
    하려는 것이다. 프론트엔드는 재기동하지 않는다(§4).
-7. 건강하면 새 release와 직전 release만 남기고 다른 `/opt/ktdm-release-*`를 지운다. 단 컨테이너(멈춘 것 포함)의 마운트
+7. 건강하면 새 release와 직전 release만 남기고 나머지 `/opt/ktdm-release-<sha40>` 폴더를 지운다. symlink와 이름이 다른 폴더는
+   건드리지 않는다. 단 컨테이너(멈춘 것 포함)의 마운트
    원본이나 compose 라벨(`config_files`·`working_dir`·`environment_file`)이 가리키는 release와, 도는 컨테이너가 시작할 때 폴더째 붙여
    아직 붙잡고 있는 release(`/proc/<pid>/mountinfo`)는 지우지 않고 stderr에
    `kept old release <이름>: still used by <컨테이너>`를 낸다. 그 컨테이너를 설치 root 경로로 다시 만들면 다음 설치가 지운다.
-   Docker에서 확인하지 못하면 아무것도 지우지 않는다. 어느 쪽이든 설치는 성공이다. 이미 설치된 sha를 다시 설치하면 정리를 건너뛴다.
+   Docker에서 두 번 확인하지 못하면 아무것도 지우지 않는다. 지우다 실패하면 stderr에 `could not remove old release <이름>`을 내고 다음
+   설치가 다시 지운다. 어느 쪽이든 설치는 성공이다. 이미 설치된 sha를 다시 설치하면 정리를 건너뛴다.
    파일 하나만 붙인 컨테이너는 세지 않는다. 지워도 도는 동안 내용이 남고, 다음 시작은 새 release의 파일을 붙인다.
    설치 root 경로로 붙인 컨테이너도 다시 만들기 전에는 시작할 때의 release를 본다. 설정이나 규칙을 바꾼 release를 설치했으면
    reload가 아니라 다시 만든다. 중앙 Prometheus는 [경보 규칙](weather-alerting.md) §5의 2단계로 한다.
@@ -511,7 +513,8 @@ systemctl start ktdm-backend'
 
 **새 호스트(설치본이 아직 없다)**: installer는 설치 root symlink와 그 뒤의 `.env`를 전제한다. 빈
 시작 release를 하나 만들어 준비한 `.env`를 넣고 가리킨 뒤 installer를 돌린다. 첫 설치가 끝나면
-`ktdm-release-bootstrap`이 "직전 release"로 남고 다음 설치의 GC가 지운다(그 사이 롤백 대상은 없다).
+`ktdm-release-bootstrap`이 "직전 release"로 남는다(그 사이 롤백 대상은 없다). installer는 이 폴더를
+지우지 않으므로, 두 번째 설치가 끝나면 손으로 지운다.
 
 ```bash
 sudo install -d -o root -g root -m 0755 /opt/ktdm-release-bootstrap
