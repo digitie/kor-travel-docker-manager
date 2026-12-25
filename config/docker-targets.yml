@@ -461,7 +461,8 @@ containers:
     role: transport-backend
     display_name: Kor Travel Transport 백엔드
     connection: "http://{host}:12302"
-    health_path: /health
+    # 요청을 받을 준비까지 본다. `/health`는 프로세스가 살아 있는지만 답한다.
+    health_path: /readyz
     metrics_enabled: true
     metrics_path: /v1/ops/metrics
     # 유가와 저장 키 상태를 매번 DB에서 조회한다. 전역 주기의 두 배 간격으로 수집한다.
@@ -491,7 +492,7 @@ containers:
     role: transport-fuel-api-gateway
     display_name: 공개 유가 API 게이트웨이
     connection: "http://{host}:12307"
-    health_path: /health
+    health_path: /readyz
     prod_url_env: KTDM_PROD_URL_FUEL_API
     prod_url_path: /health
     expected_ports: ["12307:12307"]
@@ -511,8 +512,8 @@ containers:
     role: forest-backend
     display_name: Kor Travel Forest 백엔드
     connection: "http://{host}:12402"
-    # 다른 서버에서는 API gateway로 본다. gateway의 `/health`는 백엔드의 `/health`다.
-    health_path: /health
+    # 다른 서버에서는 API gateway로 본다. gateway의 `/readyz`는 백엔드의 `/readyz`다.
+    health_path: /readyz
     health_port: 12401
     metrics_enabled: true
     metrics_path: /v1/ops/metrics

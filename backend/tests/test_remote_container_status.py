@@ -265,7 +265,16 @@ def test_a_health_port_replaces_the_port_of_the_connection(
 
 def test_the_forest_backend_is_seen_through_its_gateway() -> None:
     forest = registry.load_targets_config()["containers"]["kor-travel-forest-backend"]
-    assert (forest["health_port"], forest["health_path"]) == (12401, "/health") and forest["connection"].endswith(":12402")
+    assert (forest["health_port"], forest["health_path"]) == (12401, "/readyz") and forest["connection"].endswith(":12402")
+
+
+def test_apps_that_answer_readiness_are_judged_by_it() -> None:
+    """프로세스만 살아 있고 요청을 받지 못하는 앱을 `up`으로 보이지 않는다."""
+
+    containers = registry.load_targets_config()["containers"]
+    paths = {name: containers[name]["health_path"] for name in (
+        "kor-travel-transport-backend", "kor-travel-transport-fuel-api-gateway", "kor-travel-forest-backend")}
+    assert set(paths.values()) == {"/readyz"}, paths
 
 
 def test_registered_health_paths_match_what_compose_checks() -> None:
