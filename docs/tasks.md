@@ -39,7 +39,7 @@
   - [x] `scripts/n150_cache_retention.py`: 캐시를 지우기 전에 실행 중 작업을 셀 때 host가 1.13.35 이상이면 함께 묻는다.
   - [ ] 이 스크립트는 Manager 설치로 바뀌지 않는다. [설치 문서](n150-cache-retention.md)대로 서버의 사본을 바꾼다.
   - [x] `scripts/dagster-shared-cutover.sh`: 앱을 옮길 때 남은 작업을 세는 SQL과 취소할 작업에 넣었다.
-  - [x] 공용 상태 목록(`services/_common/dagster_diagnostics.py`)을 Common Python 1.15.0으로 받았다. 화면에 쓰는 구분에만 들어가고 조회 조건에는 들어가지 않는다.
+  - [x] 공용 상태 목록(`services/_common/dagster_diagnostics.py`)을 common의 [T-513](https://github.com/digitie/kor-travel-common/blob/main/docs/tasks/T-513-consumer-followups.md)에서 고친 Python 1.15.0으로 받았다. Manager는 이 목록을 아직 쓰지 않는다.
   - [ ] `plane_watchdog_restart.py`와 `plane_watchdog_probe.py`의 실행 중 목록은 자체 목록이라 Common을 받아도 바뀌지 않는다. 재시작하면 끊길 작업을 세는 곳이라, 멈춘 작업을 넣을지는 따로 정한다.
 
 ## 2026-12-23 — [향후] 재구축 전 DB 버전 확인 다듬기
