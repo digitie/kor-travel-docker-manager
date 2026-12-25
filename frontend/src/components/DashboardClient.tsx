@@ -2097,7 +2097,7 @@ function NetworkSettings({ model }: { model: DashboardModel }) {
                         <Button variant="ghost"
                           type="button"
                           onClick={() => networkFields.remove(idx)}
-                          className="text-danger hover:text-danger/80 p-1.5"
+                          className="text-danger hover:text-danger p-1.5"
                           aria-label={`네트워크 ${idx + 1} 삭제`} // Added aria-label for accessibility
                         >
                           <X className="w-4.5 h-4.5" />
@@ -2189,7 +2189,7 @@ function PortSettings({ model }: { model: DashboardModel }) {
                         <Button variant="ghost"
                           type="button"
                           onClick={() => portFields.remove(idx)}
-                          className="text-danger hover:text-danger/80 p-1.5"
+                          className="text-danger hover:text-danger p-1.5"
                           aria-label={`포트 매핑 ${idx + 1} 삭제`} // Added aria-label for accessibility
                         >
                           <X className="w-4.5 h-4.5" />

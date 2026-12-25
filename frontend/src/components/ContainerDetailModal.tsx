@@ -41,7 +41,7 @@ const IS_DEV = process.env.NODE_ENV !== 'production';
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-3 py-1.5 border-b border-line/50 last:border-b-0">
+    <div className="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-3 py-1.5 border-b border-line-soft last:border-b-0">
       <dt className="text-secondary text-xs font-medium pt-0.5">{label}</dt>
       <dd className="text-ink break-all">{value ?? <span className="text-secondary">—</span>}</dd>
     </div>
@@ -326,9 +326,9 @@ return (
                     targetServices?.length ? ` (${targetServices.length}개 서비스)` : ''
                   }`}
             </Button>
-            <span className="text-[11px] text-secondary">개발 빌드 전용</span>
+            <span className="text-kt-2xs text-secondary">개발 빌드 전용</span>
             {ensureMessage ? (
-              <span className={`text-[11px] ${ensureState === 'error' ? 'text-danger' : 'text-secondary'}`}>
+              <span className={`text-kt-2xs ${ensureState === 'error' ? 'text-danger' : 'text-secondary'}`}>
                 {ensureMessage}
               </span>
             ) : null}
@@ -362,7 +362,7 @@ function ContainerEnvTab({ model }: { model: ContainerDetailModel }) {
                     const key = idx === -1 ? pair : pair.slice(0, idx);
                     const value = idx === -1 ? '' : pair.slice(idx + 1);
                     return (
-                      <li key={key} className="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-3 border-b border-line/50 py-1">
+                      <li key={key} className="grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-3 border-b border-line-soft py-1">
                         <span className="text-secondary break-all">{key}</span>
                         <span className="text-ink break-all">{value || '—'}</span>
                       </li>
