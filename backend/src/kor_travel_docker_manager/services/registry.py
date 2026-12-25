@@ -946,9 +946,6 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
         from kor_travel_docker_manager.services.ops_console import validate_ops_console_field
 
         validate_ops_console_field(config, target_id, label=label)
-        from kor_travel_docker_manager.services.admin_access import validate_admin_access_field
-
-        validate_admin_access_field(config, target_id, label=label)
 
         aliases = _require_list_field(spec, "aliases", target_id=target_id, label=label)
         for alias in [target_id, *aliases]:
@@ -964,6 +961,12 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
     for name in config["dependency_order"]:
         if name not in targets:
             raise TargetsConfigError(f"{label} dependency_order: unknown target '{name}'")
+
+    # 다른 target의 `consumer_origin` 포트까지 읽으므로 모든 target의 형태를 확인한 뒤에 본다.
+    from kor_travel_docker_manager.services.admin_access import validate_admin_access_field
+
+    for target_id in targets:
+        validate_admin_access_field(config, target_id, label=label)
 
     _validate_external_wiring(config, label=label)
 
