@@ -392,7 +392,9 @@ docker ps --format '{{.Names}}' | grep -i prometheus    # 나오면 Prometheus�
 
   ```bash
   sudo "$CLONE/scripts/install-ktdm-trusted-release" --expected-source-revision "$SHA" --wheelhouse "$WHEELHOUSE" "$CLONE" &&
-    sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl prom --recreate
+    R=/opt/kor-travel-docker-manager &&
+    sudo docker compose --project-directory "$R" --env-file "$R/.env" -f "$R/docker-compose.yml" \
+      up -d --no-deps --no-build --pull never --force-recreate prometheus
   ```
 
 - Prometheus가 있는 서버에서 "값 있음"이 `false`이거나 아래 여섯 토큰 가운데 나오지 않은 이름이 있으면 installer가 그 이름을 알리고 바꾸기 전에 멈춘다. 설치하기 전에 앱과 같은 값을 넣는다: `KOR_TRAVEL_MAP_API_METRICS_TOKEN`, `KOR_TRAVEL_WEATHER_METRICS_TOKEN`, `KOR_TRAVEL_GEO_METRICS_TOKEN`, `TRANSPORT_METRICS_TOKEN`, `FOREST_METRICS_TOKEN`, `PINVI_METRICS_TOKEN`. geo API가 읽는 이름은 `KTG_METRICS_TOKEN`이고 나머지는 앱에서도 같은 이름이다. Prometheus가 없는 서버에서는 이 여섯이 비어 있어도 된다.
