@@ -10,7 +10,7 @@
 # `dagster_shared`(platform-topology.md §7 — stage 4의 전제가 이 백업 7일 연속 초록이다)만 부른다. Map application은
 # 서버의 별도 스크립트가 한 달에 한 번 뜨고, geo application은 geo 앱 백업과 중복되므로 이 wrapper의 주기 대상이 아니다.
 # transport application DB(약 13 GB, dump 약 1 GB·약 9분)는 3일마다 02:30 KST(17:30 UTC)에
-# 뜬다 — transport 자신의 Dagster job(매시 :00, 03:00·03:30 KST reference, ferry :45)을 피한 자리다.
+# 뜬다 — transport 자신의 Dagster job(매시 :00, 03:00·03:30 KST reference, ferry 02:15부터 4시간마다)을 피한 자리다.
 # 디스크 여유는 ktdctl이 role마다 시작 전에 확인하고, 모자라면 시작하지 않고 exit 2다.
 # 아래 `>>` append 로그의 로테이션은 trusted installer가 .env의 KTDM_BACKUP_ROOT로
 # /etc/logrotate.d/kor-travel-docker-manager를 렌더링해 설치한다(GM-03). 로테이션을
