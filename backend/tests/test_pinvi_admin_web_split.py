@@ -93,7 +93,9 @@ def test_no_target_or_release_starts_the_admin_web() -> None:
     for name, spec in config["targets"].items():
         for field in ("services", "runtime_services", "containers"):
             assert _ADMIN not in (spec.get(field) or []), name
-    assert _ADMIN in config["unowned_services"]
+    # 소유자는 공개 웹과 같다. 재구축의 범위 검사와 실행 직전의 검사가 이 한 표를 본다.
+    owners = compose_service.compose_service_owners(config)
+    assert owners[_ADMIN] == owners[_WEB] == {"n150"}
     assert _ADMIN not in str(config["service_releases"])
     assert compose_service._frozen_compose_profiles({"PINVI_WEB_SURFACE": "all"}) == ("bootstrap",)
     assert installed_container_name(_ADMIN) == _services()[_ADMIN]["container_name"]
@@ -210,10 +212,13 @@ def _split_environment(split: bool) -> dict[str, str]:
 
     source = (_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     required = {name: "x" * 32 for name in re.findall(r"\$\{([A-Z0-9_]+):?\?", source)}
-    return {**required, **_SECRETS, **(_SPLIT if split else {})}
+    # 재구축이 허락되는 환경.
+    rebuildable = {"KTDM_DEPLOYMENT_ENVIRONMENT": "rehearsal", "KTDM_DEPLOYMENT_LIFECYCLE": "rebuildable",
+                   "PINVI_ENVIRONMENT": "production", "KOR_TRAVEL_MAP_API_OPS_PRINCIPAL_REQUIRED": "true"}
+    return {**required, **rebuildable, **_SECRETS, **(_SPLIT if split else {})}
 
 
-def _pinned_transaction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, split: bool) -> dict[str, Any]:
+def _pinned_transaction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, split: bool) -> Any:
     """재구축이 쓰는 문서를 실제 `docker-compose.yml`에서 같은 순서(범위, 투영, profile, render)로 만든다."""
 
     if shutil.which("docker") is None or subprocess.run(["docker", "compose", "version"], capture_output=True, check=False).returncode:
@@ -233,14 +238,36 @@ def _pinned_transaction(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, split: 
         override_path=tmp_path / "docker-compose.override.yml", include_process_environment=False, interpolate_env_file=False)
     transaction, _ = compose_service.ComposeService().capture_transaction_unlocked(
         environment_snapshot=snapshot, pinned_runtime_scope=True)
-    return dict(transaction.resolved)
+    return transaction
+
+
+def _pinned_document(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, split: bool) -> dict[str, Any]:
+    return dict(_pinned_transaction(tmp_path, monkeypatch, split).resolved)
+
+
+def _run_up_to_docker(monkeypatch: pytest.MonkeyPatch, transaction: Any, args: list[str]) -> list[str]:
+    """명령을 실제 실행 경로에 넣고 `docker compose`를 부르기 직전에 멈춘다. 돌려주는 것은 부르려던 명령이다."""
+
+    real, reached = subprocess.run, []
+
+    def run(command: Any, *positional: Any, **keywords: Any) -> Any:
+        if list(command[-len(args):]) != args:
+            return real(command, *positional, **keywords)
+        reached.append(list(command))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(compose_service.subprocess, "run", run)
+        compose_service.ComposeService()._run_pinned_runtime_rebuild_compose(args, transaction=transaction)
+    assert len(reached) == 1
+    return reached[0]
 
 
 def test_the_real_rebuild_document_carries_the_admin_web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """재구축은 먼저 문서를 target의 서비스로 줄인다. 나눴으면 관리 웹이 남고, 나누지 않았으면 범위가 전과 같아야 한다."""
 
-    before = _pinned_transaction(tmp_path, monkeypatch, split=False)["services"]
-    after = _pinned_transaction(tmp_path, monkeypatch, split=True)["services"]
+    before = _pinned_document(tmp_path, monkeypatch, split=False)["services"]
+    after = _pinned_document(tmp_path, monkeypatch, split=True)["services"]
     assert _ADMIN not in before
     assert set(after) == {*before, _ADMIN}
     assert after[_ADMIN]["image"] == after[_WEB]["image"]
@@ -253,7 +280,7 @@ def test_the_deploy_check_reads_the_admin_web_of_the_real_document(
 ) -> None:
     monkeypatch.setattr(compose_service.pinvi_deploy_check, "has_command", lambda _image: True)
     for split, container in ((False, "pinvi-web-latest"), (True, "pinvi-admin-web-latest")):
-        check = compose_service.ComposeService._pinvi_deploy_check(_pinned_transaction(tmp_path, monkeypatch, split))
+        check = compose_service.ComposeService._pinvi_deploy_check(_pinned_document(tmp_path, monkeypatch, split))
         assert check is not None and check._web == container
 
 
@@ -290,3 +317,25 @@ def test_every_compose_command_that_creates_the_web_checks_the_admin_container()
     with pytest.raises(h1_preflight.H1PreflightError, match="docker container ls"):
         h1_preflight.assert_render_capabilities(
             command, document, runner=lambda argv, **_k: subprocess.CompletedProcess(argv, 1, "", "no daemon"))
+
+
+@pytest.mark.parametrize("split", [True, False])
+def test_the_real_up_of_both_webs_reaches_docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, split: bool) -> None:
+    """되돌리기(`rollback-pinvi`)와 재구축이 쓰는 `up`이 실행 직전의 소유자 검사까지 지나야 한다."""
+
+    transaction = _pinned_transaction(tmp_path, monkeypatch, split)
+    args = ["up", "-d", "--no-deps", "--no-build", "--wait", _WEB, *([_ADMIN] if split else [])]
+    assert _run_up_to_docker(monkeypatch, transaction, args)[-len(args):] == args
+
+
+def test_an_owner_problem_is_refused_before_anything_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """실행할 때 거절될 서비스는 문서를 잡을 때 이미 거절한다. 그 뒤의 `stop`까지 가지 않는다."""
+
+    real = compose_service.compose_service_owners
+    monkeypatch.setattr(compose_service, "_scope_service_owners", lambda: ("n150", real(
+        registry.load_targets_config(), families=compose_service.installed_dagster_families())))
+    monkeypatch.setattr(compose_service, "compose_service_owners", lambda config, **kwargs: {
+        name: hosts for name, hosts in real(config, **kwargs).items() if name != _ADMIN})
+    _pinned_transaction(tmp_path, monkeypatch, split=False)
+    with pytest.raises(compose_service.DeploymentContractError, match="not owned by the current host"):
+        _pinned_transaction(tmp_path, monkeypatch, split=True)

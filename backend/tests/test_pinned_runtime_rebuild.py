@@ -5028,14 +5028,22 @@ def test_a_rebuild_with_the_real_document_starts_both_webs(
 ) -> None:
     """실제 문서의 두 웹을 같은 버전 재구축과 새 버전 배포에 통과시킨다. 관리 웹 없이 성공으로 끝나면 안 된다."""
 
-    from test_pinvi_admin_web_split import _ADMIN, _WEB, _pinned_transaction, ui_password_store
+    from test_pinvi_admin_web_split import (
+        _ADMIN,
+        _WEB,
+        _pinned_transaction,
+        _run_up_to_docker,
+        ui_password_store,
+    )
 
     with pytest.MonkeyPatch.context() as patched:  # 문서를 만드는 대역이 재구축까지 남지 않게 한다.
-        services = _pinned_transaction(tmp_path, patched, split=True)["services"]
+        transaction = _pinned_transaction(tmp_path, patched, split=True)
+    services = transaction.resolved["services"]
     candidate = _candidate_generation()
-    companions = {**_FORWARD_COMPANIONS, _ADMIN: "pinvi_web"}
+    # 두 앱의 Dagster가 공용인 지금 모양이다. 아래에서 같은 명령을 실제 문서로 다시 돌린다.
+    companions: dict[str, RuntimeSlot] = {_ADMIN: "pinvi_web"}
     previous = _committed_status(candidate, **({} if same_pair else {"map_revision": "0" * 40}))
-    harness = _forward_harness(monkeypatch, tmp_path, previous=previous, companions=companions)
+    harness = _forward_harness(monkeypatch, tmp_path, previous=previous, flipped=("map", "pinvi"), companions=companions)
     if same_pair:
         write_deploy_status(harness.status_path, replace(previous, images=harness.expected_images))
     resolved, values = harness.transaction.resolved["services"], harness.transaction.environment.effective
@@ -5053,3 +5061,10 @@ def test_a_rebuild_with_the_real_document_starts_both_webs(
     assert stopped < harness.operations.index(started[0])
     assert any(_ADMIN in request for request in harness.readiness_requests)
     assert _ADMIN in harness.image_labels
+    # 같은 명령을 순서대로 실제 문서의 실행 경로에 넣는다. 하나라도 `docker compose` 앞에서 거절되면 멈춘 뒤에 실패한 것이다.
+    ran = [list(operation) for operation in harness.operations if operation[0] in {"stop", "up", "--profile"}]
+    assert {"stop", "up"} <= {args[0] for args in ran}
+    assert same_pair or any(args[0] == "--profile" and "run" in args for args in ran)
+    monkeypatch.setattr(compose_service_module, "current_host", lambda _config: "n150")
+    for args in ran:
+        _run_up_to_docker(monkeypatch, transaction, args)

@@ -429,8 +429,6 @@ def _compose_service_scope(
     if not isinstance(services, Mapping) or not roots:
         raise ComposeCandidateContractError("scoped compose services are invalid")
     selected, owners = authority if authority is not None else _scope_service_owners()
-    # 나눈 관리 웹은 어느 target에도 없다(이름으로 불려 뜨지 않게). 같은 이미지를 쓰는 공개 웹과 같은 호스트의 것으로 본다.
-    owners = {**owners, pinvi_admin_login.PINVI_ADMIN_WEB: owners.get(pinvi_admin_login.PINVI_WEB, frozenset())}
     reached: set[str] = set()
     pending = list(roots)
     while pending:
@@ -3146,6 +3144,10 @@ class ComposeService:
             raise ComposeCandidateContractError(
                 "compose transaction resolved document is invalid"
             )
+        if service_scope is not None:
+            # 명령을 실행할 때의 소유자 검사(`_assert_host_mutation_scope`)를 문서를 잡을 때 먼저 지난다.
+            # `stop`은 그 검사를 받지 않아, 여기서 보지 않으면 컨테이너를 멈춘 뒤의 `up`에서야 거절된다.
+            self._assert_host_service_scope([name for name in service_scope if name in resolved["services"]], resolved=resolved)
         transaction = ComposeTransactionSnapshot(
             environment=environment_snapshot,
             external_inputs=external_inputs,
@@ -7838,7 +7840,7 @@ def compose_service_owners(
 
     변경 경계(`_assert_host_service_scope`), 교차 호스트 간선 검사(`host_edges`), 소비자 origin의 소비자 호스트
     (`consumer_origins`)가 모두 이것을 쓴다. 소유자 = Manager target(외부 project·`include` 집계 제외)의 `services`
-    ∪ 그 target의 `init_steps`가 compose로 건드리는 서비스(기존 명령 파서로 읽는다) ∪ pinned 재구축의 profile one-shot
+    ∪ 그 target의 `init_steps`가 compose로 건드리는 서비스(기존 명령 파서로 읽는다) ∪ pinned 재구축의 profile one-shot과 나눈 관리 웹
     ∪ (`families`를 주면) Dagster family의 모든 서비스(전환 뒤 profile로 남은 옛 webserver·daemon·gateway 포함).
     """
 
@@ -7863,6 +7865,8 @@ def compose_service_owners(
         (_PINNED_RUNTIME_ONESHOT_WRITERS[0], "map"),
         (_MAP_APPLICATION_SCHEMA_SERVICE, "map"),
         (_PINVI_ADMIN_BOOTSTRAP_SERVICE, "pinvi"),
+        # 나눈 관리 웹. target의 `services`에 넣으면 이름으로 불려 나누기 전에도 뜬다(docs/ui-password.md 3.9).
+        (pinvi_admin_login.PINVI_ADMIN_WEB, "pinvi"),
     ):
         own(service, target)
     for target, family in (families or {}).items():
