@@ -119,7 +119,7 @@ function deliveryText(notifiers: PlaneAlertsResponse['notifiers']): string {
 function Disclosure({ label, children }: { label: string; children: ReactNode }) {
   return (
     <details>
-      <summary className="text-xs font-semibold text-secondary cursor-pointer">{label}</summary>
+      <summary className="text-xs font-semibold text-secondary cursor-pointer pointer-coarse:py-3.5">{label}</summary>
       {children}
     </details>
   );

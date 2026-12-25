@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, screen } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithQueryClient } from '@/test-utils';
@@ -78,5 +78,17 @@ describe('RuntimePinPanel — 재시도 금지 기록이 있는 현재 세트', 
     await user.clear(reason);
     expect(reason).toHaveValue('');
     expect(postJson).not.toHaveBeenCalled();
+
+    // Enter, 폼 제출, 단추를 겹쳐도 요청은 한 번만 간다.
+    vi.mocked(postJson).mockReturnValue(new Promise(() => {}));
+    await user.type(reason, '검증 사유{Enter}');
+    fireEvent.submit(reason.closest('form')!);
+    const submit = reason.closest('form')!.querySelector<HTMLElement>('button[type="submit"]')!;
+    await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'true'));
+    submit.focus();
+    await user.keyboard('{Enter} ');
+    expect(submit).toHaveFocus();
+    await user.type(reason, '{Enter}');
+    expect(postJson).toHaveBeenCalledTimes(1);
   });
 });

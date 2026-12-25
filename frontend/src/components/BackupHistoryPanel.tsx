@@ -33,6 +33,7 @@ function isUnreadableBackupEntry(
   return 'state' in entry && entry.state === 'unreadable';
 }
 import { HumanError, humanizeError } from '@/lib/errors';
+import { startOnce } from '@/lib/startOnce';
 import { InlineError } from '@kor-travel/ui/inline-error';
 
 // GM-18: role 목록의 정본은 backend standalone_backup.py의 BACKUP_ROLES고,
@@ -198,6 +199,7 @@ function useBackupHistoryPanelModel({ onClose, roles: sessionRoles }: { onClose:
   }, [finishedJobId, queryClient]);
 
   const createBackup = useMutation({
+    mutationKey: ['backup-create'],
     mutationFn: () =>
       postJson<BackupJob>(`/api/v1/backups/${role}`, {
         timeout_seconds: BACKUP_TIMEOUT_SECONDS,
@@ -288,6 +290,7 @@ return (
           </p>
         </div>
         <Button variant="ghost"
+          aria-label="DB 백업 닫기"
           className="ops-icon-button"
           onClick={onClose}
           type="button"
@@ -457,6 +460,7 @@ function BackupRetentionStatus({ model }: { model: BackupHistoryPanelModel }) {
 }
 
 function BackupControls({ model }: { model: BackupHistoryPanelModel }) {
+  const queryClient = useQueryClient();
   const {
     confirm,
     role,
@@ -487,7 +491,8 @@ function BackupControls({ model }: { model: BackupHistoryPanelModel }) {
           <div className="flex gap-2">
             <Button variant="outline"
               className="ops-button"
-              disabled={role === 'all' || running || createBackup.isPending}
+              loading={createBackup.isPending}
+              disabled={role === 'all' || running}
               onClick={async () => {
                 if (role === 'all') return;
                 if (!(await confirm({
@@ -495,9 +500,9 @@ function BackupControls({ model }: { model: BackupHistoryPanelModel }) {
                   description: durationWarning(role),
                   confirmLabel: '백업 시작',
                 }))) return;
-                createBackup.mutate();
+                startOnce(queryClient, 'backup-create', () => createBackup.mutate());
               }}
-              title={role === 'all' ? '백업할 role을 하나 선택하세요' : undefined}
+              title={role === 'all' ? '백업할 대상을 하나 선택하세요' : undefined}
               type="button"
             >
               백업 생성

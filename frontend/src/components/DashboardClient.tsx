@@ -77,6 +77,7 @@ import {
   visibleLocalContainers,
 } from '@/lib/containerPresentation';
 import { formatBytes } from '@/lib/format';
+import { startOnce } from '@/lib/startOnce';
 
 // ECharts(Common 선 차트)는 무거우므로 성능 이력 창을 열 때만 불러온다.
 const MetricChart = dynamic(() => import('./MetricChart'), { ssr: false });
@@ -402,6 +403,7 @@ function useDashboardModel(initialService?: string) {
   // 컨테이너 단위 제어만 있어서 "geo 전체 재시작"이 수동 N회 클릭이었다. 신규
   // 엔드포인트 없이 순차 호출로 처리한다 — 각 호출이 기존 C6c 락을 그대로 통과한다.
   const [bulkRestartingGroup, setBulkRestartingGroup] = useState<string | null>(null);
+  const bulkRestartingRef = useRef(false);
   const restartGroup = useCallback(
     async (group: { id: string; label: string; containers: ContainerStatus[] }) => {
       const running = group.containers.filter((c) => !c.observed_only && (c.status || '').toLowerCase() === 'running');
@@ -423,6 +425,8 @@ function useDashboardModel(initialService?: string) {
       ) {
         return;
       }
+      if (bulkRestartingRef.current) return;
+      bulkRestartingRef.current = true;
       setBulkRestartingGroup(group.id);
       let failed = 0;
       await running.reduce((previous, container) => previous.then(async () => {
@@ -438,6 +442,7 @@ function useDashboardModel(initialService?: string) {
           );
         }
       }), Promise.resolve());
+      bulkRestartingRef.current = false;
       setBulkRestartingGroup(null);
       queryClient.invalidateQueries({ queryKey: ['containers'] });
       if (failed === 0) {
@@ -609,6 +614,7 @@ function useDashboardModel(initialService?: string) {
 
   // Container Action Mutation - Versioned v1
   const actionMutation = useMutation({
+    mutationKey: ['container-action'],
     mutationFn: async ({ id, action }: { id: string; action: string }) => {
       return apiJson(`/api/v1/containers/${id}/action`, {
         method: 'POST',
@@ -663,11 +669,12 @@ function useDashboardModel(initialService?: string) {
         return;
       }
     }
-    actionMutation.mutate({ id, action });
+    startOnce(queryClient, 'container-action', () => actionMutation.mutate({ id, action }));
   };
 
   // Config Update mutation - Versioned v1
   const configMutation = useMutation({
+    mutationKey: ['container-config'],
     mutationFn: async ({ id, ports, env, volumes, networks }: { id: string; ports: string[]; env: Record<string, string>; volumes: string[]; networks: string[] }) => {
       return apiJson(`/api/v1/containers/${id}/config`, {
         method: 'POST',
@@ -691,6 +698,7 @@ function useDashboardModel(initialService?: string) {
 
   // Config Reset mutation - Versioned v1
   const resetMutation = useMutation({
+    mutationKey: ['container-config'],
     mutationFn: async (id: string) => {
       return apiJson(`/api/v1/containers/${id}/reset`, {
         method: 'POST',
@@ -822,13 +830,13 @@ function useDashboardModel(initialService?: string) {
   const handleConfigSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!configTargetContainer || configValidation.hasBlockingIssue) return;
-    configMutation.mutate({
+    startOnce(queryClient, 'container-config', () => configMutation.mutate({
       id: configTargetContainer.id,
       ports: inputPortsList,
       env: inputEnvDict,
       volumes: inputVolumesList,
       networks: inputNetworksList,
-    });
+    }));
   };
 
   // 저장 전 실시간 검증 + diff. 서버(docker_service.validate_container_config_update)와
@@ -1076,6 +1084,7 @@ function ContainerDagsterControls({ container, model }: {
   container: ContainerStatus;
   model: DashboardModel;
 }) {
+  const queryClient = useQueryClient();
   if (!isDagsterControlTarget(container.id)) return null;
   return (
     <div className="px-6 py-2">
@@ -1089,7 +1098,7 @@ function ContainerDagsterControls({ container, model }: {
           model.closeDetailModal();
           model.openLogModal(container.id);
         }}
-        onAction={action => model.actionMutation.mutate({ id: container.id, action })}
+        onAction={action => startOnce(queryClient, 'container-action', () => model.actionMutation.mutate({ id: container.id, action }))}
       />
     </div>
   );
@@ -1173,7 +1182,7 @@ if (isAuthLoading) {
           <Button variant="outline"
             aria-label="새로고침"
             className="ops-button ops-button--topbar"
-            disabled={isLoading}
+            loading={isLoading}
             onClick={() => void queryClient.invalidateQueries({ queryKey: ['containers'] })}
             title="새로고침"
             type="button"
@@ -1274,6 +1283,7 @@ if (isAuthLoading) {
 }
 
 function ContainerConfigDialog({ model }: { model: DashboardModel }) {
+  const queryClient = useQueryClient();
   const {
     confirm,
     isConfigModalOpen,
@@ -1360,10 +1370,11 @@ function ContainerConfigDialog({ model }: { model: DashboardModel }) {
                       confirmLabel: '기본값으로 원복',
                       destructive: true,
                     })) {
-                      resetMutation.mutate(configTargetContainer.id);
+                      startOnce(queryClient, 'container-config', () => resetMutation.mutate(configTargetContainer.id));
                     }
                   }}
-                  disabled={resetMutation.isPending || configMutation.isPending}
+                  loading={resetMutation.isPending}
+                  disabled={configMutation.isPending}
                   className="ops-button ops-button--danger flex-1 text-danger border-danger disabled:bg-subtle disabled:text-secondary"
                 >
                   {resetMutation.isPending ? '원복 중...' : '기본값 원복'}
@@ -1371,8 +1382,8 @@ function ContainerConfigDialog({ model }: { model: DashboardModel }) {
 
                 <Button variant="default"
                   type="submit"
+                  loading={configMutation.isPending}
                   disabled={
-                    configMutation.isPending ||
                     resetMutation.isPending ||
                     configValidation.hasBlockingIssue
                   }
@@ -1443,7 +1454,7 @@ function PerformanceChartDialog({ model }: { model: DashboardModel }) {
                   기간
                 </label>
                 <NativeSelect
-                  className="w-full [&>select]:min-h-9 [&>select]:rounded-card [&>select]:border-line [&>select]:bg-card [&>select]:py-1 [&>select]:text-xs [&>select]:text-strong"
+                  className="w-full [&>select]:min-h-9 pointer-coarse:[&>select]:min-h-11 [&>select]:rounded-card [&>select]:bg-card [&>select]:py-1 [&>select]:text-xs [&>select]:text-strong"
                   id="chart-hours"
                   onChange={(event) => setChartHours(Number(event.target.value))}
                   value={chartHours}
@@ -1691,7 +1702,11 @@ function FleetLedger({ model }: { model: DashboardModel }) {
                   const isActionPending = actionMutation.isPending && actionMutation.variables?.id === container.id;
                   const isConfigPending = configMutation.isPending && configMutation.variables?.id === container.id;
                   const isResetPending = resetMutation.isPending && resetMutation.variables === container.id;
-                  const isContainerLoading = isActionPending || isConfigPending || isResetPending;
+                  const pendingAction = isActionPending ? actionMutation.variables.action : null;
+                  const controlsBlocked = container.remote || container.observed_only ||
+                    actionMutation.isPending || isConfigPending || isResetPending;
+                  // 이 행의 단추가 직접 보여 주지 못하는 작업(설정 반영, 원복, 강제 종료)만 글로 알린다.
+                  const isOtherWorkPending = isConfigPending || isResetPending || pendingAction === 'force-stop';
 
                   const metrics = container.metrics;
                   const liveMetrics =
@@ -1795,6 +1810,7 @@ function FleetLedger({ model }: { model: DashboardModel }) {
                             onClick={() => openLogModal(container.id)}
                             disabled={container.remote || container.observed_only}
                             className="ops-icon-button"
+                            aria-label="로그"
                             title="실시간 터미널 로그 스트리밍 모달 열기"
                           >
                             <Terminal className="w-4 h-4" />
@@ -1810,6 +1826,7 @@ function FleetLedger({ model }: { model: DashboardModel }) {
                             }
                             onClick={() => setDetailContainer(container)}
                             className="ops-icon-button"
+                            aria-label="상세 정보"
                             title={
                               container.remote || container.status === 'not_created' ||
                               container.status === 'offline'
@@ -1824,6 +1841,7 @@ function FleetLedger({ model }: { model: DashboardModel }) {
                             type="button"
                             onClick={() => openConfigModal(container)}
                             className="ops-icon-button"
+                            aria-label="설정"
                             disabled={container.remote || container.observed_only || Boolean(container.external_project)}
                             title={
                               container.remote
@@ -1839,46 +1857,47 @@ function FleetLedger({ model }: { model: DashboardModel }) {
                       </div>,
 <div key="제어" data-label="제어" className="text-right">
                         <div className="inline-flex gap-1.5 items-center">
-                          {isContainerLoading ? (
+                          {isOtherWorkPending ? (
                             <div className="flex items-center gap-1.5 text-xs text-secondary font-semibold py-2 px-3">
                               <RefreshCw className="w-3.5 h-3.5 animate-spin text-brand" />
                               <span>처리 중</span>
                             </div>
-                          ) : (
-                            <>
-                              <Button variant="outline"
-                                type="button"
-                                onClick={() => handleAction(container.id, 'start')}
-                                disabled={container.remote || container.observed_only || actionMutation.isPending || container.status === 'running'}
-                                className="ops-button text-ok border-ok hover:border-ok hover:bg-ok hover:text-card"
-                                title="컨테이너 가동"
-                              >
-                                <Play className="w-3 h-3" />
-                                시작
-                              </Button>
+                          ) : null}
+                          <Button variant="outline"
+                            type="button"
+                            onClick={() => handleAction(container.id, 'start')}
+                            loading={pendingAction === 'start'}
+                            disabled={controlsBlocked || container.status === 'running'}
+                            className="ops-button text-ok border-ok hover:border-ok hover:bg-ok hover:text-card"
+                            title="컨테이너 가동"
+                          >
+                            {pendingAction === 'start' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+                            시작
+                          </Button>
 
-                              <Button variant="destructive"
-                                type="button"
-                                onClick={() => handleAction(container.id, 'stop')}
-                                disabled={container.remote || container.observed_only || actionMutation.isPending || container.status !== 'running'}
-                                className="ops-button ops-button--danger text-danger border-danger"
-                                title="컨테이너 정지"
-                              >
-                                <Square className="w-3 h-3" />
-                                중지
-                              </Button>
+                          <Button variant="destructive"
+                            type="button"
+                            onClick={() => handleAction(container.id, 'stop')}
+                            loading={pendingAction === 'stop'}
+                            disabled={controlsBlocked || container.status !== 'running'}
+                            className="ops-button ops-button--danger text-danger border-danger"
+                            title="컨테이너 정지"
+                          >
+                            {pendingAction === 'stop' ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Square className="w-3 h-3" />}
+                            중지
+                          </Button>
 
-                              <Button variant="ghost"
-                                type="button"
-                                onClick={() => handleAction(container.id, 'restart')}
-                                disabled={container.remote || container.observed_only || actionMutation.isPending || container.status !== 'running'}
-                                className="ops-icon-button"
-                                title="컨테이너 재부팅"
-                              >
-                                <RotateCw className="w-3.5 h-3.5" />
-                              </Button>
-                            </>
-                          )}
+                          <Button variant="ghost"
+                            type="button"
+                            onClick={() => handleAction(container.id, 'restart')}
+                            loading={pendingAction === 'restart'}
+                            disabled={controlsBlocked || container.status !== 'running'}
+                            className="ops-icon-button"
+                            aria-label="재시작"
+                            title="컨테이너 재부팅"
+                          >
+                            {pendingAction === 'restart' ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <RotateCw className="w-3.5 h-3.5" />}
+                          </Button>
                         </div>
                       </div>
                 ] };
@@ -1919,6 +1938,7 @@ function ServiceGroups({ model }: { model: DashboardModel }) {
                 </div>
                 <Button variant="outline"
                   className="ops-button"
+                  loading={bulkRestartingGroup === group.id}
                   disabled={bulkRestartingGroup !== null || group.mutableCount === 0}
                   onClick={() => void restartGroup(group)}
                   type="button"

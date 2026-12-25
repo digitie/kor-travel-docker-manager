@@ -389,7 +389,7 @@ function PasswordSettings({ model }: { model: AdminSettingsPanelModel }) {
             </FieldLabel>
             <Input
               autoComplete="current-password"
-              className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
+              className="ops-input min-h-9 rounded-card bg-card px-3 text-sm text-strong"
               id="current-password"
               type="password"
               {...passwordForm.register('current')}
@@ -401,7 +401,7 @@ function PasswordSettings({ model }: { model: AdminSettingsPanelModel }) {
             </FieldLabel>
             <Input
               autoComplete="new-password"
-              className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
+              className="ops-input min-h-9 rounded-card bg-card px-3 text-sm text-strong"
               id="new-password"
               type="password"
               {...passwordForm.register('next')}
@@ -413,7 +413,7 @@ function PasswordSettings({ model }: { model: AdminSettingsPanelModel }) {
             </FieldLabel>
             <Input
               autoComplete="new-password"
-              className="ops-input min-h-9 rounded-card border-line bg-card px-3 text-sm text-strong"
+              className="ops-input min-h-9 rounded-card bg-card px-3 text-sm text-strong"
               id="confirm-password"
               type="password"
               {...passwordForm.register('confirm')}

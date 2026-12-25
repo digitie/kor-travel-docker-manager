@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test-utils';
 import { apiJson, postJson, type BackupJob } from '@/lib/api';
@@ -17,14 +17,25 @@ it('승인 뒤 서버가 반환한 진행 작업을 캐시에 연결하고 완�
     if (path.endsWith('/jobs')) return { job: null } as never;
     return { roles: ['geo'], backups: [] } as never;
   });
-  vi.mocked(postJson).mockResolvedValue(job);
+  let accept!: (value: BackupJob) => void;
+  vi.mocked(postJson).mockReturnValue(new Promise((resolve) => { accept = resolve as typeof accept; }));
   const { queryClient } = renderWithQueryClient(<BackupHistoryPanel onClose={() => {}} />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'geo' }));
   const create = screen.getByRole('button', { name: '백업 생성' });
   await waitFor(() => expect(create).toBeEnabled()); await user.click(create);
   expect(postJson).not.toHaveBeenCalled();
-  await user.click(await screen.findByRole('button', { name: '백업 시작' }));
+  const start = await screen.findByRole('button', { name: '백업 시작' });
+  fireEvent.click(start);
+  fireEvent.click(start);
+  // 응답이 오기 전에 다시 누르거나 Enter를 쳐도 한 번만 보내고, 초점은 단추에 남는다.
+  await waitFor(() => expect(create).toHaveAttribute('aria-disabled', 'true'));
+  create.focus();
+  await user.keyboard('{Enter} ');
+  await user.click(create);
+  expect(create).toHaveFocus();
+  expect(postJson).toHaveBeenCalledTimes(1);
+  accept(job);
   await waitFor(() => expect(queryClient.getQueryData(['backup-job', 'geo', 'new-job'])).toEqual(job));
   expect(screen.getByText(/백업이 진행 중입니다/)).toBeInTheDocument();
   expect(screen.queryByText(/백업이 끝났습니다/)).not.toBeInTheDocument();
@@ -45,6 +56,7 @@ it('백업 이력을 공용 표로 보이고, 신선도는 역할 필터와 무�
     return { roles: ['geo', 'pinvi', 'forest'], backups: [geo, pinviOld, forestOld, broken] } as never;
   });
   renderWithQueryClient(<BackupHistoryPanel onClose={() => {}} />);
+  expect(screen.getByRole('button', { name: 'DB 백업 닫기' })).toBeVisible();
   const table = await screen.findByRole('table', { name: '백업 이력' });
   await waitFor(() => expect(table).toHaveTextContent('geo-1.dump'));
   expect(table).toHaveTextContent('2.0 KiB');
