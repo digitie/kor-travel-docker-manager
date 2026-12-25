@@ -3,7 +3,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { renderWithQueryClient } from '@/test-utils';
-import { RuntimePinsResponse } from '@/lib/api';
+import { ApiError, RuntimePinsResponse } from '@/lib/api';
 import RuntimePinPanel from './RuntimePinPanel';
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -43,6 +43,13 @@ describe('RuntimePinPanel — 재시도 금지 기록이 있는 현재 세트', 
   afterEach(() => {
     cleanup();
     vi.resetAllMocks();
+  });
+
+  it('고정 정보를 읽지 못하면 오류와 요청 번호를 보인다', async () => {
+    mockedApiJson.mockRejectedValue(new ApiError(503, JSON.stringify({ detail: '읽기 실패' }), 'req-pin-1'));
+    renderWithQueryClient(<RuntimePinPanel onClose={() => undefined} />);
+    expect(await screen.findByText('읽기 실패')).toBeVisible();
+    expect(screen.getByText('req-pin-1')).toBeVisible();
   });
 
   it('서버가 준 next_action(pin verify)을 보이고 회전을 "해야 한다"고 말하지 않는다 (ADR-51: 경고일 뿐)', async () => {

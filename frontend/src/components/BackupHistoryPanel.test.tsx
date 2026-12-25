@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient } from '@/test-utils';
-import { apiJson, postJson, type BackupJob } from '@/lib/api';
+import { ApiError, apiJson, postJson, type BackupJob } from '@/lib/api';
 import BackupHistoryPanel from './BackupHistoryPanel';
 
 vi.mock('@/lib/api', async (original) => ({ ...await original<typeof import('@/lib/api')>(), apiJson: vi.fn(), postJson: vi.fn() }));
@@ -70,4 +70,18 @@ it('백업 이력을 공용 표로 보이고, 신선도는 역할 필터와 무�
   expect(freshness.querySelector('[data-role="geo"]')).toBeNull();
   // forest는 손으로만 뜨므로 오래돼도 경고하지 않는다.
   expect(freshness.querySelector('[data-role="forest"]')).toBeNull();
+});
+
+it('백업 이력과 엔진 백업을 읽지 못하면 오류와 요청 번호를 보인다', async () => {
+  vi.mocked(apiJson).mockImplementation(async (path) => {
+    if (path.includes('/offbox-sync-status')) return { configured: false, status: null } as never;
+    if (path.includes('/backup-engine/')) throw new ApiError(503, JSON.stringify({ detail: '엔진 응답 없음' }), 'req-engine-1');
+    if (path.endsWith('/jobs')) return { job: null } as never;
+    throw new ApiError(500, JSON.stringify({ detail: '목록 읽기 실패' }), 'req-history-1');
+  });
+  renderWithQueryClient(<BackupHistoryPanel onClose={() => {}} />);
+  await waitFor(() => expect(screen.getByRole('table', { name: '백업 이력' })).toHaveTextContent('목록 읽기 실패'));
+  expect(screen.getByText('req-history-1')).toBeVisible();
+  await waitFor(() => expect(screen.getByRole('table', { name: '엔진 백업' })).toHaveTextContent('엔진 응답 없음'));
+  expect(screen.getByText('req-engine-1')).toBeVisible();
 });

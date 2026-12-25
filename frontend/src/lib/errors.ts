@@ -4,6 +4,7 @@ import {
   type HumanError,
   type HumanMessage,
 } from '@kor-travel/ui/human-error';
+import { withRequestId } from '@kor-travel/ui/request-id';
 
 import { ApiError } from './api';
 
@@ -191,3 +192,8 @@ export const humanizeError: (error: unknown, action: string) => HumanError = cre
   fallbackHint: '아래 원문을 확인하세요.',
   networkHint: '관리도구가 서버에 연결하지 못했을 수 있습니다. 네트워크와 백엔드 상태를 확인하세요.',
 });
+
+/** 표나 문장 안에 넣는 한 줄 오류. 요청 번호가 있으면 끝에 붙인다. `ErrorText`가 번호를 나눠 그린다. */
+export function errorText(error: unknown): string {
+  return withRequestId(error instanceof Error ? error.message : String(error), error instanceof ApiError ? error.requestId : null);
+}
