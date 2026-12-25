@@ -1731,7 +1731,7 @@ function FleetLedger({ model }: { model: DashboardModel }) {
                           </span>
                         </div>
                         {containerProblem(container) === NOT_READY && (
-                          <p className="mt-1 text-xs text-secondary md:max-w-52">{NOT_READY_HELP}</p>
+                          <p className="mt-1 text-xs text-secondary whitespace-normal break-keep md:w-44">{NOT_READY_HELP}</p>
                         )}
                       </div>,
 <div key="컨테이너" data-label="컨테이너">

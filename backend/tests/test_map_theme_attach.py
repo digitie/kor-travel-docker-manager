@@ -58,6 +58,7 @@ def test_containers_without_the_name_are_accepted(environment: Any) -> None:
     assert map_theme_attach.problems(_document(environment), [_SERVER]) == []
 
 
+@pytest.mark.real_h1_preflight
 def test_compose_up_stops_before_creating_the_code_server() -> None:
     with pytest.raises(h1_preflight.H1PreflightError, match=_NAME):
         h1_preflight.assert_render_capabilities(
