@@ -400,7 +400,7 @@ docker ps --format '{{.Names}}' | grep -i prometheus    # 나오면 Prometheus�
   ```
 
 - Prometheus가 있는 서버에서 "값 있음"이 `false`이거나 아래 여섯 토큰 가운데 나오지 않은 이름이 있으면 installer가 그 이름을 알리고 바꾸기 전에 멈춘다. 설치하기 전에 앱과 같은 값을 넣는다: `KOR_TRAVEL_MAP_API_METRICS_TOKEN`, `KOR_TRAVEL_WEATHER_METRICS_TOKEN`, `KOR_TRAVEL_GEO_METRICS_TOKEN`, `TRANSPORT_METRICS_TOKEN`, `FOREST_METRICS_TOKEN`, `PINVI_METRICS_TOKEN`. geo API가 읽는 이름은 `KTG_METRICS_TOKEN`이고 나머지는 앱에서도 같은 이름이다. Prometheus가 없는 서버에서는 이 여섯이 비어 있어도 된다.
-- PinVi는 `prometheus`가 토큰을 보내기 시작한 뒤 `pinvi-api`를 compose로 한 번 다시 만들어 `PINVI_METRICS_TOKEN`을 받게 하고, 그다음 토큰을 요구하는 버전을 배포한다. `apply-core-candidate pinvi`는 도는 컨테이너의 환경을 옮기므로 이 순서를 바꾸면 새 버전이 토큰을 받지 못한다.
+- PinVi는 `prometheus`가 토큰을 보내기 시작한 뒤 `pinvi-api`를 compose로 한 번 다시 만들어 `PINVI_METRICS_TOKEN`을 받게 하고, 그다음 토큰을 요구하는 버전을 배포한다. `apply-core-candidate pinvi`는 도는 컨테이너의 환경을 옮기므로 이 순서를 바꾸면 새 버전이 토큰을 받지 못한다. `run-pinned-rebuild-once`로 새 버전을 올리면 root `.env`로 렌더한 compose에서 토큰을 받으므로 미리 다시 만들지 않는다.
 - geo도 같다. geo API는 Manager compose가 아니라 odroid의 호스트 compose로 떠서 Manager root `.env`를 읽지 않는다. 순서는 [service-current-release.md](service-current-release.md)의 "새 환경 변수를 넣을 때"를 따른다.
 - 같은 이름이 두 번 나오면 마지막 줄의 값이 쓰인다.
 - 줄 끝에 주석이 있으면 답이 틀릴 수 있고, `export`를 붙였거나 들여 쓴 줄은 나오지 않는다. 그런 줄이 있으면 서버에서 파일을 직접 열어 확인한다. 값은 옮겨 적지 않는다.
