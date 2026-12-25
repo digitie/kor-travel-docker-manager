@@ -136,7 +136,7 @@ export const getStatusConfig = (status: string) => {
       dotClass: 'bg-ok animate-pulse',
       textClass: 'text-ok font-semibold',
     };
-  } else if (s === 'exited' || s === 'offline' || s === 'down' || s === 'refused') {
+  } else if (['exited', 'offline', 'down', 'refused', 'error', 'dead'].includes(s)) {
     return {
       dotClass: 'bg-danger',
       textClass: 'text-danger font-semibold',

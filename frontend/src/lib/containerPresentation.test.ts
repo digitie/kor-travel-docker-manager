@@ -25,5 +25,6 @@ describe('다른 서버의 상태', () => {
     expect(getStatusConfig('denied').textClass).toContain('text-warn');
     expect(statusLabel('refused')).toBe('원격 접속 거절(앱이 멈췄거나 접속이 제한됨)');
     expect(getStatusConfig('refused')).toEqual(getStatusConfig('down'));
+    expect(getStatusConfig('error')).toEqual(getStatusConfig('down'));
   });
 });
