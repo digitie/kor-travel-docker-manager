@@ -462,6 +462,7 @@ sudo /opt/kor-travel-docker-manager/backend/.venv/bin/ktdctl pin verify; echo $?
 
 - **지표 토큰을 요구하는 앱을 먼저 되돌린다.** `KTDM_METRICS_TOKEN`이 생기기 전의 sha로 내려갈 때는 PinVi와 geo를 먼저 앞 버전으로 되돌리고 Manager를 되돌린다.
   옛 Manager의 compose에는 PinVi와 geo의 토큰이 없어, 앱을 그대로 두면 지표가 닫힌다. Manager를 되돌린 직후 그 서버의 `prometheus`를 다시 만든다. root `.env`의 토큰은 지우지 않는다.
+- **Map의 장소를 합친 뒤에는 문체부 수집 일정을 먼저 멈춘다.** 붙임 모드를 넘기지 않는 앞 버전으로 내려가면 모드가 `off`가 된다. 확인하는 방법은 [docker-management.md](docker-management.md) 7.4a에 있다.
 - **패키지 업데이트 점검은 되돌리기도 막는다.** 업데이트가 돌고 있거나 30분 안에 시작하면 installer가 멈춘다. 되돌리는 도중에 containerd나 docker가 다시 시작하면
   더 나빠지기 때문이다. 업데이트가 끝난 뒤 다시 돌린다. 되돌릴 수 있는 시간이 필요하면 업데이트 예정 시각과 떨어진 때에 배포를 시작한다.
 - **손으로 symlink를 넘기지 않는다.** 옛 release의 `.env` 사본에는 그 설치 때의 비밀·관리자 해시가

@@ -4,6 +4,7 @@ import asyncio
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
@@ -363,3 +364,24 @@ def test_registered_health_paths_match_what_compose_checks() -> None:
             compared[name] = (spec["health_path"], urls[0])
     assert all(registered == checked for registered, checked in compared.values()), compared
     assert {"kor-travel-geo-api", "kor-travel-weather-api", "kor-travel-weather-web", "kor-travel-map-api", "kor-travel-concierge-mcp"} <= set(compared)
+
+
+@pytest.mark.parametrize(("scheme", "loads"), [("http", 0), ("https", 1)])
+def test_certificates_are_read_only_for_https_addresses(monkeypatch: pytest.MonkeyPatch, scheme: str, loads: int) -> None:
+    """수집할 때마다 인증서 묶음을 읽으면 그동안 event loop가 멈춘다. https 주소의 인증서 확인은 그대로다."""
+
+    import ssl
+
+    from kor_travel_docker_manager.services import remote_status
+
+    contexts: list[ssl.SSLContext] = []
+    original = ssl.create_default_context
+
+    def create(*args: Any, **kwargs: Any) -> ssl.SSLContext:
+        contexts.append(original(*args, **kwargs))
+        return contexts[-1]
+
+    monkeypatch.setattr(ssl, "create_default_context", create)
+    asyncio.run(remote_status._probe_connections({"app": f"{scheme}://127.0.0.1:9/readyz"}))
+    assert len(contexts) == loads
+    assert all(context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname for context in contexts)

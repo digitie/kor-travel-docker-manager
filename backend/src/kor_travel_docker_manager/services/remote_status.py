@@ -81,8 +81,11 @@ async def _probe_connections(
     limiter = asyncio.Semaphore(_PARALLEL_PROBES)
     endpoints = {name: _http_urls(connection) for name, connection in connections.items()}
 
+    # client를 만들 때 인증서 묶음을 읽느라 event loop가 멈춘다. http 주소만 부를 때는 쓸 일이 없으므로 읽지 않는다.
+    secure = any(url.startswith("https://") for urls in endpoints.values() for url in urls)
     async with httpx.AsyncClient(
         timeout=timeout_seconds, follow_redirects=False, trust_env=False,
+        verify=secure,
         limits=httpx.Limits(max_connections=_PARALLEL_PROBES), transport=transport,
     ) as client:
         async def probe(url: str) -> str:

@@ -295,6 +295,10 @@ Manager는 수집할 때마다 loopback으로 부른다. 실패하면 화면의 
 이어지면 `KorTravelManagerAppNotReady`가 울린다. 화면과 경보에만 쓴다. compose의 상태 점검은 `health_path`를 그대로 부르므로 DB가 끊겨도
 Docker의 상태와 `depends_on`은 바뀌지 않고, Manager도 컨테이너를 다시 띄우지 않는다. 앱의 이미지가 이 주소를 열기 전에는 등록하지 않는다.
 
+이 주소가 없는 옛 버전으로 앱을 되돌리면 앱이 정상이어도 "준비 안 됨"으로 보이고, 다른 서버의 화면에는 `down`으로 나오며, 3분 뒤 경보가 울린다.
+`health_path`가 200이고 화면이 열리면 앱은 정상이다. 경보는 새 버전을 다시 올리면 풀린다. 옛 버전에 오래 머물 때는 그 앱의 `ready_path`를
+뺀 Manager를 설치하고, 새 버전을 올린 뒤 다시 등록한다.
+
 HTTPX는 `backend/constraints.txt`에 고정한 버전만 쓴다. 런타임과 CI가 같은 값을 설치한다.
 trusted offline 설치의 해당 host/Python/아키텍처 wheelhouse에도 그 HTTPX와 전이 의존성이 필요하다.
 기존 venv의 시험 통과나 backend wheel 생성만으로 새 설치의 resolver 성공을 판단하지 않는다.
@@ -903,6 +907,19 @@ Map·PinVi 서비스는 env_file 없이 compose `environment` 키만 받는다. 
 
 표준데이터 세 이름과 기본값은 Map #1588(`feat/standard-data-files`, head `ffa7cf3c`)에서 확정됐다. 셋 다 Dagster 적재
 asset(`kortravelmap.dagster.assets`)만 읽고 Map API는 읽지 않으므로 code-server에만 간다.
+
+**장소를 합친 뒤의 붙임 모드.** 아래 두 경우에는 오타가 아니어도 모드가 `off`로 돌아간다.
+
+- Manager를 이 이름을 넘기지 않는 앞 버전으로 되돌린 뒤 code-server를 다시 만들 때
+- root `.env`에서 이 줄이 빠지거나 빈 채로 code-server를 다시 만들 때
+
+그래서 합친 뒤에는 Manager를 되돌리거나 code-server를 다시 만들기 전에 문체부 수집 일정을 멈춘다. 다시 만든 뒤에는 일정을 켜기 전에
+컨테이너가 받은 값이 `apply`인지 본다. 빈 줄이나 `off`가 나오면 일정을 켜지 않는다.
+
+```bash
+sudo docker exec "${KOR_TRAVEL_MAP_DAGSTER_CODE_SERVER_CONTAINER:-kor-travel-map-dagster-code-server-latest}" \
+  printenv KOR_TRAVEL_MAP_MCST_THEME_ATTACH_MODE
+```
 
 - **기본값 형식.** 스위치는 앱 기본값과 같은 `${…:-true}`다(빈 값은 bool 검증을 깬다). 숫자는 빈 기본 `${…:-}`다 — Map 설정이
   `env_ignore_empty`라 비면 Map 코드 기본값을 쓴다. 숫자를 compose에 적으면 Map 기본값과 두 정본이 된다.
