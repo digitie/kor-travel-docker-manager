@@ -904,7 +904,9 @@ class DockerService:
                         "observed_only": bool(spec.get("observed_only") or key in remote),
                         "health": container.attrs.get("State", {}).get("Health", {}).get("Status"),
                         # 준비 상태 주소가 있는 앱만 참·거짓이다. Docker의 health와 달리 아무것도 다시 시작시키지 않는다.
-                        "ready": metrics_collector.get_ready(key, str(container.attrs.get("Id") or "")),
+                        # 마지막 수집의 값이므로 그 뒤에 멈춘 컨테이너에는 주지 않는다.
+                        "ready": metrics_collector.get_ready(key, str(container.attrs.get("Id") or ""))
+                        if container.status == "running" else None,
                         "observed_host": selected,
                         "network_mode": container.attrs.get("HostConfig", {}).get("NetworkMode"),
                         "display_name": spec["display_name"],

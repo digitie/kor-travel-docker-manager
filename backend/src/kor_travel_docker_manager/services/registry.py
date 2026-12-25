@@ -910,6 +910,9 @@ def _validate_targets_config(config: dict[str, Any], *, label: str) -> None:
                 raise TargetsConfigError(
                     f"{label} containers.{container_id}.{field}: must be an absolute path next to an http connection"
                 )
+        # 준비 상태는 connection의 포트를 loopback으로 부른다. 포트가 없으면 수집 전체가 실패한다.
+        if spec.get("ready_path") and not re.match(r"https?://[^/\s,;]+:[0-9]+(?:[/\s,;]|$)", str(spec["connection"])):
+            raise TargetsConfigError(f"{label} containers.{container_id}.ready_path: connection must name a port")
         health_port = spec.get("health_port")
         if health_port is not None and (
             type(health_port) is not int or not 0 < health_port < 65536 or spec.get("health_path") is None

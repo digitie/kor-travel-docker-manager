@@ -941,6 +941,19 @@ def test_a_health_path_is_a_plain_path_next_to_an_http_connection(connection: st
         _validate_targets_config(config, label="fixture")
 
 
+@pytest.mark.parametrize(("connection", "accepted"), [
+    ("http://{host}:1", True), ("http://{host}:1/v1", True), ("http://{host}", False), ("http://{host}/a:1", False),
+])
+def test_a_ready_path_needs_a_port_in_the_connection(connection: str, accepted: bool) -> None:
+    config = _minimal_valid_config()
+    config["containers"]["geo_db"].update(connection=connection, ready_path="/readyz")
+    if accepted:
+        _validate_targets_config(config, label="fixture")
+        return
+    with pytest.raises(registry_module.TargetsConfigError, match="ready_path: connection must name a port"):
+        _validate_targets_config(config, label="fixture")
+
+
 @pytest.mark.parametrize("extra", [
     {"health_path": "/health", "health_port": value} for value in (0, 65536, -1, "12401", True, 1.5)
 ] + [{"health_port": 12401}])
