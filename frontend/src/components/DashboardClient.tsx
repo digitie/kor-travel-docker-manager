@@ -402,8 +402,34 @@ function useDashboardModel(initialService?: string) {
 
   // 컨테이너 단위 제어만 있어서 "geo 전체 재시작"이 수동 N회 클릭이었다. 신규
   // 엔드포인트 없이 순차 호출로 처리한다 — 각 호출이 기존 C6c 락을 그대로 통과한다.
-  const [bulkRestartingGroup, setBulkRestartingGroup] = useState<string | null>(null);
-  const bulkRestartingRef = useRef(false);
+  // 개별 동작과 같은 키를 써서, 묶음이 도는 동안 중지한 컨테이너를 뒤이은 재시작이 다시 켜지 않게 한다.
+  const groupRestartMutation = useMutation({
+    mutationKey: ['container-action'],
+    mutationFn: async ({ label, running }: { id: string; label: string; running: ContainerStatus[] }) => {
+      let failed = 0;
+      await running.reduce((previous, container) => previous.then(async () => {
+        try {
+          await apiJson(`/api/v1/containers/${container.id}/action`, {
+            method: 'POST',
+            body: JSON.stringify({ action: 'restart' }),
+          });
+        } catch (error) {
+          failed += 1;
+          pushToast(
+            errorToast(humanizeError(error, `${container.display_name || container.name} 재시작`))
+          );
+        }
+      }), Promise.resolve());
+      if (failed === 0) {
+        pushToast(
+          successToast(`${label} 재시작 완료`, `${running.length}개 컨테이너를 재시작했습니다.`)
+        );
+      }
+    },
+    onSettled: () => { void queryClient.invalidateQueries({ queryKey: ['containers'] }); },
+  });
+  const { mutate: startGroupRestart } = groupRestartMutation;
+  const bulkRestartingGroup = groupRestartMutation.isPending ? groupRestartMutation.variables.id : null;
   const restartGroup = useCallback(
     async (group: { id: string; label: string; containers: ContainerStatus[] }) => {
       const running = group.containers.filter((c) => !c.observed_only && (c.status || '').toLowerCase() === 'running');
@@ -425,33 +451,9 @@ function useDashboardModel(initialService?: string) {
       ) {
         return;
       }
-      if (bulkRestartingRef.current) return;
-      bulkRestartingRef.current = true;
-      setBulkRestartingGroup(group.id);
-      let failed = 0;
-      await running.reduce((previous, container) => previous.then(async () => {
-        try {
-          await apiJson(`/api/v1/containers/${container.id}/action`, {
-            method: 'POST',
-            body: JSON.stringify({ action: 'restart' }),
-          });
-        } catch (error) {
-          failed += 1;
-          pushToast(
-            errorToast(humanizeError(error, `${container.display_name || container.name} 재시작`))
-          );
-        }
-      }), Promise.resolve());
-      bulkRestartingRef.current = false;
-      setBulkRestartingGroup(null);
-      queryClient.invalidateQueries({ queryKey: ['containers'] });
-      if (failed === 0) {
-        pushToast(
-          successToast(`${group.label} 재시작 완료`, `${running.length}개 컨테이너를 재시작했습니다.`)
-        );
-      }
+      startOnce(queryClient, 'container-action', () => startGroupRestart({ id: group.id, label: group.label, running }));
     },
-    [confirm, pushToast, queryClient]
+    [confirm, pushToast, queryClient, startGroupRestart]
   );
 
   // KPI summary counts derived from the active container list
@@ -1093,7 +1095,7 @@ function ContainerDagsterControls({ container, model }: {
         label={container.display_name || container.name}
         actions={dagsterServiceActions(container)}
         affectedServices={model.impactedTargetsFor(container.id).map(target => target.id)}
-        pending={model.actionMutation.isPending}
+        pending={model.actionMutation.isPending || model.bulkRestartingGroup !== null}
         onLogs={() => {
           model.closeDetailModal();
           model.openLogModal(container.id);
@@ -1704,7 +1706,7 @@ function FleetLedger({ model }: { model: DashboardModel }) {
                   const isResetPending = resetMutation.isPending && resetMutation.variables === container.id;
                   const pendingAction = isActionPending ? actionMutation.variables.action : null;
                   const controlsBlocked = container.remote || container.observed_only ||
-                    actionMutation.isPending || isConfigPending || isResetPending;
+                    actionMutation.isPending || model.bulkRestartingGroup !== null || isConfigPending || isResetPending;
                   // 이 행의 단추가 직접 보여 주지 못하는 작업(설정 반영, 원복, 강제 종료)만 글로 알린다.
                   const isOtherWorkPending = isConfigPending || isResetPending || pendingAction === 'force-stop';
 
@@ -1912,6 +1914,7 @@ function FleetLedger({ model }: { model: DashboardModel }) {
 function ServiceGroups({ model }: { model: DashboardModel }) {
   const {
     containerGroups,
+    actionMutation,
     bulkRestartingGroup,
     restartGroup,
   } = model;
@@ -1939,7 +1942,7 @@ function ServiceGroups({ model }: { model: DashboardModel }) {
                 <Button variant="outline"
                   className="ops-button"
                   loading={bulkRestartingGroup === group.id}
-                  disabled={bulkRestartingGroup !== null || group.mutableCount === 0}
+                  disabled={bulkRestartingGroup !== null || actionMutation.isPending || group.mutableCount === 0}
                   onClick={() => void restartGroup(group)}
                   type="button"
                 >

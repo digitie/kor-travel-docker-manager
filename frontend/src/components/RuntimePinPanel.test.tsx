@@ -11,7 +11,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return { ...actual, apiJson: vi.fn(), postJson: vi.fn(), deleteJson: vi.fn() };
 });
 
-import { apiJson, postJson } from '@/lib/api';
+import { apiJson, deleteJson, postJson } from '@/lib/api';
 
 const mockedApiJson = vi.mocked(apiJson);
 const PIN_VERIFY = 'sudo -n backend/.venv/bin/ktdctl pin verify';
@@ -97,5 +97,23 @@ describe('RuntimePinPanel — 재시도 금지 기록이 있는 현재 세트', 
     expect(submit).toHaveFocus();
     await user.type(reason, '{Enter}');
     expect(postJson).toHaveBeenCalledTimes(1);
+  });
+
+  it('요청 취소: 연달아 눌러도 한 번만 보낸다', async () => {
+    mockedApiJson.mockResolvedValue({
+      ...BLOCKED_CURRENT,
+      pending_request: {
+        status: 'pending', request_id: 'request-1', role: 'map', revision: 'd'.repeat(40), reason: '검증 사유',
+        requested_by: 'tester', requested_at: '2026-09-26T00:00:00Z',
+      },
+    });
+    vi.mocked(deleteJson).mockReturnValue(new Promise(() => {}));
+    renderWithQueryClient(<RuntimePinPanel onClose={() => undefined} />);
+    const cancel = await screen.findByRole('button', { name: /취소/ });
+    fireEvent.click(cancel);
+    fireEvent.click(cancel);
+    await waitFor(() => expect(deleteJson).toHaveBeenCalledTimes(1));
+    fireEvent.click(cancel);
+    expect(deleteJson).toHaveBeenCalledTimes(1);
   });
 });

@@ -81,7 +81,7 @@ it.each([['중지', 'stop'], ['재시작', 'restart']])('%s: 확인을 두 번 �
 });
 
 it('앱 묶음 재시작: 진행 중에는 다시 묻지도 보내지도 않는다', async () => {
-  await open('도는 서비스');
+  const actions = await open('도는 서비스');
   const button = within(screen.getByRole('region', { name: '앱별 상태' })).getByRole('button', { name: '재시작' });
   await userEvent.click(button);
   const confirm = within(await screen.findByRole('alertdialog')).getByRole('button', { name: '재시작' });
@@ -89,6 +89,29 @@ it('앱 묶음 재시작: 진행 중에는 다시 묻지도 보내지도 않는�
   fireEvent.click(confirm);
   await expectBusyButtonStaysQuiet(button);
   expect(screen.queryByRole('alertdialog')).toBeNull();
+  // 중지한 컨테이너를 뒤이은 재시작이 다시 켜지 않게 개별 동작도 끝날 때까지 막는다.
+  for (const name of ['중지', '재시작']) expect(actions.getByRole('button', { name })).toBeDisabled();
+  expect(writes).toHaveLength(1);
+});
+
+it('개별 동작이 도는 동안에는 앱 묶음을 재시작하지 않는다', async () => {
+  const actions = await open('멈춘 서비스');
+  fireEvent.click(actions.getByRole('button', { name: '시작' }));
+  const button = within(screen.getByRole('region', { name: '앱별 상태' })).getByRole('button', { name: '재시작' });
+  await waitFor(() => expect(button).toBeDisabled());
+  expect(writes).toHaveLength(1);
+});
+
+it('기본값 원복: 확인을 연달아 눌러도 한 번만 보낸다', async () => {
+  const actions = await open('도는 서비스');
+  await userEvent.click(actions.getByRole('button', { name: '설정' }));
+  const dialog = within(await screen.findByRole('dialog', { name: '컨테이너 설정 변경' }));
+  const reset = dialog.getByRole('button', { name: '기본값 원복' });
+  await userEvent.click(reset);
+  const confirm = within(await screen.findByRole('alertdialog')).getByRole('button', { name: '기본값으로 원복' });
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  await expectBusyButtonStaysQuiet(reset);
   expect(writes).toHaveLength(1);
 });
 
