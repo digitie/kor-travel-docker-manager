@@ -468,6 +468,9 @@ def test_rule_copy_requires_scoped_scrape_selector(selector: str) -> None:
     "extra",
     [
         "or up == 0",
+        "< up",
+        "* up",
+        '< 0.7 * up{job="kor-travel-geo-api"}',
         "or sum(rate(other_total[5m])) > 0",
         'or up{job="kor-travel-geo-api"} == 0',
         'or up{job="kor-travel-node-exporter"} == 0',
