@@ -38,7 +38,7 @@ AUTHORED_CODES = frozenset({
 #: 도구의 출력이나 다른 예외의 글이 섞일 수 있는 코드. 무엇이 막았는지는 이 글로 알린다.
 RAW_CODE_TEXT = {
     "DUMP_FAILED": "덤프를 만들지 못했습니다.",
-    "MANAGER_BACKUP_ERROR": "백업 설정을 확인하지 못했거나 같은 역할의 다른 백업 작업이 진행 중입니다.",
+    "MANAGER_BACKUP_ERROR": "백업 설정이나 백업 폴더를 확인하지 못했습니다.",
     "RESTORE_FAILED": "복원 작업이 실패했습니다.",
     "SQL_FAILED": "DB에서 확인하거나 실행하는 데 실패했습니다.",
     "TOC_UNREADABLE": "백업 파일의 목차를 읽지 못했습니다.",
@@ -52,7 +52,7 @@ def public_text(code: str | None, message: str, *, request_id: str | None) -> st
     """화면에 보일 글. 정해진 까닭은 그대로, 그 밖은 정해 둔 글과 로그를 찾을 요청 번호."""
     if not message or code in AUTHORED_CODES:
         return message
-    where = (f"서버 로그에서 요청 번호 {request_id}로 찾으세요." if request_id
+    where = (f"서버 로그에서 이 요청 번호로 찾으세요: {request_id}" if request_id
              else "서버의 실행 기록에서 확인하세요.")
     return f"{RAW_CODE_TEXT.get(code or '', _UNKNOWN_TEXT)} 자세한 원인은 {where}"
 

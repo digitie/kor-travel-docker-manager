@@ -141,7 +141,7 @@ function DrillStatus({ drill, error }: { drill: EngineDrillJob | undefined; erro
       <p className={ok ? 'text-strong' : 'text-danger font-semibold'}>
         {ok ? '복원 검증을 통과했습니다(scratch DB는 지웠습니다).' : '복원 검증을 통과하지 못했습니다.'}
       </p>
-      {drill.error ? <p className="text-secondary mt-1 break-all font-mono">{drill.error}</p> : null}
+      {drill.error ? <p className="text-secondary mt-1 break-keep wrap-anywhere">{drill.error}</p> : null}
       {result?.findings.length ? (
         <ul className="mt-1 grid gap-0.5">
           {result.findings.map((finding) => (

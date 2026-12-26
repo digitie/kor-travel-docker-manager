@@ -107,6 +107,13 @@ describe('humanizeError — Common createErrorHumanizer 위임', () => {
     expect(result.raw).toBe('Failed to fetch');
   });
 
+  it('복원 검증을 겹쳐 시작하면 서버의 영어 문구 대신 우리말 안내를 준다', () => {
+    const result = humanizeError(apiErrorWithCode(409, 'DRILL_BUSY', 'a db_restore_drill job is already running for geo'), '복원 검증 시작');
+
+    expect(`${result.title} ${result.hint}`).not.toMatch(/already running/);
+    expect(result.title).toBe('지금은 복원 검증을 시작할 수 없습니다.');
+  });
+
   it('요청 ID를 그대로 옮긴다', () => {
     const result = humanizeError(new ApiError(500, 'boom', 'req-123'), '저장');
 

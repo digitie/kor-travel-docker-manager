@@ -76,6 +76,7 @@ from kor_travel_docker_manager.services.standalone_backup import (
     BACKUP_ROLES,
     BackupRole,
     StandaloneBackupError,
+    StandaloneBackupInProgressError,
     _artifact_mode_policy,
     _discover_admin_role,
     _discover_alembic_head,
@@ -110,10 +111,13 @@ class BackupEngineError(RuntimeError):
         super().__init__(f"{code}: {message}" if message else code)
 
 
-def _engine_error(exc: BackupError | StandaloneBackupError) -> BackupEngineError:
+def engine_error(exc: BackupError | StandaloneBackupError) -> BackupEngineError:
     if isinstance(exc, BackupError):
         return BackupEngineError(exc.code, exc.message)
-    return BackupEngineError("MANAGER_BACKUP_ERROR", str(exc)[:300])
+    if isinstance(exc, StandaloneBackupInProgressError):
+        return BackupEngineError("ROLE_BUSY", "같은 역할의 다른 작업이 진행 중입니다")
+    # 자르지 않는다. 비밀값 가운데에서 잘리면 뒤의 가림이 남은 조각을 찾지 못한다.
+    return BackupEngineError("MANAGER_BACKUP_ERROR", str(exc))
 
 
 def _check_role(role: str) -> BackupRole:
@@ -529,7 +533,7 @@ def execute_restore(ctx: EngineContext, backup_id: str, *, run_id: str, plan_dig
                 confirm=confirm, executor=executor, reason=reason, hooks=ctx.hooks,
                 on_phase=on_phase)
     except (BackupError, StandaloneBackupError) as exc:
-        raise _engine_error(exc) from exc
+        raise engine_error(exc) from exc
 
 
 def read_run(role: str, run_id: str) -> dict[str, Any] | None:
@@ -553,7 +557,7 @@ def read_run(role: str, run_id: str) -> dict[str, Any] | None:
     except BackupError as exc:
         if exc.code in ("RUN_MISSING", "NAME_INVALID"):
             return None
-        raise _engine_error(exc) from exc
+        raise engine_error(exc) from exc
     except FileNotFoundError:
         return None
 
@@ -572,7 +576,7 @@ def drill(ctx: EngineContext, backup_id: str) -> dict[str, Any]:
         with _legacy_lock(ctx.role, "restore rehearsal"):
             return drill_backup(ctx.tools, ctx.target, backup_id, hooks=ctx.hooks).to_json()
     except (BackupError, StandaloneBackupError) as exc:
-        raise _engine_error(exc) from exc
+        raise engine_error(exc) from exc
 
 
 def verify(ctx: EngineContext, backup_id: str, *, level: Literal["quick", "toc"] = "toc"
@@ -591,7 +595,7 @@ def rollback(ctx: EngineContext, run_id: str, *, confirm: str, reason: str, exec
             return rollback_restore_swap(ctx.tools, ctx.target, run_id, confirm=confirm,
                                          executor=executor, reason=reason, hooks=ctx.hooks)
     except (BackupError, StandaloneBackupError) as exc:
-        raise _engine_error(exc) from exc
+        raise engine_error(exc) from exc
 
 
 def resolve(ctx: EngineContext, run_id: str, *, confirm: str, executor: str) -> dict[str, Any]:
@@ -614,14 +618,14 @@ def resolve(ctx: EngineContext, run_id: str, *, confirm: str, executor: str) -> 
                 raise BackupEngineError("RESTORE_UNRESOLVED", run_id)
             return record
     except (BackupError, StandaloneBackupError) as exc:
-        raise _engine_error(exc) from exc
+        raise engine_error(exc) from exc
 
 
 def drop_previous_db(ctx: EngineContext, run_id: str, *, confirm: str, executor: str) -> bool:
     try:
         return drop_previous(ctx.tools, ctx.target, run_id, confirm=confirm, executor=executor)
     except BackupError as exc:
-        raise _engine_error(exc) from exc
+        raise engine_error(exc) from exc
 
 
 # --- 생성·보존 정리·옛 백업 등록 -----------------------------------------------------------
@@ -638,7 +642,7 @@ def create(ctx: EngineContext, *, options: CreateOptions | None = None,
                 instance=container, schema_revision=schema_revision,
                 modes=ctx.target.modes, dump_format=opts.dump_format, jobs=opts.jobs)
     except (BackupError, StandaloneBackupError) as exc:
-        raise _engine_error(exc) from exc
+        raise engine_error(exc) from exc
 
 
 def gc(ctx: EngineContext, *, keep: int, system_identifier: str | None, dry_run: bool = True
@@ -650,7 +654,7 @@ def gc(ctx: EngineContext, *, keep: int, system_identifier: str | None, dry_run:
                               system_identifier=system_identifier, dry_run=dry_run,
                               modes=ctx.target.modes, tools=None if dry_run else ctx.tools).to_json()
     except (BackupError, StandaloneBackupError) as exc:
-        raise _engine_error(exc) from exc
+        raise engine_error(exc) from exc
 
 
 def adopt_legacy(ctx: EngineContext, backup_filename: str) -> Manifest:
@@ -683,7 +687,7 @@ def adopt_legacy(ctx: EngineContext, backup_filename: str) -> Manifest:
     try:
         legacy = _read_manifest(manifest_path, expected_role=ctx.role)
     except StandaloneBackupError as exc:
-        raise _engine_error(exc) from exc
+        raise engine_error(exc) from exc
     actual = eng._sha256_file(source)
     if actual != legacy.sha256 or source.stat().st_size != legacy.byte_size:
         raise BackupEngineError("CHECKSUM_MISMATCH", "옛 manifest와 덤프가 다릅니다")
@@ -757,7 +761,7 @@ def adopt_legacy(ctx: EngineContext, backup_filename: str) -> Manifest:
                 raise
         return load_manifest(root, ctx.role, backup_id)
     except (BackupError, StandaloneBackupError) as exc:
-        raise _engine_error(exc) from exc
+        raise engine_error(exc) from exc
 
 
 def legacy_candidates(role: str) -> list[dict[str, Any]]:
@@ -772,7 +776,7 @@ def legacy_candidates(role: str) -> list[dict[str, Any]]:
     try:
         paths = _manifest_paths(checked, legacy_root) or []
     except StandaloneBackupError as exc:
-        raise _engine_error(exc) from exc
+        raise engine_error(exc) from exc
     for path in paths:
         try:
             legacy = _read_manifest(path, expected_role=checked)

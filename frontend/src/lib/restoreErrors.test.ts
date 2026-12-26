@@ -8,7 +8,7 @@ const RAW = 'tool: connection to "db.internal" failed';
 describe('restoreRejectedText', () => {
   it('아는 코드는 정해 둔 글과 요청 번호를 준다', () => {
     const error = new ApiError(409, JSON.stringify({ detail: { code: 'RESTORE_BUSY', message: RAW } }), 'req-1');
-    expect(restoreRejectedText(error)).toBe('같은 역할의 복원이 이미 진행 중입니다. 끝난 뒤 다시 시도하세요. (요청 번호 req-1)');
+    expect(restoreRejectedText(error)).toBe('지금은 복원을 시작할 수 없습니다. 이미 보낸 요청이거나, 동시에 도는 작업이 많거나, 관리도구가 종료 중일 수 있습니다. 진행 상태를 확인한 뒤 다시 시도하세요. (요청 번호 req-1)');
   });
 
   it.each([

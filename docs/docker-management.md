@@ -958,10 +958,12 @@ sudo docker exec "${KOR_TRAVEL_MAP_DAGSTER_CODE_SERVER_CONTAINER:-kor-travel-map
    R=/opt/kor-travel-docker-manager; G=/run/lock/kor-travel-docker-manager/global-mutation.lock
    S=kor-travel-map-dagster-code-server; IMG=$(sudo docker inspect --format '{{.Image}}' "$S-latest")
    sudo stat -c '%u:%a:%h' "$G"    # 0:600:1이 아니면 멈춘다
-   up() { sudo flock -n -E 75 "$G" env KOR_TRAVEL_MAP_DAGSTER_IMAGE="$IMG" docker compose --project-directory "$R" --env-file "$R/.env" \
+   up() { sudo flock -n -E 75 "$G" env KOR_TRAVEL_MAP_DAGSTER_IMAGE="${IMG:?}" docker compose --project-directory "$R" --env-file "$R/.env" \
      -f "$R/docker-compose.yml" up -d --no-deps --no-build --pull never --force-recreate "$@" "$S"; }
-   sudo docker inspect "$S-latest" | sudo tee "$KEEP/before.json" >/dev/null   # KEEP은 2번의 root 전용 폴더다. 비밀값이 들어 있으니 화면에 내지 않는다
+   # KEEP은 2번의 root 전용 폴더다. 비밀값이 들어 있으니 화면에 내지 않는다. 비어 있으면 아무것도 쓰지 않고 멈춘다
+   sudo docker inspect "$S-latest" | sudo sh -c 'umask 077; cat > "${1:?}/before.json"' sh "${KEEP:?}"
    up --dry-run                         # 이 컨테이너 하나만 Recreate로 나와야 한다
+   # 여기서 Map의 실행 중 run이 0인지 다시 본다. 1번에서 본 뒤에 시작한 run이 있으면 끝날 때까지 기다린다
    up --wait --wait-timeout 900         # 종료 코드 75는 다른 Manager 작업이 도는 중이라는 뜻이다
    ```
 
