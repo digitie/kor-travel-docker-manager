@@ -5,4 +5,5 @@
 - Map code-server 하나만 다시 만드는 절차를 `docs/docker-management.md` 7.4a에 적었다. 도는 이미지를 명령에서 지정해야 한다.
 - 통합 시험의 Docker 정리가 제한 시간을 넘기는 일을 할 일로 남겼다.
 - Common 화면 1.15.0과 Python 1.17.0을 채택했다. backend 사본의 내용은 같고 원본 커밋만 옮겼다. 공용 Dagster 이미지의 Common은 그대로다.
-- 복원 창의 거절 안내와 실패한 단계에 정해 둔 글을 보인다. 코드와 요청 번호는 그대로 보인다. 글은 `frontend/src/lib/restoreErrors.ts`에서 코드로 고른다.
+- 복원 창과 복원 검증 결과에서 정해진 까닭은 그대로 보이고, 도구가 실패한 때는 정해 둔 글과 오류 코드, 요청 번호를 보인다. 원문은 비밀값을 가려 서버 로그에 남으므로 그 번호로 찾는다. 코드의 구분은 `services/backup_public_text.py`에 있고 시험이 엔진 소스와 대조한다. 백업 코드가 늘면 그 목록에 넣는다.
+- 실행이 거절된 때의 글은 `frontend/src/lib/restoreErrors.ts`에서 코드로 고른다.
