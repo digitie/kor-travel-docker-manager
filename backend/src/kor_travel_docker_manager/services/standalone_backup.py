@@ -1563,7 +1563,7 @@ def _role_lock(root: Path, *, label: str = "backup") -> Iterator[None]:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            raise StandaloneBackupError(
+            raise StandaloneBackupInProgressError(
                 f"another {label} is already running for this role"
             ) from exc
         yield

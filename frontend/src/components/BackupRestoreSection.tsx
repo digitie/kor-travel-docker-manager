@@ -33,6 +33,7 @@ import {
 } from '@/lib/api';
 import { errorText, humanizeError, type HumanError } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
+import { restoreRejectedText } from '@/lib/restoreErrors';
 import { startOnce } from '@/lib/startOnce';
 
 const ENGINE_COLUMNS = ['created_at', 'role', 'backup_id', 'dump_format', 'size', 'revision', 'sha256', 'state'] as const;
@@ -48,13 +49,14 @@ function enginePath(role: string, rest: string): string {
   return `/api/v1/backup-engine/${encodeURIComponent(role)}${rest}`;
 }
 
-/** 실행 요청 실패를 대화 계약으로 옮긴다: 서버가 거절했으면 `RestoreRejectedError`(계획 다시 조회 안내). */
+/** 실행 요청 실패를 대화 계약으로 옮긴다: 서버가 거절했으면 `RestoreRejectedError`(계획 다시 조회 안내).
+ * 대화가 이 문구를 그대로 보이므로 서버 문구 대신 정해 둔 글을 넘긴다. */
 async function executeRestore(role: string, request: RestoreExecuteRequest): Promise<{ run_id: string }> {
   try {
     return await postJson<{ run_id: string }>(enginePath(role, '/restore'), request);
   } catch (error) {
     if (error instanceof ApiError && REJECT_STATUS.has(error.status)) {
-      throw new RestoreRejectedError(error.code ?? `HTTP_${error.status}`, errorText(error));
+      throw new RestoreRejectedError(error.code ?? `HTTP_${error.status}`, restoreRejectedText(error));
     }
     throw error;
   }
@@ -139,7 +141,7 @@ function DrillStatus({ drill, error }: { drill: EngineDrillJob | undefined; erro
       <p className={ok ? 'text-strong' : 'text-danger font-semibold'}>
         {ok ? '복원 검증을 통과했습니다(scratch DB는 지웠습니다).' : '복원 검증을 통과하지 못했습니다.'}
       </p>
-      {drill.error ? <p className="text-secondary mt-1 break-all font-mono">{drill.error}</p> : null}
+      {drill.error ? <p className="text-secondary mt-1 break-keep wrap-anywhere">{drill.error}</p> : null}
       {result?.findings.length ? (
         <ul className="mt-1 grid gap-0.5">
           {result.findings.map((finding) => (

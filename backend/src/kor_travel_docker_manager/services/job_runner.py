@@ -30,6 +30,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from kor_travel_docker_manager.services._common.request_id import current_request_id
+
 logger = logging.getLogger(__name__)
 
 JobState = Literal["running", "succeeded", "failed"]
@@ -59,6 +61,8 @@ class JobRecord:
     finished_at_unix: int | None = None
     result: dict[str, Any] | None = None
     error: str | None = None
+    #: 시작한 요청의 번호. 화면이 로그를 찾게 하는 데만 쓰고 응답 본문에는 넣지 않는다.
+    request_id: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -117,6 +121,7 @@ class JobRunner:
                 key=key,
                 state="running",
                 started_at_unix=int(time.time()),
+                request_id=current_request_id(),
             )
             self._jobs[record.job_id] = record
             snapshot = dataclasses.replace(record)

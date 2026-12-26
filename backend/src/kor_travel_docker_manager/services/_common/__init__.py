@@ -7,7 +7,7 @@
 
 backend는 kor-travel-common 패키지에 의존하지 않는다(test_application_stack_install). 대신 원본
 파일을 그대로 옮겨 두고 SHA-256으로 고정한다. 원본은
-kor-travel-common@5c0c9b51655e06290fd283132fae2468b701a2de(py 1.16.0)의
+kor-travel-common@0f6a57c7c04ab7e2afd30380aafa5a2bf91f8ddf(py 1.17.0)의
 packages/py/kor-travel-common/src/kortravelcommon/ 아래 파일이다. `context.py`·`request_id.py`는
 원본의 `ops/` 아래에 있다 — `request_id.py`의 `from .context import`가 그대로 풀리도록 같은
 디렉터리에 둔다. `client_ip.py`는 원본의 `web/` 아래에 있다. `web/metrics_auth.py`는 원본의 `from ..auth import`가

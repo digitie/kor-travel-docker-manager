@@ -168,7 +168,7 @@ _OPERAND = re.compile(
     rf"|(?P<open>(?:(?:sum|max|count)(?:\s+by\s*{_LABELS})?"
     r"|rate|increase|absent|max_over_time|count_over_time|clamp_min|clamp_max|month|vector)?\s*\()"
 )
-_OPERATOR = re.compile(rf"(?:and\b|or\b|unless\b|==|>=|<=|>|\+|-|/)(?:\s+on\s*{_LABELS})?")
+_OPERATOR = re.compile(rf"(?:and\b|or\b|unless\b|==|>=|<=|>|<|\+|-|\*|/)(?:\s+on\s*{_LABELS})?")
 
 
 def _selector_jobs(labels: str) -> set[str]:

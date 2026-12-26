@@ -112,7 +112,7 @@ it('관리자 복원: 위험 표시 버튼 → 패널 확인 → 계획·사유�
 
 it('서버가 실행을 거절하면(409 PLAN_BLOCKED) 진행으로 넘어가지 않고 계획 다시 조회를 안내한다', async () => {
   mockEngine();
-  vi.mocked(postJson).mockRejectedValue(new ApiError(409, JSON.stringify({ detail: { code: 'PLAN_BLOCKED', message: 'WRITERS_UNCONFIGURED' } })));
+  vi.mocked(postJson).mockRejectedValue(new ApiError(409, JSON.stringify({ detail: { code: 'PLAN_BLOCKED', message: 'WRITERS_UNCONFIGURED' } }), 'req-restore-1'));
   renderWithQueryClient(<BackupRestoreSection role="map_application" roles={parseAdminIdentity({ roles: ['admin'] })} confirm={vi.fn(async () => true)} />);
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: `${BACKUP_ID}로 복원 교체` }));
@@ -122,6 +122,9 @@ it('서버가 실행을 거절하면(409 PLAN_BLOCKED) 진행으로 넘어가지
   await user.type(within(dialog).getByLabelText(/확인 문구|문구/), PLAN.confirm_phrase);
   await user.click(run);
   await waitFor(() => expect(dialog).toHaveTextContent('실행 요청이 거부되었습니다(PLAN_BLOCKED)'));
+  expect(dialog).toHaveTextContent('지금은 이 백업으로 복원할 수 없습니다.');
+  expect(dialog).not.toHaveTextContent('WRITERS_UNCONFIGURED');
+  expect(within(dialog).getByText('req-restore-1')).toBeInTheDocument();
   expect(apiJson).not.toHaveBeenCalledWith(expect.stringContaining('/runs/'));
 });
 

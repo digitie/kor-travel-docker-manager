@@ -25,10 +25,10 @@ jobs:
   fragments:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@b021bf742e74e126792864dd6e6c938caea79df2
+    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@265d47d2120295f576ae13cfbdffefcd3d78fd9a
     with:
       name: 작업 기록 조각
-      common-ref: b021bf742e74e126792864dd6e6c938caea79df2
+      common-ref: 265d47d2120295f576ae13cfbdffefcd3d78fd9a
       config: docs/fragments.toml
 
   # backend `services/_common/` 사본이 고정 Common 커밋 원본과 바이트가 같은지(kor-travel-common.vendored.json).
@@ -36,19 +36,19 @@ jobs:
   vendored-copies:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@b021bf742e74e126792864dd6e6c938caea79df2
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@265d47d2120295f576ae13cfbdffefcd3d78fd9a
     with:
       name: Common 사본 동기화
-      common-ref: b021bf742e74e126792864dd6e6c938caea79df2
+      common-ref: 265d47d2120295f576ae13cfbdffefcd3d78fd9a
       manifest: kor-travel-common.vendored.json
 
   vendored-backup:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@b021bf742e74e126792864dd6e6c938caea79df2
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@265d47d2120295f576ae13cfbdffefcd3d78fd9a
     with:
       name: Common 백업 사본 동기화
-      common-ref: b021bf742e74e126792864dd6e6c938caea79df2
+      common-ref: 265d47d2120295f576ae13cfbdffefcd3d78fd9a
       manifest: kor-travel-common.backup.vendored.json
 
   backend:
@@ -184,7 +184,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: digitie/kor-travel-common
-          ref: b021bf742e74e126792864dd6e6c938caea79df2
+          ref: 265d47d2120295f576ae13cfbdffefcd3d78fd9a
           path: common-policy
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:

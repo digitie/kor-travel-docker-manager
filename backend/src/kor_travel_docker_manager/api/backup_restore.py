@@ -20,7 +20,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from kor_travel_docker_manager.api.roles import require_admin_role, require_operator, require_viewer
-from kor_travel_docker_manager.services import backup_engine
+from kor_travel_docker_manager.services import backup_engine, backup_public_text
+from kor_travel_docker_manager.services._common.request_id import current_request_id
+from kor_travel_docker_manager.services._common_backup.db_backup import BackupError
 from kor_travel_docker_manager.services.auth_service import (
     AdminSessionContext,
     record_login_audit_event,
@@ -46,6 +48,8 @@ _RUN_ID = r"^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$"
 #: 실행 요청을 받은 뒤 엔진 기록이 생기기 전(계획 재계산 = 덤프 전체 해시)의 진행을 잇는다.
 _PENDING_KIND = "db_restore_swap"
 _DRILL_KIND = "db_restore_drill"
+#: 실행 기록을 만든 요청의 번호. 화면이 로그를 찾게 하는 데만 쓰며, 다시 띄우면 사라진다.
+_run_requests: dict[tuple[str, str], str | None] = {}
 _JOB_ERROR = re.compile(r"^(?:[A-Za-z]+Error: )?([A-Z][A-Z0-9_]{1,63})(?:: (.*))?$", re.DOTALL)
 
 
@@ -65,18 +69,22 @@ def _role(role: str) -> str:
     return role
 
 
-def _http(exc: backup_engine.BackupEngineError | StandaloneBackupError) -> HTTPException:
-    if isinstance(exc, StandaloneBackupError):
-        return HTTPException(status_code=409, detail={"code": "MANAGER_BACKUP_ERROR",
-                                                      "message": str(exc)[:300]})
-    status = 400 if exc.code in ("NAME_INVALID", "ROLE_UNKNOWN") else 409
-    return HTTPException(status_code=status, detail={"code": exc.code, "message": exc.message})
+def _http(exc: Exception, *, what: str = "backup engine request", unknown_code: str = "BACKUP_ENGINE_FAILED",
+          status: int | None = None) -> HTTPException:
+    """어떤 예외든 원문은 로그에만 남기고 화면에 보내도 되는 응답으로 바꾼다. 예상 밖의 예외는 500이다."""
+    if isinstance(exc, (BackupError, StandaloneBackupError)):
+        exc = backup_engine.engine_error(exc)
+    known = isinstance(exc, backup_engine.BackupEngineError)
+    public = backup_public_text.public_error(exc, what=what, unknown_code=unknown_code)
+    if status is None:
+        status = 500 if not known else 400 if public.code in ("NAME_INVALID", "ROLE_UNKNOWN") else 409
+    return HTTPException(status_code=status, detail={"code": public.code, "message": public.message})
 
 
 def _context(role: str) -> backup_engine.EngineContext:
     try:
         return backup_engine.EngineContext.for_role(role)
-    except (backup_engine.BackupEngineError, StandaloneBackupError) as exc:
+    except Exception as exc:  # noqa: BLE001 - 어떤 실패도 원문은 로그에만 남긴다
         raise _http(exc) from exc
 
 
@@ -100,9 +108,8 @@ def get_engine_backups(role: str | None = Query(default=None)) -> dict[str, Any]
         _role(role)
     try:
         backups = backup_engine.list_engine_backups(role)
-    except backup_engine.BackupEngineError as exc:
-        raise HTTPException(status_code=503, detail={"code": exc.code, "message": exc.message}
-                            ) from exc
+    except Exception as exc:  # noqa: BLE001 - 어떤 실패도 원문은 로그에만 남긴다
+        raise _http(exc, what="backup list", status=503) from exc
     return {"backups": backups, "roles": list(BACKUP_ROLES)}
 
 
@@ -112,9 +119,8 @@ def get_legacy_candidates(role: str) -> dict[str, Any]:
     _role(role)
     try:
         return {"items": backup_engine.legacy_candidates(role)}
-    except backup_engine.BackupEngineError as exc:
-        raise HTTPException(status_code=503, detail={"code": exc.code, "message": exc.message}
-                            ) from exc
+    except Exception as exc:  # noqa: BLE001 - 어떤 실패도 원문은 로그에만 남긴다
+        raise _http(exc, what=f"legacy candidates {role}", status=503) from exc
 
 
 @router.get("/{role}/backups/{backup_id}/plan")
@@ -128,12 +134,15 @@ async def get_restore_plan(
     _role(role)
 
     def compute() -> dict[str, Any]:
-        return backup_engine.plan_json(_context(role), backup_id, run_id=run_id)
+        return backup_public_text.public_findings(
+            backup_engine.plan_json(_context(role), backup_id, run_id=run_id), what=f"restore plan {role}")
 
     try:
         return await asyncio.to_thread(compute)
-    except backup_engine.BackupEngineError as exc:
-        raise _http(exc) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 어떤 실패도 원문은 로그에만 남긴다
+        raise _http(exc, what=f"restore plan {role}", unknown_code="PLAN_FAILED") from exc
 
 
 @router.post("/{role}/restore", status_code=202)
@@ -151,13 +160,22 @@ async def post_restore(
             "code": "PLAN_BLOCKED", "message": "WRITERS_UNCONFIGURED"})
     executor = session.username or "admin"
 
+    def own(_phase: dict[str, Any]) -> None:
+        # 엔진은 실행 기록을 만든 실행에서만 단계를 알린다. 같은 run_id로 다시 보낸 요청은 여기 오지 않는다.
+        _run_requests[(role, body.run_id)] = current_request_id()
+
     def run() -> dict[str, Any]:
-        return backup_engine.execute_restore(
+        record = backup_engine.execute_restore(
             ctx, body.backup_id, run_id=body.run_id, plan_digest=body.plan_digest,
-            confirm=body.confirm, reason=body.reason, executor=executor)
+            confirm=body.confirm, reason=body.reason, executor=executor, on_phase=own)
+        backup_public_text.log_failed_phases(record, what=f"restore {role} {body.run_id}")
+        return record
 
     try:
-        record = await job_runner.submit(kind=_PENDING_KIND, key=f"{role}:{body.run_id}", run=run)
+        record = await job_runner.submit(kind=_PENDING_KIND, key=f"{role}:{body.run_id}",
+                                         run=backup_public_text.guarded(
+                                             run, what=f"restore {role} {body.run_id}",
+                                             unknown_code="RESTORE_FAILED"))
     except JobConflictError as exc:
         raise HTTPException(status_code=409, detail={"code": "RESTORE_BUSY",
                                                      "message": str(exc)[:300]}) from exc
@@ -192,10 +210,10 @@ def get_run(role: str, run_id: str) -> dict[str, Any]:
     _role(role)
     try:
         record = backup_engine.read_run(role, run_id)
-    except backup_engine.BackupEngineError as exc:
-        raise _http(exc) from exc
+    except Exception as exc:  # noqa: BLE001 - 어떤 실패도 원문은 로그에만 남긴다
+        raise _http(exc, what=f"restore run {role} {run_id}") from exc
     if record is not None:
-        return record
+        return backup_public_text.public_run(record, request_id=_run_requests.get((role, run_id)))
     job = job_runner.latest(kind=_PENDING_KIND, key=f"{role}:{run_id}")
     if job is None:
         raise HTTPException(status_code=404, detail={"code": "RUN_MISSING", "message": run_id})
@@ -205,7 +223,12 @@ def get_run(role: str, run_id: str) -> dict[str, Any]:
 @router.get("/{role}/runs")
 def get_runs(role: str) -> dict[str, Any]:
     _role(role)
-    return {"runs": backup_engine.runs(role)}
+    try:
+        records = backup_engine.runs(role)
+    except Exception as exc:  # noqa: BLE001 - 어떤 실패도 원문은 로그에만 남긴다
+        raise _http(exc, what=f"restore runs {role}") from exc
+    return {"runs": [backup_public_text.public_run(record, request_id=_run_requests.get((role, record["run_id"])))
+                     for record in records]}
 
 
 @router.post("/{role}/backups/{backup_id}/drill", status_code=202)
@@ -220,10 +243,12 @@ async def post_drill(
     ctx = await asyncio.to_thread(_context, role)
 
     def run() -> dict[str, Any]:
-        return backup_engine.drill(ctx, backup_id)
+        return backup_public_text.public_findings(
+            backup_engine.drill(ctx, backup_id), what=f"restore drill {role}")
 
     try:
-        record = await job_runner.submit(kind=_DRILL_KIND, key=role, run=run)
+        record = await job_runner.submit(kind=_DRILL_KIND, key=role, run=backup_public_text.guarded(
+            run, what=f"restore drill {role}", unknown_code="DRILL_FAILED"))
     except JobConflictError as exc:
         raise HTTPException(status_code=409, detail={"code": "DRILL_BUSY",
                                                      "message": str(exc)[:300]}) from exc
@@ -239,7 +264,11 @@ async def post_drill(
 def get_drill(role: str, job_id: str) -> dict[str, Any]:
     _role(role)
     try:
-        return job_runner.get(job_id, kind=_DRILL_KIND, key=role).to_json()
+        payload = job_runner.get(job_id, kind=_DRILL_KIND, key=role).to_json()
     except JobNotFoundError as exc:
         raise HTTPException(status_code=404, detail={"code": "DRILL_JOB_NOT_FOUND",
                                                      "message": job_id}) from exc
+    if payload["error"]:
+        # job 오류는 `<예외 형>: <코드>: <글>`이다. 예외 형은 사람이 읽을 글이 아니다.
+        payload["error"] = payload["error"].removeprefix("BackupEngineError: ")
+    return payload

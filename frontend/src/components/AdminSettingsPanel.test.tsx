@@ -139,10 +139,9 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     await user.click(submit);
 
     // 공통 SettingsSection 저장 막대의 오류 안내(role=alert)에 title+hint 문자열로 들어간다.
-    const message = await screen.findByText(
+    const message = (await screen.findByText(
       '비밀번호 변경 실패 관리도구가 서버에 연결하지 못했을 수 있습니다. 네트워크와 백엔드 상태를 확인하세요.'
-    );
-    expect(message).toHaveAttribute('role', 'alert');
+    )).closest('[role="alert"]');
     expect(message).toHaveAttribute('data-slot', 'settings-notice');
     expect(message).not.toHaveTextContent('[object Object]');
 
