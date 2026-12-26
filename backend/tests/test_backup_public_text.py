@@ -9,6 +9,7 @@ from pathlib import Path
 
 import anyio.from_thread
 import pytest
+from test_api import client, login_client
 
 from kor_travel_docker_manager.services import backup_engine, backup_public_text
 from kor_travel_docker_manager.services.job_runner import job_runner
