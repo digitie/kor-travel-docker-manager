@@ -33,6 +33,7 @@ import {
 } from '@/lib/api';
 import { errorText, humanizeError, type HumanError } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
+import { restoreRejectedText, withFixedPhaseText } from '@/lib/restoreErrors';
 import { startOnce } from '@/lib/startOnce';
 
 const ENGINE_COLUMNS = ['created_at', 'role', 'backup_id', 'dump_format', 'size', 'revision', 'sha256', 'state'] as const;
@@ -48,13 +49,14 @@ function enginePath(role: string, rest: string): string {
   return `/api/v1/backup-engine/${encodeURIComponent(role)}${rest}`;
 }
 
-/** 실행 요청 실패를 대화 계약으로 옮긴다: 서버가 거절했으면 `RestoreRejectedError`(계획 다시 조회 안내). */
+/** 실행 요청 실패를 대화 계약으로 옮긴다: 서버가 거절했으면 `RestoreRejectedError`(계획 다시 조회 안내).
+ * 대화가 이 문구를 그대로 보이므로 서버 문구 대신 정해 둔 글을 넘긴다. */
 async function executeRestore(role: string, request: RestoreExecuteRequest): Promise<{ run_id: string }> {
   try {
     return await postJson<{ run_id: string }>(enginePath(role, '/restore'), request);
   } catch (error) {
     if (error instanceof ApiError && REJECT_STATUS.has(error.status)) {
-      throw new RestoreRejectedError(error.code ?? `HTTP_${error.status}`, errorText(error));
+      throw new RestoreRejectedError(error.code ?? `HTTP_${error.status}`, restoreRejectedText(error));
     }
     throw error;
   }
@@ -250,7 +252,7 @@ function RoleRestoreSection({ role, roles, confirm }: BackupRestoreSectionProps)
           }}
           loadPlan={() => apiJson<RestorePlan>(enginePath(target.role, `/backups/${encodeURIComponent(target.backupId)}/plan`))}
           execute={(request) => executeRestore(target.role, request)}
-          loadRun={(runId) => apiJson<RestoreRun>(enginePath(target.role, `/runs/${encodeURIComponent(runId)}`))}
+          loadRun={async (runId) => withFixedPhaseText(await apiJson<RestoreRun>(enginePath(target.role, `/runs/${encodeURIComponent(runId)}`)))}
         />
       ) : null}
     </section>
