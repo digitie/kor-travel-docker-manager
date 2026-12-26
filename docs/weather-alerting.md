@@ -43,6 +43,9 @@
 **odroid에 배포된 weather release와 같은 commit이어야 한다.** 규칙이 아직 배포되지 않은 metric을 `absent()`로 고르면 거짓으로
 울리고, 배포됐는데 사본이 옛것이면 새 경보가 평가되지 않는다.
 
+앱을 규칙이 쓰는 지표가 없는 이전 버전으로 되돌릴 때는 규칙을 먼저 뺀다. 그 규칙이 없는 앞 Manager로 되돌리고 §5의 명령으로 `prometheus`만 다시 만든
+뒤 앱을 되돌린다. Manager에는 경보 하나만 끄는 설정이 없다. 예: Weather의 `ktw_collection_locations`가 없어지면 `KorTravelWeatherLocationsUnknown`이 울린다.
+
 중앙 후보는 아래 여덟 사본을 평가한다. 각 파일 첫 줄이 승인한 원문 좌표다. 실제 배포와 일치하는지는 전환 전에 별도로 확인한다.
 
 | 앱 | 사본 파일 | 규칙 수 |
