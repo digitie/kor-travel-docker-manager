@@ -111,7 +111,7 @@ describe('humanizeError — Common createErrorHumanizer 위임', () => {
     const result = humanizeError(apiErrorWithCode(409, 'DRILL_BUSY', 'a db_restore_drill job is already running for geo'), '복원 검증 시작');
 
     expect(`${result.title} ${result.hint}`).not.toMatch(/already running/);
-    expect(result.title).toBe('지금은 복원 검증을 시작할 수 없습니다.');
+    expect(result.title).toBe('복원 검증 시작 실패 — 지금은 복원 검증을 시작할 수 없습니다.');
   });
 
   it('요청 ID를 그대로 옮긴다', () => {
