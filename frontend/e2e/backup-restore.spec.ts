@@ -95,6 +95,8 @@ test('백업 이력: 서버가 실행을 거절하면(409) 진행으로 넘어�
   await dialog.getByLabel('확인 문구').fill(plan.confirm_phrase);
   await dialog.getByRole('button', { name: '복원 교체 실행' }).click();
   await expect(dialog.getByRole('alert')).toContainText('실행 요청이 거부되었습니다(PLAN_BLOCKED)');
+  await expect(dialog).toContainText('지금은 이 백업으로 복원할 수 없습니다.');
+  await expect(dialog).not.toContainText('WRITERS_UNCONFIGURED');
   await expect(dialog).toHaveAttribute('data-step', 'confirm');
   expect(admin.restoreRequests()).toHaveLength(1);
   expect(admin.errors).toEqual([]);
