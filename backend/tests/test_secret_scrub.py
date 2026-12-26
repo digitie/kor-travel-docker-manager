@@ -375,3 +375,26 @@ def test_withheld_structure_hides_bytes_and_set_members(tmp_path: Path) -> None:
     assert "secretbytes" not in str(out) and "setsecret" not in str(out)
     assert "tuplesecret" not in str(out)
     assert out["n"] == 3
+
+
+def test_place_ai_only_reaches_pinvi_api() -> None:
+    compose = Path(__file__).resolve().parents[2] / "docker-compose.yml"
+    services = yaml.safe_load(compose.read_text())["services"]
+    for suffix, default in (("API_KEY", ""), ("ENABLED", "false"), ("MONTHLY_LIMIT", "300")):
+        name = f"PINVI_PLACE_AI_{suffix}"
+        assert {
+            service: spec["environment"][name]
+            for service, spec in services.items()
+            if name in (spec.get("environment") or {})
+        } == {"pinvi-api": f"${{{name}:-{default}}}"}
+
+
+def test_place_ai_key_scrubbed(planted: Path) -> None:
+    from kor_travel_docker_manager.services.docker_service import _redact_env_pair
+
+    value = "synthetic-place-ai-fixture"
+    pair = f"PINVI_PLACE_AI_API_KEY={value}"
+    with planted.open("a") as stream:
+        stream.write(pair + "\n")
+    assert _redact_env_pair(pair) == f"PINVI_PLACE_AI_API_KEY={REDACTED}"
+    assert value not in scrub_failure_text(f"upstream failure {value}", planted)

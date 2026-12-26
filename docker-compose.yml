@@ -2577,6 +2577,9 @@ services:
       PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN: ${PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN:-}
       # 장소 상세의 산사태 예보 안내. 위 forest 연결과 forest의 산사태 첫 수집이 끝난 뒤 켠다. 이 이름을 모르는 PinVi 버전은 무시한다.
       PINVI_LANDSLIDE_NOTICE_ENABLED: ${PINVI_LANDSLIDE_NOTICE_ENABLED:-false}
+      PINVI_PLACE_AI_MONTHLY_LIMIT: ${PINVI_PLACE_AI_MONTHLY_LIMIT:-300}
+      PINVI_PLACE_AI_ENABLED: ${PINVI_PLACE_AI_ENABLED:-false}
+      PINVI_PLACE_AI_API_KEY: ${PINVI_PLACE_AI_API_KEY:-}
       # Pinvi API만 Weather의 /v1/service/weather/*를 직접 읽는다. 관리자 자격과 분리한다.
       # 기존 배포도 렌더할 수 있도록 빈 값을 허용하되, 전환 전 인증된 조회를 확인한다(docs/docker-management.md 7.3d).
       PINVI_KOR_TRAVEL_WEATHER_SERVICE_TOKEN: ${KOR_TRAVEL_WEATHER_SERVICE_READ_TOKEN:-}
