@@ -47,9 +47,9 @@
 
 | 앱 | 사본 파일 | 규칙 수 |
 |---|---|---:|
-| Manager | `kor-travel-docker-manager.yml` | 6 |
+| Manager | `kor-travel-docker-manager.yml` | 7 |
 | Geo | `kor-travel-geo.yml` | 5 |
-| Weather | `kor-travel-weather.yml` | 16 |
+| Weather | `kor-travel-weather.yml` | 19 |
 | Pinvi | `pinvi.yml` | 3 |
 | Map | `kor-travel-map.yml` | 7 |
 | Concierge | `kor-travel-concierge.yml` | 6 |

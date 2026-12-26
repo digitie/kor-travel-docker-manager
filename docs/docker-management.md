@@ -945,6 +945,26 @@ sudo docker exec "${KOR_TRAVEL_MAP_DAGSTER_CODE_SERVER_CONTAINER:-kor-travel-map
    표준데이터를 껐으면 다음 적재 run이 "적재가 꺼져 있다" 실패로 멈추는 것이 정상이다 — 그 schedule·sensor를 함께 멈출지는
    Map 운영 판단이다. 은퇴 가드 상한을 올린 run이 끝나면 값을 비우고 다시 재구축한다.
 
+**code-server 하나만 다시 만들기.** 바꿀 값이 code-server에만 가면(위 표) 짝을 재구축하지 않아도 된다. 재구축은 Map과 PinVi를 모두 멈췄다 띄운다.
+이 방법은 Manager의 값 검사를 거치지 않으므로 아래 확인을 빠뜨리지 않는다. 짝 고정값과 실행 기록은 바뀌지 않는다.
+
+1. Map의 실행 중 run이 0인지 본다. 컨테이너를 다시 만들면 그 안에서 도는 수집이 끊긴다. 바꾸는 값을 읽는 일정은 멈춰 둔다.
+2. root `.env`를 고친다. 전역 잠금을 잡고, 고치기 전 사본을 release 밖의 root 전용 폴더에 두고, 원래 파일에 써서 소유자와 권한을 유지한다.
+3. **지금 도는 이미지를 명령에서 지정한다.** root `.env`의 `KOR_TRAVEL_MAP_DAGSTER_IMAGE`는 도는 이미지와 다를 수 있어, 그냥 렌더하면 다른 이미지로 뜨거나 실패한다.
+
+   ```bash
+   R=/opt/kor-travel-docker-manager; G=/run/lock/kor-travel-docker-manager/global-mutation.lock
+   S=kor-travel-map-dagster-code-server; IMG=$(sudo docker inspect --format '{{.Image}}' "$S-latest")
+   sudo stat -c '%u:%a:%h' "$G"    # 0:600:1이 아니면 멈춘다
+   up() { sudo flock -n -E 75 "$G" env KOR_TRAVEL_MAP_DAGSTER_IMAGE="$IMG" docker compose --project-directory "$R" --env-file "$R/.env" \
+     -f "$R/docker-compose.yml" up -d --no-deps --no-build --pull never --force-recreate "$@" "$S"; }
+   up --dry-run                         # 이 컨테이너 하나만 Recreate로 나와야 한다
+   up --wait --wait-timeout 900         # 종료 코드 75는 다른 Manager 작업이 도는 중이라는 뜻이다
+   ```
+
+4. 확인한다: `printenv <이름>`이 새 값인지, 이미지가 `$IMG` 그대로이고 healthy인지, `ktdctl pin verify`가 0으로 끝나는지, Dagster에서 Map 위치가
+   열리고 일정 수가 전과 같은지. 모두 맞은 뒤에 멈춘 일정을 켠다.
+
 ### 7.5 T-VN-40 PinVi canonical snapshot principal
 
 canonical collection snapshot은 기존 ops read/cancel principal과 별도의 두 ServiceToken을 쓴다.
