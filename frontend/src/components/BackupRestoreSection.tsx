@@ -33,7 +33,7 @@ import {
 } from '@/lib/api';
 import { errorText, humanizeError, type HumanError } from '@/lib/errors';
 import { formatBytes } from '@/lib/format';
-import { restoreRejectedText, withFixedPhaseText } from '@/lib/restoreErrors';
+import { restoreRejectedText } from '@/lib/restoreErrors';
 import { startOnce } from '@/lib/startOnce';
 
 const ENGINE_COLUMNS = ['created_at', 'role', 'backup_id', 'dump_format', 'size', 'revision', 'sha256', 'state'] as const;
@@ -252,7 +252,7 @@ function RoleRestoreSection({ role, roles, confirm }: BackupRestoreSectionProps)
           }}
           loadPlan={() => apiJson<RestorePlan>(enginePath(target.role, `/backups/${encodeURIComponent(target.backupId)}/plan`))}
           execute={(request) => executeRestore(target.role, request)}
-          loadRun={async (runId) => withFixedPhaseText(await apiJson<RestoreRun>(enginePath(target.role, `/runs/${encodeURIComponent(runId)}`)))}
+          loadRun={(runId) => apiJson<RestoreRun>(enginePath(target.role, `/runs/${encodeURIComponent(runId)}`))}
         />
       ) : null}
     </section>
