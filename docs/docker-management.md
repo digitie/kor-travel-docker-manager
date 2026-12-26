@@ -949,8 +949,10 @@ sudo docker exec "${KOR_TRAVEL_MAP_DAGSTER_CODE_SERVER_CONTAINER:-kor-travel-map
 이 방법은 Manager의 값 검사를 거치지 않으므로 아래 확인을 빠뜨리지 않는다. 짝 고정값과 실행 기록은 바뀌지 않는다.
 
 1. Map의 실행 중 run이 0인지 본다. 컨테이너를 다시 만들면 그 안에서 도는 수집이 끊긴다. 바꾸는 값을 읽는 일정은 멈춰 둔다.
-2. root `.env`를 고친다. 전역 잠금을 잡고, 고치기 전 사본을 release 밖의 root 전용 폴더에 두고, 원래 파일에 써서 소유자와 권한을 유지한다.
+2. root `.env`를 고친다. 전역 잠금을 잡고, 파일이 조금 전에 본 것과 같은지(해시)와 같은 이름의 줄이 이미 있는지 먼저 본다. 고치기 전 사본은 release 밖의
+   root 전용 폴더에 `cp -p`로 두고, 원래 파일에 써서 소유자와 권한을 유지한다. 고친 뒤 사본과 견줘 뜻한 줄만 바뀌었는지 본다.
 3. **지금 도는 이미지를 명령에서 지정한다.** root `.env`의 `KOR_TRAVEL_MAP_DAGSTER_IMAGE`는 도는 이미지와 다를 수 있어, 그냥 렌더하면 다른 이미지로 뜨거나 실패한다.
+   이미지는 태그가 아니라 전체 sha256으로 적는다(아래 `IMG`).
 
    ```bash
    R=/opt/kor-travel-docker-manager; G=/run/lock/kor-travel-docker-manager/global-mutation.lock
@@ -958,12 +960,17 @@ sudo docker exec "${KOR_TRAVEL_MAP_DAGSTER_CODE_SERVER_CONTAINER:-kor-travel-map
    sudo stat -c '%u:%a:%h' "$G"    # 0:600:1이 아니면 멈춘다
    up() { sudo flock -n -E 75 "$G" env KOR_TRAVEL_MAP_DAGSTER_IMAGE="$IMG" docker compose --project-directory "$R" --env-file "$R/.env" \
      -f "$R/docker-compose.yml" up -d --no-deps --no-build --pull never --force-recreate "$@" "$S"; }
+   sudo docker inspect "$S-latest" | sudo tee "$KEEP/before.json" >/dev/null   # KEEP은 2번의 root 전용 폴더다. 비밀값이 들어 있으니 화면에 내지 않는다
    up --dry-run                         # 이 컨테이너 하나만 Recreate로 나와야 한다
    up --wait --wait-timeout 900         # 종료 코드 75는 다른 Manager 작업이 도는 중이라는 뜻이다
    ```
 
+   미리 보기에는 다른 컨테이너도 `Running`으로 나온다. 바뀐다는 뜻이 아니다. 다른 컨테이너에 `Running`이 아닌 표시가 있으면 멈춘다.
+
 4. 확인한다: `printenv <이름>`이 새 값인지, 이미지가 `$IMG` 그대로이고 healthy인지, `ktdctl pin verify`가 0으로 끝나는지, Dagster에서 Map 위치가
-   열리고 일정 수가 전과 같은지. 모두 맞은 뒤에 멈춘 일정을 켠다.
+   열리고 일정·센서의 이름이 전과 같은지. `docker inspect`를
+   앞의 사본과 견줘 환경 변수는 뜻한 이름만 바뀌고 이미지, 네트워크, 마운트, 자원 제한, 보안 설정은 같은지도 본다(값은 출력하지 않는다). 모두 맞은 뒤에 멈춘 일정을 켠다.
+5. 실패하면 `.env`를 사본으로 되돌리고 3번의 `up`으로 다시 만든다. 그 사이 다른 작업이 `.env`를 고쳤으면 통째로 덮지 말고 더한 줄만 되돌린다.
 
 ### 7.5 T-VN-40 PinVi canonical snapshot principal
 
