@@ -1369,6 +1369,10 @@ targets:
 # 정식 등록했다, 원래 `geo` 소유자 몫으로 남아 있던 gap.)
 
 compose_binds:
+  pinvi-api:
+    - container_path: "/run/secrets/pinvi-fcm.json"
+      read_only: true
+      source: "${PINVI_FCM_CREDENTIALS_HOST_FILE:-./config/pinvi-fcm.disabled.json}"
   kor-travel-concierge-dagster-code-server:
     - container_path: "/opt/dagster/dagster_home/dagster.yaml"
       read_only: true
