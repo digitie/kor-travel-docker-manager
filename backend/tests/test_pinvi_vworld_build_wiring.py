@@ -64,3 +64,15 @@ def test_pinvi_resolved_build_refuses_missing_vworld_argument() -> None:
     del resolved["services"]["pinvi-web"]["build"]["args"][_KEY]
     with pytest.raises(DeploymentContractError, match="pinvi-web.*provenance build args"):
         validate_resolved_c6c_build_provenance(resolved, provenance)
+
+
+def test_pinvi_mobile_runtime_uses_only_dedicated_key() -> None:
+    key = "PINVI_VWORLD_API_KEY"
+    for value in ("", "mobile-map-fixture"):
+        services = _resolved_compose(
+            *_pinvi_runtime_services(),
+            environment_update={key: value, _KEY: "web-only-fixture"},
+        )["services"]
+        assert services["pinvi-api"]["environment"][key] == value
+        assert key not in services["pinvi-web"].get("environment", {})
+        assert services["pinvi-web"]["build"]["args"][_KEY] == "web-only-fixture"
