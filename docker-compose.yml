@@ -2578,6 +2578,10 @@ services:
       PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN: ${PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN:-}
       # 장소 상세의 산사태 예보 안내. 위 forest 연결과 forest의 산사태 첫 수집이 끝난 뒤 켠다. 이 이름을 모르는 PinVi 버전은 무시한다.
       PINVI_LANDSLIDE_NOTICE_ENABLED: ${PINVI_LANDSLIDE_NOTICE_ENABLED:-false}
+      PINVI_PUSH_ENABLED: ${PINVI_PUSH_ENABLED:-false}
+      PINVI_PUSH_ENCRYPTION_KEY: ${PINVI_PUSH_ENCRYPTION_KEY:-}
+      PINVI_FCM_PROJECT_ID: ${PINVI_FCM_PROJECT_ID:-}
+      PINVI_FCM_CREDENTIALS_FILE: /run/secrets/pinvi-fcm.json
       PINVI_PLACE_AI_MONTHLY_LIMIT: ${PINVI_PLACE_AI_MONTHLY_LIMIT:-300}
       PINVI_PLACE_AI_ENABLED: ${PINVI_PLACE_AI_ENABLED:-false}
       PINVI_PLACE_AI_API_KEY: ${PINVI_PLACE_AI_API_KEY:-}
@@ -2594,6 +2598,8 @@ services:
       KT_OPS_TELEGRAM_CHAT_ID: ${KT_OPS_TELEGRAM_CHAT_ID:-}
       # 실시간 채널 ticket 서명 비밀(common ADR-022) — registry `ops_console.ticket_issuers`·`ticket_verifiers` 파생, 앱마다 하나인 root `.env` 키.
       KT_OPS_LIVE_TICKET_SECRET: ${KT_OPS_LIVE_TICKET_SECRET_PINVI:-}
+    volumes:
+    - ${PINVI_FCM_CREDENTIALS_HOST_FILE:-./config/pinvi-fcm.disabled.json}:/run/secrets/pinvi-fcm.json:ro
     ports:
     - ${PINVI_API_PORT:-12801}:${PINVI_API_PORT:-12801}
     healthcheck:
