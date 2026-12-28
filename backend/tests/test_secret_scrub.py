@@ -265,6 +265,7 @@ def test_the_planner_key_is_redacted_in_container_inspect_env() -> None:
 
     from kor_travel_docker_manager.services.docker_service import _redact_env_pair
 
+    assert _redact_env_pair("PINVI_PUSH_ENCRYPTION_KEY=fixture") == f"PINVI_PUSH_ENCRYPTION_KEY={REDACTED}"
     assert _redact_env_pair(f"PINVI_TELEGRAM_PLANNER_KEY={_ENV_PLANNER_KEY}") == (
         f"PINVI_TELEGRAM_PLANNER_KEY={REDACTED}"
     )
