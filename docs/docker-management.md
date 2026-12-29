@@ -992,6 +992,18 @@ manager `.env`의 `PINVI_KOR_TRAVEL_MAP_CURATION_SNAPSHOT_TOKEN`과
   Compose preflight가 container mutation 전에 중단한다. T-VN-40 rollout receipt가 pending인 동안
   빈 pair는 legacy compatible-pair를 위해 허용한다.
 
+**PinVi → Map AI 공개보강 동기화**
+
+- Manager 루트 `.env`에 `PINVI_KOR_TRAVEL_MAP_ENRICHMENT_TOKEN` 원문만 설정한다.
+  공백 없는 인쇄 가능 ASCII 32~512자를 쓰며 장소 조사 토큰과 기존 서비스·운영 자격은 재사용하지 않는다.
+  비워 두면 공개보강 자격을 전달하지 않는다. 조사 작업자 활성화 여부와 무관하다.
+- `pinvi-api`만 원문을 받는다. Manager는 Compose 환경을 확정할 때 원문에서
+  `KOR_TRAVEL_MAP_API_PINVI_ENRICHMENT_TOKEN_SHA256`을 계산해 `kor-travel-map-api`에만 전달한다.
+  현재 검증값을 파일에 따로 저장하지 않는다. 원문 없이 검증값만 지정하거나 두 값이 맞지 않으면 적용 전에 거절한다.
+- 교체할 때만 `KOR_TRAVEL_MAP_API_PINVI_ENRICHMENT_TOKEN_SHA256_NEXT`에 다른 토큰의 SHA-256을
+  소문자 16진수 64자리로 설정한다. 이 값도 Map API만 받는다. 아래 순서로 바꾸고 마지막에 비운다.
+  확인할 때는 각 API의 설정 여부만 보고 원문과 두 검증값은 출력하지 않는다.
+
 **키를 멈추지 않고 바꾸기**: Map API는 서버끼리 쓰는 키마다 이름 뒤에 `_NEXT`를 붙인 다음 키를 하나 더 받는다. 이 이름을 읽지 않는
 이전 Map 이미지에서는 아무 일도 하지 않는다. 비우면 지금 키만 통한다.
 

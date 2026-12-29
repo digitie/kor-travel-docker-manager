@@ -369,6 +369,8 @@ def _compose_with_canonical_c6c_services(
                 ),
                 "KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_API_KEY": _MAP_GEO_API_KEY_SOURCE,
                 "KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256": "${KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256:-}",
+                "KOR_TRAVEL_MAP_API_PINVI_ENRICHMENT_TOKEN_SHA256": "${KOR_TRAVEL_MAP_API_PINVI_ENRICHMENT_TOKEN_SHA256:-}",
+                "KOR_TRAVEL_MAP_API_PINVI_ENRICHMENT_TOKEN_SHA256_NEXT": "${KOR_TRAVEL_MAP_API_PINVI_ENRICHMENT_TOKEN_SHA256_NEXT:-}",
                 "KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY": "${KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY:-}",
                 "KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED": "${KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED:-false}",
                 "KOR_TRAVEL_MAP_API_PINVI_ADMIN_FEATURES_READ_TOKEN_SHA256": (
@@ -464,6 +466,7 @@ def _compose_with_canonical_c6c_services(
                     "KOR_TRAVEL_MAP_API_SERVICE_TOKEN must be explicitly set}"
                 ),
                 "PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN": "${PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN:-}",
+                "PINVI_KOR_TRAVEL_MAP_ENRICHMENT_TOKEN": "${PINVI_KOR_TRAVEL_MAP_ENRICHMENT_TOKEN:-}",
                 "PINVI_KOR_TRAVEL_MAP_ADMIN_FEATURES_READ_TOKEN": (
                     "${PINVI_KOR_TRAVEL_MAP_ADMIN_FEATURES_READ_TOKEN:-}"
                 ),
@@ -749,7 +752,7 @@ def test_every_service_key_of_the_map_api_can_be_rotated_without_a_stop() -> Non
     #: 관리 화면과만 나누는 키와 지표 토큰은 Map이 다음 키를 받지 않는다.
     single = {"KOR_TRAVEL_MAP_API_METRICS_TOKEN", "KOR_TRAVEL_MAP_API_ADMIN_FEATURE_CREATE_TOKEN_SHA256"}
     keys = {name for name in environment if re.fullmatch(r"KOR_TRAVEL_MAP_API_\w+_TOKEN(_SHA256)?", name)} - single
-    assert len(keys) == 9
+    assert len(keys) == 10
     for key in keys:
         assert environment[f"{key}_NEXT"] == f"${{{key}_NEXT:-}}"
         assert {name for name, service in services.items() if f"{key}_NEXT" in str(service)} == {"kor-travel-map-api"}
