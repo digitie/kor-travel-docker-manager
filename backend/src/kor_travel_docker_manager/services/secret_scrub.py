@@ -8,7 +8,7 @@
    4 이상. 흔한 변형(SQL 리터럴 `'`→`''`, JSON 문자열 escape, percent-encoding)도 함께 가린다.
 2. 값 안의 URL userinfo 비밀번호(`scheme://user:password@`). DSN 이름은 위 목록에 걸리지 않는다.
 3. 호출자가 넘기는 추가 값(M05가 실행마다 만드는 비밀처럼 `.env`에 없는 것)과 Manager가 실행 직전에
-   파생하는 값(조사 토큰의 SHA-256 검증값).
+   파생하는 값(조사·공개보강 토큰의 SHA-256 검증값).
 
 원천은 프로세스 환경과 `.env`다(이 모듈이 읽는다 — Common은 읽지 않는다). 한 key가 여러 값을 가질
 수 있어 모두 가린다 — compose는 프로세스 환경을 `.env`보다 앞세우고, 재구축은 `.env`를 보간하지 않은
@@ -66,8 +66,10 @@ SENSITIVE_KEY_PARTS: tuple[str, ...] = (
     "BROWSER_KEY",
 )
 
-#: Compose 실행 직전에 SHA-256 검증값을 파생하는 조사 토큰. 파생값은 원본 환경에 없다.
-_DERIVED_DIGEST_KEYS = frozenset({"PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN"})
+#: Compose 실행 직전에 SHA-256 검증값을 파생하는 조사·공개보강 토큰. 파생값은 원본 환경에 없다.
+_DERIVED_DIGEST_KEYS = frozenset(
+    {"PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN", "PINVI_KOR_TRAVEL_MAP_ENRICHMENT_TOKEN"}
+)
 
 
 # Common 1.9.0도 붙여 쓴 인자와 긴 scheme의 비밀번호를 가린다. Manager는 기존 규칙을 한 번 더 적용한다.

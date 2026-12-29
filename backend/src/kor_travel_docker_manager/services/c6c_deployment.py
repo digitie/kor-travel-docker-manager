@@ -227,7 +227,13 @@ _RESEARCH_RAW = "PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN"
 _RESEARCH_DIGEST = "KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256"
 _RESEARCH_KEY = "KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY"
 _RESEARCH_ENABLED = "KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED"
-_RESEARCH_ENV_NAMES = frozenset({_RESEARCH_RAW, _RESEARCH_DIGEST, _RESEARCH_KEY, _RESEARCH_ENABLED})
+_ENRICHMENT_RAW = "PINVI_KOR_TRAVEL_MAP_ENRICHMENT_TOKEN"
+_ENRICHMENT_DIGEST = "KOR_TRAVEL_MAP_API_PINVI_ENRICHMENT_TOKEN_SHA256"
+_ENRICHMENT_NEXT = _ENRICHMENT_DIGEST + "_NEXT"
+_OPTIONAL_AI_ENV_NAMES = frozenset({
+    _RESEARCH_RAW, _RESEARCH_DIGEST, _RESEARCH_KEY, _RESEARCH_ENABLED,
+    _ENRICHMENT_RAW, _ENRICHMENT_DIGEST, _ENRICHMENT_NEXT,
+})
 _ADMIN_FEATURES_READ_ENV_NAMES = frozenset(
     {_MAP_ADMIN_FEATURES_READ_DIGEST_ENV, _PINVI_ADMIN_FEATURES_READ_ENV}
 )
@@ -812,6 +818,9 @@ def _build_candidate_canonical_api_env_values() -> dict[tuple[str, str], str]:
         (_MAP_API_SERVICE, _RESEARCH_KEY): "${KOR_TRAVEL_MAP_PLACE_RESEARCH_API_KEY:-}",
         (_MAP_API_SERVICE, _RESEARCH_ENABLED): "${KOR_TRAVEL_MAP_API_AI_RESEARCH_WORKER_ENABLED:-false}",
         (_PINVI_API_SERVICE, _RESEARCH_RAW): "${PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN:-}",
+        (_PINVI_API_SERVICE, _ENRICHMENT_RAW): f"${{{_ENRICHMENT_RAW}:-}}",
+        (_MAP_API_SERVICE, _ENRICHMENT_DIGEST): f"${{{_ENRICHMENT_DIGEST}:-}}",
+        (_MAP_API_SERVICE, _ENRICHMENT_NEXT): f"${{{_ENRICHMENT_NEXT}:-}}",
         (_MAP_API_SERVICE, _MAP_CURATION_SNAPSHOT_DIGEST_ENV): (
             "${KOR_TRAVEL_MAP_API_PINVI_CURATION_SNAPSHOT_TOKEN_SHA256:-}"
         ),
@@ -2816,6 +2825,12 @@ class C6cDeploymentConfig:
     map_metrics_enabled: str = "false"
     map_metrics_token: str = field(default="", repr=False)
     pinvi_web_container: str = "pinvi-web-latest"
+    enrichment_token: str = field(default="", repr=False)
+    enrichment_digest_next: str = field(default="", repr=False)
+
+    @property
+    def enrichment_digest(self) -> str:
+        return hashlib.sha256(self.enrichment_token.encode()).hexdigest() if self.enrichment_token else ""
 
     @property
     def research_digest(self) -> str:
@@ -3338,6 +3353,8 @@ def load_c6c_deployment_config_from_environment(
         research_token=values.get(_RESEARCH_RAW, ""),
         research_key=values.get(_RESEARCH_KEY, ""),
         research_enabled=values.get(_RESEARCH_ENABLED, "false"),
+        enrichment_token=values.get(_ENRICHMENT_RAW, ""),
+        enrichment_digest_next=values.get(_ENRICHMENT_NEXT, ""),
         admin_features_read_token=values.get(_PINVI_ADMIN_FEATURES_READ_ENV, ""),
         curation_snapshot_token=values.get(_PINVI_CURATION_SNAPSHOT_ENV, ""),
         curation_cutover_mapping_token=values.get(
@@ -3878,7 +3895,7 @@ def _derive_request_token(
             raise error_type(f"{digest_name} requires {raw_name}")
         values[digest_name] = ""
         return values
-    limit = 512 if raw_name == _RESEARCH_RAW else 4096
+    limit = 512 if raw_name in (_RESEARCH_RAW, _ENRICHMENT_RAW) else 4096
     if not 32 <= len(raw) <= limit or any(not 33 <= ord(char) <= 126 for char in raw):
         raise error_type(
             f"{raw_name} requires 32..{limit} printable ASCII characters"
@@ -3905,6 +3922,7 @@ def _validate_scoped_credential_distinctness(
         _PINVI_ADMIN_FEATURES_READ_ENV,
         _RESEARCH_RAW,
         _RESEARCH_KEY,
+        _ENRICHMENT_RAW,
         *_MAP_PRODUCTION_SECRET_ENV_NAMES,
         _MAP_READ_ENV,
         _MAP_CANCEL_ENV,
@@ -3920,12 +3938,12 @@ def _validate_scoped_credential_distinctness(
         _PINVI_ADMIN_PASSWORD_ENV,
         "KTDM_C6C_CONTRACT_GENERATION",
     )
-    # 조사 자격은 C6c 목록 밖의 공유 비밀(로그 조회·Transport 등)과도 분리한다.
-    research = raw_name in (_RESEARCH_RAW, _RESEARCH_KEY)
+    # 조사·공개보강 자격은 C6c 목록 밖의 공유 비밀(로그 조회·Transport 등)과도 분리한다.
+    check_all_secrets = raw_name in (_RESEARCH_RAW, _RESEARCH_KEY, _ENRICHMENT_RAW)
     for name, other in values.items():
         if name == raw_name or not isinstance(other, str) or not other.isascii():
             continue
-        if name not in other_raw_names and not (research and is_sensitive_key(name)):
+        if name not in other_raw_names and not (check_all_secrets and is_sensitive_key(name)):
             continue
         if hmac.compare_digest(raw, other):
             raise error_type(f"{raw_name} must differ from {name}")
@@ -3952,7 +3970,7 @@ def derive_curation_service_principal_environment(
 ) -> dict[str, str]:
     """PinVi 원시 principal pair에서 Map 검증용 digest만 파생한다.
 
-    별도 Feature read 원문과 장소 조사 토큰·모델 키도 같은 경계에서 검증한다.
+    별도 Feature read 원문과 장소 조사 토큰·모델 키, 공개보강 토큰도 같은 경계에서 검증한다.
     Map runtime에는 원시 ServiceToken을 전달하지 않는다. 기존 C6c deployment가
     T-VN-40 service cutover 전에도 계속 동작하도록 pair가 모두 비어 있는 경우만
     허용하며, digest만 외부에서 주입하는 우회는 fail-close한다.
@@ -3960,6 +3978,20 @@ def derive_curation_service_principal_environment(
 
     values = derive_pinvi_admin_features_read_environment(environment, error_type=error_type)
     values = _derive_request_token(values, _RESEARCH_RAW, _RESEARCH_DIGEST, error_type)
+    values = _derive_request_token(values, _ENRICHMENT_RAW, _ENRICHMENT_DIGEST, error_type)
+    next_digest = values.get(_ENRICHMENT_NEXT, "")
+    if not isinstance(next_digest, str) or (next_digest and not re.fullmatch(r"[0-9a-f]{64}", next_digest)):
+        raise error_type(f"{_ENRICHMENT_NEXT}에는 소문자 64자리 SHA-256 검증값이 필요합니다")
+    if next_digest:
+        if not values[_ENRICHMENT_DIGEST]:
+            raise error_type(f"{_ENRICHMENT_NEXT}에는 {_ENRICHMENT_RAW} 설정이 필요합니다")
+        for name, value in values.items():
+            if name == _ENRICHMENT_NEXT or not is_sensitive_key(name) or not value:
+                continue
+            if value == next_digest or hashlib.sha256(value.encode()).hexdigest() == next_digest:
+                raise error_type(f"{_ENRICHMENT_NEXT}는 {name}과 다른 자격이어야 합니다")
+        if next_digest in _cache_target_token_digests(values):
+            raise error_type(f"{_ENRICHMENT_NEXT}는 캐시 갱신 자격과 달라야 합니다")
     enabled = values.get(_RESEARCH_ENABLED, "false")
     key = values.get(_RESEARCH_KEY, "")
     if enabled not in ("true", "false"):
@@ -4175,6 +4207,8 @@ def _validate_map_production_secrets(config: C6cDeploymentConfig) -> None:
             _RESEARCH_KEY: config.research_key,
             _RESEARCH_ENABLED: config.research_enabled,
             _PINVI_ADMIN_FEATURES_READ_ENV: config.admin_features_read_token,
+            _ENRICHMENT_RAW: config.enrichment_token,
+            _ENRICHMENT_NEXT: config.enrichment_digest_next,
             _PINVI_CURATION_SNAPSHOT_ENV: config.curation_snapshot_token,
             _PINVI_CUTOVER_MAPPING_ENV: config.curation_cutover_mapping_token,
             _MAP_FEATURE_CREATE_TOKEN_ENV: config.feature_create_token,
@@ -7015,6 +7049,9 @@ def validate_current_map_ui_auth_runtime(
     protected_values = (
         config.research_token,
         config.research_digest,
+        config.enrichment_token,
+        config.enrichment_digest,
+        config.enrichment_digest_next,
         config.research_key,
         config.map_ui_password_hash,
         config.map_ui_session_secret,
@@ -7030,7 +7067,7 @@ def validate_current_map_ui_auth_runtime(
         | _MAP_PRODUCTION_SECRET_ENV_NAMES
         | _MAP_PRODUCTION_API_CONTROL_ENV_NAMES
         | _MAP_FEATURE_CREATE_CONTROL_ENV_NAMES
-        | _ADMIN_FEATURES_READ_ENV_NAMES | _RESEARCH_ENV_NAMES
+        | _ADMIN_FEATURES_READ_ENV_NAMES | _OPTIONAL_AI_ENV_NAMES
     )
     for path, scalar in _walk_scalars(runtime_config):
         if path in allowed_paths:
@@ -7055,6 +7092,8 @@ def _runtime_secret_wiring(config: C6cDeploymentConfig) -> tuple[dict[str, dict[
     expected: dict[str, dict[str, str]] = {
         config.map_container: {
             _RESEARCH_DIGEST: config.research_digest,
+            _ENRICHMENT_DIGEST: config.enrichment_digest,
+            _ENRICHMENT_NEXT: config.enrichment_digest_next,
             _RESEARCH_KEY: config.research_key,
             _RESEARCH_ENABLED: config.research_enabled,
             _MAP_ADMIN_FEATURES_READ_DIGEST_ENV: read_digest,
@@ -7077,6 +7116,7 @@ def _runtime_secret_wiring(config: C6cDeploymentConfig) -> tuple[dict[str, dict[
         config.pinvi_container: {
             _RESEARCH_RAW: config.research_token,
             _PINVI_ADMIN_FEATURES_READ_ENV: config.admin_features_read_token,
+            _ENRICHMENT_RAW: config.enrichment_token,
             _PINVI_READ_ENV: config.read_token,
             _PINVI_CANCEL_ENV: config.cancel_token,
             _PINVI_MAP_SERVICE_TOKEN_ENV: config.map_service_token,
@@ -7098,6 +7138,9 @@ def _runtime_secret_wiring(config: C6cDeploymentConfig) -> tuple[dict[str, dict[
         (_RESEARCH_KEY, config.research_key),
         (_RESEARCH_RAW, config.research_token),
         (_RESEARCH_DIGEST, config.research_digest),
+        (_ENRICHMENT_RAW, config.enrichment_token),
+        (_ENRICHMENT_DIGEST, config.enrichment_digest),
+        (_ENRICHMENT_NEXT, config.enrichment_digest_next),
         (_PINVI_ADMIN_FEATURES_READ_ENV, config.admin_features_read_token),
         (_MAP_ADMIN_FEATURES_READ_DIGEST_ENV, read_digest),
         (_MAP_READ_ENV, config.read_token),
@@ -7178,7 +7221,7 @@ def validate_runtime_secret_isolation(
         | _MAP_PRODUCTION_SECRET_ENV_NAMES
         | _MAP_PRODUCTION_API_CONTROL_ENV_NAMES
         | _MAP_FEATURE_CREATE_CONTROL_ENV_NAMES
-        | _ADMIN_FEATURES_READ_ENV_NAMES | _RESEARCH_ENV_NAMES
+        | _ADMIN_FEATURES_READ_ENV_NAMES | _OPTIONAL_AI_ENV_NAMES
     )
     for container_name, runtime_config in container_configs.items():
         if not isinstance(runtime_config, Mapping):
@@ -7203,7 +7246,7 @@ def validate_runtime_secret_isolation(
                 | _MAP_PRODUCTION_SECRET_ENV_NAMES
                 | _MAP_PRODUCTION_API_CONTROL_ENV_NAMES
                 | _MAP_FEATURE_CREATE_CONTROL_ENV_NAMES
-                | _ADMIN_FEATURES_READ_ENV_NAMES | _RESEARCH_ENV_NAMES
+                | _ADMIN_FEATURES_READ_ENV_NAMES | _OPTIONAL_AI_ENV_NAMES
             ):
                 if env_name not in allowed:
                     raise DeploymentContractError(
@@ -7222,7 +7265,7 @@ def validate_runtime_secret_isolation(
                     "a C6c runtime secret value leaks in an unauthorized variable"
                 )
         for env_name in allowed:
-            if env_name in _RESEARCH_ENV_NAMES and allowed[env_name] in ("", "false"):
+            if env_name in _OPTIONAL_AI_ENV_NAMES and allowed[env_name] in ("", "false"):
                 continue
             if env_name == _MAP_METRICS_TOKEN_ENV and not config.map_metrics_token:
                 continue  # 수집 전환 전 런타임에는 빈 키가 없어도 된다.
