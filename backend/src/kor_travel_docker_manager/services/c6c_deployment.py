@@ -3979,6 +3979,11 @@ def derive_curation_service_principal_environment(
     values = derive_pinvi_admin_features_read_environment(environment, error_type=error_type)
     values = _derive_request_token(values, _RESEARCH_RAW, _RESEARCH_DIGEST, error_type)
     values = _derive_request_token(values, _ENRICHMENT_RAW, _ENRICHMENT_DIGEST, error_type)
+    current = values[_ENRICHMENT_DIGEST]
+    if current:
+        for name, digest in values.items():
+            if name != _ENRICHMENT_DIGEST and name.endswith(("_SHA256", "_SHA256_NEXT")) and digest == current:
+                raise error_type(f"{_ENRICHMENT_RAW}는 {name}과 다른 자격이어야 합니다")
     next_digest = values.get(_ENRICHMENT_NEXT, "")
     if not isinstance(next_digest, str) or (next_digest and not re.fullmatch(r"[0-9a-f]{64}", next_digest)):
         raise error_type(f"{_ENRICHMENT_NEXT}에는 소문자 64자리 SHA-256 검증값이 필요합니다")

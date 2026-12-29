@@ -59,6 +59,7 @@ def test_snapshot_derives_the_digest_without_changing_other_credentials(tmp_path
 @pytest.mark.parametrize("updates", [
     {_RAW: "short"}, {_RAW: "x" * 513}, {_RAW: _TOKEN + " "},
     {_RAW: "", _DIGEST: _SHA}, {_DIGEST: _ROTATED}, {_RAW: "", _NEXT: _ROTATED},
+    {"KOR_TRAVEL_MAP_API_PINVI_AI_RESEARCH_TOKEN_SHA256_NEXT": _SHA},
     {_NEXT: _SHA}, {_NEXT: _ROTATED.upper()}, {_NEXT: "bad"},
     {"PINVI_KOR_TRAVEL_MAP_AI_RESEARCH_TOKEN": _TOKEN},
     {"KOR_TRAVEL_MAP_API_SERVICE_TOKEN": _TOKEN},
