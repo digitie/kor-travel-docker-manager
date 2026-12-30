@@ -1,13 +1,13 @@
 'use client';
 
 import { AdminIdentity, adminIdentityRoles } from '@kor-travel/ui/admin-identity';
-import { ADMIN_HOME_MENU_LABEL } from '@kor-travel/ui/admin-menu';
+import { ADMIN_HOME_MENU_LABEL, ADMIN_SYSTEM_MENU_LABELS } from '@kor-travel/ui/admin-menu';
 import { AdminRolesNotice, type AdminRolesState } from '@kor-travel/ui/admin-roles-notice';
 import { AdminBrandLink, AdminLogoutButton, AdminShell } from '@kor-travel/ui/admin-shell';
 import { AppMenu } from '@kor-travel/ui/app-menu';
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { APP_AREA, HOME_HREF, managerMenuGroups, RAIL_SERVICE } from './managerMenu';
+import { APP_AREA, HOME_HREF, managerMenuGroups, RAIL_SERVICE, SETTINGS_HREF } from './managerMenu';
 
 /** 공통 AdminShell의 rail/drawer 전환 기준(lg, 1024px)과 같은 값이다. 기존 export 호환용 이름이다. */
 export const DRAWER_MEDIA_QUERY = '(max-width: 63.999rem)';
@@ -32,7 +32,7 @@ type AppShellProps = {
   children: ReactNode;
   isLoggingOut: boolean;
   onLogout: () => void;
-  onOpenAdminSettings: () => void;
+  settingsPage?: boolean;
   onOpenBackupHistory: () => void;
   onOpenCommandPalette: () => void;
   onOpenRuntimePins: () => void;
@@ -50,7 +50,7 @@ export default function AppShell({
   children,
   isLoggingOut,
   onLogout,
-  onOpenAdminSettings,
+  settingsPage = false,
   onOpenBackupHistory,
   onOpenCommandPalette,
   onOpenRuntimePins,
@@ -59,19 +59,28 @@ export default function AppShell({
   const [activeHref, setActiveHref] = useState(HOME_HREF);
 
   useEffect(() => {
-    const updateActiveHref = () => setActiveHref(window.location.hash || HOME_HREF);
+    if (settingsPage) return;
+    const updateActiveHref = () => {
+      const hash = window.location.hash;
+      if (hash === '#settings' || hash === '#admin-settings') {
+        window.location.replace(SETTINGS_HREF);
+        return;
+      }
+      setActiveHref(hash || HOME_HREF);
+    };
     updateActiveHref();
     window.addEventListener('hashchange', updateActiveHref);
     return () => window.removeEventListener('hashchange', updateActiveHref);
-  }, []);
+  }, [settingsPage]);
 
   const menuGroups = managerMenuGroups({
-    onOpenAdminSettings, onOpenBackupHistory, onOpenCommandPalette, onOpenRuntimePins, onOpenSourceStatus,
-  });
+    onOpenBackupHistory, onOpenCommandPalette, onOpenRuntimePins, onOpenSourceStatus,
+  }, settingsPage);
   // 본문 건너뛰기처럼 메뉴에 없는 앵커에서는 홈을 선택한 채로 둔다.
-  const activeItemId = menuGroups.some((group) => group.items.some((item) => item.id === activeHref)) ? activeHref : HOME_HREF;
+  const activeItemId = settingsPage ? SETTINGS_HREF :
+    menuGroups.some((group) => group.items.some((item) => item.id === activeHref)) ? activeHref : HOME_HREF;
   // 같은 문서 안 앵커(#…)는 페이지가 아니므로 페이지 이름은 홈 라벨을 쓴다.
-  const pageTitle = title ?? ADMIN_HOME_MENU_LABEL;
+  const pageTitle = title ?? (settingsPage ? ADMIN_SYSTEM_MENU_LABELS.settings : ADMIN_HOME_MENU_LABEL);
   const identityRoles = adminIdentityRoles(roles);
   const rolesStatus = roles && roles.status !== 'pending' ? roles.status : undefined;
 
@@ -95,7 +104,7 @@ export default function AppShell({
       mainClassName="manager-main"
       mainId={MAIN_CONTENT_ID}
       menu={<AppMenu activeItemId={activeItemId} groups={menuGroups} label="관리" />}
-      navigationKey={activeHref}
+      navigationKey={settingsPage ? SETTINGS_HREF : activeHref}
       railFooter={({ collapsed }) => (
         <div className="flex flex-col gap-1">
           <AdminIdentity

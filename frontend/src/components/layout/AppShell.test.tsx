@@ -5,7 +5,7 @@ import { parseAdminRoles } from '@kor-travel/ui/admin-identity';
 import AppShell, { SIDEBAR_COLLAPSED_KEY } from './AppShell';
 import { APP_AREA, managerMenuGroups } from './managerMenu';
 
-const props = () => ({ isLoggingOut: false, onLogout: vi.fn(), onOpenAdminSettings: vi.fn(),
+const props = () => ({ isLoggingOut: false, onLogout: vi.fn(),
   onOpenBackupHistory: vi.fn(), onOpenCommandPalette: vi.fn(), onOpenRuntimePins: vi.fn(), onOpenSourceStatus: vi.fn() });
 
 afterEach(() => { cleanup(); localStorage.clear(); });
@@ -90,8 +90,7 @@ it('공통 메뉴 순서(홈 → 도메인 → 시스템)와 표준 라벨 "설�
   render(<AppShell {...handlers}>본문</AppShell>);
   const rail = document.querySelector<HTMLElement>('[data-slot="admin-shell-rail"]')!;
   expect(rail).toHaveAttribute('data-tone', 'brand');
-  await user.click(within(rail).getByRole('button', { name: '설정' }));
-  expect(handlers.onOpenAdminSettings).toHaveBeenCalledTimes(1);
+  expect(within(rail).getByRole('link', { name: '설정' })).toHaveAttribute('href', '/settings');
   await user.click(within(rail).getByRole('button', { name: /빠른 명령/ }));
   expect(handlers.onOpenCommandPalette).toHaveBeenCalledTimes(1);
   expect(within(rail).getByRole('link', { name: '앱별 상태' })).toHaveAttribute('href', '#service-groups');
@@ -124,4 +123,16 @@ it('역할 응답 형식이 틀리면 셸을 유지한 채 "권한 확인 불가
   await user.click(within(notice).getByRole('button'));
   expect(onRetryRoles).toHaveBeenCalledTimes(1);
   warn.mockRestore();
+});
+
+it('설정에서는 시스템 설정만 활성화하고 각 서비스 링크는 홈의 앵커를 가리킨다', () => {
+  render(<AppShell {...props()} settingsPage>본문</AppShell>);
+  const rail = within(document.querySelector<HTMLElement>('[data-slot="admin-shell-rail"]')!);
+  expect(document.title).toBe('Docker Manager - 설정');
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(document.title);
+  expect(rail.getByRole('link', { current: 'page' })).toHaveAccessibleName('설정');
+  expect(rail.getByRole('link', { name: '홈' })).toHaveAttribute('href', '/');
+  expect(rail.getByRole('link', { name: '서비스 원장' })).toHaveAttribute('href', '/#service-ledger');
+  expect(rail.getByRole('link', { name: '앱별 상태' })).toHaveAttribute('href', '/#service-groups');
+  expect(rail.getByRole('link', { name: '수집 경보' })).toHaveAttribute('href', '/#plane-alerts');
 });
