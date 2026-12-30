@@ -16,7 +16,10 @@ from kor_travel_docker_manager.api.admin import router as admin_router
 from kor_travel_docker_manager.api.auth import router as auth_router
 from kor_travel_docker_manager.api.backup_restore import router as backup_restore_router
 from kor_travel_docker_manager.api.routes import router as container_router
-from kor_travel_docker_manager.api.security import PUBLIC_API_KEY_SCHEME, require_public_api_key
+from kor_travel_docker_manager.api.security import (
+    PUBLIC_API_KEY_SCHEME,
+    require_metrics_session_or_key,
+)
 from kor_travel_docker_manager.api.system import VERSION
 from kor_travel_docker_manager.api.system import router as system_router
 from kor_travel_docker_manager.api.websocket import router as ws_router
@@ -421,7 +424,7 @@ def _metrics_auth_gate(
     if "authorization" in request.headers:
         _metrics_bearer(request)
     else:
-        require_public_api_key(request, header_key)
+        require_metrics_session_or_key(request, header_key)
 
 
 @app.get(
