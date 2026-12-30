@@ -344,6 +344,12 @@ def test_password_post_replace_commit_is_idempotent(isolated_admin, monkeypatch,
     assert login(client, old).status_code == 401
     assert login(client, new).status_code == 200
     assert events(db, "admin_password") == [("pending" if fault == "persistent" else "succeeded",)]
+    if fault == "persistent":
+        monkeypatch.setenv("KTDM_LOGIN_AUDIT_MAX_ROWS", "1")
+        _rotate_audit_tail()
+        _rotate_audit_tail()
+        assert events(db, "admin_password") == [("pending",)]
+        assert read(db, "select count(*) from login_audit_events") == [(2,)]
 
 
 def test_failed_key_operations_are_audited_without_input(isolated_admin):
@@ -436,3 +442,136 @@ def test_key_unknown_commit_does_not_issue_twice(isolated_admin, monkeypatch):
     assert "key" not in response.json()
     assert len(client.get(KEYS).json()) == 1
     assert events(db, "api_key") == [("succeeded",)]
+
+
+def _rotate_audit_tail():
+    from uuid import uuid4
+
+    from kor_travel_docker_manager.services.auth_service import prune_committed_audit
+
+    with database.get_db_session() as session:
+        session.add(
+            LoginAuditEvent(audit_event_id=str(uuid4()), event_type="logout", outcome="succeeded")
+        )
+        session.commit()
+        prune_committed_audit(session)
+
+
+@pytest.mark.parametrize("operation", ["issue", "revoke", "issue_then_revoke"])
+def test_key_commit_survives_pruning_before_recheck(isolated_admin, monkeypatch, operation):
+    from kor_travel_docker_manager.services.public_api_key_service import revoke_public_api_key
+
+    revoke = operation == "revoke"
+    client, _, db, old = isolated_admin
+    assert login(client, old).status_code == 200
+    monkeypatch.setenv("KTDM_LOGIN_AUDIT_MAX_ROWS", "1")
+    if revoke:
+        first = client.post(KEYS, json={"label": "demo"}).json()
+        url = KEYS + "/" + first["item"]["public_api_key_id"]
+    original = Session.commit
+    injected = False
+
+    def commit(session):
+        nonlocal injected
+        key_event = any(
+            isinstance(row, LoginAuditEvent) and row.event_type == "api_key" for row in session.new
+        )
+        original(session)
+        if key_event and not injected:
+            injected = True
+            if operation == "issue_then_revoke":
+                key_id = read(db, "select public_api_key_id from public_api_keys")[0][0]
+                revoke_public_api_key(key_id, revoked_by="other")
+            _rotate_audit_tail()
+            raise SQLAlchemyError("감사 보존 정리 직후 커밋 응답 유실")
+
+    monkeypatch.setattr(Session, "commit", commit)
+    response = client.delete(url) if revoke else client.post(KEYS, json={"label": "demo"})
+    assert injected
+    assert events(db, "api_key") == []
+    assert read(db, "select event_type from login_audit_events") == [("logout",)]
+    if operation == "issue_then_revoke":
+        assert response.status_code == 503
+        assert response.json()["detail"]["code"] == "API_KEY_STATE_UNKNOWN"
+        assert read(db, "select state from public_api_keys") == [("revoked",)]
+        return
+    assert response.status_code == 200
+    key = first["key"] if revoke else response.json()["key"]
+    assert public_api_key_is_valid(key) is not revoke
+
+
+def test_password_reservation_ack_lost_finalizes_only_the_original_row(isolated_admin, monkeypatch):
+    client, path, db, old = isolated_admin
+    assert login(client, old).status_code == 200
+    original = Session.commit
+    before = path.read_bytes()
+    ids = []
+
+    def commit(session):
+        pending = [
+            item.audit_event_id
+            for item in session.new
+            if isinstance(item, LoginAuditEvent) and item.outcome == "pending"
+        ]
+        original(session)
+        if pending:
+            ids.extend(pending)
+            raise SQLAlchemyError("감사 예약 확인 응답 유실")
+
+    monkeypatch.setattr(Session, "commit", commit)
+    new = secrets.token_hex(20)
+    assert change(client, old, new).status_code == 503
+    assert path.read_bytes() == before
+    assert len(ids) == 1
+    assert read(
+        db,
+        "select audit_event_id,outcome from login_audit_events where event_type='admin_password'",
+    ) == [(ids[0], "denied")]
+    assert login(client, new).status_code == 401
+    assert login(client, old).status_code == 200
+
+
+@pytest.mark.parametrize("fault", ["acquire", "unlock", "close"])
+def test_password_lock_fault_tracks_actual_replacement(isolated_admin, monkeypatch, fault, caplog):
+    import fcntl
+
+    client, path, db, old = isolated_admin
+    assert login(client, old).status_code == 200
+    original, close = fcntl.flock, os.close
+    locked = None
+    injected = False
+
+    def flock(fd, flags):
+        nonlocal locked, injected
+        if flags & fcntl.LOCK_EX:
+            if fault == "acquire":
+                injected = True
+                raise OSError("잠금 획득 실패")
+            locked = fd
+        original(fd, flags)
+        if fd == locked and flags == fcntl.LOCK_UN and fault == "unlock":
+            injected = True
+            raise OSError("잠금 해제 실패")
+
+    def close_fd(fd):
+        nonlocal injected
+        close(fd)
+        if fd == locked and fault == "close" and not injected:
+            injected = True
+            raise OSError("잠금 파일 정리 실패")
+
+    new = secrets.token_hex(20)
+    before = path.read_bytes()
+    with monkeypatch.context() as scope:
+        scope.setattr(fcntl, "flock", flock)
+        scope.setattr(os, "close", close_fd)
+        response = change(client, old, new)
+    assert injected
+    changed = fault != "acquire"
+    assert response.status_code == (200 if changed else 409)
+    assert (path.read_bytes() != before) is changed
+    assert os.environ["KTDM_ADMIN_PASSWORD_HASH"] in path.read_text()
+    assert login(client, old).status_code == (401 if changed else 200)
+    assert login(client, new).status_code == (200 if changed else 401)
+    assert events(db, "admin_password") == [("succeeded" if changed else "denied",)]
+    assert ("변경 잠금 정리 실패" in caplog.text) is changed

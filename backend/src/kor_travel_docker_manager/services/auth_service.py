@@ -499,15 +499,21 @@ def _prune_login_audit_events(session) -> None:
     max_rows = _login_audit_max_rows()
     if max_rows <= 0:
         return
+    # 비밀번호 변경의 유일한 영속 증거인 미확정 행은 결과 대조 전까지
+    # 완료 건수에 포함하지 않고, 정리 시점에도 상태를 다시 확인한다.
+    finalized = (LoginAuditEvent.event_type != "admin_password") | (
+        LoginAuditEvent.outcome != "pending"
+    )
     threshold_id = session.scalars(
         select(LoginAuditEvent.id)
+        .where(finalized)
         .order_by(LoginAuditEvent.id.desc())
         .offset(max_rows - 1)
         .limit(1)
     ).first()
     if threshold_id is None:
         return
-    session.execute(delete(LoginAuditEvent).where(LoginAuditEvent.id < threshold_id))
+    session.execute(delete(LoginAuditEvent).where(LoginAuditEvent.id < threshold_id, finalized))
     session.commit()
 
 

@@ -48,6 +48,13 @@ const LOGIN: LoginAuditEvent = {
 
 /** 공개 키/로그인 기록 두 GET을 각자 지정된 결과로 흘려보내는 기본 라우터. 개별
  * 테스트가 특정 경로만 override한다. */
+function unknownKey() {
+  return new ApiError(503, JSON.stringify({ detail: {
+    code: 'API_KEY_STATE_UNKNOWN',
+    message: '키 변경 결과를 확인할 수 없습니다.',
+  } }));
+}
+
 function routeApiJson(overrides: {
   publicKeys?: () => Promise<PublicApiKeySummary[]>;
   auditEvents?: () => Promise<LoginAuditEvent[]>;
@@ -70,6 +77,7 @@ function routeApiJson(overrides: {
 describe('AdminSettingsPanel — 오류 표시 분기', () => {
   afterEach(() => {
     cleanup();
+    window.sessionStorage.removeItem('manager.public-key-review');
     vi.resetAllMocks();
   });
 
@@ -244,6 +252,61 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     expect(screen.queryByText('fixture-user')).toBeNull();
     expect(screen.getByLabelText('현재 비밀번호')).toHaveValue('');
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('발급 결과 미확정이면 이전 목록을 버리고 사용자가 새 목록과 감사를 확인할 때까지 변경을 막는다', async () => {
+    const user = userEvent.setup();
+    let finish!: (items: PublicApiKeySummary[]) => void;
+    const delayed = new Promise<PublicApiKeySummary[]>((resolve) => { finish = resolve; });
+    const keys = vi.fn().mockResolvedValueOnce([]).mockReturnValueOnce(delayed).mockResolvedValue([KEY_ITEM]);
+    const audit = vi.fn().mockResolvedValue([]);
+    routeApiJson({ publicKeys: keys, auditEvents: audit });
+    mockedPostJson.mockRejectedValueOnce(unknownKey());
+    const panel = <AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />;
+    const { unmount } = renderWithQueryClient(panel);
+    await screen.findByText('발급한 공개 API 키가 없습니다.');
+    await user.click(screen.getByRole('button', { name: '랜덤 키 생성' }));
+    await screen.findByText(/키 변경 결과를 확인할 수 없습니다/);
+    await waitFor(() => expect(keys).toHaveBeenCalledTimes(2));
+    expect(audit).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/만들지 못했습니다. 다시 시도/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '목록과 감사 기록을 확인했습니다' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '랜덤 키 생성' }));
+    expect(mockedPostJson).toHaveBeenCalledTimes(1);
+    await act(async () => { finish([KEY_ITEM]); await delayed; });
+    await screen.findByText('테스트 키');
+    expect(screen.getByText(/원문을 받지 못한 새 키/)).toBeInTheDocument();
+    unmount();
+    renderWithQueryClient(panel);
+    await screen.findByText('테스트 키');
+    await user.click(screen.getByRole('button', { name: '랜덤 키 생성' }));
+    expect(mockedPostJson).toHaveBeenCalledTimes(1);
+    await user.click(await screen.findByRole('button', { name: '목록과 감사 기록을 확인했습니다' }));
+    expect(screen.getByRole('button', { name: '테스트 키 키 폐기' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '랜덤 키 생성' })).toBeEnabled();
+  });
+
+  it('폐기 결과 미확정 후 조회가 실패하면 변경을 차단하고 재조회로만 복구한다', async () => {
+    const user = userEvent.setup();
+    const keys = vi.fn().mockResolvedValueOnce([KEY_ITEM])
+      .mockRejectedValueOnce(new ApiError(500, ''))
+      .mockResolvedValue([{ ...KEY_ITEM, state: 'revoked' }]);
+    const audit = vi.fn().mockResolvedValue([]);
+    routeApiJson({ publicKeys: keys, auditEvents: audit });
+    vi.mocked(deleteJson).mockRejectedValueOnce(unknownKey());
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    await user.click(await screen.findByRole('button', { name: '테스트 키 키 폐기' }));
+    await user.click(screen.getByRole('button', { name: '폐기' }));
+    await screen.findByText(/키 변경 결과를 확인할 수 없습니다/);
+    expect(screen.queryByText(/폐기하지 못했습니다. 다시 시도/)).toBeNull();
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }));
+    await screen.findByText('폐기됨');
+    expect(audit).toHaveBeenCalledTimes(2);
+    expect(keys).toHaveBeenCalledTimes(3);
+    expect(deleteJson).toHaveBeenCalledTimes(1);
+    expect(mockedPostJson).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '목록과 감사 기록을 확인했습니다' }));
+    expect(screen.queryByRole('button', { name: '테스트 키 키 폐기' })).toBeNull();
   });
 
   it('발급 전 시작한 목록이 늦게 도착해도 발급 행을 유지하고 세션 변경 시 원문을 지운다', async () => {

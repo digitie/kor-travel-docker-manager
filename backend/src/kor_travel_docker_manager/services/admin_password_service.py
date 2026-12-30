@@ -284,6 +284,7 @@ def _rewrite_env_single_key_under_mutation_lock(
     text, identity = _read_env(path)
     values = _parse_dotenv(text)
     stored = values.get(name, "")
+    applied = False
     try:
         with c6c_deployment_lock(manager_mutation_lock_path(values)):
             # lock 경로를 고른 뒤 잡기 전까지 `.env`가 바뀌었다면 그 선택은 낡았다.
@@ -304,6 +305,12 @@ def _rewrite_env_single_key_under_mutation_lock(
             _rewrite_env_single_key(path, name, value, expected_identity=observed)
             # 다음 변경이 이전 자격으로 검증되지 않도록 같은 잠금 안에서 반영한다.
             os.environ[name] = value
+            applied = True
+    except OSError as exc:
+        if not applied:
+            raise AdminPasswordError("ENV_WRITE_FAILED", "비밀번호를 저장하지 못했습니다.") from exc
+        # 잠금 해제 실패로 이미 교체한 자격을 실패로 보고하거나 재시도하지 않는다.
+        logger.error("비밀번호 교체 후 변경 잠금 정리 실패 (%s)", type(exc).__name__)
     except ManagerMutationActiveError as exc:
         # 본문은 이 예외를 내지 않는다 — lock 획득의 경합뿐이다.
         raise AdminPasswordError("MANAGER_MUTATION_ACTIVE", str(exc), status_code=409) from exc
