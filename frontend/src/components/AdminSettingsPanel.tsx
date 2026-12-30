@@ -68,7 +68,7 @@ function toKeyRow(item: PublicApiKeySummary): PublicApiKeyRow {
 // 요청은 패널보다 오래 살 수 있다. 탭 저장소에는 확인 필요 여부만 기록하고,
 // 응답이나 키 원문을 다시 연 패널에 전달하지 않는다.
 const REVIEW_KEY = 'manager.public-key-review';
-type KeyGate = 'idle' | 'waiting' | 'refresh' | 'review';
+type KeyGate = 'checking' | 'idle' | 'waiting' | 'refresh' | 'review';
 type KeyChange = { sessionKey: string | null; resume?: () => void };
 let pendingChange: KeyChange | undefined;
 let memoryReview = false;
@@ -171,18 +171,26 @@ function useAdminSettingsPanelModel({ canEdit, sessionKey }: AdminSettingsPanelP
     [canEdit, loadAuditEvents, passwordReady, passwordValues, passwordForm, patchPasswordState]
   );
 
-  const [keyGate, setKeyGate] = useState(initialKeyGate);
+  // 세션·역할이 달라지면 SessionSettingsPanel이 새로 마운트된다.
+  // 관리자는 탭 저장소 확인이 끝날 때까지 키 변경을 열지 않는다.
+  const [keyGate, setKeyGate] = useState<KeyGate>(() => canEdit ? 'checking' : 'idle');
   useLayoutEffect(() => {
-    if (!canEdit || initialKeyGate() !== 'idle') return;
-    // 저장소 접근이 차단되거나 가득 차면 이전 문서의 변경 여부를 알 수 없다.
-    // 새로 진입할 때 목록과 감사 대조를 먼저 요구하고, 확인 뒤에는 메모리로 보호한다.
+    if (keyGate !== 'checking') return;
+    const previous = initialKeyGate();
+    if (previous !== 'idle') {
+      setKeyGate(previous);
+      return;
+    }
+    // 실제 대조 표시는 건드리지 않고 쓰기 가능 여부만 확인한다.
+    const probe = REVIEW_KEY + '.probe';
     try {
-      window.sessionStorage.setItem(REVIEW_KEY, '1');
-      window.sessionStorage.removeItem(REVIEW_KEY);
+      window.sessionStorage.setItem(probe, '1');
+      window.sessionStorage.removeItem(probe);
+      setKeyGate('idle');
     } catch {
       setKeyGate('review');
     }
-  }, [canEdit]);
+  }, [keyGate]);
   const reloadKeys = keyQuery.retry;
   const requireReview = useCallback(() => {
     setKeyGate('review');

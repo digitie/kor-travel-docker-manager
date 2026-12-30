@@ -89,7 +89,7 @@ test('탭 저장소를 쓸 수 없으면 새 문서에서 키 변경 전에 목�
   await page.addInitScript(() => {
     const save = Storage.prototype.setItem;
     Storage.prototype.setItem = function (name, value) {
-      if (name === 'manager.public-key-review') throw new DOMException('blocked', 'QuotaExceededError');
+      if (name.startsWith('manager.public-key-review')) throw new DOMException('blocked', 'QuotaExceededError');
       save.call(this, name, value);
     };
   });

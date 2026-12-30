@@ -1145,6 +1145,45 @@ export default function DashboardClient(props: DashboardProps = {}) {
   return suspended ? null : <ManagerPage {...props} />;
 }
 
+function SettingsContent({ model }: { model: DashboardModel }) {
+  const { settingsSessionKey, sessionRoles, isAdmin, logoutMutation, retryRoles, rolesRetrying } = model;
+  if (logoutMutation.isPending || sessionRoles.status === 'malformed') return null;
+  if (settingsSessionKey && hasAdminRole(sessionRoles, 'viewer')) {
+    return <AdminSettingsPanel sessionKey={settingsSessionKey} canEdit={isAdmin} />;
+  }
+  return (
+    <div className="space-y-3">
+      <p role="alert">설정을 보려면 유효한 세션과 조회자 이상의 권한이 필요합니다.</p>
+      <Button variant="outline" onClick={retryRoles} loading={rolesRetrying}>다시 확인</Button>
+    </div>
+  );
+}
+
+function DashboardContent({ model }: { model: DashboardModel }) {
+  const { error, isWsConnected } = model;
+  return (
+    <div className="dashboard-stack">
+      <DashboardOverview model={model} />
+
+      <PlaneAlertsPanel />
+
+      {error && !isWsConnected && (
+        <section className="ops-alert ops-alert--danger" role="alert">
+          <ShieldAlert className="w-5 h-5 shrink-0 text-danger" />
+          <div>
+            <p className="font-semibold text-danger">통신 연결 오류</p>
+            <p className="mt-1 text-ink">백엔드 서버가 {BACKEND_URL}에서 실행 중인지와 Docker 엔진 상태를 확인해 주세요.</p>
+          </div>
+        </section>
+      )}
+
+      <ServiceGroups model={model} />
+
+      <FleetLedger model={model} />
+    </div>
+  );
+}
+
 function ManagerPage({ initialService, settingsPage = false }: DashboardProps) {
   const model = useDashboardModel(initialService, settingsPage);
   const {
@@ -1164,22 +1203,18 @@ function ManagerPage({ initialService, settingsPage = false }: DashboardProps) {
     retryRoles,
     sessionRoles,
     sessionUsername,
-    settingsSessionKey,
-    isAdmin,
     refetchAuth,
     isAuthenticated,
     setIsLoggingOut,
     confirmation,
-    isWsConnected,
     detailContainer,
     closeDetailModal,
     isLoading,
-    error,
     detailTarget,
     logoutMutation,
     requestLogout,
   } = model;
-if (isAuthLoading) {
+  if (isAuthLoading) {
     return (
       <div className="min-h-screen bg-page text-ink flex items-center justify-center">
         <div className="flex items-center gap-2 text-sm text-secondary">
@@ -1255,35 +1290,9 @@ if (isAuthLoading) {
       onOpenSourceStatus={() => setIsSourceStatusOpen(true)}
     >
       {settingsPage ? (
-        settingsSessionKey && hasAdminRole(sessionRoles, 'viewer') ? (
-          <AdminSettingsPanel sessionKey={settingsSessionKey} canEdit={isAdmin} />
-        ) : !logoutMutation.isPending && sessionRoles.status !== 'malformed' && (
-          <div className="space-y-3">
-            <p role="alert">설정을 보려면 유효한 세션과 조회자 이상의 권한이 필요합니다.</p>
-            <Button variant="outline" onClick={retryRoles} loading={rolesRetrying}>다시 확인</Button>
-          </div>
-        )
+        <SettingsContent model={model} />
       ) : (
-        <div className="dashboard-stack">
-          <DashboardOverview model={model} />
-
-          <PlaneAlertsPanel />
-
-          {error && !isWsConnected && (
-            <section className="ops-alert ops-alert--danger" role="alert">
-              <ShieldAlert className="w-5 h-5 shrink-0 text-danger" />
-              <div>
-                <p className="font-semibold text-danger">통신 연결 오류</p>
-                <p className="mt-1 text-ink">백엔드 서버가 {BACKEND_URL}에서 실행 중인지와 Docker 엔진 상태를 확인해 주세요.</p>
-              </div>
-            </section>
-          )}
-
-          <ServiceGroups model={model} />
-
-          <FleetLedger model={model} />
-
-        </div>
+        <DashboardContent model={model} />
       )}
       <CommandPalette model={model} />
 
