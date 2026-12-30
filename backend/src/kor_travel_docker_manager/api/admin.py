@@ -1,11 +1,20 @@
 import asyncio
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated, Literal
+from uuid import uuid4
 
 import docker
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import select, update
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
+from kor_travel_docker_manager import database
 from kor_travel_docker_manager.api.roles import require_admin_role, require_viewer
+from kor_travel_docker_manager.models import LoginAuditEvent
 from kor_travel_docker_manager.services._common.health import ProbeFailure, bounded_probe
 from kor_travel_docker_manager.services.admin_password_service import (
     MIN_NEW_PASSWORD_LENGTH,
@@ -18,6 +27,7 @@ from kor_travel_docker_manager.services.auth_service import (
     list_login_audit_events,
     login_attempt,
     login_bucket_is_shared_fallback,
+    prune_committed_audit,
     record_login_audit_event,
     record_login_result,
 )
@@ -93,23 +103,76 @@ def get_public_api_keys(
     return list_public_api_keys(limit=limit)
 
 
+@contextmanager
+def _key_change(
+    request: Request, actor: AdminSessionContext, failure: str
+) -> Iterator[tuple[Session, str]]:
+    audit_id = str(uuid4())
+    try:
+        with database.get_db_session() as db:
+            yield db, audit_id
+            db.commit()
+            prune_committed_audit(db)
+    except SQLAlchemyError:
+        # 커밋 직후 응답이 끊긴 경우에는 새 연결로 같은 감사 ID를 확인한다.
+        # 성공이 이미 저장됐으면 키를 다시 만들거나 실패 기록을 추가하지 않는다.
+        try:
+            with database.get_db_session() as check:
+                if (
+                    check.scalar(
+                        select(LoginAuditEvent.id).where(
+                            LoginAuditEvent.audit_event_id == audit_id,
+                            LoginAuditEvent.outcome == "succeeded",
+                        )
+                    )
+                    is not None
+                ):
+                    return
+        except SQLAlchemyError:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "API_KEY_STATE_UNKNOWN",
+                    "message": "키 변경 결과를 확인할 수 없습니다. 목록을 확인하세요.",
+                },
+            ) from None
+        record_login_result(
+            request,
+            audit_id=audit_id,
+            event_type="api_key",
+            outcome="failed",
+            attempted_username=actor.username,
+            reason=failure,
+            session_id_hash=actor.session_id_hash,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "API_KEY_WRITE_FAILED", "message": "키 변경을 저장하지 못했습니다."},
+        ) from None
+
+
 @router.post("/public-api-keys")
 def post_public_api_key(
     payload: PublicApiKeyCreateRequest,
     request: Request,
     session: Annotated[AdminSessionContext, Depends(require_admin_role)],
 ):
-    result = create_public_api_key(label=payload.label, created_by=session.username)
-    item = result["item"]
-    record_login_audit_event(
-        request,
-        event_type="api_key",
-        outcome="succeeded",
-        attempted_username=session.username,
-        reason="public_api_key_created",
-        session_id_hash=session.session_id_hash,
-        detail={"label": payload.label, "key_hint": item["key_hint"]},
-    )
+    with _key_change(request, session, "public_api_key_create_failed") as (db, audit_id):
+        result = create_public_api_key(
+            label=payload.label, created_by=session.username, transaction=db
+        )
+        item = result["item"]
+        record_login_audit_event(
+            request,
+            transaction=db,
+            audit_id=audit_id,
+            event_type="api_key",
+            outcome="succeeded",
+            attempted_username=session.username,
+            reason="public_api_key_created",
+            session_id_hash=session.session_id_hash,
+            detail={"label": payload.label, "key_hint": item["key_hint"]},
+        )
     return result
 
 
@@ -120,7 +183,21 @@ def delete_public_api_key(
     session: Annotated[AdminSessionContext, Depends(require_admin_role)],
 ):
     try:
-        result = revoke_public_api_key(public_api_key_id, revoked_by=session.username)
+        with _key_change(request, session, "public_api_key_revoke_failed") as (db, audit_id):
+            result = revoke_public_api_key(
+                public_api_key_id, revoked_by=session.username, transaction=db
+            )
+            record_login_audit_event(
+                request,
+                transaction=db,
+                audit_id=audit_id,
+                event_type="api_key",
+                outcome="succeeded",
+                attempted_username=session.username,
+                reason="public_api_key_revoked",
+                session_id_hash=session.session_id_hash,
+                detail={"key_hint": result["key_hint"]},
+            )
     except KeyError as exc:
         raise HTTPException(
             status_code=404,
@@ -129,15 +206,6 @@ def delete_public_api_key(
                 "message": "해당 공개 API 키를 찾을 수 없습니다.",
             },
         ) from exc
-    record_login_audit_event(
-        request,
-        event_type="api_key",
-        outcome="succeeded",
-        attempted_username=session.username,
-        reason="public_api_key_revoked",
-        session_id_hash=session.session_id_hash,
-        detail={"key_hint": result["key_hint"]},
-    )
     return result
 
 
@@ -177,31 +245,72 @@ def _change_admin_password(
             },
             headers={"Retry-After": str(retry_after)},
         )
-    try:
-        change_admin_password(
-            current_password=payload.current_password,
-            new_password=payload.new_password,
-        )
-    except AdminPasswordError as exc:
-        record_login_result(
+    audit_id = str(uuid4())
+    reserved = False
+    replaced = False
+
+    def reserve() -> None:
+        # 현재 자격과 정책을 검증한 경우에만 시도를 남긴다. 느린 해시 계산 중에는
+        # DB 쓰기 잠금을 잡지 않는다. 성공 UPDATE는 파일 반영 전까지 미커밋이다.
+        nonlocal reserved
+        record_login_audit_event(
             request,
-            # 잘못된 현재 비밀번호만 로그인 카운터에 합류시킨다. 나머지 거부는 자격증명
-            # 추측이 아니므로 브루트포스 카운터를 오염시키면 안 된다.
-            event_type="login" if exc.code == "INVALID_CREDENTIALS" else "admin_password",
-            outcome="denied",
-            attempted_username=admin_username(),
-            reason=(
-                "invalid_credentials"
-                if exc.code == "INVALID_CREDENTIALS"
-                else exc.code.lower()[:80]
-            ),
+            audit_id=audit_id,
+            event_type="admin_password",
+            outcome="pending",
+            reason="admin_password_pending",
+            attempted_username=session.username,
             session_id_hash=session.session_id_hash,
-            detail={"code": exc.code},
         )
+        reserved = True
+        _finish_password(db, audit_id, "succeeded", "admin_password_changed")
+
+    try:
+        with database.get_db_session() as db:
+            change_admin_password(
+                current_password=payload.current_password,
+                new_password=payload.new_password,
+                before_write=reserve,
+            )
+            if reserved:
+                replaced = True
+                db.commit()
+                return {"ok": True}
+    except SQLAlchemyError:
+        if replaced:
+            # 파일과 프로세스는 이미 바뀌었다. 커밋 응답 유실 때도 같은 행만 갱신한다.
+            _recover_password(audit_id, "succeeded", "admin_password_changed")
+            return {"ok": True}
+        if reserved:
+            _recover_password(audit_id, "denied", "audit_unavailable")
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "AUDIT_UNAVAILABLE", "message": "변경 기록을 저장할 수 없습니다."},
+        ) from None
+    except AdminPasswordError as exc:
+        if reserved:
+            _recover_password(audit_id, "denied", exc.code.lower()[:80])
+        else:
+            record_login_result(
+                request,
+                # 잘못된 현재 비밀번호만 로그인 카운터에 합류시킨다. 나머지 거부는 자격증명
+                # 추측이 아니므로 브루트포스 카운터를 오염시키면 안 된다.
+                event_type="login" if exc.code == "INVALID_CREDENTIALS" else "admin_password",
+                outcome="denied",
+                attempted_username=admin_username(),
+                reason=(
+                    "invalid_credentials"
+                    if exc.code == "INVALID_CREDENTIALS"
+                    else exc.code.lower()[:80]
+                ),
+                session_id_hash=session.session_id_hash,
+                detail={"code": exc.code},
+            )
+        message = "비밀번호 저장에 실패했습니다." if exc.code.startswith("ENV_") else str(exc)
         raise HTTPException(
             status_code=exc.status_code,
-            detail={"code": exc.code, "message": str(exc)},
-        ) from exc
+            detail={"code": exc.code, "message": message},
+        ) from None
     # 비밀번호도 해시도 `.env` 경로도 감사에 넣지 않는다 — detail에는 상관관계 ID만 남는다.
     record_login_result(
         request,
@@ -212,3 +321,27 @@ def _change_admin_password(
         session_id_hash=session.session_id_hash,
     )
     return {"ok": True}
+
+
+def _finish_password(db: Session, audit_id: str, outcome: str, reason: str) -> None:
+    result = db.execute(
+        update(LoginAuditEvent)
+        .where(LoginAuditEvent.audit_event_id == audit_id, LoginAuditEvent.outcome == "pending")
+        .values(outcome=outcome, reason=reason)
+    )
+    if result.rowcount != 1:
+        # 커밋은 됐지만 응답만 실패했다면 기존 결과를 그대로 둔다.
+        existing = db.scalar(
+            select(LoginAuditEvent.outcome).where(LoginAuditEvent.audit_event_id == audit_id)
+        )
+        if existing != outcome:
+            raise SQLAlchemyError("감사 예약을 찾을 수 없습니다.")
+
+
+def _recover_password(audit_id: str, outcome: str, reason: str) -> None:
+    try:
+        with database.get_db_session() as db:
+            _finish_password(db, audit_id, outcome, reason)
+            db.commit()
+    except SQLAlchemyError:
+        logging.getLogger(__name__).error("비밀번호 변경 감사가 미확정 상태입니다.")

@@ -1,6 +1,8 @@
+from contextlib import nullcontext
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
 
 from kor_travel_docker_manager import database
 from kor_travel_docker_manager._time import utc_iso, utcnow
@@ -18,7 +20,9 @@ _db_initialized = False
 _db_engine_id: int | None = None
 
 
-def create_public_api_key(*, label: str | None, created_by: str | None) -> dict[str, object]:
+def create_public_api_key(
+    *, label: str | None, created_by: str | None, transaction: Session | None = None
+) -> dict[str, object]:
     _ensure_db()
     api_key = generate_public_api_key()
     now = utcnow()
@@ -31,11 +35,14 @@ def create_public_api_key(*, label: str | None, created_by: str | None) -> dict[
         created_at=now,
         created_by=created_by,
     )
-    with database.get_db_session() as session:
+    with (
+        nullcontext(transaction) if transaction is not None else database.get_db_session()
+    ) as session:
         session.add(item)
-        session.commit()
-        session.refresh(item)
+        session.flush()
         summary = _public_api_key_summary(item)
+        if transaction is None:
+            session.commit()
     return {"key": api_key, "item": summary}
 
 
@@ -48,24 +55,28 @@ def list_public_api_keys(*, limit: int = 100) -> list[dict[str, object]]:
         return [_public_api_key_summary(row) for row in rows]
 
 
-def revoke_public_api_key(public_api_key_id: str, *, revoked_by: str | None) -> dict[str, object]:
+def revoke_public_api_key(
+    public_api_key_id: str, *, revoked_by: str | None, transaction: Session | None = None
+) -> dict[str, object]:
     _ensure_db()
     now = utcnow()
-    with database.get_db_session() as session:
+    with (
+        nullcontext(transaction) if transaction is not None else database.get_db_session()
+    ) as session:
         row = session.scalars(
-            select(PublicApiKey).where(
+            update(PublicApiKey)
+            .where(
                 PublicApiKey.public_api_key_id == public_api_key_id,
                 PublicApiKey.state == "active",
             )
+            .values(state="revoked", revoked_at=now, revoked_by=revoked_by)
+            .returning(PublicApiKey)
         ).first()
         if row is None:
             raise KeyError(public_api_key_id)
-        row.state = "revoked"
-        row.revoked_at = now
-        row.revoked_by = revoked_by
-        session.commit()
-        session.refresh(row)
         summary = _public_api_key_summary(row)
+        if transaction is None:
+            session.commit()
     return summary
 
 
