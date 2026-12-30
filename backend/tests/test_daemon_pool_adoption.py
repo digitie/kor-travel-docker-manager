@@ -290,7 +290,7 @@ print(json.dumps(seen))
 
 
 #: backend와 backup 사본의 제작 커밋은 별도로 고정한다. host의 해당 파일과 내용이 같아야 한다.
-_COPIES_COMMON = "dc906a64f1c22832e2639c882a563a2e117faf6c"
+_COPIES_COMMON = "06c584f6d889920cc1ac115fda8741d6b702e321"
 _COPIES_AHEAD_OF_WHEEL: set[str] = set()
 
 

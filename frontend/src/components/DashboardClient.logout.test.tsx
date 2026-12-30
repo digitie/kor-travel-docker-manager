@@ -6,14 +6,15 @@ import { AdminLogoutButton } from '@kor-travel/ui/admin-shell';
 
 vi.mock('next/dynamic', () => ({ default: () => () => null }));
 vi.mock('./layout/AppShell', () => ({
-  default: ({ children, onLogout, isLoggingOut, onOpenAdminSettings, username }: {
+  default: ({ children, onLogout, isLoggingOut, username }: {
     children: ReactNode; onLogout: () => Promise<void>; isLoggingOut: boolean;
-    onOpenAdminSettings: () => void; username: string;
+    username: string;
   }) =>
-    <div><button onClick={onOpenAdminSettings}>{username} 설정</button><AdminLogoutButton pending={isLoggingOut} onLogout={onLogout} />{children}</div>,
+    <div><span>{username} 설정</span><AdminLogoutButton pending={isLoggingOut} onLogout={onLogout} />{children}</div>,
 }));
 
 import DashboardClient from './DashboardClient';
+import SettingsPage from '@/app/settings/page';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -326,8 +327,7 @@ it.each([403, 503])('관리자 배경 재확인 %s 뒤 이전 설정을 폐기�
     json({ authenticated: true, username, roles, expires_at: '2099-01-01T00:00:00Z' });
   authNext = deferred<Response>();
   authNext.resolve(verified('first', ['admin']));
-  await mount();
-  fireEvent.click(screen.getByRole('button', { name: 'first 설정' }));
+  mountSettings();
   await screen.findByText('로그인 · previous');
   fireEvent.change(screen.getByLabelText('현재 비밀번호'), { target: { value: 'fixture' } });
 
@@ -337,24 +337,24 @@ it.each([403, 503])('관리자 배경 재확인 %s 뒤 이전 설정을 폐기�
     await act(async () => { await client.invalidateQueries({ queryKey: ['auth-me'] }); });
   }
   await recheck(json({ detail: 'private detail' }, status));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expect(screen.queryByLabelText('현재 비밀번호')).toBeNull());
   expect(screen.queryByText('로그인 · previous')).toBeNull();
   expect(screen.queryByText('first 설정')).toBeNull();
   expect(document.body).not.toHaveTextContent('private detail');
-  expect(Socket.instances[0].readyState).toBe(3);
+  expect(Socket.instances).toHaveLength(0);
 
   expect(client.getQueryData(['targets'])).toBeUndefined();
   authNext = deferred<Response>();
   fireEvent.click(screen.getByRole('button', { name: '다시 확인' }));
   expect(screen.queryByText('first 설정')).toBeNull();
   await act(async () => { authNext!.resolve(verified('first', ['admin'])); });
-  fireEvent.click(await screen.findByRole('button', { name: 'first 설정' }));
+  await screen.findByText('first 설정');
   expect(await screen.findByLabelText('현재 비밀번호')).toHaveValue('');
   await screen.findByText('로그인 · previous');
   await recheck(json({}, status));
   await screen.findByText('관리자 권한을 확인하지 못했습니다.');
   await recheck(verified('second', ['viewer']));
-  fireEvent.click(await screen.findByRole('button', { name: 'second 설정' }));
+  await screen.findByText('second 설정');
   expect(await screen.findByText('관리자만 볼 수 있습니다.')).toBeVisible();
   expect(screen.queryByText('로그인 · previous')).toBeNull();
   expect(screen.queryByLabelText('현재 비밀번호')).toBeNull();
@@ -382,7 +382,83 @@ it('로그아웃과 재검증이 모두 실패해도 명시적 재확인이 성�
   });
   await waitFor(() => expect(containerCalls()).toBeGreaterThan(before));
   await waitFor(() => expect(Socket.instances).toHaveLength(2));
-  fireEvent.click(await screen.findByRole('button', { name: 'verified 설정' }));
+  cleanup();
+  mountSettings();
   expect(await screen.findByLabelText('현재 비밀번호')).toBeVisible();
   expect(steps).toEqual(['logout_post']);
+});
+
+function mountSettings() {
+  render(<QueryClientProvider client={client}><SettingsPage /></QueryClientProvider>);
+}
+
+function settingsSession(roles: unknown, expires_at = '2099-01-01T00:00:00Z') {
+  authNext = deferred<Response>();
+  authNext.resolve(json({ authenticated: true, username: 'settings-user', roles, expires_at }));
+}
+
+it.each(['viewer', 'operator'])('직접 설정 진입 시 %s는 목록만 한 번 읽고 소켓과 관리 작업은 열지 않는다', async role => {
+  settingsSession([role]);
+  mountSettings();
+  await screen.findByText('발급한 공개 API 키가 없습니다.');
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByLabelText('현재 비밀번호')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Docker 데몬 점검' })).toBeNull();
+  expect(calls).toEqual(['/api/v1/auth/me', '/api/v1/admin/public-api-keys']);
+  expect(Socket.instances).toHaveLength(0);
+});
+
+it.each([
+  { roles: [], expiry: undefined },
+  { roles: 'admin', expiry: undefined },
+  { roles: ['admin'], expiry: '' },
+  { roles: ['admin'], expiry: 'expired' },
+  { roles: ['admin'], expiry: '2000-01-01T00:00:00Z' },
+])('역할이나 세션을 확인할 수 없으면 설정 요청이 없다 ($roles, $expiry)', async ({ roles, expiry }) => {
+  settingsSession(roles, expiry);
+  mountSettings();
+  await screen.findByText('settings-user 설정');
+  expect(screen.queryByLabelText('현재 비밀번호')).toBeNull();
+  expect(calls).toEqual(['/api/v1/auth/me']);
+});
+
+it.each(['history', 'storage'])('%s 복원·무효화 중 이전 계정의 인증 정보와 입력을 버린다', async source => {
+  settingsSession(['admin']);
+  mountSettings();
+  await screen.findByText('로그인 · previous');
+  fireEvent.change(screen.getByLabelText('현재 비밀번호'), { target: { value: 'fixture' } });
+  authNext = deferred<Response>();
+  act(() => {
+    if (source === 'storage') window.dispatchEvent(new StorageEvent('storage', { key: 'manager.admin.logout' }));
+    else window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+  });
+  await waitFor(() => expect(screen.queryByLabelText('현재 비밀번호')).toBeNull());
+  expect(screen.queryByText('로그인 · previous')).toBeNull();
+  if (source === 'history') act(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); });
+  await waitFor(() => expect(calls.filter(path => path === '/api/v1/auth/me')).toHaveLength(2));
+  expect(screen.queryByLabelText('현재 비밀번호')).toBeNull();
+  await act(async () => { authNext!.resolve(json({}, 401)); });
+  await screen.findByLabelText('비밀번호');
+  expect(calls.filter(path => path.startsWith('/api/v1/admin/'))).toHaveLength(2);
+  expect(Socket.instances).toHaveLength(0);
+});
+
+it('설정 페이지의 만료 경계에서 기존 감사·비밀번호를 지우고 다시 인증한다', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  try {
+    settingsSession(['admin'], new Date(Date.now() + 60_000).toISOString());
+    mountSettings();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(screen.getByText('로그인 · previous')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('현재 비밀번호'), { target: { value: 'fixture' } });
+    authNext = deferred<Response>();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(screen.queryByText('로그인 · previous')).toBeNull();
+    expect(screen.queryByLabelText('현재 비밀번호')).toBeNull();
+    expect(calls.filter(path => path === '/api/v1/auth/me')).toHaveLength(2);
+    await act(async () => { authNext!.resolve(json({}, 401)); await vi.advanceTimersByTimeAsync(100); });
+    expect(screen.getByLabelText('비밀번호')).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
 });

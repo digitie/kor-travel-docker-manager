@@ -49,7 +49,8 @@ export async function mockBackend(
       if (path.endsWith('/action')) actions++;
     }
     let status = 200;
-    if (path.endsWith('/auth/me')) body = { authenticated, username: 'admin', expires_at: '', roles: options.roles ?? ['viewer', 'operator', 'admin'] };
+    if (path.endsWith('/auth/me')) body = { authenticated, username: 'admin', expires_at: '2099-01-01T00:00:00Z', roles: options.roles ?? ['viewer', 'operator', 'admin'] };
+    else if (path.endsWith('/public-api-keys') || path.endsWith('/login-audit-events')) body = [];
     // 엔진 경로를 옛 `/backups`보다 먼저 본다(`/backup-engine/backups`도 `/backups`로 끝난다).
     else if (path.includes('/backup-engine/') && path.endsWith('/restore') && route.request().method() === 'POST') {
       restoreRequests.push(route.request().postDataJSON());

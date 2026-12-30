@@ -48,6 +48,7 @@ import ToastStack from './Toast';
 import { type ToastItem, errorToast, successToast } from '@/lib/toasts';
 import StatStrip from './StatStrip';
 import AppShell from './layout/AppShell';
+import { SETTINGS_HREF } from './layout/managerMenu';
 import { humanizeError } from '@/lib/errors';
 import {
   DiskUsageResponse,
@@ -104,20 +105,20 @@ function dagsterServiceActions(container: ContainerStatus): DagsterServiceAction
   return container.status === 'running' ? ['dagster-restart', 'force-stop'] : ['dagster-restart'];
 }
 
-/** rail AdminIdentity와 설정 대화상자의 편집 권한(Common AC-17). `/auth/me`의 `roles`는 공용 parser로만 읽는다 —
+/** rail AdminIdentity와 설정 페이지의 편집 권한(Common AC-17). `/auth/me`의 `roles`는 공용 parser로만 읽는다 —
  * 없거나 형식이 틀리면 빈 집합(최소 권한)이고 셸은 그대로 둔 채 `AdminRolesNotice`가 다시 시도를 안내한다. 역할이 빈
  * 목록이면(설정 오류) "권한 없음"이다. 로그인 전·확인 중에는 `pending`(역할 없음, 안내 없음)이다. */
 function useSessionIdentity(auth: AuthMe | undefined) {
   const authenticated = auth?.authenticated === true;
   const sessionRoles: AdminRolesState = useAdminRoles(authenticated ? auth : undefined, { pending: !authenticated });
-  return { sessionRoles, sessionUsername: auth?.username, isAdmin: hasAdminRole(sessionRoles, 'admin') };
+  return { sessionRoles, sessionUsername: auth?.username, isAdmin: authenticated && hasAdminRole(sessionRoles, 'admin') };
 }
 
-function useDashboardSession() {
+function useDashboardSession(settingsPage: boolean) {
   const queryClient = useQueryClient();
-  const [isAdminSettingsOpen, setIsAdminSettingsOpen] = useState<boolean>(false);
   const {
     data: cachedAuth,
+    dataUpdatedAt,
     isError: authFailed,
     isLoading: isAuthLoading,
     refetch: refetchAuth,
@@ -132,7 +133,6 @@ function useDashboardSession() {
   // 배경 조회가 실패하면 TanStack Query는 이전 성공 값을 유지한다. 권한 판단에는 쓰지 않는다.
   const auth = authFailed ? undefined : cachedAuth;
   const isAuthenticated = auth?.authenticated === true;
-  if (!isAuthenticated && isAdminSettingsOpen) setIsAdminSettingsOpen(false);
   const { sessionRoles, sessionUsername, isAdmin } = useSessionIdentity(auth);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const logoutInFlightRef = useRef(false);
@@ -156,13 +156,24 @@ function useDashboardSession() {
     });
   }, [queryClient, verificationFailed]);
   // 만료 시각은 세션 생성 시 고정된다. 같은 계정의 새 로그인도 이전 설정 상태를 재사용하지 않는다.
-  const settingsSessionKey = canReadSession && sessionUsername && auth.expires_at
+  const expiresAt = Date.parse(auth?.expires_at ?? '');
+  const settingsSessionKey = canReadSession && typeof sessionUsername === 'string' && sessionUsername.trim() && expiresAt > dataUpdatedAt
     ? JSON.stringify([sessionUsername, auth.expires_at, sessionRoles.roles])
     : null;
+  // 설정에서는 다음 5분 폴링까지 만료된 입력과 일회성 키를 남겨 두지 않는다.
+  useEffect(() => {
+    if (!settingsPage || !settingsSessionKey) return;
+    const remaining = expiresAt - Date.now();
+    if (remaining > 2_147_483_647) return; // 긴 세션은 주기 재확인 시 다시 계산한다.
+    const timer = window.setTimeout(() => {
+      void queryClient.resetQueries({ queryKey: ['auth-me'], exact: true });
+    }, Math.max(0, remaining));
+    return () => window.clearTimeout(timer);
+  }, [expiresAt, settingsPage, settingsSessionKey, queryClient, dataUpdatedAt]);
   useEffect(() => watchAdminSession(queryClient, () => logoutInFlightRef.current), [queryClient]);
 
   return {
-    queryClient, isAdminSettingsOpen, setIsAdminSettingsOpen, isAuthLoading, refetchAuth,
+    queryClient, isAuthLoading, refetchAuth,
     isAuthenticated, sessionRoles, sessionUsername, isAdmin, isLoggingOut, setIsLoggingOut,
     logoutInFlightRef, rolesRetrying, retryRoles, canReadSession, verificationFailed, settingsSessionKey,
   };
@@ -278,12 +289,14 @@ function useDashboardInventory({
   };
 }
 
-function useDashboardModel(initialService?: string) {
+function useDashboardModel(initialService?: string, settingsPage = false) {
   const {
-    queryClient, isAdminSettingsOpen, setIsAdminSettingsOpen, isAuthLoading, refetchAuth,
+    queryClient, isAuthLoading, refetchAuth,
     isAuthenticated, sessionRoles, sessionUsername, isAdmin, isLoggingOut, setIsLoggingOut,
-    logoutInFlightRef, rolesRetrying, retryRoles, canReadSession, verificationFailed, settingsSessionKey,
-  } = useDashboardSession();
+    logoutInFlightRef, rolesRetrying, retryRoles, canReadSession: sessionReady, verificationFailed, settingsSessionKey,
+  } = useDashboardSession(settingsPage);
+  // 별도 페이지는 컨테이너 폴링과 실시간 연결을 열지 않는다.
+  const canReadSession = sessionReady && !settingsPage;
   const [isBackupHistoryOpen, setIsBackupHistoryOpen] = useState<boolean>(false);
   const [isRuntimePinsOpen, setIsRuntimePinsOpen] = useState<boolean>(false);
   const [isSourceStatusOpen, setIsSourceStatusOpen] = useState<boolean>(false);
@@ -921,7 +934,6 @@ function useDashboardModel(initialService?: string) {
     onSettled: async () => {
       setWsContainers(null);
       setIsWsConnected(false);
-      setIsAdminSettingsOpen(false);
       queryClient.removeQueries({ queryKey: ['containers'] });
       try {
         await refetchAuth({ throwOnError: true });
@@ -947,7 +959,7 @@ function useDashboardModel(initialService?: string) {
       id: 'settings',
       label: '인증 및 공개 API 키',
       hint: '설정',
-      run: () => setIsAdminSettingsOpen(true),
+      run: () => window.location.assign(SETTINGS_HREF),
     },
     {
       id: 'backups',
@@ -984,7 +996,8 @@ function useDashboardModel(initialService?: string) {
         });
       },
     },
-  ].filter((item) => item.label.includes(commandQuery.trim()) || item.hint.includes(commandQuery.trim()));
+  ].filter((item) => !settingsPage || (item.id !== 'refresh' && item.id !== 'settings'))
+    .filter((item) => item.label.includes(commandQuery.trim()) || item.hint.includes(commandQuery.trim()));
 
   const runCommand = (run: () => void) => {
     setIsCommandPaletteOpen(false);
@@ -993,8 +1006,6 @@ function useDashboardModel(initialService?: string) {
 
     return {
     queryClient,
-    isAdminSettingsOpen,
-    setIsAdminSettingsOpen,
     isBackupHistoryOpen,
     setIsBackupHistoryOpen,
     isRuntimePinsOpen,
@@ -1109,12 +1120,74 @@ function ContainerDagsterControls({ container, model }: {
   );
 }
 
-export default function DashboardClient({ initialService }: { initialService?: string } = {}) {
-  const model = useDashboardModel(initialService);
+type DashboardProps = { initialService?: string; settingsPage?: boolean };
+
+export default function DashboardClient(props: DashboardProps = {}) {
+  const client = useQueryClient();
+  // 뒤로 가기 캐시에서 이전 입력·감사·일회성 키를 복원하지 않는다.
+  // 페이지 수명 주기는 React 바깥에서 바뀌므로 동기 구독하고 복귀 시 새 세션을 읽는다.
+  const hidden = useRef(false);
+  const subscribe = useCallback((notify: () => void) => {
+    const handlePageVisibility = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      hidden.current = event.type === 'pagehide';
+      if (hidden.current) client.removeQueries({ queryKey: ['auth-me'], exact: true });
+      notify();
+    };
+    window.addEventListener('pagehide', handlePageVisibility);
+    window.addEventListener('pageshow', handlePageVisibility);
+    return () => {
+      window.removeEventListener('pagehide', handlePageVisibility);
+      window.removeEventListener('pageshow', handlePageVisibility);
+    };
+  }, [client]);
+  const suspended = React.useSyncExternalStore(subscribe, () => hidden.current, () => false);
+  return suspended ? null : <ManagerPage {...props} />;
+}
+
+function SettingsContent({ model }: { model: DashboardModel }) {
+  const { settingsSessionKey, sessionRoles, isAdmin, logoutMutation, retryRoles, rolesRetrying } = model;
+  if (logoutMutation.isPending || sessionRoles.status === 'malformed') return null;
+  if (settingsSessionKey && hasAdminRole(sessionRoles, 'viewer')) {
+    return <AdminSettingsPanel sessionKey={settingsSessionKey} canEdit={isAdmin} />;
+  }
+  return (
+    <div className="space-y-3">
+      <p role="alert">설정을 보려면 유효한 세션과 조회자 이상의 권한이 필요합니다.</p>
+      <Button variant="outline" onClick={retryRoles} loading={rolesRetrying}>다시 확인</Button>
+    </div>
+  );
+}
+
+function DashboardContent({ model }: { model: DashboardModel }) {
+  const { error, isWsConnected } = model;
+  return (
+    <div className="dashboard-stack">
+      <DashboardOverview model={model} />
+
+      <PlaneAlertsPanel />
+
+      {error && !isWsConnected && (
+        <section className="ops-alert ops-alert--danger" role="alert">
+          <ShieldAlert className="w-5 h-5 shrink-0 text-danger" />
+          <div>
+            <p className="font-semibold text-danger">통신 연결 오류</p>
+            <p className="mt-1 text-ink">백엔드 서버가 {BACKEND_URL}에서 실행 중인지와 Docker 엔진 상태를 확인해 주세요.</p>
+          </div>
+        </section>
+      )}
+
+      <ServiceGroups model={model} />
+
+      <FleetLedger model={model} />
+    </div>
+  );
+}
+
+function ManagerPage({ initialService, settingsPage = false }: DashboardProps) {
+  const model = useDashboardModel(initialService, settingsPage);
   const {
     queryClient,
-    isAdminSettingsOpen,
-    setIsAdminSettingsOpen,
     isBackupHistoryOpen,
     setIsBackupHistoryOpen,
     isRuntimePinsOpen,
@@ -1130,22 +1203,18 @@ export default function DashboardClient({ initialService }: { initialService?: s
     retryRoles,
     sessionRoles,
     sessionUsername,
-    settingsSessionKey,
-    isAdmin,
     refetchAuth,
     isAuthenticated,
     setIsLoggingOut,
     confirmation,
-    isWsConnected,
     detailContainer,
     closeDetailModal,
     isLoading,
-    error,
     detailTarget,
     logoutMutation,
     requestLogout,
   } = model;
-if (isAuthLoading) {
+  if (isAuthLoading) {
     return (
       <div className="min-h-screen bg-page text-ink flex items-center justify-center">
         <div className="flex items-center gap-2 text-sm text-secondary">
@@ -1184,7 +1253,7 @@ if (isAuthLoading) {
     <AppShell
       actions={
         <>
-          <Button variant="outline"
+          {!settingsPage && <Button variant="outline"
             aria-label="새로고침"
             className="ops-button ops-button--topbar"
             loading={isLoading}
@@ -1194,7 +1263,7 @@ if (isAuthLoading) {
           >
             <RefreshCw aria-hidden="true" className={isLoading ? 'animate-spin' : ''} size={14} />
             <span className="ops-button__label">새로고침</span>
-          </Button>
+          </Button>}
           <Button variant="default"
             aria-label="빠른 명령"
             className="ops-button ops-button--primary ops-button--topbar"
@@ -1207,49 +1276,25 @@ if (isAuthLoading) {
           </Button>
         </>
       }
-      description="Docker 컨테이너 상태와 조작을 한 화면에서 확인합니다."
+      description={settingsPage ? undefined : "Docker 컨테이너 상태와 조작을 한 화면에서 확인합니다."}
       isLoggingOut={logoutMutation.isPending}
       roles={sessionRoles}
       rolesRetrying={rolesRetrying}
       username={sessionUsername}
       onRetryRoles={retryRoles}
       onLogout={requestLogout}
-      onOpenAdminSettings={() => setIsAdminSettingsOpen(true)}
+      settingsPage={settingsPage}
       onOpenBackupHistory={() => setIsBackupHistoryOpen(true)}
       onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
       onOpenRuntimePins={() => setIsRuntimePinsOpen(true)}
       onOpenSourceStatus={() => setIsSourceStatusOpen(true)}
     >
-      <div className="dashboard-stack">
-<DashboardOverview model={model} />
-
-      <PlaneAlertsPanel />
-
-      {error && !isWsConnected && (
-        <section className="ops-alert ops-alert--danger" role="alert">
-          <ShieldAlert className="w-5 h-5 shrink-0 text-danger" />
-          <div>
-            <p className="font-semibold text-danger">통신 연결 오류</p>
-            <p className="mt-1 text-ink">백엔드 서버가 {BACKEND_URL}에서 실행 중인지와 Docker 엔진 상태를 확인해 주세요.</p>
-          </div>
-        </section>
+      {settingsPage ? (
+        <SettingsContent model={model} />
+      ) : (
+        <DashboardContent model={model} />
       )}
-
-<ServiceGroups model={model} />
-
-<FleetLedger model={model} />
-
-      </div>
-
-<CommandPalette model={model} />      {isAdminSettingsOpen && (
-        <>
-          <AdminSettingsPanel
-            sessionKey={settingsSessionKey}
-            canEdit={isAdmin}
-            onClose={() => setIsAdminSettingsOpen(false)}
-          />
-        </>
-      )}
+      <CommandPalette model={model} />
 
       {isBackupHistoryOpen && (
         <>

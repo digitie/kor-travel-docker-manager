@@ -18,10 +18,8 @@ import {
 
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
-import OpsDialog from './OpsDialog';
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
 import { withRequestId } from '@kor-travel/ui/request-id';
 import { RefreshButton } from '@kor-travel/ui/refresh-button';
 import {
@@ -52,7 +50,6 @@ type PasswordState = {
 
 type AdminSettingsPanelProps = {
   sessionKey: string | null;
-  onClose: () => void;
   /** 세션이 admin 역할인지. 아니면 키 발급·폐기, 로그인 기록, 비밀번호 변경을 막고 읽기만 보인다. */
   canEdit: boolean;
 };
@@ -71,7 +68,7 @@ function toKeyRow(item: PublicApiKeySummary): PublicApiKeyRow {
 // 요청은 패널보다 오래 살 수 있다. 탭 저장소에는 확인 필요 여부만 기록하고,
 // 응답이나 키 원문을 다시 연 패널에 전달하지 않는다.
 const REVIEW_KEY = 'manager.public-key-review';
-type KeyGate = 'idle' | 'waiting' | 'refresh' | 'review';
+type KeyGate = 'checking' | 'idle' | 'waiting' | 'refresh' | 'review';
 type KeyChange = { sessionKey: string | null; resume?: () => void };
 let pendingChange: KeyChange | undefined;
 let memoryReview = false;
@@ -95,7 +92,7 @@ function markReview(required: boolean) {
   }
 }
 
-function useAdminSettingsPanelModel({ onClose, canEdit, sessionKey }: AdminSettingsPanelProps) {
+function useAdminSettingsPanelModel({ canEdit, sessionKey }: AdminSettingsPanelProps) {
   const keyQuery = useSettingsQuery({
     sessionKey,
     queryKey: 'public-api-keys',
@@ -131,7 +128,6 @@ function useAdminSettingsPanelModel({ onClose, canEdit, sessionKey }: AdminSetti
     message: null,
     error: null,
   });
-  const dialogRef = useRef<HTMLDivElement>(null);
 
   const patchPasswordState = useCallback((patch: Partial<PasswordState>) => {
     setPasswordState((current) => ({ ...current, ...patch }));
@@ -175,7 +171,26 @@ function useAdminSettingsPanelModel({ onClose, canEdit, sessionKey }: AdminSetti
     [canEdit, loadAuditEvents, passwordReady, passwordValues, passwordForm, patchPasswordState]
   );
 
-  const [keyGate, setKeyGate] = useState(initialKeyGate);
+  // 세션·역할이 달라지면 SessionSettingsPanel이 새로 마운트된다.
+  // 관리자는 탭 저장소 확인이 끝날 때까지 키 변경을 열지 않는다.
+  const [keyGate, setKeyGate] = useState<KeyGate>(() => canEdit ? 'checking' : 'idle');
+  useLayoutEffect(() => {
+    if (keyGate !== 'checking') return;
+    const previous = initialKeyGate();
+    if (previous !== 'idle') {
+      setKeyGate(previous);
+      return;
+    }
+    // 실제 대조 표시는 건드리지 않고 쓰기 가능 여부만 확인한다.
+    const probe = REVIEW_KEY + '.probe';
+    try {
+      window.sessionStorage.setItem(probe, '1');
+      window.sessionStorage.removeItem(probe);
+      setKeyGate('idle');
+    } catch {
+      setKeyGate('review');
+    }
+  }, [keyGate]);
   const reloadKeys = keyQuery.retry;
   const requireReview = useCallback(() => {
     setKeyGate('review');
@@ -252,7 +267,6 @@ function useAdminSettingsPanelModel({ onClose, canEdit, sessionKey }: AdminSetti
   }, [changeKey, loadAuditEvents]);
 
   return {
-    onClose,
     canEdit,
     keys,
     keyQuery,
@@ -263,7 +277,6 @@ function useAdminSettingsPanelModel({ onClose, canEdit, sessionKey }: AdminSetti
     audit,
     auditQuery,
     passwordState,
-    dialogRef,
     loadAuditEvents,
     passwordForm,
     passwordValues,
@@ -286,7 +299,8 @@ export default function AdminSettingsPanel(props: AdminSettingsPanelProps) {
 
 function SessionSettingsPanel(props: AdminSettingsPanelProps) {
   const model = useAdminSettingsPanelModel(props);
-  const { onClose, dialogRef } = model;
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   const checks = model.canEdit ? (
     <ApiCheckSection
       headingLevel={3}
@@ -296,47 +310,23 @@ function SessionSettingsPanel(props: AdminSettingsPanelProps) {
     />
   ) : null;
   return (
-    <OpsDialog
-      aria-labelledby="admin-settings-title"
-      className="ops-modal max-w-5xl flex flex-col focus-visible:outline-0"
-      ref={dialogRef}
-      tabIndex={-1}
-      onClose={onClose}
-    >
-      <div className="ops-modal__header">
-        <div>
-          <p className="text-xs text-muted-foreground font-semibold">
-            설정
-          </p>
-          <h2 className="text-lg font-semibold text-strong mt-1" id="admin-settings-title">
-            인증 및 공개 API 키
-          </h2>
-        </div>
-        <Button variant="ghost"
-          aria-label="설정 닫기"
-          className="ops-icon-button text-foreground"
-          onClick={onClose}
-          type="button"
-        >
-          <X className="w-5 h-5" />
-        </Button>
-      </div>
-
-      <div className="min-h-0 overflow-y-auto p-4 sm:p-6">
-        <SettingsWorkspace
-          sections={{
-            credentials: (
-              <>
-                <PublicKeySettings model={model} />
-                <PasswordSettings model={model} />
-              </>
-            ),
-            audit: <LoginAuditHistory model={model} />,
-            checks,
-          }}
-        />
-      </div>
-    </OpsDialog>
+    <section aria-labelledby="admin-settings-title" className="mx-auto w-full min-w-0 max-w-5xl space-y-4">
+      <h2 className="text-lg font-semibold text-strong" id="admin-settings-title" ref={heading} tabIndex={-1}>
+        인증 및 공개 API 키
+      </h2>
+      <SettingsWorkspace
+        sections={{
+          credentials: (
+            <>
+              <PublicKeySettings model={model} />
+              <PasswordSettings model={model} />
+            </>
+          ),
+          audit: <LoginAuditHistory model={model} />,
+          checks,
+        }}
+      />
+    </section>
   );
 }
 

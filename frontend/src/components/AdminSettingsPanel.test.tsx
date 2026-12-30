@@ -98,7 +98,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     });
     const user = userEvent.setup();
 
-    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit />);
 
     // 최초 로드가 실패했다는 것부터 확인한다 — 이게 없으면 아래 "사라짐" 단언이
     // 애초에 아무것도 검증하지 않는 헛단언이 된다.
@@ -124,7 +124,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
         ),
     });
 
-    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit />);
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('로그인 기록 조회 실패 — 감사 로그 저장소에 연결할 수 없습니다.');
@@ -135,7 +135,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     mockedPostJson.mockRejectedValueOnce(new Error('일시적인 오류입니다.'));
     const user = userEvent.setup();
 
-    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit />);
 
     // 최초 로드가 끝난 상태에서 시작한다 — 로드 중 상태 갱신과 입력이 섞이지 않게 한다.
     await screen.findByText('발급한 공개 API 키가 없습니다.');
@@ -169,7 +169,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     mockedPostJson.mockResolvedValue({ ok: true });
     const user = userEvent.setup();
 
-    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit />);
     await screen.findByText('발급한 공개 API 키가 없습니다.');
 
     const currentPassword = screen.getByLabelText('현재 비밀번호');
@@ -203,7 +203,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
       .mockRejectedValueOnce(new ApiError(503, 'unavailable', 'fixture-request'))
       .mockResolvedValueOnce([]);
     routeApiJson({ auditEvents: read });
-    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit />);
 
     const table = await screen.findByRole('table', { name: '로그인 기록' });
     expect(table).toHaveTextContent('2026-08-01 09:00:00');
@@ -227,11 +227,11 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
       { ...LOGIN, audit_event_id: 'a3', event_type: 'api_key', reason: 'created' },
       { ...LOGIN, audit_event_id: 'a4', event_type: 'logout' },
     ] });
-    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit />);
     await screen.findByText('거부');
-    const dialog = screen.getByRole('dialog');
-    expect(dialog).toHaveTextContent(/로그인 · fixture-user.*거부.*비밀번호 변경 · fixture-user.*API 키 · created.*로그아웃 · fixture-user/);
-    expect(dialog).not.toHaveTextContent('hidden');
+    const region = screen.getByRole('region', { name: '인증 및 공개 API 키' });
+    expect(region).toHaveTextContent(/로그인 · fixture-user.*거부.*비밀번호 변경 · fixture-user.*API 키 · created.*로그아웃 · fixture-user/);
+    expect(region).not.toHaveTextContent('hidden');
     expect(screen.queryByText('저장된 기록이 없습니다.')).toBeNull();
   });
 
@@ -240,7 +240,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     const pending = new Promise<LoginAuditEvent[]>((resolve) => { finish = resolve; });
     const read = vi.fn().mockReturnValueOnce(pending).mockResolvedValue([]);
     routeApiJson({ auditEvents: read });
-    const panel = (admin: boolean) => <AdminSettingsPanel sessionKey="first" canEdit={admin} onClose={() => {}} />;
+    const panel = (admin: boolean) => <AdminSettingsPanel sessionKey="first" canEdit={admin} />;
     const { rerender } = renderWithQueryClient(panel(true));
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
     const signal = mockedApiJson.mock.calls.find(([url]) => url.includes('login-audit-events'))?.[1]?.signal;
@@ -257,11 +257,11 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
   });
 
   it.each([
-    ['닫기 → 503 → 재개', false, 'unknown'],
-    ['닫기 → 재개 → 503', true, 'unknown'],
-    ['Escape → 재개 → 발급 성공', true, 'created'],
-    ['탭 저장 차단 중 닫기 → 통신 단절 → 재개', false, 'offline'],
-    ['폐기 중 닫기 → 재개 → 503', true, 'revoke'],
+    ['이탈 → 503 → 재개', false, 'unknown'],
+    ['이탈 → 재개 → 503', true, 'unknown'],
+    ['Escape 유지 → 이탈 → 재개 → 발급 성공', true, 'created'],
+    ['탭 저장 차단 중 이탈 → 통신 단절 → 재개', false, 'offline'],
+    ['폐기 중 이탈 → 재개 → 503', true, 'revoke'],
   ] as const)('%s 시 결과 대조 전 같은 탭의 추가 변경을 막는다', async (_, reopenFirst, kind) => {
     const user = userEvent.setup();
     let finish!: () => void;
@@ -282,13 +282,23 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     routeApiJson({ publicKeys: keys, auditEvents: audit });
     function Settings() {
       const [open, setOpen] = useState(true);
-      return open ? <AdminSettingsPanel sessionKey="first" canEdit onClose={() => setOpen(false)} />
+      return open ? (
+        <>
+          <button onClick={() => setOpen(false)}>홈으로</button>
+          <AdminSettingsPanel sessionKey="first" canEdit />
+        </>
+      )
         : <button onClick={() => setOpen(true)}>설정 다시 열기</button>;
     }
     renderWithQueryClient(<Settings />);
     const button = (name: string) => screen.getByRole('button', { name });
     const confirm = '목록과 감사 기록을 확인했습니다';
     await screen.findByText('저장된 기록이 없습니다.');
+    if (kind === 'offline') {
+      expect(button('랜덤 키 생성')).toBeDisabled();
+      expect(send).not.toHaveBeenCalled();
+      await user.click(await screen.findByRole('button', { name: confirm }));
+    }
     if (revoke) {
       await user.click(await screen.findByRole('button', { name: '테스트 키 키 폐기' }));
       await user.click(button('폐기'));
@@ -296,8 +306,11 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
       await user.click(button('랜덤 키 생성'));
     }
     expect(send).toHaveBeenCalledTimes(1);
-    if (kind === 'created') await user.keyboard('{Escape}');
-    else await user.click(button('설정 닫기'));
+    if (kind === 'created') {
+      await user.keyboard('{Escape}');
+      expect(screen.getByRole('heading', { name: '인증 및 공개 API 키' })).toBeVisible();
+    }
+    await user.click(button('홈으로'));
     expect(screen.queryByText('인증 및 공개 API 키')).toBeNull();
     if (reopenFirst) {
       await user.click(button('설정 다시 열기'));
@@ -330,7 +343,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     const audit = vi.fn().mockResolvedValue([]);
     routeApiJson({ publicKeys: keys, auditEvents: audit });
     mockedPostJson.mockRejectedValueOnce(unknownKey());
-    const panel = <AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />;
+    const panel = <AdminSettingsPanel sessionKey="first" canEdit />;
     const { unmount } = renderWithQueryClient(panel);
     await screen.findByText('발급한 공개 API 키가 없습니다.');
     await user.click(screen.getByRole('button', { name: '랜덤 키 생성' }));
@@ -362,7 +375,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
         code: 'API_KEY_WRITE_FAILED', message: '키를 저장할 수 없습니다.',
       } })))
       .mockResolvedValueOnce({ item: KEY_ITEM, key: 'synthetic-only' });
-    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit />);
     await screen.findByText('발급한 공개 API 키가 없습니다.');
     const create = () => screen.getByRole('button', { name: '랜덤 키 생성' });
     await user.click(create());
@@ -383,7 +396,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     const audit = vi.fn().mockResolvedValue([]);
     routeApiJson({ publicKeys: keys, auditEvents: audit });
     vi.mocked(deleteJson).mockRejectedValueOnce(unknownKey());
-    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit />);
     await user.click(await screen.findByRole('button', { name: '테스트 키 키 폐기' }));
     await user.click(screen.getByRole('button', { name: '폐기' }));
     await screen.findByText(/키 변경 결과를 확인할 수 없습니다/);
@@ -405,7 +418,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     mockedPostJson.mockResolvedValue({ key: 'synthetic-only', item: {
       ...KEY_ITEM, created_at: '2026-08-01T23:00:00.123456Z',
     } });
-    const panel = (key: string) => <AdminSettingsPanel sessionKey={key} canEdit onClose={() => {}} />;
+    const panel = (key: string) => <AdminSettingsPanel sessionKey={key} canEdit />;
     const { rerender } = renderWithQueryClient(panel('first'));
     await screen.findByText('저장된 기록이 없습니다.');
     await userEvent.click(screen.getByRole('button', { name: '랜덤 키 생성' }));
@@ -428,7 +441,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     const read = vi.fn().mockResolvedValue([]);
     routeApiJson({ publicKeys: async () => [item], auditEvents: read });
     vi.mocked(deleteJson).mockResolvedValue({ ...item, state: 'revoked', revoked_at: '2026-08-02T00:00:00Z' });
-    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit />);
     await screen.findByText('저장된 기록이 없습니다.');
     await userEvent.click(await screen.findByRole('button', { name: '테스트 키 키 폐기' }));
     expect(deleteJson).not.toHaveBeenCalled();
@@ -448,7 +461,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     });
     const read = vi.fn().mockResolvedValue([]);
     routeApiJson({ auditEvents: read });
-    const panel = (key: string) => <AdminSettingsPanel sessionKey={key} canEdit onClose={() => {}} />;
+    const panel = (key: string) => <AdminSettingsPanel sessionKey={key} canEdit />;
     const { rerender } = renderWithQueryClient(panel('first'));
     await screen.findByText('저장된 기록이 없습니다.');
     await userEvent.click(screen.getByRole('button', { name: '랜덤 키 생성' }));
@@ -472,7 +485,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
 
   it('버튼을 누른 경우에만 Docker 연결을 점검한다', async () => {
     routeApiJson({});
-    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit />);
     const path = '/api/v1/admin/api-checks/docker';
     const jump = screen.getByRole('button', { name: '연결 검사' });
     jump.focus();
@@ -487,7 +500,7 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
   it('같은 관리자도 새 세션에서 입력과 점검을 초기화하고 세션이 없으면 닫는다', async () => {
     routeApiJson({});
     const panel = (sessionKey: string | null) =>
-      <AdminSettingsPanel sessionKey={sessionKey} canEdit onClose={() => {}} />;
+      <AdminSettingsPanel sessionKey={sessionKey} canEdit />;
     const { rerender } = renderWithQueryClient(panel('first'));
     await screen.findByText('발급한 공개 API 키가 없습니다.');
     await userEvent.type(screen.getByLabelText('현재 비밀번호'), 'fixture');
@@ -499,13 +512,13 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     expect(screen.getByLabelText('현재 비밀번호')).toHaveValue('');
     expect(screen.getByText('점검 전')).toBeInTheDocument();
     rerender(panel(null));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('region', { name: '인증 및 공개 API 키' })).toBeNull();
   });
 
   it('admin이 아니면 로그인 기록을 부르지 않고 키 발급·비밀번호 변경 입력을 막는다', async () => {
     routeApiJson({ publicKeys: () => Promise.resolve([KEY_ITEM]) });
 
-    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit={false} onClose={() => {}} />);
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit={false} />);
     expect(screen.queryByRole('button', { name: '연결 검사' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Docker 데몬 점검' })).toBeNull();
 
