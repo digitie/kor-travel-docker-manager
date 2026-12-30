@@ -1126,6 +1126,32 @@ secret이 **둘 다** 있어야 google을 켠다(`provider_configured`). OAuth s
 - 결박: `backend/tests/test_pinvi_google_oauth_env_wiring.py`(렌더된 compose에서 값 도달·빈 값·callback이 `PINVI_PUBLIC_API_URL`을
   따름과 web의 같은 원천·fallback·명시 재정의·pinvi-api 외 비수신·가림 규칙(secret만)·`.env.example` 빈 자리).
 
+### 7.5d PinVi 지도 인증 전용 DB
+
+Manager 루트 `.env`에서 아래 두 DSN을 각각 `pinvi-api`의 같은 이름에만 전달한다.
+웹·관리자 초기화·Dagster·이미지 빌드에는 전달하지 않는다.
+
+| 변수 | 로그인 역할과 DB 이름 | 사용자 범위 |
+|---|---|---|
+| `PINVI_FUEL_EV_AUTH_DATABASE_URL` | `fuel_ev_auth` | Fuel과 EV가 사용자만 공유하고 자격은 구분한다. |
+| `PINVI_FOREST_AUTH_DATABASE_URL` | `forest_auth` | Forest만 사용한다. |
+
+1. 승인된 DB 관리 절차로 PinVi 저장소의 `infra/postgres/map-auth/provision.sql`을 먼저 적용한다.
+   역할별 암호는 별도로 준비한다. Manager의 기존 PinVi 초기화·백업·복구가 두 DB를 관리하지 않는다.
+   인증 DB의 백업·복구 범위도 별도로 확인한다.
+2. 각 변수에는 해당 역할과 DB를 가리키는 완전한 `postgresql+asyncpg` URL을 넣는다.
+   암호의 예약 문자는 퍼센트 인코딩하고 전체 값을 작은따옴표로 감싼다. 다른 변수 참조를 중첩하지 않는다.
+   누락·빈 값·잘못된 DB 연결은 해당 지도 인증만 차단한다. `PINVI_DATABASE_URL`로 대체하지 않는다.
+3. 첫 적용과 교체는 승인된 고정 버전 재구축으로 API를 다시 만들어야 한다.
+   `service-release apply-core-candidate pinvi`는 실행 중인 환경을 유지하므로 새 값을 반영하지 않는다.
+   적용 전후에 두 변수의 존재·설정 여부와 대상 서비스만 대조한다. Manager에서 두 값은 통째로 가린다.
+   Docker의 원본 `compose config`·`inspect` 출력은 비밀을 포함하므로 직접 출력하거나 저장하지 않는다.
+4. 복귀할 때는 이전의 보호된 환경을 복원하고 같은 절차로 재생성한다. 개별 인증을 끄려면 그 변수만 비운다.
+   사용자·세션 DB를 지우거나 PinVi 앱 DB로 바꾸지 않는다.
+
+`backend/tests/test_pinvi_map_auth_env.py`는 합성값으로 모든 프로필의 렌더·재보간과 가림을 검사한다.
+`backend/tests/test_pinvi_core_candidate.py`는 후보 미리보기에서 기존 API 환경 보존과 출력 범위를 검사한다.
+
 ### 7.6 T-VN-M01 manual Feature 생성 credential
 
 manual Feature 생성은 특정 provider나 PinVi 전용 기능이 아니다. Manager `.env`의

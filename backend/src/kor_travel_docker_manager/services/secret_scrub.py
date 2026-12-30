@@ -6,7 +6,7 @@
 
 1. 민감한 key 이름(Common 기본 조각 + Manager 고유 `PLANNER_KEY`·`BROWSER_KEY`)으로 선언된 값 — 길이
    4 이상. 흔한 변형(SQL 리터럴 `'`→`''`, JSON 문자열 escape, percent-encoding)도 함께 가린다.
-2. 값 안의 URL userinfo 비밀번호(`scheme://user:password@`). DSN 이름은 위 목록에 걸리지 않는다.
+2. 값 안의 URL userinfo 비밀번호(`scheme://user:password@`). 지도 인증 DB는 URL 전체를 1번에서 가린다.
 3. 호출자가 넘기는 추가 값(M05가 실행마다 만드는 비밀처럼 `.env`에 없는 것)과 Manager가 실행 직전에
    파생하는 값(조사·공개보강 토큰의 SHA-256 검증값).
 
@@ -52,8 +52,10 @@ __all__ = [
 
 # Common 기본 조각(`PASSWORD`·`SECRET`·`TOKEN`·`API_KEY`·`SERVICE_KEY`·`CREDENTIAL` …)에 Manager가 띄우는
 # 앱의 고유 이름 조각을 더한다. 과다 가림은 안전한 방향이므로 의심스러우면 포함한다.
+_AUTH_DB_KEY_PART = "_AUTH_DATABASE_URL"
 SENSITIVE_KEY_PARTS: tuple[str, ...] = (
     *DEFAULT_SENSITIVE_KEY_PARTS,
+    _AUTH_DB_KEY_PART,
     # PinVi 예약 알림 planner 공유 키(`PINVI_TELEGRAM_PLANNER_KEY`) — 위 어느 조각에도 걸리지 않아 inspect env·실패
     # 출력에 원문이 나갈 뻔했다(2026-11-24). `_KEY` 전체로 넓히지 않는 이유: 이름이 `_KEY`로 끝나는 플래그의
     # 값(`true`)이 실패 출력 전체에서 치환된다. compose의 `*_KEY` 이름이 이 규칙에 걸리는지는
@@ -115,6 +117,10 @@ def _scrubber(environment: SecretEnvironment, extra_values: Iterable[str]) -> Se
         for key, value in pairs
         if key in _DERIVED_DIGEST_KEYS and isinstance(value, str) and value and value.isascii()
     ]
+    # 환경 파일은 원문, Compose 렌더는 달러를 두 번 쓴다. 어느 쪽을 읽어도 양쪽 DSN 전체를 가린다.
+    for key, value in pairs:
+        if isinstance(value, str) and "$" in value and _AUTH_DB_KEY_PART in key.upper():
+            derived.extend((value.replace("$", "$$"), value.replace("$$", "$")))
     return _ManagerScrubber(
         pairs,
         extra_values=(*extra_values, *derived),

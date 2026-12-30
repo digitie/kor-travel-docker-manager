@@ -249,6 +249,31 @@ def test_pinvi_success_preserves_ui_other_environment_and_instigators(pinvi_case
     assert "fixture$secret" not in json.dumps(result)
 
 
+def test_pinvi_dry_run_keeps_live_map_auth_private(pinvi_case, monkeypatch, capsys):
+    """환경은 실행 중인 API에서만 보존한다. 계획·출력·발행본에는 싣지 않는다."""
+    s = pinvi_case
+    api = pinvi.ROLES["api"]
+    keys = ("PINVI_FUEL_EV_AUTH_DATABASE_URL", "PINVI_FOREST_AUTH_DATABASE_URL")
+    for key in keys:
+        s.records[api]["Config"]["Env"].append(f"{key}=fixture-live-{key}")
+        s.resolved["services"][api]["environment"][key] = f"fixture-new-{key}"
+    inspected = []
+
+    def inspect(prefix, render, names, *, env=None):
+        services = json.loads(render)["services"]
+        for key in keys:
+            assert services[api]["environment"][key] == f"fixture-live-{key}"
+            assert all(key not in json.dumps(doc) for name, doc in services.items() if name != api)
+        inspected.append(api)
+
+    monkeypatch.setattr(pinvi.frozen, "preflight_capabilities", inspect)
+    result = apply_pinvi(s, execute=False)
+    assert result["result"] == "planned" and inspected == [api] and not s.mutations
+    out, err = capsys.readouterr()
+    dump = json.dumps([result, release.read_current_release("pinvi", root=s.root)]) + out + err
+    assert "fixture-live-" not in dump and "fixture-new-" not in dump
+
+
 def test_pinvi_dry_does_not_select_or_publish_new_images(pinvi_case):
     s = pinvi_case
     previous = release.read_current_release("pinvi", root=s.root)
