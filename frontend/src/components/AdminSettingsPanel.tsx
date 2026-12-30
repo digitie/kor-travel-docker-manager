@@ -68,14 +68,30 @@ function toKeyRow(item: PublicApiKeySummary): PublicApiKeyRow {
   };
 }
 
-// 같은 탭에서 패널을 다시 열어도 확인 전에는 재발급하지 않는다.
-// 계정과 키 정보는 저장하지 않는다. 저장소를 막은 환경에서는 열린 패널만 보호한다.
+// 요청은 패널보다 오래 살 수 있다. 탭 저장소에는 확인 필요 여부만 기록하고,
+// 응답이나 키 원문을 다시 연 패널에 전달하지 않는다.
 const REVIEW_KEY = 'manager.public-key-review';
-function reviewRequired() {
+type KeyGate = 'idle' | 'waiting' | 'refresh' | 'review';
+type KeyChange = { sessionKey: string | null; resume?: () => void };
+let pendingChange: KeyChange | undefined;
+let memoryReview = false;
+
+function initialKeyGate(): KeyGate {
+  if (pendingChange) return 'waiting';
   try {
-    return window.sessionStorage.getItem(REVIEW_KEY) === '1';
+    return memoryReview || window.sessionStorage.getItem(REVIEW_KEY) === '1' ? 'review' : 'idle';
   } catch {
-    return false;
+    return memoryReview ? 'review' : 'idle';
+  }
+}
+
+function markReview(required: boolean) {
+  memoryReview = required;
+  try {
+    if (required) window.sessionStorage.setItem(REVIEW_KEY, '1');
+    else window.sessionStorage.removeItem(REVIEW_KEY);
+  } catch {
+    // 저장소가 차단돼도 같은 페이지에서 닫기와 재개는 보호한다.
   }
 }
 
@@ -159,63 +175,89 @@ function useAdminSettingsPanelModel({ onClose, canEdit, sessionKey }: AdminSetti
     [canEdit, loadAuditEvents, passwordReady, passwordValues, passwordForm, patchPasswordState]
   );
 
-  const [reviewKeys, setReviewKeys] = useState(reviewRequired);
+  const [keyGate, setKeyGate] = useState(initialKeyGate);
   const reloadKeys = keyQuery.retry;
-  const reviewUnknown = useCallback((error: unknown): never => {
-    if (active.current && error instanceof ApiError && error.code === 'API_KEY_STATE_UNKNOWN') {
-      try {
-        window.sessionStorage.setItem(REVIEW_KEY, '1');
-      } catch {
-        // 탭 저장소와 무관하게 현재 화면의 변경을 막는다.
-      }
-      setReviewKeys(true);
-      setCreated([]);
-      setRevoked(new Map());
-      reloadKeys();
-      loadAuditEvents();
-    }
-    throw error;
+  const requireReview = useCallback(() => {
+    setKeyGate('review');
+    setCreated([]);
+    setRevoked(new Map());
+    reloadKeys();
+    loadAuditEvents();
   }, [loadAuditEvents, reloadKeys]);
 
-  function confirmKeys() {
-    if (keyQuery.state !== 'ready' || auditQuery.state !== 'ready') return;
-    try {
-      window.sessionStorage.removeItem(REVIEW_KEY);
-    } catch {
-      // 저장소를 사용할 수 없어도 실제 재조회 뒤에는 확인할 수 있다.
+  useLayoutEffect(() => {
+    const change = pendingChange;
+    if (keyGate !== 'waiting' || !canEdit) return;
+    // 세션이 바뀌면 이전 요청의 완료로 새 세션의 감사를 자동 조회하지 않는다.
+    if (!change) {
+      setKeyGate('refresh');
+      return;
     }
-    setReviewKeys(false);
+    change.resume = change.sessionKey === sessionKey ? requireReview : () => setKeyGate('refresh');
+    return () => { delete change.resume; };
+  }, [canEdit, keyGate, requireReview, sessionKey]);
+
+  function confirmKeys() {
+    if (keyGate !== 'review' || keyQuery.state !== 'ready' || auditQuery.state !== 'ready') return;
+    markReview(false);
+    setKeyGate('idle');
   }
 
+  const changeKey = useCallback(async <T,>(send: () => Promise<T>) => {
+    if (!active.current || !canEdit || keyGate !== 'idle' || initialKeyGate() !== 'idle') {
+      throw new Error('관리자 세션과 키 변경 결과를 확인하세요.');
+    }
+    const change: KeyChange = { sessionKey };
+    pendingChange = change;
+    markReview(true);
+    let uncertain = false;
+    try {
+      const result = await send();
+      if (!active.current) throw new Error('관리자 세션을 확인하세요.');
+      return result;
+    } catch (error) {
+      uncertain = !(error instanceof ApiError) || error.code === 'API_KEY_STATE_UNKNOWN' ||
+        (error.status >= 500 && error.code !== 'API_KEY_WRITE_FAILED');
+      throw error;
+    } finally {
+      // 이전 세션의 응답이 새 요청의 보호 표시를 지우지 않는다.
+      if (pendingChange === change) {
+        pendingChange = undefined;
+        if (!active.current) change.resume?.();
+        else if (uncertain) requireReview();
+        else markReview(false);
+      }
+    }
+  }, [canEdit, keyGate, requireReview, sessionKey]);
+
   const createKey = useCallback(async ({ label }: PublicApiKeyCreateInput) => {
-    if (!active.current || !canEdit || reviewKeys) throw new Error('관리자 세션을 확인하세요.');
-    const result = await postJson<PublicApiKeyCreateResponse>('/api/v1/admin/public-api-keys', {
+    const result = await changeKey(() => postJson<PublicApiKeyCreateResponse>('/api/v1/admin/public-api-keys', {
       label: label || null,
-    }).catch(reviewUnknown);
+    }));
     if (!active.current) throw new Error('관리자 세션을 확인하세요.');
     const row = toKeyRow(result.item);
     setCreated((current) => [row, ...current]);
     loadAuditEvents();
     return { key: result.key };
-  }, [canEdit, loadAuditEvents, reviewKeys, reviewUnknown]);
+  }, [changeKey, loadAuditEvents]);
 
   const revokeKey = useCallback(async (publicApiKeyId: string) => {
-    if (!active.current || !canEdit || reviewKeys) throw new Error('관리자 세션을 확인하세요.');
-    const result = await deleteJson<PublicApiKeySummary>(
+    const result = await changeKey(() => deleteJson<PublicApiKeySummary>(
       `/api/v1/admin/public-api-keys/${encodeURIComponent(publicApiKeyId)}`
-    ).catch(reviewUnknown);
+    ));
     if (!active.current) return;
     const row = toKeyRow(result);
     setRevoked((current) => new Map(current).set(row.id, row));
     loadAuditEvents();
-  }, [canEdit, loadAuditEvents, reviewKeys, reviewUnknown]);
+  }, [changeKey, loadAuditEvents]);
 
   return {
     onClose,
     canEdit,
     keys,
     keyQuery,
-    reviewKeys,
+    keyGate,
+    requireReview,
     confirmKeys,
     sessionKey,
     audit,
@@ -301,9 +343,14 @@ function SessionSettingsPanel(props: AdminSettingsPanelProps) {
 function PublicKeySettings({ model }: { model: AdminSettingsPanelModel }) {
   const { canEdit, keys, keyQuery, createKey, revokeKey } = model;
   const keyFailure = humanizeError(keyQuery.error, '공개 API 키 목록 조회');
-  const reviewing = canEdit && model.reviewKeys;
+  const reviewing = canEdit && model.keyGate === 'review';
+  const waiting = canEdit && model.keyGate === 'waiting';
   return (
     <>
+      {waiting && <p role="status">이전 키 변경 요청의 응답을 기다리고 있습니다.</p>}
+      {canEdit && model.keyGate === 'refresh' && (
+        <Button type="button" onClick={model.requireReview}>키 목록과 감사 기록 다시 조회</Button>
+      )}
       {reviewing && (
         <div role="alert" className="mb-3 space-y-2">
           <p>키 변경 결과를 확인할 수 없습니다. 키 목록과 감사 기록을 확인하세요.</p>
@@ -315,7 +362,7 @@ function PublicKeySettings({ model }: { model: AdminSettingsPanelModel }) {
       )}
       <PublicApiKeyPanel
         key={reviewing ? 'review' : 'edit'}
-        canEdit={canEdit && !reviewing}
+        canEdit={canEdit && model.keyGate === 'idle'}
         createLabel="랜덤 키 생성"
         description="키 원문은 발급 직후 한 번만 표시됩니다. 이후에는 키 힌트로 구분하세요."
         error={keyQuery.failed ? withRequestId(keyFailure.title, keyFailure.requestId) : undefined}
