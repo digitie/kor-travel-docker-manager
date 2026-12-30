@@ -22,6 +22,7 @@ import time
 import urllib.request
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -405,6 +406,72 @@ def _preserve_baked_public_inputs(client: Any, old_image: str, new_image: str, n
     return unchanged
 
 
+# Transport T-482b. test_transport_retry_publication에서 양쪽 센서 이름과 대상 작업을 대조한다.
+_RETRY_NAME = "transport_infra_retry"
+_RETRY_JOBS = frozenset({"realtime_collection_job", "rest_area_reference_collection_job", "rest_area_food_collection_job"})
+_RETRY_SPLIT = frozenset(f"{_RETRY_NAME}_{job}" for job in _RETRY_JOBS)
+_RETRY_MERGED = frozenset({_RETRY_NAME})
+
+
+class _StaleRetryCatalog(ServiceReleaseError):
+    """교체 전 센서가 모두 꺼진 채 그대로 보인다."""
+
+
+@dataclass(frozen=True)
+class _RetryMigration:
+    removed: frozenset[str]
+    added: frozenset[str]
+    status: str
+
+
+def _retry_migration(source: Path, sha: str, receipt: dict) -> _RetryMigration | None:
+    """승인 소스에서 교체 방향을 정한다. 공용 웹서버의 옛 목록으로 발행하지 않는다."""
+    sensors = {}
+    for (location, _, kind, name), status in receipt.items():
+        if location == LOCATION and name in _RETRY_SPLIT | _RETRY_MERGED:
+            if kind != "sensor":
+                raise ServiceReleaseError(f"{name}은 Transport 재시도 센서여야 합니다")
+            sensors[name] = status
+    if not sensors:
+        return None
+    if sensors.keys() not in (_RETRY_SPLIT, _RETRY_MERGED):
+        raise ServiceReleaseError("Transport 재시도 센서 목록이 불완전하거나 두 버전이 함께 있습니다")
+
+    module = ast.parse(_git(source, "show", sha + ":backend/app/dagster/definitions.py"))
+    factories = {"infrastructure_retry_sensor": _RETRY_SPLIT, "infrastructure_retry_sensor_for_jobs": _RETRY_MERGED}
+    calls = [
+        (factories[node.func.id], node.keywords)
+        for node in ast.walk(module)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in factories
+    ]
+    if len(calls) != 1:
+        raise ServiceReleaseError("승인 소스의 Transport 재시도 센서 선언을 확인할 수 없습니다")
+    after, keywords = calls[0]
+    if sensors.keys() == after:
+        return None
+    if len(set(sensors.values())) != 1:
+        raise ServiceReleaseError("Transport 재시도 센서의 정지 전 상태가 섞여 있어 하나로 합칠 수 없습니다")
+    # 새 이름은 start 직후부터 실행될 수 있다. 되돌릴 때도 사라진 센서의 저장 상태에 의존하지 않는다.
+    if not any(kw.arg == "default_status" and ast.unparse(kw.value) == "DefaultSensorStatus.STOPPED"
+               for kw in keywords):
+        raise ServiceReleaseError("Transport 재시도 센서 교체에는 기본 상태가 STOPPED인 후보가 필요합니다")
+    return _RetryMigration(frozenset(sensors), after, next(iter(sensors.values())))
+
+
+def _check_retry_targets(repo: dict, retry: _RetryMigration, post: bool) -> None:
+    names = retry.added if post else retry.removed
+    for item in repo["sensors"]:
+        name = item["name"]
+        if name not in names:
+            continue
+        if post and item.get("defaultStatus") != "STOPPED":
+            raise ServiceReleaseError(f"{name} 재시도 센서의 기본 상태가 STOPPED가 아닙니다")
+        jobs = _RETRY_JOBS if name == _RETRY_NAME else {name.removeprefix(_RETRY_NAME + "_")}
+        targets = [target.get("pipelineName") for target in item.get("targets") or []]
+        if len(targets) != len(jobs) or set(targets) != jobs:
+            raise ServiceReleaseError(f"{name} 재시도 센서의 대상 작업이 다릅니다")
+
+
 # Forest #36 전용. 작업마다 일정은 정지로, 재시도 센서는 켜진 채 생긴다. 센서는 그 작업이 실패해야만 실행을 만든다.
 _FOREST_JOBS = (
     "arboretum_collection_job", "forest_welfare_collection_job", "visitor_center_collection_job", "shelter_collection_job",
@@ -540,16 +607,18 @@ def _probe(
     return json.loads(completed.stdout)
 
 
-def _catalog(records: list[dict], config: dict) -> tuple[list[dict], list[dict]]:
+def _catalog(records: list[dict], config: dict, *, retry_targets: bool = False) -> tuple[list[dict], list[dict]]:
     """공용 webserver가 지금 읽는 저장소 목록과 일정·센서의 상태."""
+    targets = " defaultStatus targets{pipelineName}" if retry_targets else ""
     repos = _graphql(
-        "{repositoriesOrError{__typename ... on RepositoryConnection{nodes{name location{name} schedules{name scheduleState{status}} sensors{name sensorState{status}}}}}}",
+        "{repositoriesOrError{__typename ... on RepositoryConnection{nodes{name location{name} schedules{name scheduleState{status}} sensors{name sensorState{status}"
+        + targets + "}}}}}",
         records,
         config,
     )["repositoriesOrError"]
     if repos["__typename"] != "RepositoryConnection":
         raise ServiceReleaseError("instigator catalog 조회가 실패했습니다")
-    rows = []
+    rows: list[dict] = []
     for repo in repos["nodes"]:
         for kind in ("schedule", "sensor"):
             rows.extend(
@@ -576,16 +645,30 @@ def _difference(expected: dict, observed: dict, location: str) -> str:
 
 def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd: int, *,
            location: str = LOCATION, docker_host: str | None = None,
-           transport_post: bool = False) -> frozenset[str]:
+           transport_post: bool = False, retry: _RetryMigration | None = None) -> frozenset[str]:
     """모든 정지 검사를 통과한 뒤 교체로 추가되거나 사라진 일정과 센서의 이름을 반환한다."""
-    repositories, rows = _catalog(records, config)
+    repositories, rows = _catalog(records, config, retry_targets=retry is not None)
     if len([r for r in repositories if r["location"]["name"] == location]) != 1:
         raise ServiceReleaseError(f"{location} repository가 없거나 모호합니다")
     receipt = _instigators(runtime["instigators"], location=location)
     expected = {k: "STOPPED" if k[0] == location else v for k, v in receipt.items()}
     observed = _instigators(rows, location=location)
     changed: frozenset[str] = frozenset()
-    if observed != expected and transport_post:
+    stale = retry is not None and transport_post and observed == expected
+    if retry is not None:
+        if location != LOCATION:
+            raise ServiceReleaseError("다른 위치에서는 Transport 재시도 센서를 교체할 수 없습니다")
+        repo = next(r for r in repositories if r["location"]["name"] == location)
+        _check_retry_targets(repo, retry, post=transport_post and not stale)
+        if transport_post and not stale:
+            # 이 교체와 다른 일정 추가를 한 번에 허용하지 않는다.
+            repository = next(k[1] for k in expected if k[0] == location)
+            for name in retry.removed:
+                del expected[location, repository, "sensor", name]
+            for name in retry.added:
+                expected[location, repository, "sensor", name] = "STOPPED"
+            changed = retry.removed | retry.added
+    elif observed != expected and transport_post:
         # 원본 증빙은 보존한다. 이미 일부가 있거나, 지우기로 적지 않은 것이 사라지면 거부한다.
         repository = next(k[1] for k in expected if k[0] == location)
         for group in _added_groups(location):
@@ -600,6 +683,8 @@ def _quiet(runtime: dict, cid: str, records: list[dict], config: dict, lease_fd:
     _no_active_run(records, config, location)
     probe_options = {} if docker_host is None else {"docker_host": docker_host}
     _no_worker(cid, lease_fd, location, **probe_options)
+    if stale:
+        raise _StaleRetryCatalog("공용 Dagster에 교체 전 Transport 재시도 센서만 보입니다")
     return changed
 
 
@@ -1017,6 +1102,7 @@ def _apply(
 ):
     service = plan["service"]
     profile = profiles.PROFILES[service]
+    retry = _retry_migration(source, sha, _instigators(runtime["instigators"])) if service == "transport" else None
     selection = profile.runtime
     own = manifests[service]
     group = own["groups"][plan["group"]]
@@ -1252,7 +1338,7 @@ def _apply(
         if identities != old_ids:
             raise ServiceReleaseError("교체 전 선택 runtime identity가 변경되었습니다")
         _quiet(runtime, old_cs, candidate._inventory(client), config, lease_fd,
-               location=profile.location, docker_host=docker_host)
+               location=profile.location, docker_host=docker_host, retry=retry)
         if _probe(current["backend"]["Id"], _SCHEMA_PROBE, lease_fd, docker_host=docker_host) != runtime["schema_revisions"]:
             raise ServiceReleaseError("live schema와 승인 source head가 다릅니다")
         if seed is not None:
@@ -1265,7 +1351,7 @@ def _apply(
             persistent.verify_seed(volume, seed)
         records = candidate._inventory(client)
         _quiet(runtime, old_cs, records, config, lease_fd,
-               location=profile.location, docker_host=docker_host)
+               location=profile.location, docker_host=docker_host, retry=retry)
         if volume is not None:
             prior_cs = _selected(records, project, selection)[profile.state_volume.role]
             if prior_cs["Id"] != old_cs:
@@ -1425,7 +1511,7 @@ def _apply(
                 verify_volume(records, actual["dagster-code-server"], running=True)
             added = _quiet(
                 runtime, new_cs, candidate._inventory(client), config, lease_fd,
-                location=profile.location, docker_host=docker_host, transport_post=True,
+                location=profile.location, docker_host=docker_host, transport_post=True, retry=retry,
             )
             if schedules_added is not None and schedules_added != added:
                 raise ServiceReleaseError(f"발행 검사 중 {profile.title} 예약 목록이 변경되었습니다")
@@ -1441,8 +1527,25 @@ def _apply(
                 result["metrics_verified"] = True
 
         result["phase"] = "postproof"
-        healthy()
+        # 공용 웹서버의 첫 목록 갱신만 기다린다. 발행 검사 도중 옛 목록으로 돌아가면 즉시 실패한다.
+        refresh_deadline = min(deadline, time.monotonic() + 30)
+        while True:
+            try:
+                healthy()
+                break
+            except _StaleRetryCatalog:
+                if time.monotonic() >= refresh_deadline:
+                    raise
+                time.sleep(1)
         current = candidate._publish(candidate_manifest, manifests, root, healthy)
+        if retry is not None:
+            # 정지와 복원은 배포 도구가 맡는다. 발행을 마친 뒤에만 정지 전 상태를 넘긴다.
+            result.update(
+                instigators_removed=sorted(retry.removed),
+                instigators_added=sorted(retry.added),
+                transport_retry_restore=dict.fromkeys(sorted(retry.added), retry.status),
+                scheduler_resume_required=True,
+            )
         result.update(
             success=True,
             result="healthy",

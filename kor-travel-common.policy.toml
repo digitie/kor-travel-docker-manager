@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Youn-sok Choi (digitie)
+# kor-travel-docker-manager의 공통 정책 검사.
+schema = "kor-travel-common.policy.v1"
+repo = "kor-travel-docker-manager"
+
+[gate]
+workflow = ".github/workflows/ci.yml"
+
+[adoption]
+app = "frontend"
+lock = [
+  ["npm", "frontend/package-lock.json", "root"],
+  ["requirements", "backend/constraints.txt", "backend"],
+  ["requirements", "docker/dagster-host/requirements.txt", "docker/dagster-host"],
+]
+palette = [
+  ["frontend/tokens.css", "theme", "color-ink", "color-secondary", "color-page"],
+]
+ux = ["frontend"]
+
+[[python]]
+root = "backend"
+constraints = ["constraints.txt"]
+
+[[frontend]]
+package = "frontend/package.json"
+lock = "frontend/package-lock.json"
+
+[fragments]
+config = "docs/fragments.toml"
+
+[ledger]
+config = ".github/task-ledger.toml"
+
+[[vendored]]
+manifest = "kor-travel-common.vendored.json"
+
+[[vendored]]
+manifest = "kor-travel-common.backup.vendored.json"
+
+[redaction]
+scope = "docs"
+
+[alerts]
+config = "prometheus-rules-lint.toml"
