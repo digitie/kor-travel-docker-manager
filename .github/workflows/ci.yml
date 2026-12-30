@@ -19,16 +19,38 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      frontend: ${{ steps.scope.outputs.run }}
+    steps:
+      # PR 시험 병합 커밋의 첫 부모가 기준 브랜치다 — 깊이 2면 PR이 바꾼 파일 목록을 정확히 얻는다.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: 검사 범위
+        id: scope
+        env:
+          # 다른 브랜치에 쌓은 PR은 base를 바꿔도 다시 실행되지 않으므로 전부 검사한다.
+          BASE: ${{ github.base_ref == github.event.repository.default_branch && 'HEAD^1' || '' }}
+        run: python3 -B -m scripts.ci_scope
+
+  # 기존 필수 검사 이름은 유지한다. 정책 범위는 kor-travel-common.policy.toml에 둔다.
+  policy:
+    uses: digitie/kor-travel-common/.github/workflows/policy-check.yml@27b878aba72911037e67d093e4f17a7f1b2ff7be
+
   # 작업 기록 조각(docs/journal.d → docs/journal.md) 형식·PR 규칙은 Common 도구가 정본이다
   # (docs/fragments.toml, Common docs/runbooks/repo-tooling.md §2).
   # Common 정책 커밋은 모든 workflow가 같다. 사본의 원본 커밋은 두 `*.vendored.json`에 따로 적는다.
   fragments:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@265d47d2120295f576ae13cfbdffefcd3d78fd9a
+    uses: digitie/kor-travel-common/.github/workflows/fragments-check.yml@27b878aba72911037e67d093e4f17a7f1b2ff7be
     with:
       name: 작업 기록 조각
-      common-ref: 265d47d2120295f576ae13cfbdffefcd3d78fd9a
+      common-ref: 27b878aba72911037e67d093e4f17a7f1b2ff7be
       config: docs/fragments.toml
 
   # backend `services/_common/` 사본이 고정 Common 커밋 원본과 바이트가 같은지(kor-travel-common.vendored.json).
@@ -36,19 +58,19 @@ jobs:
   vendored-copies:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@265d47d2120295f576ae13cfbdffefcd3d78fd9a
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@27b878aba72911037e67d093e4f17a7f1b2ff7be
     with:
       name: Common 사본 동기화
-      common-ref: 265d47d2120295f576ae13cfbdffefcd3d78fd9a
+      common-ref: 27b878aba72911037e67d093e4f17a7f1b2ff7be
       manifest: kor-travel-common.vendored.json
 
   vendored-backup:
     permissions:
       contents: read
-    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@265d47d2120295f576ae13cfbdffefcd3d78fd9a
+    uses: digitie/kor-travel-common/.github/workflows/vendored-copies-check.yml@27b878aba72911037e67d093e4f17a7f1b2ff7be
     with:
       name: Common 백업 사본 동기화
-      common-ref: 265d47d2120295f576ae13cfbdffefcd3d78fd9a
+      common-ref: 27b878aba72911037e67d093e4f17a7f1b2ff7be
       manifest: kor-travel-common.backup.vendored.json
 
   backend:
@@ -96,73 +118,51 @@ jobs:
 
   frontend:
     name: 프론트엔드 검사
+    needs: changes
+    # gate로 필수 검사를 전환하기 전에도 범위 판정 실패가 기존 검사에서 건너뜀으로 처리되면 안 된다.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.frontend != 'false') }}
     runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
     steps:
-      # PR 시험 병합 커밋의 첫 부모가 기준 브랜치다 — 깊이 2면 PR이 바꾼 파일 목록을 정확히 얻는다.
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      # frontend는 저장소 안에서 `frontend/`와 루트 `.nvmrc`만 읽는다. PR이 그 밖(백엔드·문서·설정)만 바꾸면
-      # 이 job은 성공으로 끝나고 실제 검사는 건너뛴다. main push·수동 실행·workflow 변경은 항상 전부 돈다.
-      - name: 검사 범위
-        id: scope
+      - name: 검사 범위 판정 확인
         working-directory: .
         env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          changed="$(git diff --name-only HEAD^1 HEAD)"
-          printf '%s\n' "$changed"
-          if printf '%s\n' "$changed" | grep -qE '^(frontend/|\.nvmrc$|\.github/workflows/)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::frontend 관련 변경이 없어 프론트엔드 검사를 건너뜁니다"
-          fi
-      - if: steps.scope.outputs.run == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+          CHANGES: ${{ needs.changes.result }}
+          FRONTEND: ${{ needs.changes.outputs.frontend }}
+        run: test "$CHANGES" = success && test "$FRONTEND" = true
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: 의존성 설치
-        if: steps.scope.outputs.run == 'true'
         run: |
           npm install --global "$(node -p 'require("./package.json").packageManager')"
           npm ci --engine-strict
       - name: 공통 의존성 검증
-        if: steps.scope.outputs.run == 'true'
         run: npm run check:dependencies
       - name: React Doctor
-        if: steps.scope.outputs.run == 'true'
         run: npm run doctor
       - name: 린트
-        if: steps.scope.outputs.run == 'true'
         run: npm run lint
       - name: 타입 검사
-        if: steps.scope.outputs.run == 'true'
         run: npm run type-check
       - name: 단위 테스트
-        if: steps.scope.outputs.run == 'true'
         run: npm run test
       - name: 빌드
-        if: steps.scope.outputs.run == 'true'
         run: npm run build
       - name: Chromium 설치
-        if: steps.scope.outputs.run == 'true'
         run: npx playwright install --with-deps chromium
       - name: 공통 UI 브라우저 회귀
-        if: steps.scope.outputs.run == 'true'
         run: npm run test:e2e
       # 셸·버튼 상태 스크린샷(PC 1280·모바일 390)을 리뷰에서 볼 수 있게 남긴다.
       - name: 브라우저 회귀 스크린샷
-        if: always() && steps.scope.outputs.run == 'true'
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-e2e-screenshots
@@ -170,7 +170,6 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
-
 
   python-application-policy:
     name: 공통 backend 애플리케이션 정책
@@ -184,10 +183,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: digitie/kor-travel-common
-          ref: 265d47d2120295f576ae13cfbdffefcd3d78fd9a
+          ref: 27b878aba72911037e67d093e4f17a7f1b2ff7be
           path: common-policy
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: "3.14"
       - name: 실제 backend exact 선언 검증
         run: python common-policy/tools/check_versions.py consumer/backend --repo kor-travel-docker-manager --strict-python-application --constraints constraints.txt --json backend-application-policy.json
+
+  gate:
+    needs: [changes, policy, fragments, vendored-copies, vendored-backup, backend, prometheus, frontend, python-application-policy]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: digitie/kor-travel-common/.github/actions/gate@27b878aba72911037e67d093e4f17a7f1b2ff7be
+        with:
+          needs: ${{ toJSON(needs) }}
+          skippable: |
+            frontend: frontend

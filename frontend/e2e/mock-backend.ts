@@ -39,9 +39,15 @@ export async function mockBackend(
   await page.route('http://localhost:12901/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     let body: unknown = {};
-    if (path.endsWith('/auth/login')) authenticated = true;
-    if (path.endsWith('/auth/logout')) authenticated = false;
-    if (path.endsWith('/action')) actions++;
+    // CORS 사전 요청은 세션이나 작업 횟수를 바꾸지 않는다.
+    if (route.request().method() === 'POST') {
+      if (path.endsWith('/auth/login')) authenticated = true;
+      if (path.endsWith('/auth/logout')) {
+        authenticated = false;
+        body = { ok: true };
+      }
+      if (path.endsWith('/action')) actions++;
+    }
     let status = 200;
     if (path.endsWith('/auth/me')) body = { authenticated, username: 'admin', expires_at: '', roles: options.roles ?? ['viewer', 'operator', 'admin'] };
     // 엔진 경로를 옛 `/backups`보다 먼저 본다(`/backup-engine/backups`도 `/backups`로 끝난다).
