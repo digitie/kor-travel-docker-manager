@@ -1829,6 +1829,8 @@ class PlaneWatchdog:
         self._backfill_at: dict[tuple[str, str], float] = {}
         #: 읽어 둔 일정의 cron. 다시 읽지 못한 일정은 마지막 값을 쓴다.
         self._loaded: dict[tuple[str, str], LoadedSchedule] = {}
+        # 첫 조회는 변경의 증거가 아니다. 연속 관측한 변경만 정지 판정에 반영한다.
+        self._cron_changes: dict[tuple[str, str], tuple[float, str | None]] = {}
         self._loaded_at = float("-inf")
         if resumed_schedules_path is None and probes is None:
             resumed_schedules_path = _state_root() / "resumed-schedules.json"
@@ -1997,7 +1999,7 @@ class PlaneWatchdog:
         feed = list(self._feed.values())
 
         stall_findings, self._locations = evaluate_location_stalls(
-            instigators, now, self.config.rule("location_tick_stall"))
+            self._stall_inputs(instigators, now), now, self.config.rule("location_tick_stall"))
         schedule_findings = evaluate_schedule_no_success(
             instigators, feed, self._backfill, now, self._feed_coverage_start(now),
             self.config.rule("schedule_no_success"), lookback, self.config.schedule_overrides)
@@ -2062,13 +2064,42 @@ class PlaneWatchdog:
                 fresh = self._probes.loaded_schedules()
                 # 읽지 못한 location의 것은 남기고, 읽은 location에서 없어진 이름은 지운다.
                 read = {location for location, _ in fresh}
+                for key, current in fresh.items():
+                    previous = self._loaded.get(key)
+                    if previous is not None and current != previous and current.running:
+                        self._cron_changes[key] = (now, previous.cron if previous.running else None)
                 self._loaded = {key: item for key, item in self._loaded.items() if key[0] not in read} | fresh
+                self._cron_changes = {key: change for key, change in self._cron_changes.items()
+                                      if key in self._loaded and self._loaded[key].running}
                 self._loaded_at = now
             except ProbeError as exc:
                 note = f"일정의 지금 주기를 읽지 못해 전에 읽은 주기로 봅니다: {exc}"
         return [replace(item, cron=known.cron) if item.type == "SCHEDULE"
                 and (known := self._loaded.get((item.location, item.name))) is not None else item
                 for item in instigators], note
+
+    def _stall_inputs(self, rows: list[Instigator], now: float) -> list[Instigator]:
+        """새 임계가 지나기 전에는 줄이기 전 간격도 인정한다. 다른 일정의 정지는 가리지 않는다."""
+        if not self._cron_changes:
+            return rows
+        rule = self.config.rule("location_tick_stall")
+        floor = float(rule["min_silence_minutes"]) * 60
+        multiplier = float(rule["cadence_multiplier"])
+        result = []
+        for row in rows:
+            key = (row.location, row.name)
+            change = self._cron_changes.get(key) if row.type == "SCHEDULE" else None
+            if change is not None:
+                since, old_cron = change
+                gap = _tick_view(row, now).expected_interval
+                if (gap is not None and since <= now <= since + max(floor, gap * multiplier)
+                        and (row.last_tick is None or row.last_tick < since)):
+                    before = replace(row, cron=old_cron)
+                    old_gap = _tick_view(before, now).expected_interval
+                    if old_cron is None or (old_gap is not None and old_gap > gap):
+                        row = before
+            result.append(row)
+        return result
 
     def _remember_resumed(self) -> set[tuple[str, str]]:
         """끈 목록에 있는데 한 번이라도 켜진 것을 본 schedule. Manager를 다시 시작해도 기억한다."""

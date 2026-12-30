@@ -26,6 +26,7 @@ from typing import Any, Final
 
 from kor_travel_docker_manager.services import registry
 from kor_travel_docker_manager.services.errors import DeploymentContractError
+from kor_travel_docker_manager.services.pinvi_admin_login import PINVI_ADMIN_WEB
 from kor_travel_docker_manager.services.registry import TargetsConfigError
 
 TABLE: Final = "ktdm_admin_access"
@@ -149,14 +150,42 @@ def targets_on_host(host: str, config: Mapping[str, Any]) -> tuple[str, ...]:
     ), MANAGER_UI, MANAGER_API)
 
 
+def _pinvi_admin_guard(host: str, config: Mapping[str, Any]) -> Guard:
+    """분리 전에도 전용 포트를 먼저 잠글 수 있다. 공개 웹과 배포 대상은 바꾸지 않는다."""
+    if "pinvi" not in config["targets"] or host not in registry.target_hosts("pinvi", config):
+        raise AdminAccessError("PinVi를 배포하는 서버에서만 전용 관리 포트를 제한할 수 있습니다")
+    item = config["containers"].get(PINVI_ADMIN_WEB) or {}
+    port = 12806
+    if (
+        item.get("compose_service") != PINVI_ADMIN_WEB
+        or item.get("role") != PINVI_ADMIN_WEB
+        or item.get("connection") != f"http://{{host}}:{port}"
+        or item.get("expected_ports") != [f"{port}:{port}"]
+        or registry.root_env_value("KTDM_DOCKER_NETWORK_MODE") not in ("", "host")
+        or registry.root_env_value("PINVI_ADMIN_WEB_PORT") not in ("", str(port))
+    ):
+        raise AdminAccessError("PinVi 전용 관리 웹의 기본 등록 포트와 host 네트워크만 지원합니다")
+    if (
+        item.get("metrics_port") == port
+        or port in _other_ports(config, own_container=PINVI_ADMIN_WEB)
+        or port in _manager_ports().values()
+        or any(registry.root_env_value(key).lstrip("0") == str(port) for key in ("PINVI_WEB_PORT", "PINVI_API_PORT"))
+    ):
+        raise AdminAccessError("PinVi 전용 관리 포트가 다른 서비스와 겹칩니다")
+    return Guard(PINVI_ADMIN_WEB, port, ())
+
+
 def guard_for(target: str, host: str, config: Mapping[str, Any]) -> Guard:
+    if target == PINVI_ADMIN_WEB:
+        return _pinvi_admin_guard(host, config)
     others = sorted(str(item["addr"]) for name, item in config["hosts"].items() if name != host)
     if target in (MANAGER_UI, MANAGER_API):
         # 다른 서버의 Prometheus가 API 포트에서 지표를 받는다. 화면 포트는 다른 서버가 부르지 않는다.
         return Guard(target, _manager_ports()[target], tuple(others) if target == MANAGER_API else ())
     spec = config["targets"].get(target) or {}
     if "admin_access" not in spec:
-        known = ", ".join([*(name for name, item in config["targets"].items() if "admin_access" in item), MANAGER_UI, MANAGER_API])
+        registered = [name for name, item in config["targets"].items() if "admin_access" in item]
+        known = ", ".join([*registered, MANAGER_UI, MANAGER_API, PINVI_ADMIN_WEB])
         raise AdminAccessError(f"{target}에는 관리 화면 등록이 없습니다. 쓸 수 있는 이름: {known}")
     if host not in (hosts := registry.target_hosts(target, config)):
         raise AdminAccessError(f"{target}은 이 서버({host})가 아니라 {', '.join(sorted(hosts))}에 있습니다")

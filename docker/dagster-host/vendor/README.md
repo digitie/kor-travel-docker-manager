@@ -1,11 +1,19 @@
+# Common Python py-v1.19.1 발행 전 제작본
+
+- Common dc906a64f1c22832e2639c882a563a2e117faf6c, 패키지 트리 152af0bf9bfaf179e6526f55018372544aa531d3
+- wheel SHA-256 5c4aaf78dd34809b8181467dd2afa1485c8ca47fc485d73495bbc3bb84a7e23a, sdist SHA-256 983a67f71849f955cee30742796ba96c3c30db01ffd9324b2637091f637666cc
+- Git 원문과 sdist, 패키지 파일 216개와 RECORD 해시 222개를 대조했다. 호스트 입력 태그 6334b30e7c60efd1.
+- 1.12.0의 초기화 모듈, daemon_pool, dagster_webserver, 두 SQLAlchemy 플러그인과 실행 진입점이 같다. 사본과의 차이는 없다.
+- 배포 및 원복 조건은 [호스트 교체 절차](../../../docs/dagster-host-upgrade.md)에 있다.
+
+## 이전 기록
+
 # Common Python py-v1.12.0
 
 - Common 921bb02bf8ca8affde867f4aa4f0e4ead1f6c512, 패키지 트리 c7a74be236be8c7ee91ebd6186e8c930cbaadb4a
 - wheel SHA-256 1054f8533cf92db56b059a6d3b130c799be6ee49ef2dcbdeb8bb1eec66fd883a, sdist SHA-256 4a557b4e280b9fdc6dc75dc187e0ff93f2beb2c5845424fbcc08e8c87a0706e5
 - 패키지 파일 211개를 태그의 Git 원문과 대조했다. RECORD 해시 217개, 호스트 입력 태그 ec7527b8e90e8b12.
 - 이 이미지가 쓰는 `daemon_pool`, `dagster_webserver`, 두 SQLAlchemy plugin은 1.11.0과 같다. backend 사본의 판은 `kor-travel-common.vendored.json`에 있다.
-
-## 이전 기록
 
 # Common Python py-v1.11.0
 

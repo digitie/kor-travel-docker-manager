@@ -514,3 +514,76 @@ def test_boot_unit_loads_exactly_the_confirmed_file_and_is_installed() -> None:
     assert f"units+=({aa.BOOT_UNIT})" in installer
     # 설치가 지금 걸린 규칙을 바꾸지 않는다.
     assert f"start {aa.BOOT_UNIT}" not in installer
+
+
+def test_pinvi_admin_web_is_a_separate_opt_in_guard(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kor_travel_docker_manager.cli import build_parser
+
+    config = registry.load_targets_config()
+    monkeypatch.setattr(admin_access_cli.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(registry, "current_host", lambda config: "n150")
+    monkeypatch.setattr(registry, "root_env_value", lambda name: ",".join(PROXIES) if name == aa.PROXY_ENV else "")
+    monkeypatch.setattr(aa, "AdminAccess", lambda: server.manager)
+    target = "pinvi-admin-web"
+
+    def run(action: str, *targets: str) -> int:
+        args = build_parser().parse_args(["admin-access", action, *targets])
+        return int(args.func(args))
+
+    assert run("apply", "pinvi") == 2
+    assert server.table is None
+    assert run("plan", target) == 0
+    assert server.table is None
+    assert run("apply", target) == 0
+    assert run("confirm") == 0
+    status = server.manager.status(host="n150", config=config, proxies=PROXIES)
+    assert status["state"] == "on" and not status["problems"]
+    assert [row for row in status["targets"] if row["limited"]] == [
+        {"target": target, "port": 12806, "limited": True, "confirmed": True}
+    ]
+    guard = aa.guard_for(target, "n150", config)
+    assert not guard.peers
+    rules = aa.render(aa.Ruleset((guard,), PROXIES))
+    assert "tcp dport { 12806 } jump guard" in rules
+    assert "12805" not in rules and "12801" not in rules
+    assert run("off", target) == 0
+    assert server.table is None
+
+
+@pytest.mark.parametrize(("name", "value"), [
+    ("KTDM_DOCKER_NETWORK_MODE", "bridge"),
+    ("PINVI_ADMIN_WEB_PORT", "12805"),
+    ("PINVI_WEB_PORT", "12806"),
+    ("PINVI_API_PORT", "12806"),
+])
+def test_pinvi_guard_rejects_unsafe_overrides(name: str, value: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry, "root_env_value", lambda key: value if key == name else "")
+    with pytest.raises(aa.AdminAccessError):
+        aa.guard_for("pinvi-admin-web", "n150", registry.load_targets_config())
+
+
+def test_pinvi_guard_checks_host_and_port_ownership(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry, "root_env_value", lambda key: "")
+    config = deepcopy(registry.load_targets_config())
+    with pytest.raises(aa.AdminAccessError):
+        aa.guard_for("pinvi-admin-web", "odroid", config)
+    config["containers"]["pinvi-web"]["expected_ports"].append("12806:12806")
+    with pytest.raises(aa.AdminAccessError):
+        aa.guard_for("pinvi-admin-web", "n150", config)
+
+
+def test_pinvi_drift_preserves_existing_limits(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    env: dict[str, str] = {}
+    monkeypatch.setattr(registry, "root_env_value", lambda key: env.get(key, ""))
+    config = registry.load_targets_config()
+    manager = server.manager
+    manager.apply(aa.MANAGER_UI, host="n150", config=config, proxies=PROXIES)
+    original = manager.confirm()
+    manager.apply("pinvi-admin-web", host="n150", config=config, proxies=PROXIES)
+    manager.confirm()
+    env["PINVI_ADMIN_WEB_PORT"] = "12805"
+    status = manager.status(host="n150", config=config, proxies=PROXIES)
+    assert status["state"] == "outdated" and status["problems"]
+    with pytest.raises(aa.AdminAccessError):
+        manager.apply(aa.MANAGER_API, host="n150", config=config, proxies=PROXIES)
+    assert manager.off("pinvi-admin-web") == original
