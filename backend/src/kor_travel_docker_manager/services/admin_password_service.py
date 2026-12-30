@@ -21,6 +21,7 @@ import os
 import re
 import stat
 import tempfile
+from collections.abc import Callable
 from io import StringIO
 from pathlib import Path
 from typing import Any, Final
@@ -158,7 +159,9 @@ def _read_env(path: Path) -> tuple[str, tuple[int, ...]]:
     return text, _identity(before)
 
 
-def _rewrite_env_single_key(path: Path, name: str, value: str) -> None:
+def _rewrite_env_single_key(
+    path: Path, name: str, value: str, *, expected_identity: tuple[int, ...]
+) -> None:
     """정확히 한 키만 바꿔 원자적으로 다시 쓴다.
 
     함수가 매핑을 받지 않으므로 임의 key=value 쓰기는 **표현할 수 없다.** 그 위에
@@ -168,6 +171,8 @@ def _rewrite_env_single_key(path: Path, name: str, value: str) -> None:
     if name not in _ALLOWED_ENV_KEYS:
         raise AdminPasswordError("ENV_KEY_NOT_ALLOWED", f"허용되지 않은 키입니다: {name}")
     text, identity = _read_env(path)
+    if identity != expected_identity:
+        raise AdminPasswordError("ENV_CHANGED_BEFORE_WRITE", ".env가 쓰기 직전에 바뀌었습니다.")
     lines = text.split("\n")
     matches = [
         index
@@ -213,9 +218,12 @@ def _rewrite_env_single_key(path: Path, name: str, value: str) -> None:
 
     # GM-10: services/_common/secure_state_file.py에 이 패턴의 정본이 있다. 이 자리는
     # 개별 소유권 정책 검토 없이 옮기지 않기로 결정돼 아직 남아 있다(docs/tasks.md).
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
-    )
+    try:
+        descriptor, temporary_name = tempfile.mkstemp(
+            dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
+        )
+    except OSError as exc:
+        raise AdminPasswordError("ENV_WRITE_FAILED", "설정 임시 파일을 만들 수 없습니다.") from exc
     temporary_path = Path(temporary_name)
     try:
         os.fchmod(descriptor, 0o600)
@@ -245,10 +253,21 @@ def _rewrite_env_single_key(path: Path, name: str, value: str) -> None:
     except OSError:
         logger.warning("could not fsync the .env directory after a password change")
     finally:
-        os.close(directory_fd)
+        try:
+            os.close(directory_fd)
+        except OSError:
+            logger.warning("비밀번호 교체 후 디렉터리 닫기 실패")
 
 
-def _rewrite_env_single_key_under_mutation_lock(path: Path, name: str, value: str) -> None:
+def _rewrite_env_single_key_under_mutation_lock(
+    path: Path,
+    name: str,
+    value: str,
+    *,
+    verified_hash: str,
+    observed: tuple[int, ...],
+    before_write: Callable[[], None] | None,
+) -> None:
     """``.env`` 재작성을 Manager mutation lock 안에서만 한다(ADR-51 C-2).
 
     legacy retire는 lock 아래에서 읽은 ``.env`` 바이트로 파일 전체를 다시 쓴다. 그 사이에
@@ -263,14 +282,35 @@ def _rewrite_env_single_key_under_mutation_lock(path: Path, name: str, value: st
     """
 
     text, identity = _read_env(path)
+    values = _parse_dotenv(text)
+    stored = values.get(name, "")
+    applied = False
     try:
-        with c6c_deployment_lock(manager_mutation_lock_path(_parse_dotenv(text))):
+        with c6c_deployment_lock(manager_mutation_lock_path(values)):
             # lock 경로를 고른 뒤 잡기 전까지 `.env`가 바뀌었다면 그 선택은 낡았다.
-            if _read_env(path)[1] != identity:
+            if (
+                observed != identity
+                # 다른 프로세스가 이미 교체했다면 그 값을 덮어쓰지 않는다.
+                or (
+                    stored.startswith(("pbkdf2_sha256:", "pbkdf2_sha256$"))
+                    and stored != verified_hash
+                )
+                or os.environ.get(name, "") != verified_hash
+            ):
                 raise AdminPasswordError(
                     "ENV_CHANGED_BEFORE_WRITE", ".env가 쓰기 직전에 바뀌었습니다."
                 )
-            _rewrite_env_single_key(path, name, value)
+            if before_write is not None:
+                before_write()
+            _rewrite_env_single_key(path, name, value, expected_identity=observed)
+            # 다음 변경이 이전 자격으로 검증되지 않도록 같은 잠금 안에서 반영한다.
+            os.environ[name] = value
+            applied = True
+    except OSError as exc:
+        if not applied:
+            raise AdminPasswordError("ENV_WRITE_FAILED", "비밀번호를 저장하지 못했습니다.") from exc
+        # 잠금 해제 실패로 이미 교체한 자격을 실패로 보고하거나 재시도하지 않는다.
+        logger.error("비밀번호 교체 후 변경 잠금 정리 실패 (%s)", type(exc).__name__)
     except ManagerMutationActiveError as exc:
         # 본문은 이 예외를 내지 않는다 — lock 획득의 경합뿐이다.
         raise AdminPasswordError("MANAGER_MUTATION_ACTIVE", str(exc), status_code=409) from exc
@@ -284,9 +324,17 @@ def change_admin_password(
     current_password: str,
     new_password: str,
     env_path: Path | None = None,
+    before_write: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     path = _env_path(env_path)
 
+    # 검증과 해시 계산 사이에 다른 교체가 끝나도 이전 요청이 덮어쓰지 않는다.
+    verified_hash = os.environ.get(ADMIN_PASSWORD_HASH_ENV, "")
+    try:
+        observed = _identity(path.lstat())
+    except OSError:
+        # 인증 후 _read_env에서 기존 저장소 오류를 정규화한다. 뒤늦게 생긴 파일도 거절한다.
+        observed = ()
     # PBKDF2는 31만 회 반복이다 — 한 번만 부르고 결과로 분기한다.
     outcome = verify_admin_password(admin_username(), current_password)
     if outcome == "misconfigured":
@@ -312,7 +360,7 @@ def change_admin_password(
             "새 비밀번호에 줄바꿈이나 NUL을 쓸 수 없습니다.",
             status_code=422,
         )
-    if hmac.compare_digest(new_password, current_password):
+    if hmac.compare_digest(new_password.encode(), current_password.encode()):
         raise AdminPasswordError(
             "NEW_PASSWORD_UNCHANGED",
             "새 비밀번호가 현재 비밀번호와 같습니다.",
@@ -326,11 +374,14 @@ def change_admin_password(
             "HASH_INVALID", "생성된 해시 형식이 올바르지 않습니다.", status_code=500
         )
 
-    _rewrite_env_single_key_under_mutation_lock(path, ADMIN_PASSWORD_HASH_ENV, new_hash)
-    # **파일이 먼저다.** env를 먼저 갱신하고 쓰기가 실패하면 재기동이 비밀번호를 조용히
-    # 되돌린다 — 가장 나쁜 실패다. 반대 순서에서는 파일이 새 값이고 살아 있는 프로세스만
-    # 옛 값을 받는데, 그것은 재기동으로 복구되는 방향이다.
-    os.environ[ADMIN_PASSWORD_HASH_ENV] = new_hash
+    _rewrite_env_single_key_under_mutation_lock(
+        path,
+        ADMIN_PASSWORD_HASH_ENV,
+        new_hash,
+        verified_hash=verified_hash,
+        observed=observed,
+        before_write=before_write,
+    )
     return {"ok": True, "env_path": str(path)}
 
 

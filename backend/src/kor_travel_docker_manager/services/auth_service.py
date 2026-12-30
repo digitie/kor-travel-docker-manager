@@ -9,7 +9,7 @@ import os
 import secrets
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Annotated
 from uuid import uuid4
@@ -18,6 +18,7 @@ from fastapi import HTTPException, Request, Response, Security, WebSocket, statu
 from fastapi.security import APIKeyCookie
 from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from kor_travel_docker_manager import database
 from kor_travel_docker_manager._time import utc_iso, utcnow
@@ -430,12 +431,17 @@ def record_login_audit_event(
     next_path: str | None = None,
     session_id_hash: str | None = None,
     detail: dict[str, object] | None = None,
+    transaction: Session | None = None,
+    audit_id: str | None = None,
 ) -> None:
+    """외부 트랜잭션을 받으면 호출자가 변경과 감사를 함께 확정한다."""
     _ensure_db()
-    with database.get_db_session() as session:
+    with (
+        nullcontext(transaction) if transaction is not None else database.get_db_session()
+    ) as session:
         session.add(
             LoginAuditEvent(
-                audit_event_id=str(uuid4()),
+                audit_event_id=audit_id or str(uuid4()),
                 event_type=event_type,
                 outcome=outcome,
                 attempted_username=_safe_value(attempted_username, 120),
@@ -463,13 +469,17 @@ def record_login_audit_event(
                 ),
             )
         )
-        session.commit()
-        try:
-            _prune_login_audit_events(session)
-        except SQLAlchemyError as exc:
-            # 기록은 이미 저장됐다. 정리는 다음 기록 때 다시 한다.
-            session.rollback()
-            logger.error("오래된 로그인 기록을 정리하지 못했습니다: %s", type(exc).__name__)
+        if transaction is None:
+            session.commit()
+            prune_committed_audit(session)
+
+
+def prune_committed_audit(session: Session) -> None:
+    # 정리 실패가 이미 커밋한 변경의 실패로 보고되어서는 안 된다.
+    try:
+        _prune_login_audit_events(session)
+    except SQLAlchemyError as exc:
+        logger.error("오래된 로그인 기록을 정리하지 못했습니다: %s", type(exc).__name__)
 
 
 def _login_audit_max_rows() -> int:
@@ -489,15 +499,21 @@ def _prune_login_audit_events(session) -> None:
     max_rows = _login_audit_max_rows()
     if max_rows <= 0:
         return
+    # 비밀번호 변경의 유일한 영속 증거인 미확정 행은 결과 대조 전까지
+    # 완료 건수에 포함하지 않고, 정리 시점에도 상태를 다시 확인한다.
+    finalized = (LoginAuditEvent.event_type != "admin_password") | (
+        LoginAuditEvent.outcome != "pending"
+    )
     threshold_id = session.scalars(
         select(LoginAuditEvent.id)
+        .where(finalized)
         .order_by(LoginAuditEvent.id.desc())
         .offset(max_rows - 1)
         .limit(1)
     ).first()
     if threshold_id is None:
         return
-    session.execute(delete(LoginAuditEvent).where(LoginAuditEvent.id < threshold_id))
+    session.execute(delete(LoginAuditEvent).where(LoginAuditEvent.id < threshold_id, finalized))
     session.commit()
 
 

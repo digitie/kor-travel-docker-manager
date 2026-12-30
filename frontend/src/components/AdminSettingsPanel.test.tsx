@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -48,6 +49,13 @@ const LOGIN: LoginAuditEvent = {
 
 /** 공개 키/로그인 기록 두 GET을 각자 지정된 결과로 흘려보내는 기본 라우터. 개별
  * 테스트가 특정 경로만 override한다. */
+function unknownKey() {
+  return new ApiError(503, JSON.stringify({ detail: {
+    code: 'API_KEY_STATE_UNKNOWN',
+    message: '키 변경 결과를 확인할 수 없습니다.',
+  } }));
+}
+
 function routeApiJson(overrides: {
   publicKeys?: () => Promise<PublicApiKeySummary[]>;
   auditEvents?: () => Promise<LoginAuditEvent[]>;
@@ -70,6 +78,8 @@ function routeApiJson(overrides: {
 describe('AdminSettingsPanel — 오류 표시 분기', () => {
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
+    window.sessionStorage.removeItem('manager.public-key-review');
     vi.resetAllMocks();
   });
 
@@ -246,6 +256,148 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ['닫기 → 503 → 재개', false, 'unknown'],
+    ['닫기 → 재개 → 503', true, 'unknown'],
+    ['Escape → 재개 → 발급 성공', true, 'created'],
+    ['탭 저장 차단 중 닫기 → 통신 단절 → 재개', false, 'offline'],
+    ['폐기 중 닫기 → 재개 → 503', true, 'revoke'],
+  ] as const)('%s 시 결과 대조 전 같은 탭의 추가 변경을 막는다', async (_, reopenFirst, kind) => {
+    const user = userEvent.setup();
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const revoke = kind === 'revoke';
+    if (kind === 'offline') {
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('저장 차단'); });
+    }
+    const send = revoke ? vi.mocked(deleteJson) : mockedPostJson;
+    send.mockImplementationOnce(async () => {
+      await pending;
+      if (kind === 'offline') throw new TypeError('통신 단절');
+      if (kind !== 'created') throw unknownKey();
+      return { item: KEY_ITEM, key: 'synthetic-only' };
+    });
+    const keys = vi.fn().mockResolvedValue(revoke ? [KEY_ITEM] : []);
+    const audit = vi.fn().mockResolvedValue([]);
+    routeApiJson({ publicKeys: keys, auditEvents: audit });
+    function Settings() {
+      const [open, setOpen] = useState(true);
+      return open ? <AdminSettingsPanel sessionKey="first" canEdit onClose={() => setOpen(false)} />
+        : <button onClick={() => setOpen(true)}>설정 다시 열기</button>;
+    }
+    renderWithQueryClient(<Settings />);
+    const button = (name: string) => screen.getByRole('button', { name });
+    const confirm = '목록과 감사 기록을 확인했습니다';
+    await screen.findByText('저장된 기록이 없습니다.');
+    if (revoke) {
+      await user.click(await screen.findByRole('button', { name: '테스트 키 키 폐기' }));
+      await user.click(button('폐기'));
+    } else {
+      await user.click(button('랜덤 키 생성'));
+    }
+    expect(send).toHaveBeenCalledTimes(1);
+    if (kind === 'created') await user.keyboard('{Escape}');
+    else await user.click(button('설정 닫기'));
+    expect(screen.queryByText('인증 및 공개 API 키')).toBeNull();
+    if (reopenFirst) {
+      await user.click(button('설정 다시 열기'));
+      await screen.findByText('저장된 기록이 없습니다.');
+      expect(button('랜덤 키 생성')).toBeDisabled();
+      expect(screen.queryByRole('button', { name: confirm })).toBeNull();
+      await user.click(button('랜덤 키 생성'));
+    }
+    keys.mockResolvedValue([revoke ? { ...KEY_ITEM, state: 'revoked' } : KEY_ITEM]);
+    await act(async () => { finish(); await pending; });
+    if (!reopenFirst) await user.click(button('설정 다시 열기'));
+    await screen.findByText(revoke ? '폐기됨' : '테스트 키');
+    expect(screen.queryByText('synthetic-only')).toBeNull();
+    expect(screen.getByText(/원문을 받지 못한 새 키/)).toBeInTheDocument();
+    expect(button('랜덤 키 생성')).toBeDisabled();
+    await user.click(button('랜덤 키 생성'));
+    expect(mockedPostJson).toHaveBeenCalledTimes(revoke ? 0 : 1);
+    expect(deleteJson).toHaveBeenCalledTimes(revoke ? 1 : 0);
+    expect(keys).toHaveBeenCalledTimes(reopenFirst ? 3 : 2);
+    expect(audit).toHaveBeenCalledTimes(reopenFirst ? 3 : 2);
+    await user.click(await screen.findByRole('button', { name: confirm }));
+    expect(button('랜덤 키 생성')).toBeEnabled();
+  });
+
+  it('발급 결과 미확정이면 이전 목록을 버리고 사용자가 새 목록과 감사를 확인할 때까지 변경을 막는다', async () => {
+    const user = userEvent.setup();
+    let finish!: (items: PublicApiKeySummary[]) => void;
+    const delayed = new Promise<PublicApiKeySummary[]>((resolve) => { finish = resolve; });
+    const keys = vi.fn().mockResolvedValueOnce([]).mockReturnValueOnce(delayed).mockResolvedValue([KEY_ITEM]);
+    const audit = vi.fn().mockResolvedValue([]);
+    routeApiJson({ publicKeys: keys, auditEvents: audit });
+    mockedPostJson.mockRejectedValueOnce(unknownKey());
+    const panel = <AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />;
+    const { unmount } = renderWithQueryClient(panel);
+    await screen.findByText('발급한 공개 API 키가 없습니다.');
+    await user.click(screen.getByRole('button', { name: '랜덤 키 생성' }));
+    await screen.findByText(/키 변경 결과를 확인할 수 없습니다/);
+    await waitFor(() => expect(keys).toHaveBeenCalledTimes(2));
+    expect(audit).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/만들지 못했습니다. 다시 시도/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '목록과 감사 기록을 확인했습니다' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '랜덤 키 생성' }));
+    expect(mockedPostJson).toHaveBeenCalledTimes(1);
+    await act(async () => { finish([KEY_ITEM]); await delayed; });
+    await screen.findByText('테스트 키');
+    expect(screen.getByText(/원문을 받지 못한 새 키/)).toBeInTheDocument();
+    unmount();
+    renderWithQueryClient(panel);
+    await screen.findByText('테스트 키');
+    await user.click(screen.getByRole('button', { name: '랜덤 키 생성' }));
+    expect(mockedPostJson).toHaveBeenCalledTimes(1);
+    await user.click(await screen.findByRole('button', { name: '목록과 감사 기록을 확인했습니다' }));
+    expect(screen.getByRole('button', { name: '테스트 키 키 폐기' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '랜덤 키 생성' })).toBeEnabled();
+  });
+
+  it('발급 실패가 확정되면 재시도할 수 있고 성공 후 확인 표시가 남지 않는다', async () => {
+    routeApiJson({});
+    const user = userEvent.setup();
+    mockedPostJson
+      .mockRejectedValueOnce(new ApiError(500, JSON.stringify({ detail: {
+        code: 'API_KEY_WRITE_FAILED', message: '키를 저장할 수 없습니다.',
+      } })))
+      .mockResolvedValueOnce({ item: KEY_ITEM, key: 'synthetic-only' });
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    await screen.findByText('발급한 공개 API 키가 없습니다.');
+    const create = () => screen.getByRole('button', { name: '랜덤 키 생성' });
+    await user.click(create());
+    await screen.findByText(/만들지 못했습니다. 다시 시도/);
+    expect(mockedPostJson).toHaveBeenCalledTimes(1);
+    expect(create()).toBeEnabled();
+    await user.click(create());
+    await screen.findByText('synthetic-only');
+    expect(mockedPostJson).toHaveBeenCalledTimes(2);
+    expect(window.sessionStorage.getItem('manager.public-key-review')).toBeNull();
+  });
+
+  it('폐기 결과 미확정 후 조회가 실패하면 변경을 차단하고 재조회로만 복구한다', async () => {
+    const user = userEvent.setup();
+    const keys = vi.fn().mockResolvedValueOnce([KEY_ITEM])
+      .mockRejectedValueOnce(new ApiError(500, ''))
+      .mockResolvedValue([{ ...KEY_ITEM, state: 'revoked' }]);
+    const audit = vi.fn().mockResolvedValue([]);
+    routeApiJson({ publicKeys: keys, auditEvents: audit });
+    vi.mocked(deleteJson).mockRejectedValueOnce(unknownKey());
+    renderWithQueryClient(<AdminSettingsPanel sessionKey="first" canEdit onClose={() => {}} />);
+    await user.click(await screen.findByRole('button', { name: '테스트 키 키 폐기' }));
+    await user.click(screen.getByRole('button', { name: '폐기' }));
+    await screen.findByText(/키 변경 결과를 확인할 수 없습니다/);
+    expect(screen.queryByText(/폐기하지 못했습니다. 다시 시도/)).toBeNull();
+    await user.click(await screen.findByRole('button', { name: '다시 시도' }));
+    await screen.findByText('폐기됨');
+    expect(audit).toHaveBeenCalledTimes(2);
+    expect(keys).toHaveBeenCalledTimes(3);
+    expect(deleteJson).toHaveBeenCalledTimes(1);
+    expect(mockedPostJson).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: '목록과 감사 기록을 확인했습니다' }));
+    expect(screen.queryByRole('button', { name: '테스트 키 키 폐기' })).toBeNull();
+  });
+
   it('발급 전 시작한 목록이 늦게 도착해도 발급 행을 유지하고 세션 변경 시 원문을 지운다', async () => {
     let finish!: (items: PublicApiKeySummary[]) => void;
     const pending = new Promise<PublicApiKeySummary[]>((resolve) => { finish = resolve; });
@@ -303,10 +455,19 @@ describe('AdminSettingsPanel — 오류 표시 분기', () => {
     expect(mockedPostJson).toHaveBeenCalledExactlyOnceWith('/api/v1/admin/public-api-keys', { label: null });
     rerender(panel('second'));
     await screen.findByText('저장된 기록이 없습니다.');
+    expect(screen.getByRole('button', { name: '랜덤 키 생성' })).toBeDisabled();
     await act(async () => { finish(); await pending; });
     expect(screen.queryByText('synthetic-only')).toBeNull();
     expect(screen.queryByText('테스트 키')).toBeNull();
     expect(read).toHaveBeenCalledTimes(2);
+    const create = () => screen.getByRole('button', { name: '랜덤 키 생성' });
+    await userEvent.click(create());
+    expect(mockedPostJson).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: '키 목록과 감사 기록 다시 조회' }));
+    await userEvent.click(await screen.findByRole('button', { name: '목록과 감사 기록을 확인했습니다' }));
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(create()).toBeEnabled();
+    expect(screen.queryByText('synthetic-only')).toBeNull();
   });
 
   it('버튼을 누른 경우에만 Docker 연결을 점검한다', async () => {
