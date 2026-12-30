@@ -16,7 +16,7 @@ def _target_to_release(name: str | None) -> str | None:
     """`off`가 풀 앱(전부면 None). 급할 때 쓰므로 등록 파일이 없거나 깨졌으면 적은 이름을 그대로 쓴다."""
 
     plain = (name or "all").strip().lower()
-    if plain != "all":
+    if plain not in ("all", admin_access.PINVI_ADMIN_WEB):
         try:
             plain = registry.resolve_target_name(plain)
         except (*registry.TARGETS_CONFIG_ERRORS, ValueError):
@@ -59,13 +59,15 @@ def _cmd(args: argparse.Namespace) -> int:
             print("모두 풀었습니다" if left is None else f"풀었습니다. 남은 제한: {', '.join(g.target for g in left.guards)}")
             return 0
         config = registry.load_targets_config()
-        target = registry.resolve_target_name(args.target)
-        where = {"host": registry.current_host(config), "config": config, "proxies": admin_access.proxies_from_env(
-            registry.root_env_value(admin_access.PROXY_ENV))}
+        target = args.target.strip().lower()
+        if target != admin_access.PINVI_ADMIN_WEB:
+            target = registry.resolve_target_name(target)
+        host = registry.current_host(config)
+        proxies = admin_access.proxies_from_env(registry.root_env_value(admin_access.PROXY_ENV))
         if action == "plan":
-            print(admin_access.render(manager.proposed(target, **where)), end="")
+            print(admin_access.render(manager.proposed(target, host=host, config=config, proxies=proxies)), end="")
             return 0
-        rules = manager.apply(target, **where)
+        rules = manager.apply(target, host=host, config=config, proxies=proxies)
         print(
             f"넣었습니다: {', '.join(guard.target for guard in rules.guards)}. "
             f"{admin_access.HOLD_SECONDS}초 안에 확인하고 `ktdctl admin-access confirm`을 하지 않으면 원래대로 돌아갑니다"

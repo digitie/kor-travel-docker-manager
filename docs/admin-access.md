@@ -5,13 +5,13 @@
 
 ## 1. 무엇을 막는가
 
-대상은 `config/docker-targets.yml`에서 `admin_access`가 있는 화면 포트와 Manager 자신의 두 포트(`manager-ui`, `manager-api`)뿐이다. 그 포트에 접속할 수 있는 곳은 셋이다.
+대상은 `config/docker-targets.yml`에서 `admin_access`가 있는 화면 포트와 Manager 자신의 두 포트(`manager-ui`, `manager-api`), 별도로 선택한 PinVi 전용 관리 웹이다. 그 포트에 접속할 수 있는 곳은 셋이다.
 
 | 접속하는 곳 | 어디서 정하는가 |
 |---|---|
 | 서버 자신 | 항상 허용. host 네트워크로 도는 컨테이너도 여기에 든다. bridge 네트워크의 컨테이너가 서버 주소로 부르는 것은 아니다 |
 | 도메인 접속을 넘겨 주는 앞단 프록시 | root `.env`의 `KTDM_ADMIN_ACCESS_PROXY_ADDRS` |
-| 다른 Manager 서버 | 화면이 registry의 컨테이너로 등록된 앱과 `manager-api`만. 그 서버의 Manager가 상태를 보고 Prometheus가 수집한다. 주소는 `hosts` |
+| 다른 Manager 서버 | `admin_access.container`만 지정한 앱과 `manager-api`만. 그 서버의 Manager가 상태를 보고 Prometheus가 수집한다. 주소는 `hosts` |
 
 - 나머지는 IPv4와 IPv6 모두 바로 끊는다. 이미 맺은 접속도 끊는다.
 - SSH, 공개 웹, 앱 API, 모니터링 포트는 검사하지 않는다. 등록된 다른 포트를 관리 화면으로 적으면 설정 검증이 거부한다.
@@ -43,6 +43,21 @@
 | `ktdctl admin-access confirm` | 넣은 규칙을 확정한다. 재부팅 뒤에도 유지된다 |
 | `ktdctl admin-access off [<앱>]` | 그 앱(이름이 없거나 `all`이면 전부)의 제한을 바로 풀고 푼 채로 둔다. 확인을 기다리던 규칙도 함께 푼다. 등록 파일이 없거나 깨져도 된다 |
 | `ktdctl admin-access status [--json]` | 걸린 규칙이 확정본과 같은지 본다. 종료 코드 0 정상, 1 확인 필요, 2 확인 불가. 같은 판정을 수집 경보 `admin_access`가 계속 한다([plane-watchdog.md](plane-watchdog.md) §3.5) |
+
+### PinVi 관리 웹을 분리할 때
+
+`pinvi-admin-web`은 배포 대상에 추가하지 않고 이 명령에서만 명시적으로 선택한다. 처음에는 상태 목록에 없고 제한을 걸면 나타난다.
+공개 웹과 관리 화면을 함께 여는 `pinvi`에는 걸 수 없다. 이 규칙은 전용 포트만 제한하며 공개 웹과 API를 보호하지 않는다.
+
+1. [관리 화면 분리 절차](ui-password.md) §3.9의 승인과 준비를 먼저 확인한다. 신뢰 단 수는 비운다.
+   실제 Compose와 수신 프로세스가 등록과 일치하는지 확인한다. 분리 전이면 전용 포트가 비어 있고 예약됐는지 확인한다.
+   host 네트워크와 기본 전용 포트만 지원한다. 다른 override와 실제 포트 점유는 이 명령이 검사하지 못한다.
+2. 아래 절차에서 앱 이름으로 `pinvi-admin-web`을 쓴다. 분리 전에는 포트를 먼저 제한할 수 있다.
+   이때 규칙 확인과 웹 경로 검증은 별개다. 확인 대기 만료나 재부팅 뒤에는 확정 상태를 다시 확인한다.
+3. 분리 후 공개 웹의 관리 경로가 닫혔는지 확인한다. 전용 웹은 다른 Manager에 예외를 주지 않지만 로컬 접속과 등록한 프록시는 허용한다.
+   같은 호스트의 프로세스와 host 네트워크 컨테이너, 터널, 다른 프록시의 우회 가능성도 확인한다.
+   프록시 주소 수로 단 수를 정하지 않는다. 모든 진입 경로의 전달 헤더 처리와 고정된 신뢰 구간을 입증하기 전에는
+   `PINVI_ADMIN_UI_TRUSTED_PROXY_HOPS`를 비워 둔다. 규칙을 풀기 전에도 신뢰를 먼저 끄고 웹을 다시 만들어 적용을 확인한다.
 
 ## 3. 앱 하나 켜기
 

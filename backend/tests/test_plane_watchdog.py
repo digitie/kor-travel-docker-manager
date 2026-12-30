@@ -1041,6 +1041,8 @@ def test_changed_schedule_is_judged_by_the_loaded_cron(config):
     assert stalled() == (False, "")
     probes.now += wd._LOADED_CRONS_REFRESH_SECONDS
     probes.crons = {("app", "daily"): "*/30 * * * *"}
+    assert stalled() == (False, "")
+    probes.now += 2 * 3600
     assert stalled()[0]
 
 
@@ -2036,3 +2038,48 @@ def test_stop_closes_the_storage_session(config):
     _watchdog(config, ClosingProbes()).stop()
     assert ClosingProbes.closed == 1
     _watchdog(config, FakeProbes()).stop()
+
+
+@pytest.mark.parametrize("other_stalled", [False, True])
+def test_shorter_loaded_cron_gives_only_that_schedule_time_to_tick(config, other_stalled):
+    probes = FakeProbes()
+    probes.now = 1_795_500_000.0
+    ticked = probes.now - 5 * 3600
+    rows = [_schedule("daily", "0 3 * * *", location="app", last_tick=ticked)]
+    if other_stalled:
+        rows.append(_schedule("sibling", "*/15 * * * *", location="app", last_tick=ticked))
+    probes.instigator_source = lambda now: rows
+    probes.crons = {("app", "daily"): "0 3 * * *"}
+    watchdog = _watchdog(config, probes)
+
+    def stalled():
+        watchdog.evaluate_once()
+        return any(a["rule"] == "location_tick_stall" for a in watchdog.status_payload()["alerts"])
+
+    assert stalled() is other_stalled
+    probes.now += wd._LOADED_CRONS_REFRESH_SECONDS
+    probes.crons = {("app", "daily"): "*/30 * * * *"}
+    assert stalled() is other_stalled
+    probes.now += wd._LOADED_CRONS_REFRESH_SECONDS
+    assert stalled() is other_stalled
+    probes.now += 2 * 3600
+    assert stalled()
+
+
+def test_resumed_schedule_gets_one_window_even_if_the_webserver_then_fails(config):
+    probes = FakeProbes()
+    probes.now = 1_795_500_000.0
+    row = _schedule("paused", "*/30 * * * *", location="app", last_tick=probes.now - 5 * 3600)
+    probes.instigator_source = lambda now: [row]
+    key = ("app", "paused")
+    probes.crons = {key: pr.LoadedSchedule(row.cron, False)}
+    watchdog = _watchdog(config, probes)
+    watchdog.evaluate_once()
+    probes.now += wd._LOADED_CRONS_REFRESH_SECONDS
+    probes.crons = {key: pr.LoadedSchedule(row.cron, True)}
+    watchdog.evaluate_once()
+    assert not any(a["rule"] == "location_tick_stall" for a in watchdog.status_payload()["alerts"])
+    probes.crons = "offline"
+    probes.now += 2 * 3600
+    watchdog.evaluate_once()
+    assert any(a["rule"] == "location_tick_stall" for a in watchdog.status_payload()["alerts"])

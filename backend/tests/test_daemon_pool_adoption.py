@@ -21,7 +21,7 @@ import yaml
 _ROOT = Path(__file__).resolve().parents[2]
 _IMAGE = _ROOT / "docker/dagster-host"
 _VENDOR = _IMAGE / "vendor"
-_WHEEL = _VENDOR / "kor_travel_common-1.12.0-py3-none-any.whl"
+_WHEEL = _VENDOR / "kor_travel_common-1.19.1-py3-none-any.whl"
 # Common을 뺀 71개 runtime 버전·전체 해시 집합(Dagster 1.13.35, dagster-postgres 0.29.35, SQLAlchemy 2.0.59). 주석/행 순서는 설치 의미가 아니다.
 _RUNTIME_MAP_SHA = "cd6a8ffdb6496a967a1e78514ef4cdaee02928f65a12048398aa1ab17c46da6f"
 
@@ -30,15 +30,17 @@ def test_vendor_whole_record_source_and_official_metadata() -> None:
     proof = json.loads((_VENDOR / "common-source.json").read_text())
     assert hashlib.sha256(_WHEEL.read_bytes()).hexdigest() == proof["wheel_sha256"]
     assert _WHEEL.stat().st_size == proof["wheel_bytes"]
-    assert proof["common"] == "921bb02bf8ca8affde867f4aa4f0e4ead1f6c512"
-    assert proof["release"] == "py-v1.12.0"
-    assert proof["package_tree"] == "c7a74be236be8c7ee91ebd6186e8c930cbaadb4a"
+    assert proof["common"] == "dc906a64f1c22832e2639c882a563a2e117faf6c"
+    assert proof["release"] == "py-v1.19.1"
+    assert proof["package_tree"] == "152af0bf9bfaf179e6526f55018372544aa531d3"
+    assert proof["wheel_sha256"] == "5c4aaf78dd34809b8181467dd2afa1485c8ca47fc485d73495bbc3bb84a7e23a"
+    assert proof["sdist_sha256"] == "983a67f71849f955cee30742796ba96c3c30db01ffd9324b2637091f637666cc"
     assert proof["product"] == proof["common"]
     # 호스트의 heartbeat 모듈은 dev7과 동일하다.
     assert proof["heartbeat_product"] == "088fa9450471b5317580f0c23139633115a1728e"
     for module in ("dagster_ops", "heartbeat", "dagster_heartbeat"):
         assert f"kortravelcommon/{module}.py" in proof["package_files"]
-    assert len(proof["package_files"]) == 211
+    assert len(proof["package_files"]) == 216
     with zipfile.ZipFile(_WHEEL) as wheel:
         names = wheel.namelist()
         assert len(names) == len(set(names))
@@ -47,8 +49,9 @@ def test_vendor_whole_record_source_and_official_metadata() -> None:
         assert package == set(proof["package_files"])
         for name, digest in proof["package_files"].items():
             assert hashlib.sha256(wheel.read(name)).hexdigest() == digest
-        info = "kor_travel_common-1.12.0.dist-info/"
+        info = "kor_travel_common-1.19.1.dist-info/"
         rows = list(csv.reader(io.StringIO(wheel.read(info + "RECORD").decode())))
+        assert sorted(row[0] for row in rows) == sorted(names)
         checked = 0
         for name, digest, size in rows:
             data = wheel.read(name)
@@ -60,7 +63,7 @@ def test_vendor_whole_record_source_and_official_metadata() -> None:
                 checked += 1
             else:
                 assert name == info + "RECORD" and size == ""
-        assert checked == proof["record_rows_checked"] == 217
+        assert checked == proof["record_rows_checked"] == 222
         parser = configparser.ConfigParser()
         parser.read_string(wheel.read(info + "entry_points.txt").decode())
         assert parser["console_scripts"]["kor-travel-dagster-daemon"] == (
@@ -90,7 +93,7 @@ import kortravelcommon.dagster_webserver
 import kortravelcommon.dagster_ops  # dev3 실행 상태·제어 계약 — stdlib만 쓴다
 import kortravelcommon.heartbeat  # dev6 heartbeat 래퍼 — stdlib만 쓴다
 distribution = importlib.metadata.distribution("kor-travel-common")
-assert distribution.version == "1.12.0"
+assert distribution.version == "1.19.1"
 assert len([e for e in distribution.entry_points if e.name == "kor-travel-dagster-daemon"]) == 1
 assert len([e for e in distribution.entry_points if e.name == "kor-travel-dagster-webserver"]) == 1
 assert not any(n == "dagster" or n.startswith("dagster.") for n in sys.modules)
@@ -129,7 +132,7 @@ def test_only_common_is_added_to_the_reviewed_runtime_lock() -> None:
     requirements = _requirements((_IMAGE / "requirements.txt").read_text())
     common = requirements.pop("kor-travel-common")
     proof = json.loads((_VENDOR / "common-source.json").read_text())
-    assert common == {"version": "1.12.0", "hashes": [proof["wheel_sha256"]]}
+    assert common == {"version": "1.19.1", "hashes": [proof["wheel_sha256"]]}
     assert len(requirements) == 71
     encoded = json.dumps(requirements, sort_keys=True, separators=(",", ":")).encode()
     assert hashlib.sha256(encoded).hexdigest() == _RUNTIME_MAP_SHA
@@ -286,12 +289,9 @@ print(json.dumps(seen))
         assert expected[1] - expected[0] == 240
 
 
-#: backend 사본은 Common 1.19.0이고 host wheel은 1.12.0이다. host 이미지가 쓰는 모듈은 두 판이 같아 이미지를 바꾸지 않았다.
-#: 쓰는 모듈은 `__init__`, `daemon_pool`, `dagster_webserver`, `_daemon_pool_plugin`, `_webserver_pool_plugin` 다섯 개다.
-#: 이 시험은 그 다섯 개를 보지 않으므로, 사본만 올릴 때마다 두 커밋에서 같은지 직접 견준다.
-_COPIES_COMMON = "87faca4454f0f3561c6d56c869acbaf27477e60c"
-#: 두 판에서 내용이 다른 사본은 아래가 전부여야 한다. host wheel을 같은 판으로 올리면 빈 집합으로 바꾼다.
-_COPIES_AHEAD_OF_WHEEL = {"cron_period.py", "dagster_diagnostics.py"}
+#: backend와 backup 사본의 제작 커밋은 별도로 고정한다. host의 해당 파일과 내용이 같아야 한다.
+_COPIES_COMMON = "dc906a64f1c22832e2639c882a563a2e117faf6c"
+_COPIES_AHEAD_OF_WHEEL: set[str] = set()
 
 
 def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
@@ -317,3 +317,19 @@ def test_common_copy_pins_match_the_vendored_wheel_proof() -> None:
             if proof["package_files"][source] != copy["sha256"]:
                 ahead.add(Path(source).name)
     assert ahead == _COPIES_AHEAD_OF_WHEEL
+
+
+def test_host_wrappers_and_plugins_preserve_the_reviewed_runtime() -> None:
+    """1.12.0의 다섯 실행 모듈과 같아야 한다. 변경 때는 풀과 실행 경로를 다시 검토한다."""
+    modules = (
+        "__init__", "daemon_pool", "dagster_webserver",
+        "_daemon_pool_plugin", "_webserver_pool_plugin",
+    )
+    with zipfile.ZipFile(_WHEEL) as wheel:
+        hashes = b"".join(
+            hashlib.sha256(wheel.read(f"kortravelcommon/{name}.py")).digest()
+            for name in modules
+        )
+    assert hashlib.sha256(hashes).hexdigest() == "84396d48edf197f442ab234b9c2d3db504c8cbf5b24380d5f5dbfb3436ea20d2"
+    assert sorted(_VENDOR.glob("*.whl")) == [_WHEEL]
+    assert "kor-travel-common==1.19.1" in (_IMAGE / "requirements.in").read_text().splitlines()

@@ -19,6 +19,19 @@
   - Manager는 "host보다 높은가"만 본다. minor가 같은지는 위 규칙대로 사람이 정한다.
 - 올리기 전에 storage schema가 바뀌는지 본다. 새 alembic revision이 있으면 이 문서의 되돌리기를 쓸 수 없고, DB 백업과 복원 순서를 따로 정해야 한다.
 
+## Common 1.12.0 → 1.19.1
+
+기존 ec7527b8e90e8b12에서 6334b30e7c60efd1로 바꾼다. Python, Dagster, SQLAlchemy와 Common 이외 71개 잠금은 같다.
+daemon 풀과 webserver 설정은 유지한다. 실행 모듈 다섯 개가 같으므로 성능 개선을 전제하지 않는다.
+
+1. [순서](#순서)에 따라 두 아키텍처 이미지를 먼저 준비하고 이전 Manager와 이미지를 보존한다.
+   한 서버씩 작업한다. 실행 중이거나 대기 중인 run, 처리 중인 tick, 겹치는 배포와 임박한 일정이 있으면 미룬다.
+2. dry-run에서 모든 이미지가 ready이고 상시 대상이 daemon과 webserver뿐이어야 한다.
+   승인 후 converge는 storage migrate를 먼저 한 번 실행한다. 새 migration은 없지만 이 단계가 실패하면 진행하지 않는다.
+3. 두 서비스의 건강, 코드 위치와 일정·센서 상태, 다음 tick과 run의 중복·누락, 신선도를 대조한다.
+   불일치나 부분 교체 시 후속 전환을 중단하고 아래 [순서](#순서)의 복구 절차를 따른다.
+   이전 Manager 설치, pin rebind-execution, dry-run 확인, converge 순으로 되돌리고 같은 검사를 반복한다.
+
 ## Python 3.12 → 3.14
 
 Dagster 1.13.35와 나머지 패키지는 그대로 두고 host의 Python과 Common만 바꾼다. Common은 1.12.0이고, 이 이미지가 쓰는 모듈은 1.11.0과 같다.
