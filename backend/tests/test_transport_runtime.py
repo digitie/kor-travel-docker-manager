@@ -87,6 +87,7 @@ def test_gateway_recreate_and_tamper(root, monkeypatch):
     tr._store(root, files)
     paths = tr._material(root, files)
     live = row(tr.GATEWAY, SETTING="x$y")
+    live["State"] = {"Running": False}
     live["Mounts"] = [
         dict(Type="bind", Source=str(v), Destination=k, RW=False) for k, v in paths.items()
     ]
@@ -262,6 +263,8 @@ def target(root, monkeypatch, request):
     monkeypatch.setattr(tr.frozen, "preflight_capabilities", lambda *a, **kw: None)
 
     def git(source, action, *parts):
+        if action == "ls-tree":
+            return ""
         if action == "merge-base":
             return parts[-1]
         if parts[-1].endswith(".sh"):
@@ -519,7 +522,7 @@ def test_disable_requires_new_api_owner(target, monkeypatch):
         target.apply()
 
 
-@pytest.mark.parametrize("outcome", ["remote", "same", "new"])
+@pytest.mark.parametrize("outcome", ["remote", "same", "new", "login-drift", "stderr"])
 def test_recreate_local_daemon(monkeypatch, outcome):
     for key in ("HOME", "DOCKER_CONTEXT", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_TLS_VERIFY"):
         monkeypatch.setenv(key, "foreign")
@@ -527,7 +530,9 @@ def test_recreate_local_daemon(monkeypatch, outcome):
     group = dict(runtime_services=[role], working_dir="/fixture", project="example")
     plan = dict(service="transport", group="core", argv=["docker", "compose"], **group)
     own = dict(groups=dict(core=group), images={role: dict(id="image")})
-    live = dict(row(role, **{tr.URL: tr.LOCAL, tr.PASSWORD: PW}), Id="a" * 64)
+    login = _login_fixture()
+    live = dict(row(role, **{tr.URL: tr.LOCAL, tr.PASSWORD: PW}, **login), Id="a" * 64)
+    live["Config"]["Cmd"] = ["uvicorn", "--no-access-log"]
     monkeypatch.setattr(tr.candidate, "_inventory", lambda _: [live])
     monkeypatch.setattr(tr, "_cache_peer", lambda *_: None)
     monkeypatch.setattr(tr.frozen, "_verify", lambda *_, stopped=None, watch=None: {"transport": {"result": "healthy"}})
@@ -551,9 +556,16 @@ def test_recreate_local_daemon(monkeypatch, outcome):
         assert kw["env"] == tr.guard_net.local_environment() and "foreign" not in str(kw["env"])
         calls.append(cmd)
         if "config" in cmd:
-            return NS(returncode=0, stdout=json.dumps(dict(services={role: dict(image="image")})))
+            spec = dict(image="image", command=live["Config"]["Cmd"], environment=dict.fromkeys(login, ""))
+            return NS(returncode=0, stdout=json.dumps(dict(services={role: spec})))
         assert "up" in cmd and PW in kw["input"] and PW not in str(cmd)
-        if outcome == "new":
+        actual = json.loads(kw["input"])["services"][role]["environment"]
+        assert login.items() <= actual.items()
+        if outcome == "stderr":
+            return NS(returncode=1, stderr=login[tr.PREFIX+"PKCE_SECRET"]), []
+        if outcome == "login-drift":
+            live["Config"]["Env"].pop()
+        if outcome in ("new","login-drift"):
             live["Id"] = "b" * 64
         return NS(returncode=0), []
 
@@ -569,8 +581,12 @@ def test_recreate_local_daemon(monkeypatch, outcome):
         with pytest.raises(ServiceReleaseError):
             recreate()
         assert not calls
+    elif outcome == "login-drift":
+        with pytest.raises(ServiceReleaseError):
+            recreate()
     else:
         result = recreate()
+        assert "fixture-TRANSPORT" not in str(result)
         assert result["success"] is (outcome == "new") and PW not in str(result)
         assert len(calls) == 2
 
@@ -674,3 +690,135 @@ def test_image_user_cannot_reappear(target):
     with pytest.raises(ServiceReleaseError):
         target.apply()
     assert not target.calls
+
+
+def _login_fixture():
+    return {key: ("true" if key == tr.LOOP else "fixture-" + key) for key in tr.LOGIN}
+
+
+def test_login_recreate_preserves_only_backend(monkeypatch):
+    login = _login_fixture()
+    live = row(tr.API, **login)
+    live["Config"]["Cmd"] = ["uvicorn", "--no-access-log"]
+    services = {name: {"environment": {}} for name in (tr.API, tr.CS, "frontend", "migrate")}
+    services[tr.API].update(
+        command=live["Config"]["Cmd"],
+        env_file=["unused"],
+        environment={**dict.fromkeys(login, ""), "OTHER": "untouched"},
+    )
+    manifest = dict(groups=dict(core=dict(project="example")))
+    monkeypatch.setattr(tr.candidate, "_inventory", lambda _: [live])
+    check = tr.preserve_current(None, manifest, "core", {"services": services})
+    assert services[tr.API]["environment"] == {**login, "OTHER": "untouched"}
+    assert "env_file" not in services[tr.API]
+    assert all(not spec["environment"] for name, spec in services.items() if name != tr.API)
+    check()
+    live["Config"]["Env"].pop()
+    with pytest.raises(ServiceReleaseError) as error:
+        check()
+    assert "fixture-" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "fault", ["foreign", "renamed", "partial", "loop", "alias", "extra", "override", "access"]
+)
+def test_login_rejects_drift(fault):
+    login = _login_fixture()
+    key = tr.PREFIX + "PKCE_SECRET"
+    services = {tr.API: {"command": ["--no-access-log"], "environment": {}}}
+    if fault == "foreign":
+        services["migrate"] = {"environment": {key: login[key]}}
+    elif fault == "renamed":
+        services[tr.CS] = {"environment": {"UNRELATED": login[key]}}
+    elif fault == "partial":
+        del login[key]
+    elif fault == "loop":
+        login[tr.LOOP] = "false"
+    elif fault == "alias":
+        login[key.lower()] = login.pop(key)
+    elif fault == "extra":
+        login[tr.PREFIX + "EXTRA"] = "fixture"
+    elif fault == "override":
+        services[tr.API]["environment"][key] = "other"
+    else:
+        services[tr.API]["command"] = ["uvicorn"]
+    live = row(tr.API, **login)
+    live["Config"]["Cmd"] = ["--no-access-log"]
+    with pytest.raises(ServiceReleaseError):
+        tr.preserve_login(services, live)
+
+
+@pytest.mark.parametrize(
+    "fault", ["none", "missing", "extra", "rw", "duplicate", "tamper", "model"]
+)
+def test_parking_gateway_binding_set(root, monkeypatch, fault):
+    files = {key: name.encode() for key, name in tr.EDGE_FILES.items()}
+    tr._store(root, files)
+    paths = tr._material(root, files)
+    live = row(tr.GATEWAY)
+    mounts = [dict(Type="bind", Source=str(v), Destination=k, RW=False) for k, v in paths.items()]
+    live.update(Mounts=mounts, State=dict(Running=True), Id="cid")
+    spec = dict(volumes=[dict(type="bind", target=k, read_only=True) for k in paths])
+    manifest = dict(
+        groups=dict(admin=dict(project="example")), release_directory=str(root / "current")
+    )
+    monkeypatch.setattr(tr.candidate, "_inventory", lambda _: [live])
+    monkeypatch.setattr(tr, "_mounted", lambda _, actual: tr.require(actual == files))
+    calls = []
+    monkeypatch.setattr(tr.guard_net, "listener_owned", lambda cid, port: calls.append((cid, port)))
+    if fault == "missing":
+        mounts.pop()
+    elif fault == "extra":
+        mounts.append(dict(mounts[0], Destination="/extra"))
+    elif fault == "duplicate":
+        mounts.append(mounts[-1])
+    elif fault == "rw":
+        mounts[-1]["RW"] = True
+    elif fault == "model":
+        spec["volumes"].pop()
+    elif fault == "tamper":
+        paths[tr.CALLBACK].chmod(0o600)
+        paths[tr.CALLBACK].write_bytes(b"changed")
+
+    def prepare():
+        return tr.preserve_current(None, manifest, "admin", {"services": {tr.GATEWAY: spec}})
+
+    if fault != "none":
+        with pytest.raises(ServiceReleaseError):
+            prepare()
+        return
+    check = prepare()
+    assert calls == [("cid", 12311)]
+    assert {v["target"]: v["source"] for v in spec["volumes"]} == {
+        k: str(v) for k, v in paths.items()
+    }
+    assert all(v["read_only"] and not v["bind"]["create_host_path"] for v in spec["volumes"])
+    mounts[-1]["Source"] = "/other"
+    with pytest.raises(ServiceReleaseError):
+        check()
+
+
+def test_callback_only_change_is_reversible(monkeypatch):
+    previous, current = "b" * 40, "a" * 40
+
+    def git(_, action, *args):
+        if action == "merge-base":
+            return previous
+        if action == "ls-tree":
+            return args[-1]
+        if args[-1].endswith("parking-callback.conf"):
+            return args[-1].split(":")[0]
+        return "location ^~ /v1/service/transport/"
+
+    monkeypatch.setattr(tr.core, "_git", git)
+    before, after = tr._gateway_files(None, current, previous, False)
+    assert before[tr.CALLBACK] == previous.encode() and after[tr.CALLBACK] == current.encode()
+    assert tr._gateway_files(None, current, previous, True) == (after, before)
+
+
+def test_state_inode_matches_container_view(tmp_path):
+    info = tmp_path.stat()
+    cs = {"State": {"Running": True, "Pid": os.getpid()}}
+    tr._check_state_inode(cs, str(tmp_path), [info.st_dev, info.st_ino])
+    with pytest.raises(ServiceReleaseError):
+        tr._check_state_inode(cs, str(tmp_path), [info.st_dev, info.st_ino + 1])

@@ -1724,3 +1724,37 @@ def test_metrics_legacy_refused_before_docker(core_case):
         assert not s.steps
     finally:
         os.close(fd)
+
+
+@pytest.mark.parametrize("fault", ["none", "missing", "generation", "alias", "nocopy", "inode"])
+def test_current_transport_state_guard(volume_case, fault):
+    from kor_travel_docker_manager.services import transport_runtime as tr
+
+    s = volume_case
+    s.mount_state_volume()
+    s.monkeypatch.setattr(tr, "_check_state_inode", lambda *_: None)
+    records = list(s.records.values())
+    s.monkeypatch.setattr(candidate, "_inventory", lambda _: records)
+    check = tr.preserve_current(s.client, s.current, "core", s.resolved)
+    cs = s.records["dagster-code-server"]
+    if fault == "none":
+        cs["Id"] = "c" * 64
+        check()
+        return
+    if fault == "missing":
+        cs["Mounts"].pop()
+    elif fault == "generation":
+        marker = s.volume_root / persistent.GENERATION_FILE
+        marker.chmod(0o600)
+        marker.write_text("f" * 32 + "\n")
+        marker.chmod(0o444)
+    elif fault == "alias":
+        s.records["backend"]["Mounts"].append(copy.deepcopy(cs["Mounts"][-1]))
+    elif fault == "nocopy":
+        cs["HostConfig"]["Mounts"][0]["VolumeOptions"]["NoCopy"] = False
+    else:
+        prior = s.volume_root.with_name("old")
+        s.volume_root.rename(prior)
+        shutil.copytree(prior, s.volume_root)
+    with pytest.raises(ServiceReleaseError):
+        check()
