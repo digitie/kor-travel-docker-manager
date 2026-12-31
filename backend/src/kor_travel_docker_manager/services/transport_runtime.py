@@ -28,7 +28,17 @@ PASSWORD = "TRANSPORT_VALKEY_PASSWORD"
 LOCAL = "redis://127.0.0.1:12304/0"
 TEMPLATE = "/etc/nginx/templates/default.conf.template"
 ALLOW = "/docker-entrypoint.d/19-export-allowlist.sh"
+CALLBACK = "/etc/nginx/conf.d/parking-callback.conf"
 FILES = {TEMPLATE: "api-gateway.conf.template", ALLOW: "19-export-allowlist.sh"}
+
+EDGE_FILES = {**FILES, CALLBACK: "parking-callback.conf"}
+CS = "dagster-code-server"
+PREFIX = "TRANSPORT_MAP_AUTH_"
+LOOP = "TRANSPORT_LOGIN_LOOPBACK_ONLY"
+LOGIN = {
+    PREFIX + k
+    for k in ("DATABASE_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "PKCE_SECRET", "DOMAIN")
+} | {LOOP}
 
 
 def require(ok):
@@ -108,14 +118,16 @@ def _cache_peer(records, password):
 
 def _bindings(row):
     mounts = row["Mounts"]
-    require(len(mounts) == 2 and {m["Destination"] for m in mounts} == set(FILES))
+    targets = {m["Destination"] for m in mounts}
+    require(len(mounts) == len(targets) and targets in (set(FILES), set(EDGE_FILES)))
     require(all(m["Type"] == "bind" and m["RW"] is False for m in mounts))
     return {m["Destination"]: Path(m["Source"]) for m in mounts}
 
 
 def _bind(definition, paths):
     volumes = definition["volumes"]
-    require(len(volumes) == 2 and {v["target"] for v in volumes} == set(FILES))
+    require(set(paths) in (set(FILES), set(EDGE_FILES)))
+    require(len(volumes) == len(paths) and {v["target"] for v in volumes} == set(paths))
     for v in volumes:
         require(v["type"] == "bind" and v["read_only"] is True)
         v["source"] = str(paths[v["target"]])
@@ -124,7 +136,7 @@ def _bind(definition, paths):
 
 def _material(root, files):
     return {
-        target: root / "transport-edge" / hashlib.sha256(raw).hexdigest() / FILES[target]
+        target: root / "transport-edge" / hashlib.sha256(raw).hexdigest() / EDGE_FILES[target]
         for target, raw in files.items()
     }
 
@@ -135,6 +147,7 @@ def _existing(root, paths):
     files = {k: release._read_file(path) for k, path in paths.items()}
     require(_material(root, files) == paths)
     require(paths[ALLOW].stat().st_mode & 0o100)
+    return files
 
 
 def _store(root, files):
@@ -158,14 +171,94 @@ def _store(root, files):
     _existing(root, paths)
 
 
+def _auth_keys(env):
+    return {k for k in env if k.upper().startswith(PREFIX) or k.upper() == LOOP}
+
+
+def _no_access_log(command):
+    require(
+        isinstance(command, list) and "--no-access-log" in command and "--access-log" not in command
+    )
+
+
+def _login(row):
+    env = _env(row)
+    keys = _auth_keys(env)
+    if not keys:
+        return {}
+    require(keys == LOGIN and all(env[k] for k in LOGIN) and env[LOOP] == "true")
+    _no_access_log(row["Config"].get("Cmd"))
+    return {k: env[k] for k in LOGIN}
+
+
+def _other_environment(env, login):
+    require(not _auth_keys(env))
+    if login:
+        private = {
+            login[PREFIX + name] for name in ("DATABASE_URL", "GOOGLE_CLIENT_SECRET", "PKCE_SECRET")
+        }
+        require(private.isdisjoint(env.values()))
+
+
+def preserve_login(services, backend):
+    """전용 파일을 다시 읽지 않고 현재 backend에 적용된 입력만 계승한다."""
+    login = _login(backend)
+    for name, spec in services.items():
+        env = spec.get("environment", {})
+        if name != API:
+            _other_environment(env, login)
+            continue
+        for key in _auth_keys(env):
+            require(key in login and env[key] in ("", login[key]))
+    if login:
+        spec = services[API]
+        _no_access_log(spec.get("command"))
+        spec.setdefault("environment", {}).update(
+            {k: v.replace("$", "$$") for k, v in login.items()}
+        )
+        spec.pop("env_file", None)
+    return login
+
+
+def _check_state_inode(cs, destination, expected):
+    if cs["State"]["Running"]:
+        pid = cs["State"]["Pid"]
+        require(type(pid) is int and pid > 1)
+        info = (Path("/proc") / str(pid) / "root" / destination.lstrip("/")).stat()
+        require([info.st_dev, info.st_ino] == expected)
+
+
+def _state_guard(client, records, project, resolved):
+    persistent = core.persistent
+    policy = persistent.policy_for("transport", CS)
+    proof = persistent.observe_volume_proof(policy, client)
+    persistent.volume_declaration(policy, resolved, project, proof["mountpoint"])
+
+    def observe(rows):
+        cs = _selected(rows, project, CS)
+        identity = persistent.verify_volume(policy, client, proof, rows, cs)
+        _check_state_inode(cs, policy.destination, identity)
+        return identity
+
+    identity = observe(records)
+
+    def check(rows):
+        require(observe(rows) == identity)
+
+    return check
+
+
 def preserve_current(client, manifest, group, resolved):
     """일반 recreate도 전용 경로에서 이미 적용한 설정만 계승한다."""
     try:
         records = candidate._inventory(client)
-        project = manifest["groups"][group]["project"]
+        selected = manifest["groups"][group]
+        project = selected["project"]
         services = resolved["services"]
         if group == "core":
-            active = _cache(_env(_selected(records, project, API)))
+            backend = _selected(records, project, API)
+            login = preserve_login(services, backend)
+            active = _cache(_env(backend))
             for name, definition in services.items():
                 env = definition.get("environment", {})
                 for key, value in env.items():
@@ -174,17 +267,59 @@ def preserve_current(client, manifest, group, resolved):
             if active:
                 _cache_peer(records, active[PASSWORD])
                 services[API].setdefault("environment", {}).update(active)
-        elif group == "admin":
+            state = None
+            if CS in selected.get("runtime_services", []) or any(
+                candidate._selected(item, project, CS) for item in records
+            ):
+                state = _state_guard(client, records, project, resolved)
+
+            def check(rows):
+                current = _selected(rows, project, API)
+                require(_login(current) == login and _cache(_env(current)) == active)
+                for row in rows:
+                    labels = row["Config"].get("Labels") or {}
+                    if labels.get("com.docker.compose.project") == project and row is not current:
+                        _other_environment(_env(row), login)
+                if state:
+                    state(rows)
+
+        else:
+            require(group == "admin")
+            require(not any(_auth_keys(spec.get("environment", {})) for spec in services.values()))
             row = _selected(records, project, GATEWAY)
+            require(not _auth_keys(_env(row)))
             paths = _bindings(row)
             root = Path(manifest["release_directory"]).parent
-            if any(p.is_relative_to(root / "transport-edge") for p in paths.values()):
-                _existing(root, paths)
+            managed = any(p.is_relative_to(root / "transport-edge") for p in paths.values())
+            require(managed or CALLBACK not in paths)
+            if managed:
                 _bind(services[GATEWAY], paths)
                 services[GATEWAY]["environment"] = {
                     k: v.replace("$", "$$") for k, v in _env(row).items()
                 }
                 services[GATEWAY].pop("env_file", None)
+            else:
+                # 기존 비관리 두 파일도 등록 Compose의 대상·읽기 전용 조건은 유지한다.
+                _bind(deepcopy(services[GATEWAY]), paths)
+
+            def check(rows):
+                if managed:
+                    current = _selected(rows, project, GATEWAY)
+                    require(_bindings(current) == paths)
+                    files = _existing(root, paths)
+                    if current["State"]["Running"]:
+                        _mounted(current, files)
+                        if CALLBACK in files:
+                            guard_net.listener_owned(current["Id"], 12311)
+
+        def recheck():
+            try:
+                check(candidate._inventory(client))
+            except Exception:
+                raise release.ServiceReleaseError("Transport 재생성 전후 설정이 다릅니다") from None
+
+        check(records)
+        return recheck
     except Exception:
         raise release.ServiceReleaseError("Transport 설정 보존 검사에 실패했습니다") from None
 
@@ -192,21 +327,33 @@ def preserve_current(client, manifest, group, resolved):
 def _gateway_files(source, current, previous, restore):
     require(re.fullmatch("[0-9a-f]{40}", previous or ""))
     require(core._git(source, "merge-base", current, previous).strip() == previous)
+    directory = "deploy/transport-admin/"
+    has_callback = [
+        bool(
+            core._git(
+                source, "ls-tree", "--name-only", sha, directory + EDGE_FILES[CALLBACK]
+            ).strip()
+        )
+        for sha in (previous, current)
+    ]
+    # 단일 역할 설정 명령으로 콜백을 도입하거나 제거하지 않는다.
+    require(has_callback[0] == has_callback[1])
+    names = EDGE_FILES if has_callback[0] else FILES
     old, new = [
         {
             dest: core._git(source, "show", sha + ":deploy/transport-admin/" + name).encode()
-            for dest, name in FILES.items()
+            for dest, name in names.items()
         }
         for sha in (previous, current)
     ]
-    require(old[ALLOW] == new[ALLOW] and old[TEMPLATE] != new[TEMPLATE])
+    require(old[ALLOW] == new[ALLOW] and old != new)
     require(b"location ^~ /v1/service/transport/" in new[TEMPLATE])
     return (new, old) if restore else (old, new)
 
 
 def _mounted(row, files):
     # 교체된 원본 경로가 아니라 현재 nginx가 보고 있는 읽기 전용 bind를 확인한다.
-    _bindings(row)
+    require(set(_bindings(row)) == set(files))
     pid = row["State"]["Pid"]
     require(type(pid) is int and pid > 1)
     for dest, raw in files.items():
@@ -502,6 +649,11 @@ def _apply(client, root, source, args, config, fd, guard):
     defaults = component._environment_values([] if entries is None else entries)
     require(defaults.keys() <= values.keys())
     require(not any(k.upper().startswith("TRANSPORT_VALKEY_") for k in defaults))
+    require(not _auth_keys(defaults))
+    if gateway:
+        require(not _auth_keys(values))
+    else:
+        preserve_login(resolved["services"], old)
     if not gateway:
         core._mount_admission(definition, resolved, old, image, project)
     document = _project(resolved, role, old, values, paths, image)
@@ -615,7 +767,9 @@ def _apply(client, root, source, args, config, fd, guard):
     mutate([*prefix, "start", created["Id"]])
     deadline = time.monotonic() + 180
     watch = release.RestartWatch()
-    while not all(x["result"] == "healthy" for x in frozen._verify(manifests, client, watch=watch).values()):
+    while not all(
+        x["result"] == "healthy" for x in frozen._verify(manifests, client, watch=watch).values()
+    ):
         require(not watch.changed and time.monotonic() < deadline)
         time.sleep(1)
     final = check()
@@ -624,6 +778,8 @@ def _apply(client, root, source, args, config, fd, guard):
     _same(old, final, values, paths)
     if gateway:
         _mounted(final, after)
+        if CALLBACK in after:
+            guard_net.listener_owned(final["Id"], 12311)
         guard_net.listener_gateway(final["Id"], after[TEMPLATE], values)
         unchanged(final)
     else:

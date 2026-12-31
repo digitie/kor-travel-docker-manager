@@ -237,9 +237,7 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
     except Exception as exc:
         raise ServiceReleaseError("resolved Compose의 소유 이미지 ID를 확인할 수 없습니다") from exc
     if transport:
-        tr.preserve_current(client, manifests["transport"], plan["group"], resolved)
-        if secrets is not None:
-            secrets.extend(_resolved_secrets(resolved))
+        check_transport = tr.preserve_current(client, manifests["transport"], plan["group"], resolved)
     result["images"] = expected
     # 검증된 tag도 ID로 고정해 resolve 뒤 tag 이동이 재생성 이미지를 바꾸지 못하게 한다.
     materialized = deepcopy(resolved)
@@ -256,6 +254,8 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
         return result
     command += ["up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate",
                 "--wait", "--wait-timeout", str(wait_timeout), *runtime]
+    if transport:
+        check_transport()
     if transport and tr.local_runtime(client, project, runtime) != initial:
         raise ServiceReleaseError("재생성 전 Transport 대상이 변경되었습니다")
     try:
@@ -265,15 +265,17 @@ def recreate_current(plan: dict[str, Any], manifests: dict[str, dict[str, Any]],
         result["returncode"] = completed.returncode
         if interrupted:
             result['interrupted_signals'] = interrupted
+        # 전용 입력은 일반 환경 파일에 없고 Compose가 원문 일부를 오류에 담을 수 있다.
         if completed.returncode:
-            result["stderr"] = _detail(completed.stderr, secrets)
+            result["stderr"] = "Transport 재생성 실패" if transport else _detail(completed.stderr, secrets)
     except OSError as exc:
-        result.update(error_type=type(exc).__name__, stderr=_detail(str(exc), secrets))
+        result.update(error_type=type(exc).__name__, stderr="Transport 실행 실패" if transport else _detail(str(exc), secrets))
     after = _verify(manifests, client, watch=service_release.RestartWatch())
     result["post_verification"] = after
     if result.get("returncode") == 0:
         healthy = all(value.get("result") == "healthy" for value in after.values())
         if transport:
+            check_transport()
             current = tr.local_runtime(client, project, runtime)
             healthy = healthy and set(current.values()).isdisjoint(initial.values())
         result.update(success=healthy, result="healthy" if healthy else "drift")
