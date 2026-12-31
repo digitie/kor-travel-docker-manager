@@ -1126,31 +1126,61 @@ secret이 **둘 다** 있어야 google을 켠다(`provider_configured`). OAuth s
 - 결박: `backend/tests/test_pinvi_google_oauth_env_wiring.py`(렌더된 compose에서 값 도달·빈 값·callback이 `PINVI_PUBLIC_API_URL`을
   따름과 web의 같은 원천·fallback·명시 재정의·pinvi-api 외 비수신·가림 규칙(secret만)·`.env.example` 빈 자리).
 
-### 7.5d PinVi 지도 인증 전용 DB
+### 7.5d 서비스별 지도 인증 전환
 
-Manager 루트 `.env`에서 아래 두 DSN을 각각 `pinvi-api`의 같은 이름에만 전달한다.
-웹·관리자 초기화·Dagster·이미지 빌드에는 전달하지 않는다.
+지도 인증은 각 앱 저장소의 Compose 서비스 `backend`에서만 실행한다.
+Manager 루트 `.env`, PinVi, 웹, 게이트웨이, Dagster, 이미지 빌드에는 새 입력을 넣지 않는다.
+PinVi 자체 DB·JWT·Google 로그인과 기존 콜백은 그대로 유지한다.
 
-| 변수 | 로그인 역할과 DB 이름 | 사용자 범위 |
-|---|---|---|
-| `PINVI_FUEL_EV_AUTH_DATABASE_URL` | `fuel_ev_auth` | Fuel과 EV가 사용자만 공유하고 자격은 구분한다. |
-| `PINVI_FOREST_AUTH_DATABASE_URL` | `forest_auth` | Forest만 사용한다. |
+| API | 입력 예시 | 전용 로그인 역할과 DB | Google 승인 리디렉션 URI |
+|---|---|---|---|
+| Transport (Fuel·EV·Fuel Android) | [Transport](../deploy/map-auth/transport.env.example) | `fuel_ev_auth` | `https://fuel-api.DOMAIN/auth/oauth/google/callback` |
+| Forest | [Forest](../deploy/map-auth/forest.env.example) | `forest_auth` | `https://fr-api.DOMAIN/auth/oauth/google/callback` |
 
-1. 승인된 DB 관리 절차로 PinVi 저장소의 `infra/postgres/map-auth/provision.sql`을 먼저 적용한다.
-   역할별 암호는 별도로 준비한다. Manager의 기존 PinVi 초기화·백업·복구가 두 DB를 관리하지 않는다.
-   인증 DB의 백업·복구 범위도 별도로 확인한다.
-2. 각 변수에는 해당 역할과 DB를 가리키는 완전한 `postgresql+asyncpg` URL을 넣는다.
-   암호의 예약 문자는 퍼센트 인코딩하고 전체 값을 작은따옴표로 감싼다. 다른 변수 참조를 중첩하지 않는다.
-   누락·빈 값·잘못된 DB 연결은 해당 지도 인증만 차단한다. `PINVI_DATABASE_URL`로 대체하지 않는다.
-3. 첫 적용과 교체는 승인된 고정 버전 재구축으로 API를 다시 만들어야 한다.
-   `service-release apply-core-candidate pinvi`는 실행 중인 환경을 유지하므로 새 값을 반영하지 않는다.
-   적용 전후에 두 변수의 존재·설정 여부와 대상 서비스만 대조한다. Manager에서 두 값은 통째로 가린다.
-   Docker의 원본 `compose config`·`inspect` 출력은 비밀을 포함하므로 직접 출력하거나 저장하지 않는다.
-4. 복귀할 때는 이전의 보호된 환경을 복원하고 같은 절차로 재생성한다. 개별 인증을 끄려면 그 변수만 비운다.
-   사용자·세션 DB를 지우거나 PinVi 앱 DB로 바꾸지 않는다.
+`DOMAIN`은 각 앱의 실제 공개 기본 도메인으로 치환한다. 스킴·경로·끝 슬래시를 넣지 않는다.
+기본 도메인을 쓰면 환경변수는 생략한다. EV도 Fuel 콜백을 사용하며 Android 복귀 주소는
+`digitie-fuel://oauth`다. 앱별 Google 웹 클라이언트에 정확한 HTTPS 주소를 등록한다.
 
-`backend/tests/test_pinvi_map_auth_env.py`는 합성값으로 모든 프로필의 렌더·재보간과 가림을 검사한다.
-`backend/tests/test_pinvi_core_candidate.py`는 후보 미리보기에서 기존 API 환경 보존과 출력 범위를 검사한다.
+#### 준비와 검사
+
+1. 기존 인증 DB가 있으면 사용자·세션을 보존하고 스키마 호환성과 백업·복원 가능 여부를 확인한다.
+   신규 DB는 Common의 지도 인증 공통 SQL과 해당 버전 절차로 구성한다. 일반 앱 DB 초기화 작업이나
+   PinVi 백업에 포함된다고 가정하지 않는다. 각 API에서 자기 DB만 연결되는지 확인한다.
+2. 각 호스트에서 해당 예시만 별도의 보호 파일로 복사한다(저장소 밖, 권한 0600).
+   서비스 접두사 뒤의 `DATABASE_URL`에는 전용 역할과 DB의 전체 `postgresql+asyncpg` URL을 쓴다.
+   암호의 예약 문자는 퍼센트 인코딩하고 값은 작은따옴표로 감싼다.
+   `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`은 해당 클라이언트의 쌍으로 설정한다.
+   `PKCE_SECRET`은 서비스마다 독립적인 난수 32자 이상으로 만들고 같은 API의 모든 복제본에서 유지한다.
+   교체 중에는 진행 중인 OAuth 요청을 마무리하거나 다시 시작한다.
+3. 앱별 기존 Compose 명령에 전용 파일을 마지막 `--env-file`로 추가한다. 셸에 남은 같은 이름의 변수가
+   파일보다 우선하므로 제거한다. 다음은 앱 저장소에서 shared 구성을 확인하는 예다.
+   `GROUP`은 `transport` 또는 `forest`, `MANAGER`는 Manager 체크아웃 경로다.
+   실제 기동 파일 조합과 환경 파일 순서를 동일하게 맞춘다.
+
+```bash
+set -o pipefail
+docker compose --env-file "$APP_ENV" --env-file "$AUTH_ENV" \
+  -f docker-compose.yml -f docker-compose.shared.yml --profile '*' config --format json 2>/dev/null | \
+  python3 "$MANAGER/scripts/check_map_auth.py" "$GROUP"
+```
+
+검사기는 필수 입력, 역할·DB 이름, 다른 서비스로의 중복 전달을 검사한다. DB 연결과 Google 등록은 별도로 확인한다.
+원본 config·inspect 결과를 출력하거나 저장하지 않는다. 미설정 시 해당 인증 경로만 503을 반환해야 한다.
+
+#### 전환과 복귀
+
+1. 구버전 PinVi와 기존 두 DSN을 유지한 채 새 API를 먼저 준비한다. 게이트웨이에서
+   `/map-auth/{client}`와 Google 콜백을 해당 API로 보내고 요청 횟수를 제한한다.
+   쿼리·쿠키·인증 헤더는 로그에서 제외한다. 기존 경로와 새 경로 사이에 진행 중인 OAuth 요청을 섞지 않는다.
+2. 웹과 Android를 전환해 기존 세션 유지, 웹 쿠키·Origin 검사, Android Bearer와 복귀,
+   Fuel·EV 사용자 공유와 자격 분리, Forest 격리, 로그아웃을 확인한다.
+   이전 PinVi 경로를 호출하는 구버전 앱이 남아 있으면 제거 단계를 보류한다.
+3. 구버전 의존이 사라진 뒤 지도 인증이 제거된 PinVi와 이 Manager 구성을 함께 적용한다.
+   `PINVI_FUEL_EV_AUTH_DATABASE_URL`과 `PINVI_FOREST_AUTH_DATABASE_URL`을 기존 환경에서 제거하고
+   승인된 고정 버전 재구축으로 API를 재생성한다. `service-release apply-core-candidate pinvi`는
+   실행 중인 환경을 보존하므로 이것만으로는 제거되지 않는다. 키 부재와 PinVi 자체 로그인 유지를 확인한다.
+4. 복귀가 필요하면 이전 Manager 구성과 보호된 두 DSN, 호환되는 PinVi 버전을 먼저 복원해 재생성한다.
+   기존 인증 경로를 확인한 후 트래픽과 클라이언트를 되돌린다. 사용자·세션 DB를 초기화하지 않는다.
 
 ### 7.6 T-VN-M01 manual Feature 생성 credential
 

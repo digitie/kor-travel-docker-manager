@@ -1,4 +1,4 @@
-"""PinVi 지도 인증 DB는 API에만 전달하고 Manager 출력에는 남기지 않는다."""
+"""폐기한 지도 인증 DSN은 새 구성에서 제외하고 구버전 출력에서도 가린다."""
 
 import json
 import os
@@ -37,13 +37,13 @@ _DSNS = {
 
 
 @pytest.mark.parametrize("key", _DSNS)
-def test_only_api_can_reference_dsn(key):
+def test_no_service_can_reference_retired_dsn(key):
     document = yaml.safe_load(_COMPOSE.read_text())
     sites = {site for site, names in compose_references(document).items() if key in names}
-    assert sites == {("services", "pinvi-api", "environment", key)}
+    assert not sites
     example = (_ROOT / ".env.example").read_text().splitlines()
-    assert [line for line in example if line.startswith(key + "=")] == [key + "="]
-    document["services"]["pinvi-web"]["environment"]["OTHER"] = "$" + key
+    assert not any(line.startswith(key + "=") for line in example)
+    document["services"]["pinvi-api"]["environment"]["OTHER"] = "$" + key
     with pytest.raises(ComposeCandidateContractError, match=key):
         assert_protected_references_are_derived(document, compose_path=_COMPOSE, environment={})
 
@@ -88,10 +88,12 @@ def test_full_compose_render_and_frozen_replay(tmp_path, configured):
         if not replay:
             source = json.dumps(_escape_materialized_compose_environment_values(rendered))
         api = rendered["services"]["pinvi-api"]["environment"]
-        for key, dsn in _DSNS.items():
-            expected = dsn if key in configured else ""
-            assert api.pop(key).replace("$$", "$") == expected
-        assert "PINVI_DATABASE_URL" in api
+        assert {
+            "PINVI_DATABASE_URL",
+            "PINVI_GOOGLE_OAUTH_CLIENT_ID",
+            "PINVI_GOOGLE_OAUTH_CLIENT_SECRET",
+            "PINVI_JWT_SECRET_KEY",
+        } <= api.keys()
         remaining = json.dumps(rendered)
         assert all(key not in remaining for key in _DSNS)
         assert "fixture%40" not in remaining
@@ -105,12 +107,8 @@ def test_pinned_rebuild_and_resolved_guard(tmp_path, monkeypatch, split):
     transaction = pinned._pinned_transaction(tmp_path, monkeypatch, split)
     assert "fixture%40" not in repr(transaction) and ".invalid" not in repr(transaction)
     resolved = transaction.resolved
-    for key, dsn in _DSNS.items():
-        assert {
-            name: service["environment"][key].replace("$$", "$")
-            for name, service in resolved["services"].items()
-            if key in service.get("environment", {})
-        } == {"pinvi-api": dsn}
+    assert all(key not in json.dumps(resolved) for key in _DSNS)
+    assert "fixture%40" not in json.dumps(resolved)
     # 위 도우미가 생략한 원문 값 유출 검사를 실제 렌더에 따로 적용한다.
     assert_resolved_secret_values_stay_at_reference_sites(
         resolved, compose_path=_COMPOSE, environment=_DSNS

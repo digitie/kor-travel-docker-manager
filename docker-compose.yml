@@ -2480,9 +2480,6 @@ services:
       PINVI_WEB_BASE_URL: ${PINVI_WEB_BASE_URL:-http://localhost:12805}
       # 나눈 관리 화면의 주소(docs/ui-password.md 3.9). pinvi-web과 같은 값이다.
       PINVI_ADMIN_WEB_ORIGIN: ${PINVI_ADMIN_WEB_ORIGIN:-}
-      # 지도 인증 DB는 API 전용이다. 비어 있으면 해당 지도 인증만 차단한다(7.5d).
-      PINVI_FUEL_EV_AUTH_DATABASE_URL: ${PINVI_FUEL_EV_AUTH_DATABASE_URL:-}
-      PINVI_FOREST_AUTH_DATABASE_URL: ${PINVI_FOREST_AUTH_DATABASE_URL:-}
       # Google 회원가입·로그인(PinVi `app/api/v1/oauth.py`, 모바일 `mobile.py`). PinVi 자체 compose(`infra/docker-compose.app.yml`,
       # PinVi #467)는 넘겼지만 배포가 이 compose로 옮겨 올 때 빠져, client id·secret이 둘 다 비어 `/auth/oauth/providers`가
       # google `enabled: false`를 주고 web 로그인 화면이 Google 버튼을 숨겼다(2026-11-27). 비우면 그 상태 그대로다(기동은 막지
