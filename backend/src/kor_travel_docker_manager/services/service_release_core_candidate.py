@@ -68,11 +68,16 @@ _MOBILITY_SCHEDULES = frozenset(
     for slug in ("parking", "parking_live", "shelters", "ev", "ferry", "specs", "forecast")
 )
 # 교체로 추가되어도 되는 Transport 일정. 묶음마다 전부 없거나 전부 STOPPED로 생긴 경우만 받는다.
-# 둘째는 Transport #455, 셋째는 #473 전용이다.
+# 둘째는 Transport #455, 셋째는 #473, 넷째는 #508 전용이다.
 _ADDED_SCHEDULES = (
     _MOBILITY_SCHEDULES,
     frozenset({"kric_route_collection_job_schedule"}),
     frozenset({"rail_amenity_collection_job_schedule"}),
+    frozenset(
+        f"mobility_{slug}_collection_job_schedule"
+        for slug in ("airport_bus", "park_parking", "parking_spaces", "ferry_stops", "ferry_monthly",
+                     "small_ferry", "ferry_license", "ferry_facility", "ferry_booking")
+    ),
 )
 _ACTIVE = ("NOT_STARTED", "QUEUED", "STARTING", "STARTED", "CANCELING")
 # 이 버전부터 조회 조건에 SUSPENDED를 넣는다. 이 상태가 없는 host는 조회 전체를 거절한다.
@@ -483,20 +488,36 @@ _FOREST_ADDED = {
     **{("schedule", f"{job}_schedule"): "STOPPED" for job in _FOREST_JOBS},
     **{("sensor", f"forest_infra_retry_{job}"): "RUNNING" for job in _FOREST_JOBS},
 }
+# Forest #73 전용. 이미 배포한 위 묶음에 이어 붙이면 묶음 전체를 거절하므로 따로 둔다. 재시도 센서는 생기지 않는다.
+_FOREST_SUPPLEMENTS = {
+    ("schedule", f"{slug}_collection_job_schedule"): "STOPPED"
+    for slug in (
+        "trail_control", "visit_course", "trail_section", "camp_shelter", "visitor_office", "park_overview",
+        "reservation_unit", "scenic_resource", "viewpoint", "recreation_detail", "arboretum_detail",
+        "healing_forest", "barrier_free_trail", "garden", "kid_forest", "renowned_forest", "ecotour_place",
+        "top_mountain", "trail_grade", "mountain_info", "dulle_section", "trail_facility", "mountain_peak",
+    )
+}
+# Weather #448 전용이다.
+_WEATHER_LOCATION = "kortravelweather_dagster.definitions"
+_WEATHER_WILDFIRE = {("schedule", "twice_daily_krforest_wildfire"): "STOPPED"}
 
 
 def _added_groups(location: str) -> list[dict[tuple[str, str], str]]:
     """교체로 새로 생겨도 되는 일정·센서와 그 상태. 묶음은 전부 없거나 전부 적힌 상태로 생겨야 한다."""
     if location == LOCATION:
         return [{("schedule", name): "STOPPED" for name in names} for names in _ADDED_SCHEDULES]
-    return [_FOREST_ADDED] if location == profiles.FOREST.location else []
+    return {
+        profiles.FOREST.location: [_FOREST_ADDED, _FOREST_SUPPLEMENTS],
+        _WEATHER_LOCATION: [_WEATHER_WILDFIRE],
+    }.get(location, [])
 
 
 # 새 버전이 코드에서 지워 교체로 사라져도 되는 일정·센서. 앱의 위치마다 (종류, 정확한 이름)을 적는다.
 # weather #426이 지운다. 되돌릴 버전도 필요 없어지면 뺀다.
 # geo·PinVi 교체는 이 목록을 보지 않는다. 이름만 더해서는 받지 않고 `_quiet`에 `transport_post`도 넘겨야 한다.
 _RETIRED = {
-    "kortravelweather_dagster.definitions": frozenset({("schedule", "weather_export_prebuild")}),
+    _WEATHER_LOCATION: frozenset({("schedule", "weather_export_prebuild")}),
 }
 
 
