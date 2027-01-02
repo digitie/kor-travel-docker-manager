@@ -1966,6 +1966,8 @@ services:
       # `visitor_info_supplements=[]`를 낸다. code-server(적재 job `place_wikipedia_supplements`)와 **같은 원천 변수**다 —
       # 갈라지면 적재와 표시가 어긋난다. 기본 true = Map 설정 기본값. 비밀 아님.
       KOR_TRAVEL_MAP_WIKIPEDIA_ENABLED: ${KOR_TRAVEL_MAP_WIKIPEDIA_ENABLED:-true}
+      # 명소발굴 100×100. 수집 쪽과 같은 값이어야 한다. 이용 조건을 확인할 때까지 꺼 둔다.
+      KOR_TRAVEL_MAP_SPOT100_ENABLED: ${KOR_TRAVEL_MAP_SPOT100_ENABLED:-false}
       # TourAPI 관광사진 갤러리 이미지의 공개 노출(Map ADR-130 결정 8 — 읽기 kill switch). false면 저장 표
       # (`place_gallery_images`)는 그대로 두고 공개 상세(`GET /v1/features/{id}`)만 즉시 갤러리 이미지를 뺀다(관리자 화면은
       # 영향 없음). 적재 쪽 `KOR_TRAVEL_MAP_TOURAPI_PHOTO_GALLERY_ENABLED`(code-server)와 따로다. 기본 true = Map 설정
@@ -2170,6 +2172,10 @@ services:
       # Map API가 암호화해 저장한 외부 API 키를 run worker(이 컨테이너의 자식)가 푼다. Map API와 같은 값이다.
       KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY: ${KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY:-}
       KOR_TRAVEL_MAP_DATA_GO_KR_SERVICE_KEY: ${KRTOUR_MAP_DATA_GO_KR_SERVICE_KEY:-}
+      # 한국민족문화대백과사전 인증키. 비우면 그 보조 자료를 받지 않는다. Map API에는 넘기지 않는다.
+      KOR_TRAVEL_MAP_ENCKC_API_KEY: ${KOR_TRAVEL_MAP_ENCKC_API_KEY:-}
+      # 명소발굴 100×100. Map API와 수집 쪽이 같은 값을 봐야 한다. 이용 조건을 확인할 때까지 꺼 둔다.
+      KOR_TRAVEL_MAP_SPOT100_ENABLED: ${KOR_TRAVEL_MAP_SPOT100_ENABLED:-false}
       # TourAPI(data.go.kr) 상세 호출 예산(Map ADR-125) — 오퍼레이션마다 하루 한도가 따로다. 비우면 Map 코드
       # 기본값(detailCommon2 하루 900·관광지 850·축제 50, 소개·이미지·무장애 하루 각 900 — 개발계정
       # 1,000/일 기준)이다. 운영계정 증설 뒤 루트 `.env`에서 올린다. run worker(이 컨테이너의 자식)만 읽는다.
@@ -2290,6 +2296,10 @@ services:
       KOR_TRAVEL_MAP_OFFLINE_UPLOAD_BUCKET: ${KRTOUR_MAP_OFFLINE_UPLOAD_BUCKET:-krtour-uploads}
       KOR_TRAVEL_MAP_OFFLINE_UPLOAD_MAX_BYTES: ${KRTOUR_MAP_OFFLINE_UPLOAD_MAX_BYTES:-104857600}
       KOR_TRAVEL_MAP_DATA_GO_KR_SERVICE_KEY: ${KRTOUR_MAP_DATA_GO_KR_SERVICE_KEY:-}
+      # 한국민족문화대백과사전 인증키. 비우면 그 보조 자료를 받지 않는다. Map API에는 넘기지 않는다.
+      KOR_TRAVEL_MAP_ENCKC_API_KEY: ${KOR_TRAVEL_MAP_ENCKC_API_KEY:-}
+      # 명소발굴 100×100. Map API와 수집 쪽이 같은 값을 봐야 한다. 이용 조건을 확인할 때까지 꺼 둔다.
+      KOR_TRAVEL_MAP_SPOT100_ENABLED: ${KOR_TRAVEL_MAP_SPOT100_ENABLED:-false}
       KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_BASE_URL: ${KOR_TRAVEL_MAP_DOCKER_GEO_BASE_URL:-http://192.168.1.13:12501}
       KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_BASE_URL:-http://127.0.0.1:12601}
       KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY: ${KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY:-}
@@ -2398,6 +2408,10 @@ services:
       KOR_TRAVEL_MAP_OFFLINE_UPLOAD_BUCKET: ${KRTOUR_MAP_OFFLINE_UPLOAD_BUCKET:-krtour-uploads}
       KOR_TRAVEL_MAP_OFFLINE_UPLOAD_MAX_BYTES: ${KRTOUR_MAP_OFFLINE_UPLOAD_MAX_BYTES:-104857600}
       KOR_TRAVEL_MAP_DATA_GO_KR_SERVICE_KEY: ${KRTOUR_MAP_DATA_GO_KR_SERVICE_KEY:-}
+      # 한국민족문화대백과사전 인증키. 비우면 그 보조 자료를 받지 않는다. Map API에는 넘기지 않는다.
+      KOR_TRAVEL_MAP_ENCKC_API_KEY: ${KOR_TRAVEL_MAP_ENCKC_API_KEY:-}
+      # 명소발굴 100×100. Map API와 수집 쪽이 같은 값을 봐야 한다. 이용 조건을 확인할 때까지 꺼 둔다.
+      KOR_TRAVEL_MAP_SPOT100_ENABLED: ${KOR_TRAVEL_MAP_SPOT100_ENABLED:-false}
       KOR_TRAVEL_MAP_KOR_TRAVEL_GEO_BASE_URL: ${KOR_TRAVEL_MAP_DOCKER_GEO_BASE_URL:-http://192.168.1.13:12501}
       KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_BASE_URL: ${KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_BASE_URL:-http://127.0.0.1:12601}
       KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY: ${KOR_TRAVEL_MAP_KOR_TRAVEL_CONCIERGE_API_KEY:-}
@@ -2580,6 +2594,12 @@ services:
       PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN: ${PINVI_KOR_TRAVEL_FOREST_SERVICE_TOKEN:-}
       # 장소 상세의 산사태 예보 안내. 위 forest 연결과 forest의 산사태 첫 수집이 끝난 뒤 켠다. 이 이름을 모르는 PinVi 버전은 무시한다.
       PINVI_LANDSLIDE_NOTICE_ENABLED: ${PINVI_LANDSLIDE_NOTICE_ENABLED:-false}
+      # 내 차(현대자동차 블루링크). 넷이 모두 있어야 켜진다. 하나라도 비면 메뉴가 나오지 않고 기존 동작은 그대로다.
+      # 암호화 키는 이 기능 전용 Fernet 키다. 콜백 주소는 위 `PINVI_OAUTH_CALLBACK_BASE_URL`에서 나온다.
+      PINVI_BLUELINK_CLIENT_ID: ${PINVI_BLUELINK_CLIENT_ID:-}
+      PINVI_BLUELINK_CLIENT_SECRET: ${PINVI_BLUELINK_CLIENT_SECRET:-}
+      PINVI_BLUELINK_ENCRYPTION_KEY: ${PINVI_BLUELINK_ENCRYPTION_KEY:-}
+      PINVI_BLUELINK_ALLOWED_EMAILS: ${PINVI_BLUELINK_ALLOWED_EMAILS:-}
       PINVI_PUSH_ENABLED: ${PINVI_PUSH_ENABLED:-false}
       PINVI_PUSH_ENCRYPTION_KEY: ${PINVI_PUSH_ENCRYPTION_KEY:-}
       PINVI_FCM_PROJECT_ID: ${PINVI_FCM_PROJECT_ID:-}

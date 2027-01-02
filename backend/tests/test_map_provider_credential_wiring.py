@@ -58,13 +58,22 @@ def test_the_seoul_open_data_key_reaches_every_service_that_runs_file_data() -> 
     assert not missing, f"{_SEOUL_OPEN_DATA_KEY}를 못 받는 서비스: {missing}"
 
 
-#: 관리 화면에서 저장한 외부 API 키의 암호화 키: root `.env` 이름 → (컨테이너 안 이름, 받는 서비스).
+def test_the_encyclopedia_key_reaches_only_the_collectors() -> None:
+    collectors = _services_declaring("KOR_TRAVEL_MAP_DATA_GO_KR_SERVICE_KEY")
+    assert _services_declaring("KOR_TRAVEL_MAP_ENCKC_API_KEY") == collectors
+    # 읽는 쪽과 받는 쪽이 다른 값을 보면 꺼 둔 자료가 나가거나, 켠 자료가 나오지 않는다.
+    assert _services_declaring("KOR_TRAVEL_MAP_SPOT100_ENABLED") == collectors | {"kor-travel-map-api"}
+
+
+#: 관리 화면에서 저장한 외부 API 키와 내 차 토큰의 암호화 키, 내 차의 Client Secret: root `.env` 이름 → (컨테이너 안 이름, 받는 서비스).
 #: 키를 저장하거나 읽는 서비스만 받는다.
 _ENCRYPTION_KEYS = {
     "KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY": (
         "KOR_TRAVEL_MAP_CREDENTIAL_ENCRYPTION_KEY",
         {"kor-travel-map-api", "kor-travel-map-dagster-code-server"},
     ),
+    "PINVI_BLUELINK_ENCRYPTION_KEY": ("PINVI_BLUELINK_ENCRYPTION_KEY", {"pinvi-api"}),
+    "PINVI_BLUELINK_CLIENT_SECRET": ("PINVI_BLUELINK_CLIENT_SECRET", {"pinvi-api"}),
     "KOR_TRAVEL_GEO_CREDENTIAL_ENCRYPTION_KEY": ("KTG_CREDENTIAL_ENCRYPTION_KEY", {"kor-travel-geo-api"}),
 }
 
