@@ -200,12 +200,29 @@ stopped_schedules:
       - feature_route_tourapi_durunubi_courses_monthly_schedule
       - place_wikipedia_supplements_monthly_schedule
   - location: kortravelmap.dagster.definitions
+    reason: 보강 자료(Map #1755). 자료마다 손으로 한 번 돌려 받은 수를 확인한 뒤 켠다
+    schedules:
+      - feature_event_mcst_culture_events_weekly_schedule
+      - feature_place_krheritage_extended_heritages_monthly_schedule
+      - feature_place_mois_public_restrooms_monthly_schedule
+      - feature_place_standard_hot_springs_monthly_schedule
+      - feature_place_standard_local_heritages_monthly_schedule
+      - feature_place_standard_tourist_information_centers_monthly_schedule
+      - place_supplement_datagokr_barrier_free_hotels_monthly_schedule
+      - place_supplement_datagokr_century_stores_monthly_schedule
+      - place_supplement_datagokr_city_tours_monthly_schedule
+      - place_supplement_datagokr_good_price_stores_monthly_schedule
+      - place_supplement_enckc_articles_monthly_schedule
+      - place_supplement_krheritage_boundaries_monthly_schedule
+      - place_supplement_krheritage_palace_buildings_monthly_schedule
+      - place_supplement_visitkorea_spot100_monthly_schedule
+  - location: kortravelmap.dagster.definitions
     reason: 원본을 다시 맞춘 뒤 손으로 적재하고 켠다. 다음 정기 회차(2월 2일) 전에 켜져 있어야 한다
     until: 2027-02-01
     schedules: [feature_place_mois_licenses_monthly_schedule]
   - location: kor-travel-forest
-    reason: 둘레길 구간은 활용신청이 승인된 뒤, 탐방로 시설은 하루 호출 한도에 나눠 첫 수집을 끝낸 뒤 켠다
-    schedules: [dulle_section_collection_job_schedule, trail_facility_collection_job_schedule]
+    reason: 활용신청이 승인된 뒤 켠다
+    schedules: [dulle_section_collection_job_schedule]
 
 # location 정지를 감지하면 daemon과 그 location code-server의 스레드 상태를 파일로 남긴다.
 # py-spy가 있으면 Python 스택을, 없으면 /proc의 스레드 상태·커널 대기 지점과 docker 로그 꼬리만 남긴다.
