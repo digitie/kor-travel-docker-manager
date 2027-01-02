@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -461,3 +462,25 @@ def test_unsafe_sticky_or_writable_ancestors_still_rejected(child, mount):
 
 def test_existing_nonwritable_ancestry_still_supported():
     state._lease_ancestors(LeaseAncestorPath(LeaseAncestorNode(), LeaseAncestorNode()))
+
+
+def test_a_state_list_over_32_mib_passes_every_reader_and_the_limit_still_holds(tmp_path, monkeypatch):
+    """로그가 쌓인 앱의 목록은 32 MiB를 넘는다. receipt, probe, 작업 프로세스 입력이 같은 상한을 쓴다."""
+    from kor_travel_docker_manager.services import service_release as release
+    from kor_travel_docker_manager.services import service_release_weather_candidate as weather
+
+    monkeypatch.setattr(release, "_OWNER_UID", os.getuid())
+    monkeypatch.setattr(release, "_trusted_ancestors", lambda _path: None)
+    path = tmp_path / "receipt.json"
+    path.write_text(json.dumps({"state": "x" * (33 * 1024 * 1024)}), encoding="utf-8")
+    path.chmod(0o600)
+    receipt = core._receipt(path, hashlib.sha256(path.read_bytes()).hexdigest())
+    assert len(receipt["state"]) == 33 * 1024 * 1024
+
+    os.truncate(path, state.MAX_STATE_BYTES + 1)
+    with pytest.raises(ServiceReleaseError, match="크기가 안전하지 않습니다"):
+        core._receipt(path, "0" * 64)
+
+    for module in (core, weather, state):
+        source = Path(module.__file__).read_text(encoding="utf-8")
+        assert "stdin.read(32 *" not in source and "stream.read(32 *" not in source

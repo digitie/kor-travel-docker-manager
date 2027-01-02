@@ -21,6 +21,9 @@ from kor_travel_docker_manager.services.service_release import ServiceReleaseErr
 
 STATE_PATH = "/opt/dagster/state"
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+#: 상태 목록을 담는 JSON(receipt, probe 출력, 작업 프로세스 입력)의 상한. Dagster 로그 파일 하나하나가 목록에 들어가
+#: 로그를 매일 정리하지 않는 앱은 계속 커진다. 셋이 다르면 앞 단계를 통과한 목록이 서비스를 멈춘 뒤에 잘린다.
+MAX_STATE_BYTES = 64 * 1024 * 1024
 
 
 def scan_state(root: Path) -> dict:
@@ -389,7 +392,7 @@ def _worker() -> None:
     from kor_travel_docker_manager.services.registry import load_targets_config
 
     frozen._mutation_lock_fd()
-    request = json.loads(sys.stdin.read(32 * 1024 * 1024 + 1))
+    request = json.loads(sys.stdin.read(MAX_STATE_BYTES + 1))
     lease = Path(load_targets_config()["targets"]["transport"]["core_candidate"]["project_lease"])
     check_lease(request["lease_fd"], lease)
     stage = Path(request["stage"])
