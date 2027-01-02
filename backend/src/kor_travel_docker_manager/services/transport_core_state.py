@@ -23,7 +23,17 @@ STATE_PATH = "/opt/dagster/state"
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 #: 상태 목록을 담는 JSON(receipt, probe 출력, 작업 프로세스 입력)의 상한. Dagster 로그 파일 하나하나가 목록에 들어가
 #: 로그를 매일 정리하지 않는 앱은 계속 커진다. 단계마다 상한이 다르면 앞을 통과한 목록이 뒤에서 거절된다.
-MAX_STATE_BYTES = 64 * 1024 * 1024
+MAX_STATE_BYTES = 128 * 1024 * 1024
+#: 목록의 항목 수. receipt는 항목마다 450바이트쯤이라 위 상한보다 먼저 찬다.
+MAX_STATE_ENTRIES = 200_000
+
+
+def _archive_bound(entries: dict) -> int:
+    """이 목록을 tar로 옮길 때의 크기 상한. 항목마다 머리, 긴 경로의 확장 머리, 512바이트 단위로 채운 내용이 든다."""
+    return 20480 + sum(
+        1536 + len(name.encode()) // 512 * 512 + (row.get("bytes", 0) + 511) // 512 * 512
+        for name, row in entries.items()
+    )
 
 
 def scan_state(root: Path) -> dict:
@@ -154,8 +164,10 @@ def validate_fingerprint(value: Any) -> None:
             ):
                 raise ValueError
         if (
-            len(value["entries"]) > 100000
+            len(value["entries"]) > MAX_STATE_ENTRIES
             or sum(r.get("bytes", 0) for r in value["entries"].values()) > MAX_ARCHIVE_BYTES // 2
+            # Weather는 서비스를 멈춘 뒤에 옮긴다. 옮기다 상한을 넘을 목록은 여기서 미리 거절한다.
+            or _archive_bound(value["entries"]) > MAX_ARCHIVE_BYTES
         ):
             raise ValueError
     except (KeyError, TypeError, ValueError) as exc:
@@ -176,7 +188,7 @@ def archive_semantic(path: Path) -> dict:
                 raise ServiceReleaseError("state archive 중복 또는 범위 밖 항목입니다")
             seen.add(name)
             if (
-                len(seen) > 100001
+                len(seen) > MAX_STATE_ENTRIES + 1
                 or not (member.isdir() or member.isfile())
                 or member.mode & ~0o777
                 or member.uid < 0

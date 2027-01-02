@@ -814,11 +814,9 @@ def _fingerprint(cid: str, lease_fd: int, *, docker_host: str | None = None) -> 
         + inspect.getsource(state.scan_state)
         + "\nprint(json.dumps(scan_state(Path('/opt/dagster/state')), separators=(',', ':')))"
     )
-    # 첫 영속 seed는 운영의 기존 상태 트리 전체를 한 번 더 읽는다.
+    # 상태 트리 전체를 읽어 서버가 바쁘면 몇 분 걸린다. 교체 뒤에도 다시 세므로 짧으면 정상인 새 판이 발행되지 않는다.
     # 정기 영속 교체에는 이 probe가 호출되지 않는다.
-    if docker_host is not None:
-        return _probe(cid, script, lease_fd, timeout=900, docker_host=docker_host)
-    return _probe(cid, script, lease_fd, timeout=180)
+    return _probe(cid, script, lease_fd, timeout=900, docker_host=docker_host)
 
 
 def _selected(records: list[dict], project: str, runtime: frozenset[str] | set[str]) -> dict:
