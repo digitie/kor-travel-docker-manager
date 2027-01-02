@@ -733,6 +733,12 @@ KTDM_HOST=n150
 - 같은 규칙이 비-root로 부르는 모든 ktdctl에 적용된다. root(`sudo ktdctl …`)는 `.env`를 읽으므로 따로 줄 필요가 없다.
 - 확인: cron 계정으로 같은 env·같은 경로로 `ktdctl targets validate --json`을 한 번 돌려 `"host"`가 이 호스트인지 본다.
 
+### 3.x 백업에 담지 않는 행
+
+`pinvi`의 `app.car_*`와 `transport`의 `public.my_car_*`는 테이블 정의만 담고 행은 담지 않는다. 내 차 연결의 토큰과 차 정보라서,
+백업에 남으면 사용자가 끊은 연결이 복원으로 되살아난다. 복원한 뒤에는 사용자가 차를 다시 연결해야 한다. 목록은 `standalone_backup.py`의
+`EXCLUDED_TABLE_DATA` 하나이고, 주기 백업과 복원 도구가 만드는 백업이 함께 쓴다. 내 차를 켜기 전에 이 변경을 먼저 설치한다.
+
 ### 3.x 백업 산출물을 UI와 cron이 공유할 때 (선택 — UI에서도 만들 때만)
 
 `POST /api/v1/backups/{role}`이 생기면서 백업을 만드는 주체가 UI와 cron 둘이 된다. 두

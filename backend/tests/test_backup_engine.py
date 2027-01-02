@@ -102,12 +102,12 @@ class Recorder:
                                            stderr=b"boom" if failed else b"")
 
 
-def _tools(monkeypatch, tmp_path, recorder):
+def _tools(monkeypatch, tmp_path, recorder, role="geo"):
     monkeypatch.setenv("KTDM_BACKUP_ROOT", str(tmp_path))
     monkeypatch.setattr(be, "_discover_port", lambda container: 11000)
     monkeypatch.setattr(be, "_discover_admin_role", lambda container: "postgres")
     monkeypatch.setattr(subprocess, "run", recorder)
-    return be.DockerExecPgTools.for_role("geo")
+    return be.DockerExecPgTools.for_role(role)
 
 
 def test_docker_exec_prefix_and_restore_staging(monkeypatch, tmp_path):
@@ -156,6 +156,23 @@ def test_docker_exec_directory_dump_copies_out(monkeypatch, tmp_path):
     assert f"--file={tmp}/db.dir" in dump
     assert copy_out == ["docker", "cp", f"kor-travel-shared-postgres:{tmp}/db.dir", str(host)]
     assert cleanup[-1] == tmp
+
+
+@pytest.mark.parametrize(
+    ("role", "excluded"),
+    [("pinvi", ["--exclude-table-data=app.car_*"]),
+     ("transport", ["--exclude-table-data=public.my_car_*"]), ("geo", [])],
+)
+def test_my_car_rows_stay_out_of_engine_dumps(monkeypatch, tmp_path, role, excluded):
+    recorder = Recorder()
+    tools = _tools(monkeypatch, tmp_path, recorder, role)
+    tools.dump_to("db", tmp_path / "db.dump", compression="zstd:3", no_owner=False)
+    tools.dump_directory_to("db", tmp_path / "db.dir", compression="zstd:3", jobs=2, no_owner=True)
+    tools.list_toc(tmp_path / "db.dump")
+    assert sum("pg_dump" in call for call in recorder.calls) == 2
+    assert any("pg_restore" in call for call in recorder.calls)
+    for call in recorder.calls:
+        assert [x for x in call if x.startswith("--exclude")] == (excluded if "pg_dump" in call else [])
 
 
 def test_writer_hooks_stop_and_restart_in_reverse(monkeypatch):

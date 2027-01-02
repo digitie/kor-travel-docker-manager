@@ -74,6 +74,7 @@ from kor_travel_docker_manager.services.errors import DeploymentContractError
 from kor_travel_docker_manager.services.registry import TargetsConfigError, require_local_container
 from kor_travel_docker_manager.services.standalone_backup import (
     BACKUP_ROLES,
+    EXCLUDED_TABLE_DATA,
     BackupRole,
     StandaloneBackupError,
     StandaloneBackupInProgressError,
@@ -226,6 +227,7 @@ class DockerExecPgTools(LocalPgTools):
     """
 
     container: str = ""
+    excluded_table_data: tuple[str, ...] = ()
     _paths: dict[Path, str] = field(default_factory=dict)
 
     @classmethod
@@ -240,7 +242,15 @@ class DockerExecPgTools(LocalPgTools):
             argv_prefix=("docker", "exec", "-i", "--user", _EXEC_USER, "-e", f"PGPORT={port}",
                          "-e", f"PGUSER={admin}", container),
             backup_dir=root, data_dir=root, wal_dir=root, timeout=timeout, container=container,
+            excluded_table_data=EXCLUDED_TABLE_DATA.get(role, ()),
         )
+
+    def _run(self, argv: list[str], code: str, *, stdout: Any = subprocess.PIPE,
+             stdin: Any = None) -> subprocess.CompletedProcess[bytes]:
+        # 엔진 사본에는 행을 빼는 인자가 없다. 덤프 두 형식 모두 이 코드로 실행한다.
+        if code == "DUMP_FAILED":
+            argv = [*argv, *(f"--exclude-table-data={name}" for name in self.excluded_table_data)]
+        return super()._run(argv, code, stdout=stdout, stdin=stdin)
 
     def container_path(self, host_path: Path) -> str:
         try:
