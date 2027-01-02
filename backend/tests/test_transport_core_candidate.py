@@ -1758,3 +1758,10 @@ def test_current_transport_state_guard(volume_case, fault):
         shutil.copytree(prior, s.volume_root)
     with pytest.raises(ServiceReleaseError):
         check()
+
+
+def test_a_receipt_over_32_mib_is_accepted_through_to_publish(core_case):
+    """로그가 쌓인 앱의 상태 목록은 32 MiB를 넘는다. 보호 입력을 다시 읽는 단계까지 모두 지나야 한다."""
+    s = core_case
+    s.runtime["pad"] = "x" * (33 * 1024 * 1024)
+    assert apply_core(s, execute=True)["result"] == "healthy"

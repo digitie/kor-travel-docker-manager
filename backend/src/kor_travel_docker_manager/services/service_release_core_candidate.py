@@ -239,10 +239,10 @@ def _receipt(path: Path, checksum: str) -> dict:
             or before.st_uid != release._OWNER_UID
             or before.st_mode & 0o022
             or before.st_nlink != 1
-            or before.st_size > 32 * 1024 * 1024
+            or before.st_size > state.MAX_STATE_BYTES
         ):
             raise ServiceReleaseError("receipt 파일 소유권·권한·크기가 안전하지 않습니다")
-        raw = stream.read(32 * 1024 * 1024 + 1)
+        raw = stream.read(state.MAX_STATE_BYTES + 1)
         after = os.fstat(stream.fileno())
     fields = (
         "st_dev",
@@ -621,7 +621,7 @@ def _probe(
         timeout=timeout,
         env=frozen._environment(),
     )
-    if interrupted or len(completed.stdout) > 32 * 1024 * 1024:
+    if interrupted or len(completed.stdout) > state.MAX_STATE_BYTES:
         raise _ProbeInconclusive("컨테이너 읽기 전용 probe를 끝내지 못했습니다")
     if completed.returncode:
         raise ServiceReleaseError("컨테이너 읽기 전용 probe가 실패했습니다")
@@ -814,11 +814,9 @@ def _fingerprint(cid: str, lease_fd: int, *, docker_host: str | None = None) -> 
         + inspect.getsource(state.scan_state)
         + "\nprint(json.dumps(scan_state(Path('/opt/dagster/state')), separators=(',', ':')))"
     )
-    # 첫 영속 seed는 운영의 기존 상태 트리 전체를 한 번 더 읽는다.
+    # 상태 트리 전체를 읽어 서버가 바쁘면 몇 분 걸린다. 교체 뒤에도 다시 세므로 짧으면 정상인 새 판이 발행되지 않는다.
     # 정기 영속 교체에는 이 probe가 호출되지 않는다.
-    if docker_host is not None:
-        return _probe(cid, script, lease_fd, timeout=900, docker_host=docker_host)
-    return _probe(cid, script, lease_fd, timeout=180)
+    return _probe(cid, script, lease_fd, timeout=900, docker_host=docker_host)
 
 
 def _selected(records: list[dict], project: str, runtime: frozenset[str] | set[str]) -> dict:
@@ -911,7 +909,8 @@ def _protected(paths: set[Path]) -> dict:
             raise ServiceReleaseError("보호할 운영 입력 파일이 없습니다")
         real = p.resolve(strict=True)
         before = real.stat()
-        if before.st_size > 32 * 1024 * 1024:
+        # 상태 목록을 담은 receipt도 보호 대상이라 receipt와 같은 상한을 쓴다.
+        if before.st_size > state.MAX_STATE_BYTES:
             raise ServiceReleaseError("보호 입력 파일이 너무 큽니다")
         raw = real.read_bytes()
         after = real.stat()

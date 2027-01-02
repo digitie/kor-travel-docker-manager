@@ -461,3 +461,52 @@ def test_unsafe_sticky_or_writable_ancestors_still_rejected(child, mount):
 
 def test_existing_nonwritable_ancestry_still_supported():
     state._lease_ancestors(LeaseAncestorPath(LeaseAncestorNode(), LeaseAncestorNode()))
+
+
+def test_the_receipt_reader_takes_33_mib_and_still_has_a_limit(tmp_path, monkeypatch):
+    from kor_travel_docker_manager.services import service_release as release
+
+    monkeypatch.setattr(release, "_OWNER_UID", os.getuid())
+    monkeypatch.setattr(release, "_trusted_ancestors", lambda _path: None)
+    path = tmp_path / "receipt.json"
+    path.write_text(json.dumps({"state": "x" * (33 * 1024 * 1024)}), encoding="utf-8")
+    path.chmod(0o600)
+    receipt = core._receipt(path, hashlib.sha256(path.read_bytes()).hexdigest())
+    assert len(receipt["state"]) == 33 * 1024 * 1024
+
+    os.truncate(path, state.MAX_STATE_BYTES + 1)
+    with pytest.raises(ServiceReleaseError, match="크기가 안전하지 않습니다"):
+        core._receipt(path, "0" * 64)
+
+
+def _listing(count, size):
+    times = {"uid": 0, "gid": 0, "mode": 0o644, "mtime_ns": 1, "ctime_ns": 1}
+    row = {**times, "kind": "file", "bytes": size, "sha256": "0" * 64}
+    return {"root": {**times, "mode": 0o755}, "entries": {f"{index:07d}": row for index in range(count)}}
+
+
+def test_the_listing_accepts_150k_entries_and_still_has_a_limit():
+    state.validate_fingerprint(_listing(150_000, 1000))
+    with pytest.raises(ServiceReleaseError, match="범위"):
+        state.validate_fingerprint(_listing(state.MAX_STATE_ENTRIES + 1, 0))
+
+
+def test_a_listing_whose_archive_would_be_cut_off_is_refused_beforehand():
+    """Weather는 멈춘 뒤에 옮긴다. 내용의 합은 상한 안이어도 머리와 채움까지 더해 넘으면 멈추기 전에 거절한다."""
+    listing = _listing(190_000, 1100)
+    assert sum(row["bytes"] for row in listing["entries"].values()) < state.MAX_ARCHIVE_BYTES // 2
+    with pytest.raises(ServiceReleaseError, match="범위"):
+        state.validate_fingerprint(listing)
+
+
+def test_the_archive_bound_covers_a_real_archive(tmp_path):
+    files = {"a": 0, "b" * 90: 1, "c/" + "d" * 150: 513, "c/" + "e" * 700: 1024}
+    entries = {"c": {"kind": "directory"}, **{name: {"kind": "file", "bytes": size} for name, size in files.items()}}
+    path = tmp_path / "state.tar"
+    with tarfile.open(path, "w", format=tarfile.PAX_FORMAT) as archive:
+        for name, row in entries.items():
+            info = tarfile.TarInfo(f"state/{name}")
+            info.size, info.mtime = row.get("bytes", 0), 1.5
+            info.type = tarfile.DIRTYPE if row["kind"] == "directory" else tarfile.REGTYPE
+            archive.addfile(info, io.BytesIO(b"x" * info.size))
+    assert path.stat().st_size <= state._archive_bound(entries)

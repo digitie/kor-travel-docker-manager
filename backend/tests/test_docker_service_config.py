@@ -1104,6 +1104,7 @@ def test_map_api_provider_denylist_covers_current_provider_names() -> None:
         "KOR_TRAVEL_MAP_NAVER_SEARCH_CLIENT_ID",
         "KOR_TRAVEL_MAP_NAVER_SEARCH_CLIENT_SECRET",
         "KOR_TRAVEL_MAP_GOOGLE_PLACES_API_KEY",
+        "KOR_TRAVEL_MAP_ENCKC_API_KEY",
     } <= _CODE_FORBIDDEN_MAP_API_PROVIDER_ENV_NAMES
 
 

@@ -570,7 +570,7 @@ def _apply(plan, manifests, normal, runtime, sha, tree, source, lineage,
 def _worker() -> None:
     """공식 모듈의 고정 Weather backup/state 작업만 실행한다."""
     frozen._mutation_lock_fd()
-    request = json.loads(sys.stdin.read(32 * 1024 * 1024 + 1))
+    request = json.loads(sys.stdin.read(state.MAX_STATE_BYTES + 1))
     config = load_targets_config()
     project = _project(config)
     _, lease = weather_core_candidate_for_target("weather", config)
