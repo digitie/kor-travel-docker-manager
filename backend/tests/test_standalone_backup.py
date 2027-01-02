@@ -656,6 +656,30 @@ def test_transport_roles_dump_their_database_on_the_shared_instance(
     assert table_queries[0][4] == "kor-travel-shared-postgres"
 
 
+@pytest.mark.parametrize(
+    ("role", "excluded"),
+    [
+        ("pinvi", ["--exclude-table-data=app.car_*"]),
+        ("transport", ["--exclude-table-data=public.my_car_*"]),
+        *((role, []) for role in standalone_backup.BACKUP_ROLES if role not in {"pinvi", "transport"}),
+    ],
+)
+def test_my_car_rows_stay_out_of_the_dump(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, role: str, excluded: list[str]
+) -> None:
+    """내 차의 토큰과 차 정보는 행만 뺀다. 다른 role의 데이터는 하나도 빠지지 않는다."""
+
+    _fake_time(monkeypatch)
+    run_checked = Mock(side_effect=_happy_run_checked())
+    monkeypatch.setattr(standalone_backup, "_run_checked", run_checked)
+    monkeypatch.setattr(standalone_backup.subprocess, "run", _happy_subprocess_run())
+
+    create_standalone_backup(role, backup_root=tmp_path / role)  # type: ignore[arg-type]
+
+    command = next(call.args[0] for call in run_checked.call_args_list if "pg_dump" in call.args[0])
+    assert [argument for argument in command if argument.startswith("--exclude")] == excluded
+
+
 # --- 디스크 여유(시작 전, role마다) ---------------------------------------------
 #
 # 요점: 필요량은 전역 상수가 아니라 **그 role의 database**에서 나온다. 같은 파일시스템의

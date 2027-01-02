@@ -733,6 +733,17 @@ KTDM_HOST=n150
 - 같은 규칙이 비-root로 부르는 모든 ktdctl에 적용된다. root(`sudo ktdctl …`)는 `.env`를 읽으므로 따로 줄 필요가 없다.
 - 확인: cron 계정으로 같은 env·같은 경로로 `ktdctl targets validate --json`을 한 번 돌려 `"host"`가 이 호스트인지 본다.
 
+### 3.x 백업에 담지 않는 행
+
+`pinvi`의 `app.car_*`와 `transport`의 `public.my_car_*`는 테이블 정의만 담고 행은 담지 않는다. 내 차 연결의 토큰과 차 정보라서,
+백업에 남으면 사용자가 끊은 연결이 복원으로 되살아난다. 복원한 뒤에는 사용자가 차를 다시 연결해야 한다. 목록은 `standalone_backup.py`의
+`EXCLUDED_TABLE_DATA` 하나이고, 주기 백업과 복원 도구가 만드는 백업이 함께 쓴다. 내 차를 켜기 전에 이 변경을 먼저 설치한다.
+
+- **복원하기 전에** 앱의 명령으로 모든 연결을 끊는다. 먼저 끊지 않으면 현대자동차에 토큰이 남는데, 행이 없어져 나중에는 해지할 수 없다.
+  명령은 PinVi의 `docs/integrations/my-car.md`와 Transport의 `docs/runbooks/my-car.md`에 있다.
+- **복원 도구가 남기는 교체 전 DB에는 행이 그대로 있다.** 그 DB로 되돌리면 그사이 끊은 연결도 되살아나므로, 되돌린 뒤 다시 모두 끊는다.
+- 다른 테이블이 이 테이블을 외래 키로 가리키면 복원이 실패한다. 그런 테이블을 만들지 않는다.
+
 ### 3.x 백업 산출물을 UI와 cron이 공유할 때 (선택 — UI에서도 만들 때만)
 
 `POST /api/v1/backups/{role}`이 생기면서 백업을 만드는 주체가 UI와 cron 둘이 된다. 두
@@ -1634,7 +1645,8 @@ registry(`config/docker-targets.yml`)와 커밋된 파생물(테스트가 계산
       **⑥이 끝날 때까지 정지 상태를 유지한다**(다시 켜면 옛 DB에 쓰기가 생겨 dump 뒤 변경이 사라진다).
    3. `<from>` 공용 PG에서 그 DB의 연결이 0인지 확인한다:
       `SELECT count(*) FROM pg_stat_activity WHERE datname = '<db>' AND pid <> pg_backend_pid();` → `0`.
-   4. dump한다(`pg_dump -Fc`). **dump 파일은 정리(⑦)가 끝날 때까지 보존한다.**
+   4. dump한다(`pg_dump -Fc`). **dump 파일은 정리(⑦)가 끝날 때까지 보존한다.** `pinvi`와 `transport`의 이 dump에는 내 차 연결의
+      토큰도 들어 있다(⑥의 행 수를 맞추려고 빼지 않는다). 소유자만 읽게 두고 정리가 끝나면 지운다.
    5. `<to>` 공용 PG에 restore한다(role 리맵 — `shared-postgres-onboarding.md` §7).
    6. restore를 검증한다: 테이블별 행 수(또는 테이블 체크섬)를 `<from>`과 `<to>`에서 대조해 같아야 한다.
 5. **`<to>`: `ensure <target>`**(db-init → migrate → 적재 재개). 확인: `<to>` plane healthy(location +1), 첫 run SUCCESS, **같은

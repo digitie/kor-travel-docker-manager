@@ -480,6 +480,10 @@ def test_rule_copy_requires_scoped_scrape_selector(selector: str) -> None:
         'or sum == 0',
         'or {job="kor-travel-docker-manager"} == 0',
         'or up{job="kor-travel-docker-manager"} @ end()',
+        'or up{job="kor-travel-docker-manager"} offset 1w == 0',
+        'or up{job="kor-travel-docker-manager"} offset -1d == 0',
+        'or up{job="kor-travel-geo-api"} offset 1d == 0',
+        "or up offset 1d == 0",
     ],
 )
 def test_rule_copy_checks_each_operand_even_with_valid_sibling(extra: str) -> None:
@@ -491,6 +495,18 @@ def test_rule_copy_checks_each_operand_even_with_valid_sibling(extra: str) -> No
     assert body.count(original) == 1
     with pytest.raises(ValueError):
         stage.rule_copy("manager", "a" * 40, body.replace(original, f"{original} {extra}"), jobs)
+
+
+@pytest.mark.parametrize("suffix", ["", " offset 7d", " offset 1h", " offset 1h30m", "[5m] offset 1d"])
+def test_rule_copy_accepts_comparison_with_the_past(suffix: str) -> None:
+    from kor_travel_docker_manager.services import prometheus_stage as stage
+
+    jobs = prometheus_targets.derived_scrape_configs(_registry())
+    body = (_ROOT / "deploy/prometheus/alerts.yml").read_text()
+    original = 'ktdm_docker_daemon_up{job="kor-travel-docker-manager"} == 0'
+    changed = body.replace(original, f'{original} or max_over_time(up{{job="kor-travel-docker-manager"}}{suffix}) == 0')
+    assert changed != body
+    assert stage.rule_copy("manager", "a" * 40, changed, jobs).endswith(changed)
 
 
 def test_rule_copy_restricts_weather_jobs_and_host_suppression() -> None:
@@ -529,7 +545,7 @@ def test_central_rule_bundle_matches_active_scrapes() -> None:
     jobs = stage.check_sources(files)
     names = {job["job_name"] for job in jobs}
     assert {"kor-travel-map-api", "kor-travel-concierge-api", "kor-travel-transport-backend"} <= names
-    counts = {"manager": 7, "geo": 5, "weather": 19, "pinvi": 3, "map": 7, "concierge": 6, "forest": 8,
+    counts = {"manager": 7, "geo": 5, "weather": 19, "pinvi": 3, "map": 7, "concierge": 6, "forest": 11,
               "transport": 9}
     assert set(_rule_files()) == {_ROOT / stage.rule_paths(app)[0] for app in counts}
     for app, count in counts.items():
