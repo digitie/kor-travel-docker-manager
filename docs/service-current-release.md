@@ -355,7 +355,7 @@ CS writable layer다. 따라서 기존 mount 보존만으로 local artifact/comp
    frozen health 선언에서 파생한다. health/current 후보 이미지·ENV·mount·schema·state·
    instigator/worker·비선택 보존을 확인한 뒤 기존 publisher로 current를 한 번 교체한다.
 
-**새 일정이 생기는 release.** 교체 뒤 검사는 코드에 이름을 적어 둔 일정(Transport는 `_ADDED_SCHEDULES`, Forest는 `_FOREST_ADDED`)만, 그것도 `STOPPED`일 때만 받는다.
+**새 일정이 생기는 release.** 교체 뒤 검사는 코드에 이름을 적어 둔 일정(Transport는 `_ADDED_SCHEDULES`, Forest는 `_FOREST_ADDED`와 `_FOREST_SUPPLEMENTS`, Weather는 `_WEATHER_WILDFIRE`)만, 그것도 `STOPPED`일 때만 받는다.
 Forest의 재시도 센서는 켜진 채로 생겨야 받는다. 그 작업이 실패했을 때만 실행을 만들므로 교체하는 사이에 일을 시작하지 않는다.
 `start`부터 이 검사까지 한 명령으로 이어지므로 그 사이에 운영자가 새 일정을 멈출 수 없다. 그래서 새 일정은 앱 코드의
 `default_status`가 `STOPPED`여야 한다. `RUNNING`이면 컨테이너는 바뀌었는데 current는 발행되지 않은 채 실패한다. 발행에 성공한 뒤
@@ -363,6 +363,8 @@ Forest의 재시도 센서는 켜진 채로 생겨야 받는다. 그 작업이 �
 
 그 뒤에는 새 일정이 없는 이전 release로 되돌리는 데 `apply-core-candidate`를 쓰지 않는다. 교체 뒤 검사가 사라진 일정을 거절해, 컨테이너만 옛 이미지로
 바뀐 채 실패한다. 일정 이름과 migration을 남긴 채 고친 release를 앞으로 배포한다.
+
+다음에 또 일정이 늘면 새 묶음을 만든다. 이미 배포한 묶음에 이름을 이어 붙이면, 그 묶음의 일부가 배포 전부터 있는 셈이라 묶음 전체를 거절한다.
 
 **일정이 없어지는 release.** 교체 뒤 검사는 `_RETIRED`에 앱별로 종류와 정확한 이름을 적은 일정만 없어져도 받는다. 지금은 weather의
 `weather_export_prebuild` 하나다. receipt의 원래 상태가 `STOPPED`인 것만 받으므로, 켜져 있던 일정은 배포 전에 따로 멈추고

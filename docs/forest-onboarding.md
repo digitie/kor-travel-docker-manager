@@ -321,12 +321,14 @@ curl -sS -o /dev/null -w '%{http_code}\n' --max-time 15 -H "Origin: ${WEB:?}" -H
 - forest의 `scripts/deploy-prod.sh`는 `DEPLOY_MODE=deploy`를 거절한다. 코드 서버에 상태 볼륨이 붙어 있기 때문이다.
 - `apply-core-candidate`는 migration을 돌리지 않고, DB가 후보의 최신 revision이 아니면 멈춘다. 스키마를 바꾸는 배포는 일정을 멈추고 실행이 끝난 뒤,
   새 이미지로 `migrate`를 먼저 한 번 돌린다. 3번의 준비를 새 커밋으로 다시 한 셸에서 `core run --rm --no-deps migrate`다. 끝나면 암호화 키를 셸에서 지운다.
-- 일정이나 센서가 늘거나 줄어든 배포는 교체 뒤 검사에서 거절된다. 이름을 코드(`service_release_core_candidate.py`)에 적은 것만 받는다. 지금 받는 것은
-  숲·산 이전(forest #36)의 작업 12개뿐이다. 일정은 정지로, 재시도 센서는 켜진 채로 24개가 한꺼번에 생겨야 한다. 배포한 뒤 forest의 것은 32개(일정 15, 센서 17)다.
-- 그 배포는 forest의 일정과 센서를 멈추고 도는 실행이 끝난 뒤 `migrate`(`0002_place_ids`)와 `apply-core-candidate`를 **바로 이어서** 한다. 그 사이에 이전
+- 일정이나 센서가 늘거나 줄어든 배포는 교체 뒤 검사에서 거절된다. 이름을 코드(`service_release_core_candidate.py`)에 적은 것만 받는다. 지금 받는 것은 두 묶음이다.
+  - 숲·산 이전(forest #36)의 작업 12개: 일정은 정지로, 재시도 센서는 켜진 채로 24개가 한꺼번에 생겨야 한다. 배포한 뒤 forest의 것은 32개(일정 15, 센서 17)다.
+  - 보강 자료(forest #73)의 일정 23개: 모두 정지로 한꺼번에 생겨야 한다. 새 센서는 없다. 배포한 뒤 forest의 것은 55개(일정 38, 센서 17)다.
+- 숲·산 이전 배포는 forest의 일정과 센서를 멈추고 도는 실행이 끝난 뒤 `migrate`(`0002_place_ids`)와 `apply-core-candidate`를 **바로 이어서** 한다. 그 사이에 이전
   백엔드가 다시 시작하면 뜨지 않는다. `converge`나 다른 컨테이너 변경을 겹치지 않는다.
-- 그 배포 뒤에는 24개가 없는 이전 이미지로 `apply-core-candidate`를 쓸 수 없다. 스키마도 바뀌어 이전 이미지는 그대로는 뜨지 않는다. 고친 이미지로 나아가는 것이
+- 숲·산 이전 배포 뒤에는 24개가 없는 이전 이미지로 `apply-core-candidate`를 쓸 수 없다. 스키마도 바뀌어 이전 이미지는 그대로는 뜨지 않는다. 고친 이미지로 나아가는 것이
   기본이다. 교체가 거절된 직후이고 Map 번호를 이어받기 전이면 아래처럼 손으로 되돌릴 수 있다.
+- 보강 자료 배포 뒤에도 23개가 없는 이전 이미지로는 `apply-core-candidate`를 쓸 수 없다. 고친 이미지로 나아간다.
 - 백엔드와 코드 서버의 환경은 도는 컨테이너의 값이 그대로 옮겨 간다. `.env.prod`를 고쳐도 이 명령으로는 반영되지 않는다.
 - `FOREST_DAGSTER_NATIVE_RECOVERY_REPOSITORY_ORIGIN_ID`를 나중에 넣으면 센서가 하나 늘어 위 명령으로는 바꿀 수 없다. forest의 일정과 센서를 멈추고
   도는 실행이 끝난 뒤 `.env.prod`를 고치고, 3번의 준비를 한 셸에서 7번의 `core up … dagster-code-server`로 코드 서버를 손수 다시 만든다. 다음 배포부터
