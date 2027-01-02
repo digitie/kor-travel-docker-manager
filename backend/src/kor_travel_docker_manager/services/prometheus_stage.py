@@ -163,7 +163,7 @@ _MATCHER = re.compile(rf'\s*({_NAME})\s*(=~|!~|!=|=)\s*"([^"\\{{}}#\n]*)"\s*')
 _LABELS = rf"\(\s*(?:{_NAME}(?:\s*,\s*{_NAME})*)?\s*\)"
 _OPERAND = re.compile(
     rf"(?P<metric>{_NAME})\{{(?P<labels>[^{{}}]+)\}}"
-    r"(?:\[\d+[mh]\](?:\s+offset\s+(?:\d+h)?\d+m|\s+offset\s+\d+h)?)?"
+    r"(?:\[\d+[mh]\])?(?:\s+offset\s+(?:(?:\d+h)?\d+m|\d+[dh]))?"
     r"|time\(\)|\d+(?:\.\d+)?(?:e-\d+)?"
     rf"|(?P<open>(?:(?:sum|max|count)(?:\s+by\s*{_LABELS})?"
     r"|rate|increase|absent|max_over_time|count_over_time|clamp_min|clamp_max|month|vector)?\s*\()"

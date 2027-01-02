@@ -522,6 +522,9 @@ def plan(ctx: EngineContext, backup_id: str, *, run_id: str | None = None) -> Re
     elif ctx.writers:
         notes = (*result.notes, f"복원 동안 멈추는 컨테이너: {', '.join(ctx.writers)}")
         result = RestorePlan(**{**result.__dict__, "notes": notes})
+    if ctx.role in EXCLUDED_TABLE_DATA:
+        notes = (*result.notes, "내 차 연결은 백업에 없어 복원하면 모두 사라집니다. 먼저 앱의 명령으로 모두 끊으세요")
+        result = RestorePlan(**{**result.__dict__, "notes": notes})
     return result
 
 

@@ -144,6 +144,7 @@ _ROLE_CONFIG: dict[BackupRole, tuple[str | None, str, str]] = {
 #: 행을 백업에 담지 않는 테이블(`pg_dump --exclude-table-data` 패턴). 정의는 남으므로 복원하면 빈 테이블이 생긴다.
 #: 내 차 연결의 토큰과 차 정보다. 백업에 남으면 사용자가 끊은 연결이 복원으로 되살아난다.
 #: 같은 접두사의 테이블이 늘어도 빠지게 두 저장소의 백업 스크립트와 같은 패턴을 쓴다.
+#: 다른 테이블이 이 테이블을 외래 키로 가리키면 복원이 실패한다.
 EXCLUDED_TABLE_DATA: dict[BackupRole, tuple[str, ...]] = {
     "pinvi": ("app.car_*",),
     "transport": ("public.my_car_*",),
