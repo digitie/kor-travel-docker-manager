@@ -66,6 +66,8 @@ SENSITIVE_KEY_PARTS: tuple[str, ...] = (
     # `SERVICE_KEY`에 걸렸지만 새 이름은 어느 조각에도 걸리지 않는다(2026-11-26). 브라우저로 가는 공개 값이어도
     # Manager 화면·로그에는 원문을 싣지 않는다.
     "BROWSER_KEY",
+    # 내 차를 쓸 수 있는 계정의 이메일(`PINVI_BLUELINK_ALLOWED_EMAILS`). 비밀은 아니지만 개인정보다.
+    "ALLOWED_EMAILS",
 )
 
 #: Compose 실행 직전에 SHA-256 검증값을 파생하는 조사·공개보강 토큰. 파생값은 원본 환경에 없다.

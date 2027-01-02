@@ -17,6 +17,7 @@ const SENSITIVE_KEY_PARTS = [
   'PLANNER_KEY',
   'ENCRYPTION_KEY',
   'BROWSER_KEY',
+  'ALLOWED_EMAILS',
 ];
 
 function isSensitiveEnvKey(key: string): boolean {

@@ -22,7 +22,7 @@ from kor_travel_docker_manager.services.service_release import ServiceReleaseErr
 STATE_PATH = "/opt/dagster/state"
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 #: 상태 목록을 담는 JSON(receipt, probe 출력, 작업 프로세스 입력)의 상한. Dagster 로그 파일 하나하나가 목록에 들어가
-#: 로그를 매일 정리하지 않는 앱은 계속 커진다. 셋이 다르면 앞 단계를 통과한 목록이 서비스를 멈춘 뒤에 잘린다.
+#: 로그를 매일 정리하지 않는 앱은 계속 커진다. 단계마다 상한이 다르면 앞을 통과한 목록이 뒤에서 거절된다.
 MAX_STATE_BYTES = 64 * 1024 * 1024
 
 

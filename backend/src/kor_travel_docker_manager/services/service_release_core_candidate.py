@@ -911,7 +911,8 @@ def _protected(paths: set[Path]) -> dict:
             raise ServiceReleaseError("보호할 운영 입력 파일이 없습니다")
         real = p.resolve(strict=True)
         before = real.stat()
-        if before.st_size > 32 * 1024 * 1024:
+        # 상태 목록을 담은 receipt도 보호 대상이라 receipt와 같은 상한을 쓴다.
+        if before.st_size > state.MAX_STATE_BYTES:
             raise ServiceReleaseError("보호 입력 파일이 너무 큽니다")
         raw = real.read_bytes()
         after = real.stat()

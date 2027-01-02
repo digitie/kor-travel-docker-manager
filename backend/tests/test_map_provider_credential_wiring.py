@@ -102,3 +102,11 @@ def test_an_encryption_key_is_redacted(source: str, tmp_path: Path) -> None:
     env_path = tmp_path / ".env"
     env_path.write_text(f"{source}={value}\n", encoding="utf-8")
     assert scrub_failure_text(f"failure {value}", env_path) == f"failure {REDACTED}"
+
+
+def test_the_allowed_account_emails_are_redacted(tmp_path: Path) -> None:
+    value = "owner@example.test"
+    assert value not in _redact_env_pair(f"PINVI_BLUELINK_ALLOWED_EMAILS={value}")
+    env_path = tmp_path / ".env"
+    env_path.write_text(f"PINVI_BLUELINK_ALLOWED_EMAILS={value}\n", encoding="utf-8")
+    assert scrub_failure_text(f"failure {value}", env_path) == f"failure {REDACTED}"

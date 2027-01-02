@@ -931,3 +931,10 @@ def test_weather_h1_capability_gap_refused_at_admission_before_stop(weather_case
     assert seen and seen[0][1] == sorted(weather.RUNTIME)
     assert not s.calls and not s.new_state.exists()
     assert release.read_current_release("weather", root=s.root) == s.current
+
+
+def test_a_receipt_over_32_mib_is_accepted_through_to_publish(weather_case):
+    """로그가 쌓인 앱의 상태 목록은 32 MiB를 넘는다. 보호 입력을 다시 읽는 단계까지 모두 지나야 한다."""
+    s = weather_case
+    s.runtime["pad"] = "x" * (33 * 1024 * 1024)
+    assert apply_weather(s, True)["result"] == "healthy"
